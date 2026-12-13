@@ -79,6 +79,18 @@ if "$bin" "$work/MixedCxx" ISO --headers include >"$work/cxx-standard.log" 2>&1;
 fi
 grep -F 'requires a single C++ standard and dialect' "$work/cxx-standard.log" >/dev/null
 test ! -e "$work/MixedCxx/Package.swift"
+mkdir -p "$work/IsoC90/include"
+cat > "$work/IsoC90/CMakeLists.txt" <<'CMAKE'
+cmake_minimum_required(VERSION 4.2)
+project(IsoC90 LANGUAGES C)
+add_library(IsoC90 STATIC answer.c)
+set_target_properties(IsoC90 PROPERTIES C_STANDARD 90 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+CMAKE
+printf 'int answer(void) { return 42; }\n' > "$work/IsoC90/answer.c"
+printf 'int answer(void);\n' > "$work/IsoC90/include/answer.h"
+"$bin" "$work/IsoC90" IsoC90 --headers include
+grep -F 'cLanguageStandard: .c90' "$work/IsoC90/Package.swift" >/dev/null
+swift build --package-path "$work/IsoC90"
 mv "$work/CAdder/CMakeLists.txt" "$work/original-CMakeLists.txt"
 printf '#!/bin/sh\necho "SwiftPM attempted to run CMake" >&2\nexit 99\n' > "$work/no-cmake/cmake"
 chmod +x "$work/no-cmake/cmake"
