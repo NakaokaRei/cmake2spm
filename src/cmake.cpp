@@ -99,6 +99,18 @@ Json read_configuration(const fs::path &reply, const std::string &requested, std
     fail("CMake configuration not found: " + requested + "." + available);
 }
 
+bool plain_imported_zlib(const Json &target) {
+    if (!target.value("imported", false) || target.at("name") != "ZLIB::ZLIB" ||
+        target.at("type") != "UNKNOWN_LIBRARY") return false;
+    for (const auto *key : {"linkLibraries", "interfaceLinkLibraries", "dependencies", "orderDependencies",
+                            "objectDependencies", "sources", "interfaceSourceIndexes", "link", "archive"})
+        if (populated(target, key)) return false;
+    const auto &graph = target.at("backtraceGraph");
+    const auto &node = graph.at("nodes").at(target.at("backtrace").get<std::size_t>());
+    const fs::path file = graph.at("files").at(node.at("file").get<std::size_t>()).get<std::string>();
+    return file.filename() == "FindZLIB.cmake" && file.parent_path().filename() == "Modules";
+}
+
 fs::path read_public_include(const Json &target, const fs::path &root, const fs::path &build_root) {
     const auto type = target.at("type").get<std::string>();
     if (type != "STATIC_LIBRARY" && type != "SHARED_LIBRARY")

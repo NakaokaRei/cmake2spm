@@ -18,6 +18,7 @@ fs::path read_public_include(const Json &target, const fs::path &root, const fs:
 fs::path reply_file(const fs::path &reply, const Json &entry);
 Json read_reply(const fs::path &path);
 bool populated(const Json &obj, const std::string &key);
+bool plain_imported_zlib(const Json &target);
 Strings split_flags(const std::string &flags);
 void strip_native_arch(Strings &flags);
 void validate_shared_link(const Json &link);

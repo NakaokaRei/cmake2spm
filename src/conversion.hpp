@@ -15,6 +15,7 @@ struct Options {
     bool print_manifest = false;
     bool executable = false;
     bool auto_headers = false;
+    bool system_zlib = false;
     fs::path project, stage_dir;
     std::string target, module_name, headers, configuration, cmake_source = ".";
     Strings header, defines, omit, extra_libraries, generated_headers, generated_sources, exported_headers, stage_excludes;

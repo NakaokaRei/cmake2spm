@@ -10,6 +10,7 @@ import sys
 import tarfile
 import tempfile
 import urllib.request
+from zipfile import ZIP_DEFLATED, ZipFile
 
 ROOT = Path(__file__).resolve().parent
 JSON_C_HEADERS = ("json.h", "json_config.h", "arraylist.h", "debug.h", "json_c_version.h",
@@ -34,9 +35,30 @@ precondition(Int(mz_uncompress(&output, &outputSize, compressed, compressedSize)
 precondition(outputSize == input.count && output == input)"""
 STAGED_CASES = {
     "zlib", "jansson", "cmark", "libyaml", "miniz", "miniz-amalgamated", "json-c",
-    "zlib-ng", "libcbor", "xxhash", "xxhsum", "cpu-features", "double-conversion", "md2html", "ogg",
+    "zlib-ng", "libcbor", "xxhash", "xxhsum", "cpu-features", "double-conversion", "md2html", "ogg", "zziplib",
 }
 CASES = {
+    "zziplib": (
+        "gdraheim/zziplib", "v0.13.80", "21f40d111c0f7a398cfee3b0a30b20c5d92124b08ea4290055fbfe7bdd53a22c",
+        "ZZIP", [".", "--module-name", "ZZIP", "--system-zlib", "--generated-header", "zzip/_config.h",
+         *(f"--export-header=zzip/{header}=zzip/{header}"
+           for header in ("zzip.h", "types.h", "conf.h", "_config.h")),
+         *("-D" + name + "=OFF" for name in ("BUILD_SHARED_LIBS", "ZZIPSDL", "ZZIPDOCS", "ZZIPTEST",
+             "ZZIPBINS", "ZZIPWRAP", "ZZIPMMAPPED", "ZZIPFSEEKO", "ZZIP_COMPAT", "ZZIP_PKGCONFIG", "ZZIP_LIBTOOL")),
+         "-DCMAKE_BUILD_TYPE=SwiftPM",
+         # Use SwiftPM's diagnostic policy; omit only the upstream warning flags.
+         *("--omit-flag=" + flag for flag in ("-Wpointer-arith", "-Wsign-compare", "-Wmissing-declarations",
+             "-Werror-implicit-function-declaration", "-Wstrict-aliasing"))],
+        """func checkDeflatedMember() {
+    guard let file = zzip_open(CommandLine.arguments[1], 0) else { fatalError("Opening ZIP member failed") }
+    defer { _ = zzip_close(file) }
+    var output = [UInt8](repeating: 0, count: 64)
+    let read = output.withUnsafeMutableBufferPointer { zzip_read(file, $0.baseAddress, $0.count) }
+    let expected = Array("SwiftPM external zlib".utf8)
+    precondition(read == expected.count && Array(output.prefix(expected.count)) == expected)
+}
+checkDeflatedMember()""",
+    ),
     "double-conversion": (
         "google/double-conversion", "v3.4.0", "42fd4d980ea86426e457b24bdfa835a6f5ad9517ddb01cdb42b99ab9c8dd5dc9",
         "DoubleConversion", [".", "--module-name", "DoubleConversion", "--link-library", "m@linux",
@@ -376,7 +398,7 @@ def verify(key):
             f.extractall(work, filter="data")
         source = next(p for p in work.iterdir() if p.is_dir())
         converter = os.environ.get("CMAKE2SPM_BIN", str(ROOT / "build" / "cmake2spm"))
-        target = {"jsoncpp": "jsoncpp_static", "double-conversion": "double-conversion", "pugixml": "pugixml-static", "yaml-cpp": "yaml-cpp", "json-c": "json-c", "zlib-ng": "zlib-ng", "libcbor": "cbor"}.get(key, module)
+        target = {"zziplib": "libzzip", "jsoncpp": "jsoncpp_static", "double-conversion": "double-conversion", "pugixml": "pugixml-static", "yaml-cpp": "yaml-cpp", "json-c": "json-c", "zlib-ng": "zlib-ng", "libcbor": "cbor"}.get(key, module)
         if key in {"xxhash", "pugixml", "brotli", "zlib"}:
             definitions = [arg for arg in args if arg.startswith("-D")]
             result = subprocess.run(
@@ -607,8 +629,18 @@ let package = Package(
             (source_dir / "main.cpp").write_text(body + "\n")
         else:
             (source_dir / "main.swift").write_text(f"import {module}\n{body}\n")
+        extra = []
+        if key == "zziplib":
+            manifest = (source / "Package.swift").read_text()
+            if manifest.count('.linkedLibrary("z")') != 1 or str(work) in manifest or ".binaryTarget(" in manifest:
+                raise RuntimeError("ZZIPlib must link destination zlib without embedded paths or binaries")
+            with ZipFile(work / "payload.zip", "w", ZIP_DEFLATED) as archive:
+                archive.writestr("member", b"SwiftPM external zlib")
+                if archive.getinfo("member").compress_type != ZIP_DEFLATED:
+                    raise RuntimeError("ZZIPlib exercise requires a compressed ZIP member")
+            extra = [str(work / "payload" / "member")]
         for configuration in ("debug", "release"):
-            command = ["swift", "run", "--package-path", str(consumer), "-c", configuration, "Smoke"]
+            command = ["swift", "run", "--package-path", str(consumer), "-c", configuration, "Smoke", *extra]
             if key == "cmark":
                 result = subprocess.run(command, env=env, text=True, stdout=subprocess.PIPE,
                                         stderr=subprocess.STDOUT)

@@ -12,7 +12,7 @@ using cmake2spm::Strings;
 
 const char *usage =
     "Usage: cmake2spm PROJECT TARGET (--auto-headers | --headers DIR | --header FILE... | --export-header FILE[=DEST]... | --executable) "
-    "[--cmake-source DIR] [--configuration NAME] [--module-name NAME] [--link-library NAME[@linux|@macos] ...] "
+    "[--system-zlib] [--cmake-source DIR] [--configuration NAME] [--module-name NAME] [--link-library NAME[@linux|@macos] ...] "
     "[--stage-dir NEW_DIR --stage-exclude DIR ... --generated-header BUILD_HEADER[=STAGED_ALIAS] ... --generated-source BUILD_C_FILE ...] "
     "[-DNAME=VALUE ...] [--omit-flag=FLAG ...] [--print-manifest]\n"
     "       cmake2spm PROJECT --list-targets [--cmake-source DIR] [--configuration NAME] [--stage-exclude DIR ...] [-DNAME=VALUE ...]";
@@ -33,6 +33,7 @@ Options parse(int argc, char **argv) {
         else if (arg == "--print-manifest") o.print_manifest = true;
         else if (arg == "--executable") o.executable = true;
         else if (arg == "--auto-headers") o.auto_headers = true;
+        else if (arg == "--system-zlib") o.system_zlib = true;
         else if (option == "--headers") o.headers = value();
         else if (option == "--header") o.header.push_back(value());
         else if (option == "--export-header") o.exported_headers.push_back(value());
@@ -59,7 +60,7 @@ Options parse(int argc, char **argv) {
         if (d.empty() || d.find('=') == std::string::npos) fail("Expected -DNAME=VALUE");
     if (o.list_targets) {
         if (positional.size() != 1 || header_modes != 0 || o.executable || o.print_manifest || !o.module_name.empty() ||
-            !o.extra_libraries.empty() || !o.stage_dir.empty() ||
+            !o.extra_libraries.empty() || o.system_zlib || !o.stage_dir.empty() ||
             !o.generated_headers.empty() || !o.generated_sources.empty() || !o.omit.empty())
             fail("--list-targets accepts only PROJECT, --cmake-source, --configuration, --stage-exclude and -D options.");
         o.project = positional[0];
@@ -67,6 +68,7 @@ Options parse(int argc, char **argv) {
     }
     if (o.executable && header_modes != 0)
         fail("--executable does not accept public header options.");
+    if (o.executable && o.system_zlib) fail("--system-zlib requires a static library.");
     if (o.executable && !o.extra_libraries.empty())
         fail("--executable does not accept extra linker libraries.");
     if (positional.size() != 2 || (!o.executable && header_modes != 1)) fail(usage);
