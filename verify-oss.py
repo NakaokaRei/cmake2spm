@@ -81,6 +81,22 @@ int main() {
     return fmt::format("{} + {} = {}", 2, 3, 5) == "2 + 3 = 5" ? 0 : 1;
 }""",
     ),
+    "miniz": (
+        "richgel999/miniz", "3.1.2", "98468f8924934b723276680f85238b6c78bf1f8b49b4459cc9b7214a20e2e9fb",
+        "miniz", [".", "--header", "miniz.h", "--generated-header", "miniz_export.h",
+         "-DBUILD_TESTS=OFF", "-DBUILD_EXAMPLES=OFF", "-DBUILD_SHARED_LIBS=OFF",
+         "-DAMALGAMATE_SOURCES=OFF", "-DCMAKE_BUILD_TYPE=SwiftPM",
+         "--omit-flag=-Wshadow", "--omit-flag=-Wformat=2", "--omit-flag=-Wall",
+         "--omit-flag=-Wno-overlength-strings", "--omit-flag=-pedantic"],
+        """let input = Array("SwiftPM miniz".utf8)
+var compressed = [UInt8](repeating: 0, count: Int(mz_compressBound(UInt(input.count))))
+var compressedSize = UInt(compressed.count)
+precondition(Int(mz_compress(&compressed, &compressedSize, input, UInt(input.count))) == Int(MZ_OK))
+var output = [UInt8](repeating: 0, count: input.count)
+var outputSize = UInt(output.count)
+precondition(Int(mz_uncompress(&output, &outputSize, compressed, compressedSize)) == Int(MZ_OK))
+precondition(outputSize == input.count && output == input)""",
+    ),
     "libyaml": (
         "yaml/libyaml", "0.2.5", "fa240dbf262be053f3898006d502d514936c818e422afdcf33921c63bed9bf2e",
         "yaml", [".", "--export-header", "include/yaml.h", "--generated-header", "include/config.h",
@@ -162,14 +178,14 @@ def verify(key):
         converter = os.environ.get("CMAKE2SPM_BIN", str(ROOT / "build" / "cmake2spm"))
         target = {"pugixml": "pugixml-static", "yaml-cpp": "yaml-cpp"}.get(key, module)
         original = source
-        if key in {"zlib", "jansson", "cmark", "libyaml"}:
+        if key in {"zlib", "jansson", "cmark", "libyaml", "miniz"}:
             before = {path.relative_to(original): path.read_bytes()
                       for path in original.rglob("*") if path.is_file()}
             source = work / "staged"
             args = [*args, "--stage-dir", str(source)]
         subprocess.run([converter, str(original), target,
                         "--cmake-source", cmake_source, *args], check=True)
-        if key in {"zlib", "jansson", "cmark", "libyaml"}:
+        if key in {"zlib", "jansson", "cmark", "libyaml", "miniz"}:
             after = {path.relative_to(original): path.read_bytes()
                      for path in original.rglob("*") if path.is_file()}
             if before != after:
@@ -223,6 +239,10 @@ def verify(key):
             if not all(marker in manifest for marker in ('name: "pugixml"', "cxxSettings:",
                        "cxxLanguageStandard: .cxx17", '.linkedLibrary("m", .when(platforms: [.linux]))')):
                 raise RuntimeError("The generated pugixml manifest omitted C++ or link settings")
+        if key == "miniz":
+            manifest = (source / "Package.swift").read_text()
+            if "cLanguageStandard: .gnu90" not in manifest or not (source / "miniz_export.h").is_file():
+                raise RuntimeError("miniz must retain its GNU C90 mode and generated export header")
         if key == "libyaml":
             manifest = (source / "Package.swift").read_text()
             if "cLanguageStandard: .gnu99" not in manifest:

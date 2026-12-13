@@ -143,8 +143,8 @@ void convert(const Options &o) {
             if (populated(group, key)) fail(std::string("Unsupported compiler setting: ") + key);
         const auto standard = group.value("languageStandard", Json::object()).value("standard", "");
         if (!result.cxx) {
-            if (!standard.empty() && standard != "99")
-                fail("The only supported explicit C language standard is C99: " + result.name);
+            if (!standard.empty() && standard != "90" && standard != "99")
+                fail("The only supported explicit C standards are C90 and C99: " + result.name);
         }
         if (result.cxx) {
             if (standard != "11" && standard != "14" && standard != "17" && standard != "20")
@@ -174,18 +174,24 @@ void convert(const Options &o) {
             cxx_standard = dialect;
             const auto &mapped_flag = gnu ? gnu_flag : iso_flag;
             flags.erase(std::remove(flags.begin(), flags.end(), mapped_flag), flags.end());
-        } else if (standard == "99") {
+        } else if (!standard.empty()) {
+            const auto iso_mode = "c" + standard;
+            const auto gnu_mode = "gnu" + standard;
             bool iso = false, gnu = false;
+            const auto is_standard = [](const std::string &flag) { return flag.rfind("-std=", 0) == 0; };
             for (const auto &flag : flags) {
-                if (flag == "-std=c99") iso = true;
-                else if (flag == "-std=gnu99") gnu = true;
-                else if (flag.rfind("-std=", 0) == 0)
-                    fail("C99 target explicitly selects a different C standard: " + flag);
+                if (!is_standard(flag)) continue;
+                const auto mode = flag.substr(5);
+                if (mode == iso_mode || (standard == "90" && (mode == "c89" || mode == "iso9899:1990")))
+                    iso = true;
+                else if (mode == gnu_mode || (standard == "90" && mode == "gnu89"))
+                    gnu = true;
+                else
+                    fail("C" + standard + " target explicitly selects a different C standard: " + flag);
             }
             if (iso && gnu) fail("C target selects conflicting ISO and GNU dialects: " + result.name);
-            c_dialects.insert(gnu ? "gnu99" : "c99");
-            const auto mapped_flag = gnu ? "-std=gnu99" : "-std=c99";
-            flags.erase(std::remove(flags.begin(), flags.end(), mapped_flag), flags.end());
+            c_dialects.insert(gnu ? gnu_mode : iso_mode);
+            flags.erase(std::remove_if(flags.begin(), flags.end(), is_standard), flags.end());
         } else {
             c_dialects.insert("");
         }
