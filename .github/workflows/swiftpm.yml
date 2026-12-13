@@ -38,5 +38,5 @@ jobs:
           cmake --build build --parallel
       - name: Verify the bundled C fixture
         run: sh verify.sh
-      - name: Test C and C++ libraries with SwiftPM
+      - name: Test C, C++ and staged libraries with SwiftPM
         run: python verify-oss.py

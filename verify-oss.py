@@ -57,6 +57,19 @@ precondition(String(decoding: output.prefix(length), as: UTF8.self) == "cmake2sp
 _ = document.load_string("<root><value>42</value></root>")
 precondition(document.child("root").child("value").text().as_int() == 42)""",
     ),
+    "zlib": (
+        "madler/zlib", "v1.3.1", "17e88863f3600672ab49182f217281b6fc4d3c762bde361935e436a95214d05c",
+        "zlibstatic", [".", "--header", "zlib.h", "--generated-header", "zconf.h",
+         "-DCMAKE_POLICY_VERSION_MINIMUM=3.5", "-DZLIB_BUILD_EXAMPLES=OFF"],
+        """let input: [UInt8] = Array("cmake2spm zlib".utf8)
+var compressed = [UInt8](repeating: 0, count: Int(compressBound(UInt(input.count))))
+var compressedLength = UInt(compressed.count)
+precondition(compress(&compressed, &compressedLength, input, UInt(input.count)) == Z_OK)
+var output = [UInt8](repeating: 0, count: input.count)
+var outputLength = UInt(output.count)
+precondition(uncompress(&output, &outputLength, compressed, compressedLength) == Z_OK)
+precondition(outputLength == input.count && output == input)""",
+    ),
 }
 
 
@@ -78,8 +91,21 @@ def verify(key):
         source = next(p for p in work.iterdir() if p.is_dir())
         converter = os.environ.get("CMAKE2SPM_BIN", str(ROOT / "build" / "cmake2spm"))
         target = "pugixml-static" if key == "pugixml" else module
-        subprocess.run([converter, str(source), target,
+        original = source
+        if key == "zlib":
+            before = {path.relative_to(original): path.read_bytes()
+                      for path in original.rglob("*") if path.is_file()}
+            source = work / "staged"
+            args = [*args, "--stage-dir", str(source)]
+        subprocess.run([converter, str(original), target,
                         "--cmake-source", cmake_source, *args], check=True)
+        if key == "zlib":
+            after = {path.relative_to(original): path.read_bytes()
+                     for path in original.rglob("*") if path.is_file()}
+            if before != after:
+                raise RuntimeError("Staging changed files in the original zlib checkout")
+            if (source / "zconf.h").read_bytes() == before[Path("zconf.h")]:
+                raise RuntimeError("The staged package needs the configured zconf.h, not the shipped header")
         if key == "brotli":
             manifest = (source / "Package.swift").read_text()
             if 'dependencies: ["brotlicommon"]' not in manifest:

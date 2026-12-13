@@ -158,12 +158,13 @@ void strip_native_arch(Strings &flags) {
 const char *usage =
     "Usage: cmake2spm PROJECT TARGET (--headers DIR | --header FILE...) "
     "[--cmake-source DIR] [--module-name NAME] [--link-library NAME[@linux|@macos] ...] "
+    "[--stage-dir NEW_DIR --generated-header BUILD_RELATIVE_HEADER ...] "
     "[-DNAME=VALUE ...] [--omit-flag=FLAG ...]";
 
 struct Options {
-    fs::path project;
+    fs::path project, stage_dir;
     std::string target, module_name, headers, cmake_source = ".";
-    Strings header, defines, omit, extra_libraries;
+    Strings header, defines, omit, extra_libraries, generated_headers;
 };
 
 Options parse(int argc, char **argv) {
@@ -183,6 +184,8 @@ Options parse(int argc, char **argv) {
         else if (option == "--cmake-source") o.cmake_source = value();
         else if (option == "--module-name") o.module_name = value();
         else if (option == "--link-library") o.extra_libraries.push_back(value());
+        else if (option == "--stage-dir") o.stage_dir = value();
+        else if (option == "--generated-header") o.generated_headers.push_back(value());
         else if (option == "--omit-flag") o.omit.push_back(value());
         else if (arg == "-D") o.defines.push_back(value());
         else if (arg.rfind("-D", 0) == 0) o.defines.push_back(arg.substr(2));
@@ -197,7 +200,31 @@ Options parse(int argc, char **argv) {
         fail("Set --module-name to a valid Swift module identifier.");
     for (const auto &d : o.defines)
         if (d.empty() || d.find('=') == std::string::npos) fail("Expected -DNAME=VALUE");
+    if (!o.generated_headers.empty() && o.stage_dir.empty())
+        fail("--generated-header requires --stage-dir to protect the original checkout.");
+    if (!o.stage_dir.empty() && fs::path(o.cmake_source).lexically_normal() != ".")
+        fail("Staged mode currently requires CMakeLists.txt at the project root.");
     return o;
+}
+
+bool header_extension(const fs::path &path) {
+    const auto extension = path.extension();
+    return extension == ".h" || extension == ".hpp" || extension == ".hh" || extension == ".hxx";
+}
+
+void copy_checkout(const fs::path &source, const fs::path &staged) {
+    for (auto entry = fs::recursive_directory_iterator(source); entry != fs::recursive_directory_iterator(); ++entry) {
+        const auto name = entry->path().filename();
+        if (name == ".git" || name == ".build" || name == ".swiftpm") {
+            entry.disable_recursion_pending();
+            continue;
+        }
+        const auto status = entry->symlink_status();
+        const auto destination = staged / entry->path().lexically_relative(source);
+        if (fs::is_directory(status)) fs::create_directory(destination);
+        else if (fs::is_regular_file(status)) fs::copy_file(entry->path(), destination);
+        else fail("Staged mode only copies regular files and directories: " + entry->path().string());
+    }
 }
 
 void convert(const Options &o) {
@@ -218,9 +245,7 @@ void convert(const Options &o) {
         modulemap = "module " + o.module_name + " {\n";
         for (const auto &header : std::set<std::string>(o.header.begin(), o.header.end())) {
             const auto path = fs::weakly_canonical(root / header);
-            const auto extension = path.extension();
-            if (!within(root, path) || (extension != ".h" && extension != ".hpp" &&
-                extension != ".hh" && extension != ".hxx") || !fs::is_regular_file(path))
+            if (!within(root, path) || !header_extension(path) || !fs::is_regular_file(path))
                 fail("Expected an existing C or C++ header in the package: " + header);
             modulemap += "  header " + swift("../" + path.lexically_relative(root).generic_string()) + "\n";
         }
@@ -234,6 +259,24 @@ void convert(const Options &o) {
     Strings command{"cmake", "-S", cmake_root.string(), "-B", build.path.string()};
     for (const auto &d : o.defines) command.push_back("-D" + d);
     run(command);
+    std::set<fs::path> approved_headers;
+    const auto build_root = fs::canonical(build.path);
+    for (const auto &requested : o.generated_headers) {
+        const fs::path relative(requested);
+        const auto normalized = relative.lexically_normal();
+        if (relative.empty() || relative.is_absolute() || normalized.empty() ||
+            *normalized.begin() == ".." || !header_extension(normalized))
+            fail("Expected a build-relative generated header: " + requested);
+        const auto generated = fs::weakly_canonical(build_root / normalized);
+        if (!within(build_root, generated) || !fs::is_regular_file(generated))
+            fail("Missing generated header inside the configure directory: " + requested);
+        const auto destination = fs::weakly_canonical(root / normalized);
+        if (!within(root, destination) || destination != root / normalized)
+            fail("Generated header would follow a source symlink: " + requested);
+        fs::create_directories(destination.parent_path());
+        fs::copy_file(generated, destination, fs::copy_options::overwrite_existing);
+        approved_headers.insert(generated);
+    }
     const auto reply = build.path / ".cmake/api/v1/reply";
     fs::path index_path;
     for (const auto &entry : fs::directory_iterator(reply)) {
@@ -318,8 +361,12 @@ void convert(const Options &o) {
             if (result.reachable.count(dependency_id) == 0)
                 fail("Unsupported non-link build dependency: " + dependency_id);
         }
-        for (const auto &source : target.at("sources"))
-            if (source.value("isGenerated", false)) fail("Generated inputs are not supported.");
+        for (const auto &source : target.at("sources")) {
+            const auto file = fs::weakly_canonical(cmake_root / source.at("path").get<std::string>());
+            if ((source.value("isGenerated", false) || within(build_root, file)) &&
+                approved_headers.count(file) == 0)
+                fail("Generated input is not an explicitly staged header: " + file.string());
+        }
         if (id == selected_id) {
             for (const auto &override : o.extra_libraries) {
                 const auto delimiter = override.find('@');
@@ -388,11 +435,20 @@ void convert(const Options &o) {
         if (sources.empty()) fail("No C or C++ sources found.");
         std::sort(sources.begin(), sources.end());
         for (const auto &include : group.value("includes", Json::array())) {
-            const auto path = fs::weakly_canonical(include.at("path").get<std::string>());
+            auto path = fs::weakly_canonical(include.at("path").get<std::string>());
+            if (within(build_root, path)) {
+                const auto was_staged = std::any_of(approved_headers.begin(), approved_headers.end(),
+                                                    [&](const fs::path &file) { return within(path, file); });
+                if (!was_staged) fail("Build includes require an explicitly staged header.");
+                path = (root / path.lexically_relative(build_root)).lexically_normal();
+            }
             if (include.value("isSystem", false) || !within(root, path) || !fs::is_directory(path))
                 fail("External or system include directories are not supported.");
-            if (path != result.headers)
-                settings.push_back(".headerSearchPath(" + swift(path.lexically_relative(root).generic_string()) + ")");
+            if (path != result.headers) {
+                const auto setting = ".headerSearchPath(" + swift(path.lexically_relative(root).generic_string()) + ")";
+                if (std::find(settings.begin(), settings.end(), setting) == settings.end())
+                    settings.push_back(setting);
+            }
         }
         for (const auto &entry : group.value("defines", Json::array())) {
             const auto value = entry.at("define").get<std::string>();
@@ -458,6 +514,31 @@ void convert(const Options &o) {
         throw;
     }
 }
+
+void generate(Options options) {
+    if (options.stage_dir.empty()) {
+        convert(options);
+        return;
+    }
+    const auto source = fs::canonical(options.project);
+    if (!fs::is_directory(source) || !fs::is_regular_file(source / "CMakeLists.txt"))
+        fail("Expected a CMake source directory.");
+    const auto requested = fs::absolute(options.stage_dir).lexically_normal();
+    if (requested.filename().empty()) fail("Expected a named staging directory.");
+    const auto staged = fs::canonical(requested.parent_path()) / requested.filename();
+    if (within(source, staged) || exists_any(staged))
+        fail("--stage-dir must be a new directory outside the input project.");
+    if (!fs::create_directory(staged)) fail("Cannot reserve the staging directory.");
+    try {
+        copy_checkout(source, staged);
+        options.project = staged;
+        convert(options);
+    } catch (...) {
+        std::error_code ignored;
+        fs::remove_all(staged, ignored);
+        throw;
+    }
+}
 } // namespace
 
 int main(int argc, char **argv) {
@@ -466,7 +547,7 @@ int main(int argc, char **argv) {
         return 0;
     }
     try {
-        convert(parse(argc, argv));
+        generate(parse(argc, argv));
         return 0;
     } catch (const std::exception &error) {
         std::cerr << "cmake2spm: " << error.what() << '\n';
