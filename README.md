@@ -42,6 +42,7 @@ fixtures are downloaded to temporary directories, not vendored.
 | [pugixml](https://github.com/zeux/pugixml) | 1.15 | Parse XML from Swift using C++ interoperability |
 | [zlib](https://github.com/madler/zlib) | 1.3.1 | Compress and decompress from a staged package using generated zconf.h |
 | [fmt](https://github.com/fmtlib/fmt) | 11.2.0 | Format values from a native C++ SwiftPM executable |
+| [yaml-cpp](https://github.com/jbeder/yaml-cpp) | 0.9.0 | Parse YAML from C++ while preserving GNU C++11 |
 | [Jansson](https://github.com/akheron/jansson) | 2.14.1 | Read JSON from Swift using both private and public generated headers |
 | [cmark](https://github.com/commonmark/cmark) | 0.31.1 | Parse Markdown from Swift with ISO C99 and exactly three public headers |
 
@@ -71,8 +72,10 @@ For C targets, an explicit ISO C99 requirement becomes SwiftPM's
 other explicit C standards, or a mix of C99 and implicit C modes in the same
 package.
 
-For C++ targets, the CMake File API must report a supported ISO standard (11,
-14, 17 or 20); all C++ targets must agree. A Swift client importing a C++ API
+For C++ targets, the CMake File API must report a supported standard (11,
+14, 17 or 20); explicit GNU dialect flags map to SwiftPM's matching mode (for
+example, `-std=gnu++11` maps to `.gnucxx11`). All C++ targets must agree on
+both the standard and dialect. A Swift client importing a C++ API
 must enable `.interoperabilityMode(.Cxx)` itself. `--module-name` overrides
 invalid Swift module names such as `pugixml-static`. `--link-library m@linux`
 records the Linux math-library requirement for pugixml explicitly; the

@@ -49,6 +49,27 @@ if "$bin" "$work/MixedC99" CAdder --headers include >"$work/c-standard.log" 2>&1
 fi
 grep -F 'cannot mix explicit and implicit C modes' "$work/c-standard.log" >/dev/null
 test ! -e "$work/MixedC99/Package.swift"
+mkdir -p "$work/MixedCxx/include"
+cat > "$work/MixedCxx/CMakeLists.txt" <<'CMAKE'
+cmake_minimum_required(VERSION 4.2)
+project(MixedCxx LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 11)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+add_library(GNU STATIC gnu.cpp)
+set_target_properties(GNU PROPERTIES CXX_EXTENSIONS ON)
+add_library(ISO STATIC iso.cpp)
+set_target_properties(ISO PROPERTIES CXX_EXTENSIONS OFF)
+target_link_libraries(ISO PRIVATE GNU)
+CMAKE
+printf 'int iso() { return 42; }\n' > "$work/MixedCxx/iso.cpp"
+printf 'int gnu() { return 42; }\n' > "$work/MixedCxx/gnu.cpp"
+printf 'int iso();\n' > "$work/MixedCxx/include/iso.h"
+if "$bin" "$work/MixedCxx" ISO --headers include >"$work/cxx-standard.log" 2>&1; then
+    echo 'Generator should not mix ISO and GNU C++ modes across targets' >&2
+    exit 1
+fi
+grep -F 'requires a single C++ standard and dialect' "$work/cxx-standard.log" >/dev/null
+test ! -e "$work/MixedCxx/Package.swift"
 mv "$work/CAdder/CMakeLists.txt" "$work/original-CMakeLists.txt"
 printf '#!/bin/sh\necho "SwiftPM attempted to run CMake" >&2\nexit 99\n' > "$work/no-cmake/cmake"
 chmod +x "$work/no-cmake/cmake"
