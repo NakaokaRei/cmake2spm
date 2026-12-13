@@ -28,12 +28,12 @@ void convert(const Options &o) {
     const auto auxiliary = root / "SwiftPMHeaders";
     const auto header_root = fs::weakly_canonical(export_headers ? auxiliary / o.module_name
                                       : generate_module ? auxiliary : root / o.headers);
-    if (!o.executable && (header_root == root || !within(root, header_root)))
+    if (!o.executable && !o.auto_headers && (header_root == root || !within(root, header_root)))
         fail("Public headers must be in a subdirectory.");
     std::string modulemap;
     if (!o.print_manifest && (export_headers || generate_module) && exists_any(auxiliary))
         fail("SwiftPMHeaders already exists; refusing to overwrite it.");
-    if (!o.executable && !generate_module && !export_headers && !fs::is_directory(header_root))
+    if (!o.executable && !o.auto_headers && !generate_module && !export_headers && !fs::is_directory(header_root))
         fail("The public header directory does not exist.");
     if (generate_module) {
         modulemap = "module " + o.module_name + " {\n";
@@ -55,7 +55,8 @@ void convert(const Options &o) {
     const auto exports = select_exports(root, o.exported_headers);
     const auto reply = build.path / ".cmake/api/v1/reply";
     std::string generator;
-    const auto configuration = read_configuration(reply, o.configuration, o.executable ? &generator : nullptr);
+    const auto configuration = read_configuration(reply, o.configuration, o.executable ? &generator : nullptr,
+                                                  o.auto_headers);
     std::map<std::string, Json> entries;
     std::string selected_id;
     for (const auto &entry : configuration.at("targets")) {
@@ -91,7 +92,9 @@ void convert(const Options &o) {
         if (!std::regex_match(result.name, std::regex("[A-Za-z][A-Za-z0-9_]*")) ||
             !names.insert(result.name).second)
             fail("Invalid or duplicate SwiftPM target name: " + result.name);
-        result.headers = id == selected_id ? header_root : auxiliary / result.name;
+        result.headers = id == selected_id
+            ? (o.auto_headers ? read_public_include(target, root, build_root) : header_root)
+            : auxiliary / result.name;
 
         const auto type = target.at("type").get<std::string>();
         result.dynamic = type == "SHARED_LIBRARY";

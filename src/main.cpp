@@ -11,7 +11,7 @@ using cmake2spm::Options;
 using cmake2spm::Strings;
 
 const char *usage =
-    "Usage: cmake2spm PROJECT TARGET (--headers DIR | --header FILE... | --export-header FILE[=DEST]... | --executable) "
+    "Usage: cmake2spm PROJECT TARGET (--auto-headers | --headers DIR | --header FILE... | --export-header FILE[=DEST]... | --executable) "
     "[--cmake-source DIR] [--configuration NAME] [--module-name NAME] [--link-library NAME[@linux|@macos] ...] "
     "[--stage-dir NEW_DIR --stage-exclude DIR ... --generated-header BUILD_HEADER[=STAGED_ALIAS] ... --generated-source BUILD_C_FILE ...] "
     "[-DNAME=VALUE ...] [--omit-flag=FLAG ...] [--print-manifest]\n"
@@ -32,6 +32,7 @@ Options parse(int argc, char **argv) {
         if (arg == "--list-targets") o.list_targets = true;
         else if (arg == "--print-manifest") o.print_manifest = true;
         else if (arg == "--executable") o.executable = true;
+        else if (arg == "--auto-headers") o.auto_headers = true;
         else if (option == "--headers") o.headers = value();
         else if (option == "--header") o.header.push_back(value());
         else if (option == "--export-header") o.exported_headers.push_back(value());
@@ -53,7 +54,7 @@ Options parse(int argc, char **argv) {
         else if (!arg.empty() && arg[0] == '-') fail("Unknown option: " + arg);
         else positional.push_back(arg);
     }
-    const int header_modes = !o.headers.empty() + !o.header.empty() + !o.exported_headers.empty();
+    const int header_modes = o.auto_headers + !o.headers.empty() + !o.header.empty() + !o.exported_headers.empty();
     for (const auto &d : o.defines)
         if (d.empty() || d.find('=') == std::string::npos) fail("Expected -DNAME=VALUE");
     if (o.list_targets) {
