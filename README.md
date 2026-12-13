@@ -29,8 +29,8 @@ The tool refuses to overwrite an existing package manifest.
 
 `sh verify.sh` exercises the bundled example. `python3 verify-oss.py`
 requires Python 3.12+ and tests pinned, SHA-256-checked upstream archives.
-It creates a local Swift consumer, removes the entry-point CMakeLists.txt,
-and builds and runs the consumer with SwiftPM in Debug and Release. The
+It creates a local Swift or C++ consumer, removes the entry-point CMakeLists.txt,
+and builds and runs the consumer with SwiftPM in Debug and Release. The fmt fixture passes `-DCMAKE_CXX_STANDARD=17` explicitly so CMake reports the requested standard instead of relying on the host compiler's default. The
 fixtures are downloaded to temporary directories, not vendored.
 
 | Library | Version | Runtime check |
@@ -41,6 +41,7 @@ fixtures are downloaded to temporary directories, not vendored.
 | [Brotli](https://github.com/google/brotli) | 1.1.0 | Decode a byte array using the generated decoder and its common library |
 | [pugixml](https://github.com/zeux/pugixml) | 1.15 | Parse XML from Swift using C++ interoperability |
 | [zlib](https://github.com/madler/zlib) | 1.3.1 | Compress and decompress from a staged package using generated zconf.h |
+| [fmt](https://github.com/fmtlib/fmt) | 11.2.0 | Format values from a native C++ SwiftPM executable |
 
 Verified locally on x86_64 Linux with CMake 4.5.1 and Swift 6.2.4.
 GitHub Actions runs the compatibility suite on Ubuntu 24.04 and macOS 15.
