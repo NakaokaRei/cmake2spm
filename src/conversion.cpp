@@ -79,8 +79,19 @@ void convert(const Options &o) {
             fail("Invalid or duplicate SwiftPM target name: " + result.name);
         result.headers = id == selected_id ? header_root : auxiliary / result.name;
 
-        if (target.at("type") != "STATIC_LIBRARY") fail("Only static libraries are supported.");
-        for (const auto *key : {"link", "fileDependencies", "orderDependencies", "objectDependencies"})
+        const auto type = target.at("type").get<std::string>();
+        result.dynamic = type == "SHARED_LIBRARY";
+        if (type != "STATIC_LIBRARY" && !result.dynamic)
+            fail("Only static and standalone shared libraries are supported.");
+        if (result.dynamic) {
+            if (id != selected_id || populated(target, "dependencies") || !o.extra_libraries.empty() ||
+                populated(target, "linkLibraries") || populated(target, "interfaceLinkLibraries"))
+                fail("Shared libraries must be the sole target with no explicit link dependencies.");
+            validate_shared_link(target.at("link"));
+        } else if (populated(target, "link")) {
+            fail("Custom or object build inputs are not supported: " + result.name);
+        }
+        for (const auto *key : {"fileDependencies", "orderDependencies", "objectDependencies"})
             if (populated(target, key)) fail("Custom or object build inputs are not supported: " + result.name);
         auto &libraries = result.libraries;
         std::set<std::string> direct;
@@ -265,7 +276,7 @@ void convert(const Options &o) {
     if (generate_module && primary.cxx) modulemap.insert(modulemap.find('\n') + 1, "  requires cplusplus\n");
     const bool needs_auxiliary = generate_module || export_headers || converted.size() > 1;
     if (needs_auxiliary && exists_any(auxiliary)) fail("SwiftPMHeaders already exists; refusing to overwrite it.");
-    const auto output = render_manifest(root, o.module_name, converted, c_dialect, cxx_standard);
+    const auto output = render_manifest(root, o.module_name, converted, primary.dynamic, c_dialect, cxx_standard);
     if (!needs_auxiliary) {
         create_file(manifest, output);
         return;

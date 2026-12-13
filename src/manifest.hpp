@@ -10,6 +10,7 @@ namespace cmake2spm {
 struct Target {
     std::string name;
     bool cxx = false;
+    bool dynamic = false;
     fs::path headers;
     Strings sources, settings, libraries, dependencies;
     std::set<std::string> reachable;
@@ -17,7 +18,7 @@ struct Target {
 
 std::string swift(const std::string &value);
 std::string render_manifest(const fs::path &root, const std::string &module_name,
-                            const std::map<std::string, Target> &converted,
+                            const std::map<std::string, Target> &converted, bool dynamic,
                             const std::string &c_dialect, const std::string &cxx_standard);
 
 } // namespace cmake2spm

@@ -15,7 +15,7 @@ std::string swift(const std::string &value) {
 }
 
 std::string render_manifest(const fs::path &root, const std::string &module_name,
-                            const std::map<std::string, Target> &converted,
+                            const std::map<std::string, Target> &converted, bool dynamic,
                             const std::string &c_dialect, const std::string &cxx_standard) {
     const auto name = swift(module_name);
     std::ostringstream output;
@@ -24,7 +24,8 @@ std::string render_manifest(const fs::path &root, const std::string &module_name
            << "import PackageDescription\n\n"
            << "let package = Package(\n"
            << "    name: " << name << ",\n"
-           << "    products: [.library(name: " << name << ", targets: [" << name << "])],\n"
+           << "    products: [.library(name: " << name << (dynamic ? ", type: .dynamic" : "")
+           << ", targets: [" << name << "])],\n"
            << "    targets: [\n";
     bool first = true;
     for (const auto &[id, target] : converted) {

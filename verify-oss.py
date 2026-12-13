@@ -85,6 +85,28 @@ int main() {
     return fmt::format("{} + {} = {}", 2, 3, 5) == "2 + 3 = 5" ? 0 : 1;
 }""",
     ),
+    "md4c": (
+        "mity/md4c", "release-0.5.2", "55d0111d48fb11883aaee91465e642b8b640775a4d6993c2d0e7a8092758ef21",
+        "md4c", [".", "--header", "src/md4c.h", "-DBUILD_SHARED_LIBS=ON", "-DBUILD_MD2HTML_EXECUTABLE=OFF",
+         "-DCMAKE_BUILD_TYPE=SwiftPM", "--omit-flag=-fPIC", "--omit-flag=-Wall", "--omit-flag=-Wextra",
+         "--omit-flag=-Wshadow", "--omit-flag=-Wdeclaration-after-statement"],
+        """var parser = MD_PARSER()
+parser.enter_block = { kind, detail, state in
+    if kind == MD_BLOCK_H, let detail, let state {
+        state.assumingMemoryBound(to: UInt32.self).pointee =
+            detail.assumingMemoryBound(to: MD_BLOCK_H_DETAIL.self).pointee.level
+    }
+    return 0
+}
+parser.leave_block = { _, _, _ in 0 }
+parser.enter_span = { _, _, _ in 0 }
+parser.leave_span = { _, _, _ in 0 }
+parser.text = { _, _, _, _ in 0 }
+let markdown = "## Hello"
+var level: UInt32 = 0
+let status = markdown.withCString { md_parse($0, UInt32(markdown.utf8.count), &parser, &level) }
+precondition(status == 0 && level == 2)""",
+    ),
     "miniz": (
         "richgel999/miniz", "3.1.2", "98468f8924934b723276680f85238b6c78bf1f8b49b4459cc9b7214a20e2e9fb",
         "miniz", [".", "--header", "miniz.h", "--generated-header", "miniz_export.h",
@@ -283,6 +305,10 @@ def verify(key):
                     or (source / "tests").exists()
                     or not (original / "tests/test_parse.test").is_symlink()):
                 raise RuntimeError("json-c must retain its compile definition and separate test/private inputs")
+        if key == "md4c":
+            manifest = (source / "Package.swift").read_text()
+            if '.library(name: "md4c", type: .dynamic,' not in manifest:
+                raise RuntimeError("The selected CMake shared library must become a dynamic product")
         if key == "miniz":
             manifest = (source / "Package.swift").read_text()
             if "cLanguageStandard: .gnu90" not in manifest or not (source / "miniz_export.h").is_file():
@@ -333,6 +359,13 @@ let package = Package(
                     raise RuntimeError("CMark Swift import reported an umbrella-header warning")
             else:
                 subprocess.run(command, env=env, check=True)
+            if key == "md4c":
+                bin_path = Path(subprocess.check_output(
+                    ["swift", "build", "--package-path", str(consumer), "-c", configuration, "--show-bin-path"],
+                    env=env, text=True).strip())
+                suffix = "dylib" if sys.platform == "darwin" else "so"
+                if not (bin_path / f"libmd4c.{suffix}").is_file():
+                    raise RuntimeError("SwiftPM did not build the expected shared library")
             print(f"PASS: {repo} {tag} ({configuration})", flush=True)
 
 
