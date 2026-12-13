@@ -22,7 +22,7 @@ void list_targets(const Options &options, std::ostream &output) {
     const auto copy = scratch.path / "source";
     const auto build = scratch.path / "build";
     fs::create_directory(copy);
-    copy_checkout(source, copy);
+    copy_checkout(source, copy, options.stage_excludes);
     configure(copy / cmake_source.lexically_relative(source), build, options.defines, true);
 
     const auto reply = build / ".cmake/api/v1/reply";

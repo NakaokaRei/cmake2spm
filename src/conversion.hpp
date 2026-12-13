@@ -14,7 +14,7 @@ struct Options {
     bool list_targets = false;
     fs::path project, stage_dir;
     std::string target, module_name, headers, cmake_source = ".";
-    Strings header, defines, omit, extra_libraries, generated_headers, exported_headers;
+    Strings header, defines, omit, extra_libraries, generated_headers, exported_headers, stage_excludes;
 };
 
 void generate(Options options);
