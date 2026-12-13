@@ -1,8 +1,25 @@
 # cmake2spm
 
-Generate a source-based `Package.swift` for one CMake static C or C++ library product.
-CMake runs during generation only. SwiftPM compiles the original C sources;
-no prebuilt library, binary target, or CMake build plugin is used.
+**Experimental project.** cmake2spm generates a source-based `Package.swift` for
+a supported C or C++ target in an existing CMake project. It reads the build
+model that CMake resolves for one configuration, rather than translating
+`CMakeLists.txt` line by line. Once the package is generated, SwiftPM compiles
+the C or C++ sources without invoking CMake or using a prebuilt binary.
+
+## When is it useful?
+
+- **Use an existing C or C++ library from Swift.** Generate a SwiftPM package
+  from an upstream project that ships CMake files but no `Package.swift`.
+- **Add SwiftPM support without replacing CMake.** Use the generated manifest as
+  a starting point for a SwiftPM build while keeping CMake for existing users.
+- **Test whether a target can build from source with SwiftPM.** For supported
+  targets, try a library or command-line tool locally without first creating
+  an XCFramework or maintaining a separate hand-written manifest.
+
+This is not a general CMake-to-SwiftPM migration tool. It does not automatically
+map external packages such as those found by `find_package()`. Review the
+generated manifest and test it on the platforms you intend to support. See
+[the supported subset](#supported-subset) for details.
 
 ## Quick start
 
