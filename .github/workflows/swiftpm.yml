@@ -39,5 +39,5 @@ jobs:
           cmake --build build --parallel
       - name: Verify the bundled C fixture
         run: sh verify.sh
-      - name: Test cJSON, xxHash, and LZ4 with SwiftPM
+      - name: Test cJSON, xxHash, LZ4, and Brotli with SwiftPM
         run: python verify-oss.py

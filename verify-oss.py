@@ -37,6 +37,17 @@ precondition(count > 0)
 var output = [CChar](repeating: 0, count: 4)
 precondition(LZ4_decompress_safe(compressed, &output, count, 4) == 4 && output == input)""",
     ),
+    "brotli": (
+        "google/brotli", "v1.1.0", "e720a6ca29428b803f4ad165371771f5398faba397edf6778837a18599ea13ff",
+        "brotlidec", [".", "--headers", "c/include", "-DCMAKE_POLICY_VERSION_MINIMUM=3.5",
+         "-DBUILD_SHARED_LIBS=OFF", "-DBROTLI_DISABLE_TESTS=ON", "-DCMAKE_BUILD_TYPE=SwiftPM",
+         "--omit-flag=-fPIC"],
+        """let input: [UInt8] = [139, 7, 128, 99, 109, 97, 107, 101, 50, 115, 112, 109, 32, 66, 114, 111, 116, 108, 105, 3]
+var output = [UInt8](repeating: 0, count: 64)
+var length = output.count
+precondition(BrotliDecoderDecompress(input.count, input, &length, &output) == BROTLI_DECODER_RESULT_SUCCESS)
+precondition(String(decoding: output.prefix(length), as: UTF8.self) == "cmake2spm Brotli")""",
+    ),
 }
 
 
@@ -59,6 +70,10 @@ def verify(key):
         converter = os.environ.get("CMAKE2SPM_BIN", str(ROOT / "build" / "cmake2spm"))
         subprocess.run([converter, str(source), module,
                         "--cmake-source", cmake_source, *args], check=True)
+        if key == "brotli":
+            manifest = (source / "Package.swift").read_text()
+            if 'dependencies: ["brotlicommon"]' not in manifest:
+                raise RuntimeError("The generated decoder omitted the brotlicommon target dependency")
         cmakelists = source / cmake_source / "CMakeLists.txt"
         cmakelists.rename(work / "original-CMakeLists.txt")
         block = work / "bin"

@@ -6,6 +6,8 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <functional>
+#include <map>
 #include <iostream>
 #include <regex>
 #include <set>
@@ -13,6 +15,7 @@
 #include <stdexcept>
 #include <string>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 #include <fcntl.h>
@@ -247,70 +250,123 @@ void convert(const Options &o) {
         fail("CMake 4.2+ (codemodel v2.9+) is required.");
     const auto &configurations = model.at("configurations");
     if (configurations.size() != 1) fail("Expected exactly one CMake configuration.");
-    Json target;
+    std::map<std::string, Json> entries;
+    std::string selected_id;
     for (const auto &entry : configurations.at(0).at("targets")) {
+        const auto id = entry.at("id").get<std::string>();
+        if (!entries.emplace(id, entry).second) fail("Duplicate CMake target ID: " + id);
         if (entry.at("name") != o.target) continue;
-        if (!target.is_null()) fail("Ambiguous CMake target: " + o.target);
-        target = read(json_path(entry));
+        if (!selected_id.empty()) fail("Ambiguous CMake target: " + o.target);
+        selected_id = id;
     }
-    if (target.is_null()) fail("CMake target not found: " + o.target);
-    if (target.at("type") != "STATIC_LIBRARY") fail("Only static libraries are supported.");
-    for (const auto *key : {"dependencies", "link", "fileDependencies"})
-        if (populated(target, key)) fail("Other CMake targets and custom build inputs are not yet supported.");
-    Strings libraries;
-    for (const auto *key : {"linkLibraries", "interfaceLinkLibraries"}) {
-        for (const auto &link : target.value(key, Json::array())) {
-            if (link.contains("id") || link.value("fragment", "") != "m")
-                fail("Unsupported link relationship: " + link.dump());
-            if (libraries.empty()) libraries.push_back(".linkedLibrary(\"m\")");
+    if (selected_id.empty()) fail("CMake target not found: " + o.target);
+    struct Target {
+        std::string name;
+        fs::path headers;
+        Strings sources, settings, libraries, dependencies;
+        std::set<std::string> reachable;
+    };
+    std::map<std::string, Target> converted;
+    std::set<std::string> active, names, converted_sources;
+    const auto auxiliary = root / "SwiftPMHeaders";
+    std::function<const Target &(const std::string &)> analyze;
+    analyze = [&](const std::string &id) -> const Target & {
+        if (const auto existing = converted.find(id); existing != converted.end()) return existing->second;
+        if (!active.insert(id).second) fail("Cycle in linked CMake targets: " + id);
+        const auto entry = entries.find(id);
+        if (entry == entries.end()) fail("A linked target is not an in-tree build target: " + id);
+        const auto target = read(json_path(entry->second));
+        Target result;
+        result.name = target.at("name").get<std::string>();
+        if (!std::regex_match(result.name, std::regex("[A-Za-z][A-Za-z0-9_]*")) ||
+            !names.insert(result.name).second)
+            fail("Invalid or duplicate SwiftPM target name: " + result.name);
+        result.headers = id == selected_id ? header_root : auxiliary / result.name;
+
+        if (target.at("type") != "STATIC_LIBRARY") fail("Only static libraries are supported.");
+        for (const auto *key : {"link", "fileDependencies", "orderDependencies", "objectDependencies"})
+            if (populated(target, key)) fail("Custom or object build inputs are not supported: " + result.name);
+        auto &libraries = result.libraries;
+        std::set<std::string> direct;
+        for (const auto *key : {"linkLibraries", "interfaceLinkLibraries"}) {
+            for (const auto &link : target.value(key, Json::array())) {
+                if (link.contains("id")) {
+                    const auto dependency_id = link.at("id").get<std::string>();
+                    if (direct.insert(dependency_id).second) {
+                        const auto &dependency = analyze(dependency_id);
+                        result.dependencies.push_back(swift(dependency.name));
+                        result.reachable.insert(dependency_id);
+                        result.reachable.insert(dependency.reachable.begin(), dependency.reachable.end());
+                    }
+                    continue;
+                }
+                if (link.value("fragment", "") != "m")
+                    fail("Unsupported link relationship: " + link.dump());
+                if (libraries.empty()) libraries.push_back(".linkedLibrary(\"m\")");
+            }
         }
-    }
-    for (const auto &source : target.at("sources"))
-        if (source.value("isGenerated", false)) fail("Generated inputs are not supported.");
-    const auto groups = target.value("compileGroups", Json::array());
-    if (groups.size() != 1 || groups.at(0).at("language") != "C")
-        fail("Expected exactly one C compile group.");
-    const auto &group = groups.at(0);
-    for (const auto *key : {"languageStandard", "precompileHeaders", "sysroot"})
-        if (populated(group, key)) fail(std::string("Unsupported C compiler setting: ") + key);
-    Strings flags;
-    for (const auto &fragment : group.value("compileCommandFragments", Json::array())) {
-        auto tokens = split_flags(fragment.at("fragment").get<std::string>());
-        flags.insert(flags.end(), tokens.begin(), tokens.end());
-    }
-    strip_native_arch(flags);
-    Strings unsupported;
-    for (const auto &flag : flags)
-        if (std::find(o.omit.begin(), o.omit.end(), flag) == o.omit.end()) unsupported.push_back(flag);
-    if (!unsupported.empty()) fail("Unmapped compiler flags: " + join(unsupported));
-    if (!flags.empty()) std::cerr << "Explicitly omitted compiler flags: " << join(flags) << '\n';
+        for (const auto &entry : target.value("dependencies", Json::array())) {
+            const auto dependency_id = entry.at("id").get<std::string>();
+            if (result.reachable.count(dependency_id) == 0)
+                fail("Unsupported non-link build dependency: " + dependency_id);
+        }
+        for (const auto &source : target.at("sources"))
+            if (source.value("isGenerated", false)) fail("Generated inputs are not supported.");
+        const auto groups = target.value("compileGroups", Json::array());
+        if (groups.size() != 1 || groups.at(0).at("language") != "C")
+            fail("Expected exactly one C compile group.");
+        const auto &group = groups.at(0);
+        for (const auto *key : {"languageStandard", "precompileHeaders", "sysroot"})
+            if (populated(group, key)) fail(std::string("Unsupported C compiler setting: ") + key);
+        Strings flags;
+        for (const auto &fragment : group.value("compileCommandFragments", Json::array())) {
+            auto tokens = split_flags(fragment.at("fragment").get<std::string>());
+            flags.insert(flags.end(), tokens.begin(), tokens.end());
+        }
+        strip_native_arch(flags);
+        Strings unsupported;
+        for (const auto &flag : flags)
+            if (std::find(o.omit.begin(), o.omit.end(), flag) == o.omit.end()) unsupported.push_back(flag);
+        if (!unsupported.empty()) fail("Unmapped compiler flags: " + join(unsupported));
+        if (!flags.empty()) std::cerr << "Explicitly omitted compiler flags: " << join(flags) << '\n';
 
-    Strings sources, settings;
-    for (const auto &position : group.at("sourceIndexes")) {
-        const auto &entry = target.at("sources").at(position.get<std::size_t>());
-        const auto path = fs::weakly_canonical(cmake_root / entry.at("path").get<std::string>());
-        if (!within(root, path) || path.extension() != ".c" || !fs::is_regular_file(path))
-            fail("Expected C source inside the project: " + path.string());
-        sources.push_back(swift(path.lexically_relative(root).generic_string()));
-    }
-    if (sources.empty()) fail("No C sources found.");
-    std::sort(sources.begin(), sources.end());
-    for (const auto &include : group.value("includes", Json::array())) {
-        const auto path = fs::weakly_canonical(include.at("path").get<std::string>());
-        if (include.value("isSystem", false) || !within(root, path) || !fs::is_directory(path))
-            fail("External or system include directories are not supported.");
-        if (path != header_root)
-            settings.push_back(".headerSearchPath(" + swift(path.lexically_relative(root).generic_string()) + ")");
-    }
-    for (const auto &entry : group.value("defines", Json::array())) {
-        const auto value = entry.at("define").get<std::string>();
-        const auto equals = value.find('=');
-        const auto key = value.substr(0, equals);
-        if (!std::regex_match(key, std::regex("[A-Za-z_][A-Za-z0-9_]*"))) fail("Invalid macro: " + key);
-        settings.push_back(".define(" + swift(key) +
-                           (equals == std::string::npos ? "" : ", to: " + swift(value.substr(equals + 1))) + ")");
-    }
+        auto &sources = result.sources;
+        auto &settings = result.settings;
+        for (const auto &position : group.at("sourceIndexes")) {
+            const auto &entry = target.at("sources").at(position.get<std::size_t>());
+            const auto path = fs::weakly_canonical(cmake_root / entry.at("path").get<std::string>());
+            if (!within(root, path) || path.extension() != ".c" || !fs::is_regular_file(path))
+                fail("Expected C source inside the project: " + path.string());
+            const auto source = path.lexically_relative(root).generic_string();
+            if (!converted_sources.insert(source).second)
+                fail("Overlapping source files across linked targets: " + source);
+            sources.push_back(swift(source));
+        }
+        if (sources.empty()) fail("No C sources found.");
+        std::sort(sources.begin(), sources.end());
+        for (const auto &include : group.value("includes", Json::array())) {
+            const auto path = fs::weakly_canonical(include.at("path").get<std::string>());
+            if (include.value("isSystem", false) || !within(root, path) || !fs::is_directory(path))
+                fail("External or system include directories are not supported.");
+            if (path != result.headers)
+                settings.push_back(".headerSearchPath(" + swift(path.lexically_relative(root).generic_string()) + ")");
+        }
+        for (const auto &entry : group.value("defines", Json::array())) {
+            const auto value = entry.at("define").get<std::string>();
+            const auto equals = value.find('=');
+            const auto key = value.substr(0, equals);
+            if (!std::regex_match(key, std::regex("[A-Za-z_][A-Za-z0-9_]*"))) fail("Invalid macro: " + key);
+            settings.push_back(".define(" + swift(key) +
+                               (equals == std::string::npos ? "" : ", to: " + swift(value.substr(equals + 1))) + ")");
+        }
 
+        active.erase(id);
+        return converted.emplace(id, std::move(result)).first->second;
+    };
+
+    analyze(selected_id);
+    const bool needs_auxiliary = generate_module || converted.size() > 1;
+    if (needs_auxiliary && exists_any(auxiliary)) fail("SwiftPMHeaders already exists; refusing to overwrite it.");
     const auto name = swift(o.target);
     std::ostringstream output;
     output << "// swift-tools-version: 5.9\n"
@@ -319,29 +375,40 @@ void convert(const Options &o) {
            << "let package = Package(\n"
            << "    name: " << name << ",\n"
            << "    products: [.library(name: " << name << ", targets: [" << name << "])],\n"
-           << "    targets: [\n"
-           << "        .target(\n"
-           << "            name: " << name << ",\n"
-           << "            path: \".\",\n"
-           << "            sources: [" << join(sources) << "],\n"
-           << "            publicHeadersPath: " << swift(header_root.lexically_relative(root).generic_string()) << ",\n"
-           << "            cSettings: [" << join(settings) << "],\n"
-           << "            linkerSettings: [" << join(libraries) << "]\n"
-           << "        )\n    ]\n)\n";
-    if (!generate_module) {
+           << "    targets: [\n";
+    bool first = true;
+    for (const auto &[id, target] : converted) {
+        if (!first) output << ",\n";
+        first = false;
+        output << "        .target(\n"
+               << "            name: " << swift(target.name) << ",\n";
+        if (!target.dependencies.empty())
+            output << "            dependencies: [" << join(target.dependencies) << "],\n";
+        output << "            path: \".\",\n"
+               << "            sources: [" << join(target.sources) << "],\n"
+               << "            publicHeadersPath: " << swift(target.headers.lexically_relative(root).generic_string()) << ",\n"
+               << "            cSettings: [" << join(target.settings) << "],\n"
+               << "            linkerSettings: [" << join(target.libraries) << "]\n"
+               << "        )";
+    }
+    output << "\n    ]\n)\n";
+    if (!needs_auxiliary) {
         create_file(manifest, output.str());
         return;
     }
-    if (!fs::create_directory(header_root)) fail("SwiftPMHeaders already exists; refusing to overwrite it.");
-    bool wrote_module = false;
+    if (!fs::create_directory(auxiliary)) fail("SwiftPMHeaders already exists; refusing to overwrite it.");
     try {
-        create_file(header_root / "module.modulemap", modulemap);
-        wrote_module = true;
+        if (generate_module) create_file(auxiliary / "module.modulemap", modulemap);
+        for (const auto &[id, target] : converted) {
+            if (id != selected_id) {
+                fs::create_directory(target.headers);
+                create_file(target.headers / "module.modulemap", "module " + target.name + " {}\n");
+            }
+        }
         create_file(manifest, output.str());
     } catch (...) {
         std::error_code ignored;
-        if (wrote_module) fs::remove(header_root / "module.modulemap", ignored);
-        fs::remove(header_root, ignored);
+        fs::remove_all(auxiliary, ignored);
         throw;
     }
 }
