@@ -91,6 +91,39 @@ printf 'int answer(void);\n' > "$work/IsoC90/include/answer.h"
 "$bin" "$work/IsoC90" IsoC90 --headers include
 grep -F 'cLanguageStandard: .c90' "$work/IsoC90/Package.swift" >/dev/null
 swift build --package-path "$work/IsoC90"
+# Discovery must inventory the configured copy, not run configure on the caller's tree.
+mkdir -p "$work/Discovery/project"
+cat > "$work/Discovery/project/CMakeLists.txt" <<'CMAKE'
+cmake_minimum_required(VERSION 4.2)
+project(Discovery LANGUAGES C)
+file(WRITE "${CMAKE_CURRENT_SOURCE_DIR}/configure-write" "only in the disposable copy")
+option(ENABLE_SECOND "Include a second static library" OFF)
+add_library(First STATIC main.c)
+add_executable(Tool main.c)
+if(ENABLE_SECOND)
+    add_library(Second STATIC main.c)
+endif()
+CMAKE
+printf 'int main(void) { return 0; }\n' > "$work/Discovery/project/main.c"
+printf 'leave this alone\n' > "$work/Discovery/Package.swift"
+"$bin" "$work/Discovery" --list-targets --cmake-source project -DENABLE_SECOND=ON \
+    >"$work/targets.txt" 2>"$work/targets.log"
+printf 'First\tSTATIC_LIBRARY\nSecond\tSTATIC_LIBRARY\nTool\tEXECUTABLE\n' >"$work/expected.txt"
+cmp "$work/targets.txt" "$work/expected.txt"
+grep -Fx 'leave this alone' "$work/Discovery/Package.swift" >/dev/null
+test ! -e "$work/Discovery/project/configure-write"
+test ! -e "$work/Discovery/SwiftPMHeaders"
+if "$bin" "$work/Discovery" --list-targets --cmake-source ../CAdder >"$work/targets.txt" 2>"$work/targets.log"; then
+    echo 'Discovery should not configure a source outside the project' >&2
+    exit 1
+fi
+test ! -s "$work/targets.txt"
+grep -F 'relative CMake directory inside the project' "$work/targets.log" >/dev/null
+if "$bin" "$work/Discovery" --list-targets --headers include >"$work/targets.txt" 2>"$work/targets.log"; then
+    echo 'Discovery should reject conversion-only options' >&2
+    exit 1
+fi
+grep -F 'accepts only PROJECT' "$work/targets.log" >/dev/null
 mv "$work/CAdder/CMakeLists.txt" "$work/original-CMakeLists.txt"
 printf '#!/bin/sh\necho "SwiftPM attempted to run CMake" >&2\nexit 99\n' > "$work/no-cmake/cmake"
 chmod +x "$work/no-cmake/cmake"

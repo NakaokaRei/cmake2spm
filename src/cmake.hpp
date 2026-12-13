@@ -8,8 +8,9 @@ namespace cmake2spm {
 
 using Json = nlohmann::json;
 
-void configure(const fs::path &source, const fs::path &build, const Strings &defines);
-fs::path find_reply_index(const fs::path &reply);
+void configure(const fs::path &source, const fs::path &build, const Strings &defines,
+               bool diagnostics_to_stderr = false);
+Json read_configuration(const fs::path &reply);
 fs::path reply_file(const fs::path &reply, const Json &entry);
 Json read_reply(const fs::path &path);
 bool populated(const Json &obj, const std::string &key);

@@ -51,6 +51,26 @@ fixtures are downloaded to temporary directories, not vendored.
 Verified locally on x86_64 Linux with CMake 4.5.1 and Swift 6.2.4.
 GitHub Actions runs the compatibility suite on Ubuntu 24.04 and macOS 15.
 
+## Find a CMake target name
+
+```sh
+./build/cmake2spm CAdder --list-targets
+# CAdder    STATIC_LIBRARY
+```
+
+Discovery lists the targets returned by the configured CMake File API as
+tab-separated name and type, sorted by name. Use a `STATIC_LIBRARY` name as
+the second argument of the conversion command. Listing a target does not
+guarantee its flags or dependencies can be translated. CMake aliases and
+imported names are not necessarily present in the listing.
+
+Use `--cmake-source DIR` and the same `-DNAME=VALUE` options as for conversion
+to select the intended configuration. Discovery does not need public-header
+options or create a `Package.swift`. It configures a disposable copy using
+the staged-mode regular-files-only rules, so ordinary configure writes
+do not alter your checkout. **This is not a sandbox:** use only trusted
+CMake projects.
+
 ## Supported subset
 
 The converter uses one evaluated CMake configuration and supports a single
@@ -127,6 +147,7 @@ Private headers stay in `src`.
 ## Source layout
 
 `src/main.cpp` handles CLI arguments. `src/cmake.cpp` runs configure and
-reads the File API; `src/conversion.cpp` validates and translates the target
+reads the File API. `src/discovery.cpp` lists configured targets;
+`src/conversion.cpp` validates and translates the target
 graph. `src/manifest.cpp` renders Package.swift, and `src/files.cpp` handles
 staging, path checks and file creation.

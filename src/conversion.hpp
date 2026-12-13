@@ -3,6 +3,7 @@
 #include "strings.hpp"
 
 #include <filesystem>
+#include <iosfwd>
 #include <string>
 
 namespace cmake2spm {
@@ -10,11 +11,13 @@ namespace cmake2spm {
 namespace fs = std::filesystem;
 
 struct Options {
+    bool list_targets = false;
     fs::path project, stage_dir;
     std::string target, module_name, headers, cmake_source = ".";
     Strings header, defines, omit, extra_libraries, generated_headers, exported_headers;
 };
 
 void generate(Options options);
+void list_targets(const Options &options, std::ostream &output);
 
 } // namespace cmake2spm

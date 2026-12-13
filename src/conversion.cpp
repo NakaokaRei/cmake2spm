@@ -50,15 +50,10 @@ void convert(const Options &o) {
     const auto approved_headers = stage_generated_headers(root, build_root, o.generated_headers);
     const auto exports = select_exports(root, o.exported_headers);
     const auto reply = build.path / ".cmake/api/v1/reply";
-    const auto index = read_reply(find_reply_index(reply));
-    const auto model = read_reply(reply_file(reply, index.at("reply").at("codemodel-v2")));
-    if (model.at("version").at("major") != 2 || model.at("version").at("minor").get<int>() < 9)
-        fail("CMake 4.2+ (codemodel v2.9+) is required.");
-    const auto &configurations = model.at("configurations");
-    if (configurations.size() != 1) fail("Expected exactly one CMake configuration.");
+    const auto configuration = read_configuration(reply);
     std::map<std::string, Json> entries;
     std::string selected_id;
-    for (const auto &entry : configurations.at(0).at("targets")) {
+    for (const auto &entry : configuration.at("targets")) {
         const auto id = entry.at("id").get<std::string>();
         if (!entries.emplace(id, entry).second) fail("Duplicate CMake target ID: " + id);
         if (entry.at("name") != o.target) continue;
