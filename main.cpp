@@ -437,9 +437,6 @@ void convert(const Options &o) {
         if (result.cxx) {
             if (standard != "11" && standard != "14" && standard != "17" && standard != "20")
                 fail("Expected a C++11, 14, 17 or 20 standard reported by CMake: " + result.name);
-            if (!cxx_standard.empty() && standard != cxx_standard)
-                fail("SwiftPM requires a single C++ standard across this package.");
-            cxx_standard = standard;
         }
         Strings flags;
         for (const auto &fragment : group.value("compileCommandFragments", Json::array())) {
@@ -448,9 +445,23 @@ void convert(const Options &o) {
         }
         strip_native_arch(flags);
         if (result.cxx) {
-            // SwiftPM emits this same ISO mode from cxxLanguageStandard.
-            const std::string dialect_flag = "-std=c++" + standard;
-            flags.erase(std::remove(flags.begin(), flags.end(), dialect_flag), flags.end());
+            // Preserve the explicit dialect instead of silently treating GNU C++ as ISO C++.
+            const auto iso_flag = "-std=c++" + standard;
+            const auto gnu_flag = "-std=gnu++" + standard;
+            bool iso = false, gnu = false;
+            for (const auto &flag : flags) {
+                if (flag == iso_flag) iso = true;
+                else if (flag == gnu_flag) gnu = true;
+                else if (flag.rfind("-std=", 0) == 0)
+                    fail("C++ target explicitly selects a different standard: " + flag);
+            }
+            if (iso && gnu) fail("C++ target selects conflicting ISO and GNU dialects: " + result.name);
+            const auto dialect = (gnu ? "gnucxx" : "cxx") + standard;
+            if (!cxx_standard.empty() && cxx_standard != dialect)
+                fail("SwiftPM requires a single C++ standard and dialect across this package.");
+            cxx_standard = dialect;
+            const auto &mapped_flag = gnu ? gnu_flag : iso_flag;
+            flags.erase(std::remove(flags.begin(), flags.end(), mapped_flag), flags.end());
         } else if (standard == "99") {
             // SwiftPM emits the ISO mode from cLanguageStandard; do not drop GNU dialects.
             for (const auto &flag : flags) {
@@ -544,7 +555,7 @@ void convert(const Options &o) {
     }
     output << "\n    ]";
     if (uses_c99) output << ",\n    cLanguageStandard: .c99";
-    if (!cxx_standard.empty()) output << ",\n    cxxLanguageStandard: .cxx" << cxx_standard;
+    if (!cxx_standard.empty()) output << ",\n    cxxLanguageStandard: ." << cxx_standard;
     output << "\n)\n";
     if (!needs_auxiliary) {
         create_file(manifest, output.str());

@@ -81,6 +81,19 @@ int main() {
     return fmt::format("{} + {} = {}", 2, 3, 5) == "2 + 3 = 5" ? 0 : 1;
 }""",
     ),
+    "yaml-cpp": (
+        "jbeder/yaml-cpp", "yaml-cpp-0.9.0", "25cb043240f828a8c51beb830569634bc7ac603978e0f69d6b63558dadefd49a",
+        "YamlCpp", [".", "--headers", "include", "--module-name", "YamlCpp",
+         "-DYAML_CPP_BUILD_TOOLS=OFF", "-DYAML_CPP_BUILD_TESTS=OFF", "-DYAML_BUILD_SHARED_LIBS=OFF",
+         "-DCMAKE_BUILD_TYPE=SwiftPM", "--omit-flag=-fPIC", "--omit-flag=-Wall",
+         "--omit-flag=-Wextra", "--omit-flag=-Wshadow", "--omit-flag=-Weffc++",
+         "--omit-flag=-Wno-long-long", "--omit-flag=-pedantic", "--omit-flag=-pedantic-errors"],
+        """#include <yaml-cpp/yaml.h>
+int main() {
+    const auto node = YAML::Load("answer: [41, 42]");
+    return node["answer"][1].as<int>() == 42 ? 0 : 1;
+}""",
+    ),
     "jansson": (
         "akheron/jansson", "v2.14.1", "979210eaffdffbcf54cfc34d047fccde13f21b529a381df26db871d886f729a4",
         "jansson", [".", "--header", "src/jansson.h",
@@ -127,7 +140,7 @@ def verify(key):
             f.extractall(work, filter="data")
         source = next(p for p in work.iterdir() if p.is_dir())
         converter = os.environ.get("CMAKE2SPM_BIN", str(ROOT / "build" / "cmake2spm"))
-        target = "pugixml-static" if key == "pugixml" else module
+        target = {"pugixml": "pugixml-static", "yaml-cpp": "yaml-cpp"}.get(key, module)
         original = source
         if key in {"zlib", "jansson", "cmark"}:
             before = {path.relative_to(original): path.read_bytes()
@@ -190,6 +203,10 @@ def verify(key):
             if not all(marker in manifest for marker in ('name: "pugixml"', "cxxSettings:",
                        "cxxLanguageStandard: .cxx17", '.linkedLibrary("m", .when(platforms: [.linux]))')):
                 raise RuntimeError("The generated pugixml manifest omitted C++ or link settings")
+        if key == "yaml-cpp":
+            manifest = (source / "Package.swift").read_text()
+            if "cxxLanguageStandard: .gnucxx11" not in manifest:
+                raise RuntimeError("yaml-cpp must retain the upstream GNU C++11 mode")
         cmakelists = source / cmake_source / "CMakeLists.txt"
         cmakelists.rename(work / "original-CMakeLists.txt")
         block = work / "bin"
@@ -200,7 +217,8 @@ def verify(key):
         consumer = work / "consumer"
         (consumer / "Sources" / "Smoke").mkdir(parents=True)
         settings = ", swiftSettings: [.interoperabilityMode(.Cxx)]" if key == "pugixml" else ""
-        standard = ",\n    cxxLanguageStandard: .cxx17" if key in {"pugixml", "fmt"} else ""
+        dialect = {"pugixml": "cxx17", "fmt": "cxx17", "yaml-cpp": "gnucxx11"}.get(key)
+        standard = f",\n    cxxLanguageStandard: .{dialect}" if dialect else ""
         (consumer / "Package.swift").write_text(f"""// swift-tools-version: 5.9
 import PackageDescription
 let package = Package(
@@ -210,7 +228,7 @@ let package = Package(
 )
 """)
         source_dir = consumer / "Sources" / "Smoke"
-        if key == "fmt":
+        if key in {"fmt", "yaml-cpp"}:
             (source_dir / "main.cpp").write_text(body + "\n")
         else:
             (source_dir / "main.swift").write_text(f"import {module}\n{body}\n")
