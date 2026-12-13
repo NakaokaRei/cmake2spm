@@ -1,0 +1,23 @@
+#pragma once
+
+#include "conversion.hpp"
+
+#include <map>
+#include <set>
+
+namespace cmake2spm {
+
+struct Target {
+    std::string name;
+    bool cxx = false;
+    fs::path headers;
+    Strings sources, settings, libraries, dependencies;
+    std::set<std::string> reachable;
+};
+
+std::string swift(const std::string &value);
+std::string render_manifest(const fs::path &root, const std::string &module_name,
+                            const std::map<std::string, Target> &converted,
+                            bool uses_c99, const std::string &cxx_standard);
+
+} // namespace cmake2spm

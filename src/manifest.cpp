@@ -1,0 +1,51 @@
+#include "manifest.hpp"
+#include "files.hpp"
+
+#include <nlohmann/json.hpp>
+
+#include <regex>
+#include <sstream>
+
+namespace cmake2spm {
+
+std::string swift(const std::string &value) {
+    static const std::regex supported("[A-Za-z0-9_./+= -]*");
+    if (!std::regex_match(value, supported)) fail("Unsupported Swift string: " + value);
+    return nlohmann::json(value).dump();
+}
+
+std::string render_manifest(const fs::path &root, const std::string &module_name,
+                            const std::map<std::string, Target> &converted,
+                            bool uses_c99, const std::string &cxx_standard) {
+    const auto name = swift(module_name);
+    std::ostringstream output;
+    output << "// swift-tools-version: 5.9\n"
+           << "// Generated from CMake File API. Do not edit by hand.\n"
+           << "import PackageDescription\n\n"
+           << "let package = Package(\n"
+           << "    name: " << name << ",\n"
+           << "    products: [.library(name: " << name << ", targets: [" << name << "])],\n"
+           << "    targets: [\n";
+    bool first = true;
+    for (const auto &[id, target] : converted) {
+        if (!first) output << ",\n";
+        first = false;
+        output << "        .target(\n"
+               << "            name: " << swift(target.name) << ",\n";
+        if (!target.dependencies.empty())
+            output << "            dependencies: [" << join(target.dependencies) << "],\n";
+        output << "            path: \".\",\n"
+               << "            sources: [" << join(target.sources) << "],\n"
+               << "            publicHeadersPath: " << swift(target.headers.lexically_relative(root).generic_string()) << ",\n"
+               << (target.cxx ? "            cxxSettings: [" : "            cSettings: [") << join(target.settings) << "],\n"
+               << "            linkerSettings: [" << join(target.libraries) << "]\n"
+               << "        )";
+    }
+    output << "\n    ]";
+    if (uses_c99) output << ",\n    cLanguageStandard: .c99";
+    if (!cxx_standard.empty()) output << ",\n    cxxLanguageStandard: ." << cxx_standard;
+    output << "\n)\n";
+    return output.str();
+}
+
+} // namespace cmake2spm

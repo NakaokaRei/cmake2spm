@@ -1,0 +1,31 @@
+#pragma once
+
+#include "conversion.hpp"
+
+#include <map>
+#include <set>
+
+namespace cmake2spm {
+
+[[noreturn]] void fail(const std::string &message);
+[[noreturn]] void os_error(const std::string &message);
+
+struct TempDirectory {
+    fs::path path;
+    TempDirectory();
+    ~TempDirectory();
+    TempDirectory(const TempDirectory &) = delete;
+    TempDirectory &operator=(const TempDirectory &) = delete;
+};
+
+void create_file(const fs::path &file, const std::string &content);
+bool within(const fs::path &root, const fs::path &path);
+bool exists_any(const fs::path &path);
+bool header_extension(const fs::path &path);
+void copy_checkout(const fs::path &source, const fs::path &staged);
+
+std::set<fs::path> stage_generated_headers(const fs::path &root, const fs::path &build_root,
+                                            const Strings &requested_paths);
+std::map<fs::path, fs::path> select_exports(const fs::path &root, const Strings &requested_paths);
+
+} // namespace cmake2spm
