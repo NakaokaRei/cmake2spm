@@ -38,6 +38,7 @@ fixtures are downloaded to temporary directories, not vendored.
 | [cJSON](https://github.com/DaveGamble/cJSON) | 1.7.19 | Parse a JSON array |
 | [xxHash](https://github.com/Cyan4973/xxHash) | 0.8.3 | Verify the XXH32 empty-input hash |
 | [LZ4](https://github.com/lz4/lz4) | 1.10.0 | Compress and decompress a byte array |
+| [Brotli](https://github.com/google/brotli) | 1.1.0 | Decode a byte array using the generated decoder and its common library |
 
 Verified locally on x86_64 Linux with CMake 4.5.1 and Swift 6.2.4.
 GitHub Actions runs the compatibility suite on Ubuntu 24.04 and macOS 15.
@@ -45,14 +46,19 @@ GitHub Actions runs the compatibility suite on Ubuntu 24.04 and macOS 15.
 ## Supported subset
 
 The converter uses one evaluated CMake configuration and supports a single
-static target with one C compile group, checked-in sources, in-tree includes,
-simple definitions and a direct system math library link (`m`). It is not
+static library product with its in-tree static link dependencies. Each target
+must have one C compile group, checked-in sources, in-tree includes and simple
+definitions. The system math library link (`m`) is supported. Generated or
+build-only dependencies, external targets and overlapping source files are not
+supported. Dependent targets are internal to the package: only the selected
+product is exported, and public headers must not require separate dependency
+module imports. It is not
 a translation of arbitrary CMake semantics. Unmapped flags and dependencies
 fail closed where reported by the File API. Fixture-level exceptions explicitly
-acknowledge omitted flags: cJSON's `-fvisibility=hidden` and LZ4's `-fPIC`.
-xxHash configures a custom `SwiftPM` configuration to avoid importing CMake's
+acknowledge omitted flags: cJSON's `-fvisibility=hidden` and LZ4's and Brotli's `-fPIC`.
+xxHash and Brotli configure a custom `SwiftPM` configuration to avoid importing CMake's
 Release-only optimization flags. Passing tests does not prove ABI or build-flag
 parity with the original CMake build. Run it only on CMake projects you trust,
 because configure executes project code.
 
-Next: model in-tree target dependencies (Brotli), then generated headers (zlib).
+Next: a C++ source fixture (pugixml), then generated headers (zlib).

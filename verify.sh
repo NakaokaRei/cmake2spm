@@ -13,6 +13,15 @@ if "$bin" "$work/CAdder" CAdder --headers include; then
     echo 'Generator should refuse to overwrite Package.swift' >&2
     exit 1
 fi
+mkdir "$work/BadTarget"
+cp -R "$demo/CAdder/CMakeLists.txt" "$demo/CAdder/include" "$demo/CAdder/src" "$work/BadTarget/"
+printf '\nadd_custom_target(generate_placeholder)\nadd_dependencies(CAdder generate_placeholder)\n' >> "$work/BadTarget/CMakeLists.txt"
+if "$bin" "$work/BadTarget" CAdder --headers include >"$work/bad.log" 2>&1; then
+    echo 'Generator should reject a build-only dependency' >&2
+    exit 1
+fi
+grep -E 'Custom or object build inputs|Unsupported non-link build dependency' "$work/bad.log" >/dev/null
+test ! -e "$work/BadTarget/Package.swift"
 mv "$work/CAdder/CMakeLists.txt" "$work/original-CMakeLists.txt"
 printf '#!/bin/sh\necho "SwiftPM attempted to run CMake" >&2\nexit 99\n' > "$work/no-cmake/cmake"
 chmod +x "$work/no-cmake/cmake"
