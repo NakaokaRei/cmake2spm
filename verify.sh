@@ -145,6 +145,34 @@ if "$bin" "$work/Discovery" --list-targets --headers include >"$work/targets.txt
     exit 1
 fi
 grep -F 'accepts only PROJECT' "$work/targets.log" >/dev/null
+mkdir -p "$work/SharedReject/include"
+cat > "$work/SharedReject/CMakeLists.txt" <<'CMAKE'
+cmake_minimum_required(VERSION 4.2)
+project(SharedReject LANGUAGES C)
+add_library(SharedReject SHARED main.c)
+target_link_options(SharedReject PRIVATE -Wl,--cmake2spm-test-option)
+CMAKE
+printf 'int answer(void) { return 42; }\n' > "$work/SharedReject/main.c"
+printf 'int answer(void);\n' > "$work/SharedReject/include/answer.h"
+if "$bin" "$work/SharedReject" SharedReject --headers include >"$work/shared.log" 2>&1; then
+    echo 'Generator should reject unsupported shared linker options' >&2
+    exit 1
+fi
+grep -F 'Unsupported shared link flag: -Wl,--cmake2spm-test-option' "$work/shared.log" >/dev/null
+test ! -e "$work/SharedReject/Package.swift"
+sed '/target_link_options/d' "$work/SharedReject/CMakeLists.txt" > "$work/project.cmake"
+mv "$work/project.cmake" "$work/SharedReject/CMakeLists.txt"
+cat >> "$work/SharedReject/CMakeLists.txt" <<'CMAKE'
+add_library(Dependency STATIC dependency.c)
+target_link_libraries(SharedReject PRIVATE Dependency)
+CMAKE
+printf 'int dependency(void) { return 42; }\n' > "$work/SharedReject/dependency.c"
+if "$bin" "$work/SharedReject" SharedReject --headers include >"$work/shared.log" 2>&1; then
+    echo 'Generator should reject dependencies of a shared library' >&2
+    exit 1
+fi
+grep -F 'Shared libraries must be the sole target' "$work/shared.log" >/dev/null
+test ! -e "$work/SharedReject/Package.swift"
 mv "$work/CAdder/CMakeLists.txt" "$work/original-CMakeLists.txt"
 printf '#!/bin/sh\necho "SwiftPM attempted to run CMake" >&2\nexit 99\n' > "$work/no-cmake/cmake"
 chmod +x "$work/no-cmake/cmake"

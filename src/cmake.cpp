@@ -140,4 +140,26 @@ void strip_native_arch(Strings &flags) {
     flags.erase(arch, arch + 2);
 }
 
+void validate_shared_link(const Json &link) {
+    if (populated(link, "lto") || populated(link, "sysroot"))
+        fail("LTO and custom sysroots are not supported for shared libraries.");
+    Strings flags;
+    for (const auto &entry : link.value("commandFragments", Json::array())) {
+        const auto &fragment = entry.at("fragment").get<std::string>();
+        const auto tokens = split_flags(fragment);
+        if (tokens.empty()) continue;
+        if (entry.at("role") != "flags") fail("Unsupported shared link fragment: " + fragment);
+        flags.insert(flags.end(), tokens.begin(), tokens.end());
+    }
+    strip_native_arch(flags);
+    for (const auto &flag : flags) {
+#if defined(__APPLE__)
+        if (flag == "-dynamiclib" || flag == "-Wl,-headerpad_max_install_names") continue;
+#else
+        if (flag == "-shared") continue;
+#endif
+        fail("Unsupported shared link flag: " + flag);
+    }
+}
+
 } // namespace cmake2spm

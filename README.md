@@ -42,6 +42,7 @@ fixtures are downloaded to temporary directories, not vendored.
 | [pugixml](https://github.com/zeux/pugixml) | 1.15 | Parse XML from Swift using C++ interoperability |
 | [zlib](https://github.com/madler/zlib) | 1.3.1 | Compress and decompress from a staged package using generated zconf.h |
 | [fmt](https://github.com/fmtlib/fmt) | 11.2.0 | Format values from a native C++ SwiftPM executable |
+| [MD4C](https://github.com/mity/md4c) | 0.5.2 | Parse a Markdown heading from Swift through a SwiftPM-built shared library |
 | [miniz](https://github.com/richgel999/miniz) | 3.1.2 | Compress and decompress from Swift, preserving GNU C90 and a generated export header |
 | [LibYAML](https://github.com/yaml/libyaml) | 0.2.5 | Parse YAML from Swift with GNU C99 and a private generated config header |
 | [yaml-cpp](https://github.com/jbeder/yaml-cpp) | 0.9.0 | Parse YAML from C++ while preserving GNU C++11 |
@@ -60,8 +61,8 @@ GitHub Actions runs the compatibility suite on Ubuntu 24.04 and macOS 15.
 ```
 
 Discovery lists the targets returned by the configured CMake File API as
-tab-separated name and type, sorted by name. Use a `STATIC_LIBRARY` name as
-the second argument of the conversion command. Listing a target does not
+tab-separated name and type, sorted by name. Use a `STATIC_LIBRARY` name or a standalone `SHARED_LIBRARY` name as the second
+argument of the conversion command. Listing a target does not
 guarantee its flags or dependencies can be translated. CMake aliases and
 imported names are not necessarily present in the listing.
 
@@ -75,7 +76,11 @@ CMake projects.
 ## Supported subset
 
 The converter uses one evaluated CMake configuration and supports a single
-static library product with its in-tree static link dependencies. Each target
+static library product with its in-tree static link dependencies, or a
+standalone shared library on macOS and Linux. SwiftPM builds the latter as
+a `.dynamic` product, with SwiftPM's naming and install metadata (not CMake's
+`OUTPUT_NAME` or versioned soname). Custom link flags and explicit dependencies
+of shared libraries are rejected. Each target
 must have one homogeneous C or C++ compile group, checked-in sources, in-tree includes and simple
 definitions. Simple attached compiler options such as `-DNAME=VALUE` are kept
 as SwiftPM definitions too; conflicting macro definitions are rejected. The system math library link (`m`) is supported. Generated sources, build-only dependencies, external targets and overlapping
