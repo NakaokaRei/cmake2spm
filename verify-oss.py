@@ -70,6 +70,32 @@ precondition(GetAarch64Info().implementer != 0)
 #error("No CPU Features smoke test for this architecture")
 #endif""",
     ),
+    "jsoncpp": (
+        "open-source-parsers/jsoncpp", "1.9.6", "f93b6dd7ce796b13d02c108bc9f79812245a82e577581c4c9aabe57075c90ea2",
+        "JsonCpp", [".", "--module-name", "JsonCpp", "--headers", "include",
+         "-DBUILD_SHARED_LIBS=OFF", "-DBUILD_STATIC_LIBS=ON", "-DBUILD_OBJECT_LIBS=OFF",
+         "-DJSONCPP_WITH_TESTS=OFF", "-DJSONCPP_WITH_EXAMPLE=OFF", "-DJSONCPP_WITH_CMAKE_PACKAGE=OFF",
+         "-DJSONCPP_WITH_PKGCONFIG_SUPPORT=OFF", "-DJSONCPP_WITH_STRICT_ISO=OFF", "-DCMAKE_BUILD_TYPE=SwiftPM",
+         # Diagnose with SwiftPM defaults; only upstream warning flags are omitted.
+         "--omit-flag=-Wall", "--omit-flag=-Wconversion", "--omit-flag=-Wshadow",
+         "--omit-flag=-Wextra", "--omit-flag=-Werror=strict-aliasing"],
+        """#include <json/json.h>
+#include <sstream>
+
+int main() {
+    Json::CharReaderBuilder reader;
+    Json::Value original;
+    std::string errors;
+    std::istringstream input(R"({"answer":[42]})");
+    if (!Json::parseFromStream(reader, input, &original, &errors) ||
+        original["answer"][Json::ArrayIndex(0)].asInt() != 42) return 1;
+
+    Json::StreamWriterBuilder writer;
+    std::istringstream serialized(Json::writeString(writer, original));
+    Json::Value roundTrip;
+    return Json::parseFromStream(reader, serialized, &roundTrip, &errors) && roundTrip == original ? 0 : 2;
+}""",
+    ),
     "cjson": (
         "DaveGamble/cJSON", "v1.7.19", "7fa616e3046edfa7a28a32d5f9eacfd23f92900fe1f8ccd988c1662f30454562",
         "cjson", [".", "--header", "cJSON.h", "-DCMAKE_POLICY_VERSION_MINIMUM=3.5",
@@ -321,7 +347,7 @@ def verify(key):
             f.extractall(work, filter="data")
         source = next(p for p in work.iterdir() if p.is_dir())
         converter = os.environ.get("CMAKE2SPM_BIN", str(ROOT / "build" / "cmake2spm"))
-        target = {"double-conversion": "double-conversion", "pugixml": "pugixml-static", "yaml-cpp": "yaml-cpp", "json-c": "json-c", "zlib-ng": "zlib-ng", "libcbor": "cbor"}.get(key, module)
+        target = {"jsoncpp": "jsoncpp_static", "double-conversion": "double-conversion", "pugixml": "pugixml-static", "yaml-cpp": "yaml-cpp", "json-c": "json-c", "zlib-ng": "zlib-ng", "libcbor": "cbor"}.get(key, module)
         if key in {"xxhash", "pugixml", "brotli", "zlib"}:
             definitions = [arg for arg in args if arg.startswith("-D")]
             result = subprocess.run(
@@ -362,6 +388,8 @@ def verify(key):
                      for path in original.rglob("*") if path.is_file()}
             if before != after:
                 raise RuntimeError(f"Staging changed files in the original {key} checkout")
+        if key == "jsoncpp" and "cxxLanguageStandard: .cxx11" not in (source / "Package.swift").read_text():
+            raise RuntimeError("JsonCpp must retain its upstream ISO C++11 mode")
         if key == "double-conversion":
             manifest = (source / "Package.swift").read_text()
             if '.linkedLibrary("m", .when(platforms: [.linux]))' not in manifest:
@@ -511,7 +539,7 @@ def verify(key):
         consumer = work / "consumer"
         (consumer / "Sources" / "Smoke").mkdir(parents=True)
         settings = ", swiftSettings: [.interoperabilityMode(.Cxx)]" if key == "pugixml" else ""
-        dialect = {"double-conversion": "cxx17", "pugixml": "cxx17", "fmt": "cxx17", "yaml-cpp": "gnucxx11"}.get(key)
+        dialect = {"jsoncpp": "cxx11", "double-conversion": "cxx17", "pugixml": "cxx17", "fmt": "cxx17", "yaml-cpp": "gnucxx11"}.get(key)
         standard = f",\n    cxxLanguageStandard: .{dialect}" if dialect else ""
         (consumer / "Package.swift").write_text(f"""// swift-tools-version: 5.9
 import PackageDescription
@@ -522,7 +550,7 @@ let package = Package(
 )
 """)
         source_dir = consumer / "Sources" / "Smoke"
-        if key in {"fmt", "yaml-cpp", "double-conversion"}:
+        if key in {"fmt", "yaml-cpp", "double-conversion", "jsoncpp"}:
             (source_dir / "main.cpp").write_text(body + "\n")
         else:
             (source_dir / "main.swift").write_text(f"import {module}\n{body}\n")
