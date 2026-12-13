@@ -162,6 +162,40 @@ CMAKE
     grep -F "cLanguageStandard: .gnu$dialect" "$package/Package.swift" >/dev/null
     swift build --package-path "$package"
 done
+mkdir -p "$work/ObjectGraph/include"
+cat > "$work/ObjectGraph/CMakeLists.txt" <<'CMAKE'
+cmake_minimum_required(VERSION 4.2)
+project(ObjectGraph LANGUAGES C)
+set(CMAKE_C_STANDARD 99)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+set(CMAKE_C_EXTENSIONS OFF)
+add_library(Parts OBJECT part.c)
+target_compile_definitions(Parts PRIVATE PART_VALUE=42)
+add_library(Aggregate STATIC aggregate.c $<TARGET_OBJECTS:Parts>)
+if(ADD_UNOWNED_OBJECT)
+    set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/unowned.o" PROPERTIES GENERATED TRUE EXTERNAL_OBJECT TRUE)
+    target_sources(Aggregate PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/unowned.o")
+endif()
+CMAKE
+printf 'int part(void) { return PART_VALUE; }\n' > "$work/ObjectGraph/part.c"
+printf 'int part(void);\nint answer(void) { return part(); }\n' > "$work/ObjectGraph/aggregate.c"
+printf 'int answer(void);\n' > "$work/ObjectGraph/include/answer.h"
+if "$bin" "$work/ObjectGraph" Parts --headers include >"$work/objects.log" 2>&1; then
+    echo 'Generator should not export a CMake object-only product' >&2
+    exit 1
+fi
+grep -F 'Only static and standalone shared libraries can be converted as products.' "$work/objects.log" >/dev/null
+if "$bin" "$work/ObjectGraph" Aggregate --headers include -DADD_UNOWNED_OBJECT=ON >"$work/objects.log" 2>&1; then
+    echo 'Generator should reject object files not owned by an object dependency' >&2
+    exit 1
+fi
+grep -E 'Unowned object file is not supported|Unsupported link relationship' "$work/objects.log" >/dev/null
+test ! -e "$work/ObjectGraph/Package.swift"
+"$bin" "$work/ObjectGraph" Aggregate --headers include
+grep -F 'dependencies: ["Parts"]' "$work/ObjectGraph/Package.swift" >/dev/null
+grep -F '.define("PART_VALUE", to: "42")' "$work/ObjectGraph/Package.swift" >/dev/null
+rm "$work/ObjectGraph/CMakeLists.txt"
+PATH="$work/no-cmake:$PATH" swift build --package-path "$work/ObjectGraph"
 mkdir -p "$work/SharedReject/include"
 cat > "$work/SharedReject/CMakeLists.txt" <<'CMAKE'
 cmake_minimum_required(VERSION 4.2)

@@ -36,6 +36,7 @@ fixtures are downloaded to temporary directories, not vendored.
 | Library | Version | Runtime check |
 | --- | --- | --- |
 | [cJSON](https://github.com/DaveGamble/cJSON) | 1.7.19 | Parse a JSON array |
+| [Google cpu_features](https://github.com/google/cpu_features) | 0.10.1 | Read host CPU info from Swift, rebuilding CMake object dependencies |
 | [utf8proc](https://github.com/JuliaStrings/utf8proc) | 2.12.0 | Normalize decomposed Unicode to exact NFC UTF-8 bytes from Swift |
 | [xxHash](https://github.com/Cyan4973/xxHash) | 0.8.3 | Verify the XXH32 empty-input hash after staged conversion of a nested CMake project |
 | [LZ4](https://github.com/lz4/lz4) | 1.10.0 | Compress and decompress a byte array |
@@ -103,8 +104,13 @@ a `.dynamic` product, with SwiftPM's naming and install metadata (not CMake's
 `OUTPUT_NAME` or versioned soname). Custom link flags and explicit dependencies
 of shared libraries are rejected. Each target
 must have one homogeneous C or C++ compile group, checked-in sources, in-tree includes and simple
-definitions. Simple attached compiler options such as `-DNAME=VALUE` are kept
-as SwiftPM definitions too; conflicting macro definitions are rejected. The system math library link (`m`) is supported. Generated sources, build-only dependencies, external targets and overlapping
+definitions. Static libraries may embed leaf CMake object libraries through
+`$<TARGET_OBJECTS:...>`. Only object files matching the exact declared
+CMake artifacts are translated, as internal SwiftPM targets rebuilt from source.
+Direct object-library products and prebuilt object files are not supported.
+Simple attached compiler options such as `-DNAME=VALUE` are kept
+as SwiftPM definitions too; conflicting macro definitions are rejected. System library links for `m` and, on Linux, `dl` are supported. Other generated
+sources, build-only dependencies, external targets and overlapping
 source files are not supported. Opt-in staged packages can include selected
 configure-time generated headers. Dependent targets are internal to the package: only the selected
 product is exported, and public headers must not require separate dependency

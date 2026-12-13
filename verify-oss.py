@@ -3,6 +3,8 @@ from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 from pathlib import Path
 import os
+import platform
+import re
 import subprocess
 import sys
 import tarfile
@@ -17,6 +19,20 @@ JSON_C_HEADERS = ("json.h", "json_config.h", "arraylist.h", "debug.h", "json_c_v
 CBOR_PUBLIC = ("arrays.h", "bytestrings.h", "callbacks.h", "common.h", "data.h", "encoding.h",
                "floats_ctrls.h", "ints.h", "maps.h", "serialization.h", "streaming.h", "strings.h", "tags.h")
 CASES = {
+    "cpu-features": (
+        "google/cpu_features", "v0.10.1", "52639b380fced11d738f8b151dbfee63fb94957731d07f1966c812e5b90cbad4",
+        "cpu_features", [".", "--export-header", "include/cpu_features_macros.h",
+         "--export-header", "include/cpu_features_cache_info.h",
+         "-DBUILD_SHARED_LIBS=OFF", "-DBUILD_TESTING=OFF", "-DBUILD_EXECUTABLE=OFF",
+         "-DCMAKE_BUILD_TYPE=SwiftPM", "--omit-flag=-fPIC"],
+        """#if arch(x86_64)
+precondition(GetX86Info().family > 0)
+#elseif arch(arm64)
+precondition(GetAarch64Info().implementer != 0)
+#else
+#error("No CPU Features smoke test for this architecture")
+#endif""",
+    ),
     "cjson": (
         "DaveGamble/cJSON", "v1.7.19", "7fa616e3046edfa7a28a32d5f9eacfd23f92900fe1f8ccd988c1662f30454562",
         "cjson", [".", "--header", "cJSON.h", "-DCMAKE_POLICY_VERSION_MINIMUM=3.5",
@@ -280,8 +296,13 @@ def verify(key):
                 raise RuntimeError("Discovery omitted the Brotli common library")
             if (source / "Package.swift").exists():
                 raise RuntimeError("Discovery must not write a manifest")
+        if key == "cpu-features":
+            machine = platform.machine().lower()
+            arch_header = {"x86_64": "cpuinfo_x86.h", "aarch64": "cpuinfo_aarch64.h",
+                           "arm64": "cpuinfo_aarch64.h"}[machine]
+            args = [*args, "--export-header", f"include/{arch_header}"]
         original = source
-        if key in {"zlib", "jansson", "cmark", "libyaml", "miniz", "json-c", "zlib-ng", "libcbor", "xxhash"}:
+        if key in {"zlib", "jansson", "cmark", "libyaml", "miniz", "json-c", "zlib-ng", "libcbor", "xxhash", "cpu-features"}:
             before = {path.relative_to(original): path.read_bytes()
                       for path in original.rglob("*") if path.is_file()}
             source = work / "staged"
@@ -293,7 +314,7 @@ def verify(key):
             subprocess.run(command, env=dict(os.environ, CMAKE_GENERATOR="Ninja Multi-Config"), check=True)
         else:
             subprocess.run(command, check=True)
-        if key in {"zlib", "jansson", "cmark", "libyaml", "miniz", "json-c", "zlib-ng", "libcbor", "xxhash"}:
+        if key in {"zlib", "jansson", "cmark", "libyaml", "miniz", "json-c", "zlib-ng", "libcbor", "xxhash", "cpu-features"}:
             after = {path.relative_to(original): path.read_bytes()
                      for path in original.rglob("*") if path.is_file()}
             if before != after:
@@ -355,6 +376,15 @@ def verify(key):
             if not all(marker in manifest for marker in ('name: "pugixml"', "cxxSettings:",
                        "cxxLanguageStandard: .cxx17", '.linkedLibrary("m", .when(platforms: [.linux]))')):
                 raise RuntimeError("The generated pugixml manifest omitted C++ or link settings")
+        if key == "cpu-features":
+            manifest = (source / "Package.swift").read_text()
+            if ('name: "utils"' not in manifest or not re.search(r'dependencies: \[[^\n]*"utils"', manifest)
+                    or '.o"' in manifest or "cLanguageStandard: .gnu99" not in manifest):
+                raise RuntimeError("cpu_features must rebuild its object dependency from source")
+            if machine in {"aarch64", "arm64"} and 'name: "unix_based_hardware_detection"' not in manifest:
+                raise RuntimeError("cpu_features must preserve ARM's platform object target")
+            if sys.platform.startswith("linux") and '.linkedLibrary("dl")' not in manifest:
+                raise RuntimeError("cpu_features must retain the system dl link requirement on Linux")
         if key == "libcbor":
             manifest = (source / "Package.swift").read_text()
             public = source / "SwiftPMHeaders/LibCBOR"
