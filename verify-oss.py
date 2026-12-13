@@ -34,7 +34,7 @@ precondition(Int(mz_uncompress(&output, &outputSize, compressed, compressedSize)
 precondition(outputSize == input.count && output == input)"""
 STAGED_CASES = {
     "zlib", "jansson", "cmark", "libyaml", "miniz", "miniz-amalgamated", "json-c",
-    "zlib-ng", "libcbor", "xxhash", "xxhsum", "cpu-features", "double-conversion", "md2html",
+    "zlib-ng", "libcbor", "xxhash", "xxhsum", "cpu-features", "double-conversion", "md2html", "ogg",
 }
 CASES = {
     "double-conversion": (
@@ -69,6 +69,28 @@ precondition(GetAarch64Info().implementer != 0)
 #else
 #error("No CPU Features smoke test for this architecture")
 #endif""",
+    ),
+    "ogg": (
+        "xiph/ogg", "v1.3.6", "95b643da661155d79db9de2fca55daed3a8d491039829def246aacb3d9201c81",
+        "ogg", [".", "--headers", "include", "--generated-header", "include/ogg/config_types.h",
+         "-DBUILD_SHARED_LIBS=OFF", "-DBUILD_TESTING=OFF", "-DCMAKE_BUILD_TYPE=SwiftPM"],
+        """func checkBitPacking() {
+    var writer = oggpack_buffer()
+    oggpack_writeinit(&writer)
+    defer { oggpack_writeclear(&writer) }
+    oggpack_write(&writer, 5, 3)
+    oggpack_write(&writer, 291, 9)
+    oggpack_write(&writer, 65535, 16)
+    let count = oggpack_bytes(&writer)
+    precondition(count == 4)
+    var reader = oggpack_buffer()
+    oggpack_readinit(&reader, oggpack_get_buffer(&writer), Int32(count))
+    precondition(oggpack_read(&reader, 3) == 5)
+    precondition(oggpack_read(&reader, 9) == 291)
+    precondition(oggpack_read(&reader, 16) == 65535)
+    precondition(oggpack_read(&reader, 5) == -1)
+}
+checkBitPacking()""",
     ),
     "jsoncpp": (
         "open-source-parsers/jsoncpp", "1.9.6", "f93b6dd7ce796b13d02c108bc9f79812245a82e577581c4c9aabe57075c90ea2",
@@ -401,6 +423,10 @@ def verify(key):
                      for path in original.rglob("*") if path.is_file()}
             if before != after:
                 raise RuntimeError(f"Staging changed files in the original {key} checkout")
+        if key == "ogg":
+            header = Path("include/ogg/config_types.h")
+            if not (source / header).is_file() or (original / header).exists():
+                raise RuntimeError("libogg must retain the configured header only in the staged package")
         if key == "jsoncpp" and "cxxLanguageStandard: .cxx11" not in (source / "Package.swift").read_text():
             raise RuntimeError("JsonCpp must retain its upstream ISO C++11 mode")
         if key == "double-conversion":
