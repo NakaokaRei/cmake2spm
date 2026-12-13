@@ -46,7 +46,7 @@ fixtures are downloaded to temporary directories, not vendored.
 | [zlib-ng](https://github.com/zlib-ng/zlib-ng) | 2.3.3 | Compress and decompress from Swift in ISO C11 using portable fallbacks |
 | [zlib](https://github.com/madler/zlib) | 1.3.1 | Compress and decompress from a staged package using generated zconf.h |
 | [fmt](https://github.com/fmtlib/fmt) | 11.2.0 | Format values from a native C++ SwiftPM executable |
-| [MD4C](https://github.com/mity/md4c) | 0.5.2 | Parse a Markdown heading from Swift through a SwiftPM-built shared library |
+| [MD4C](https://github.com/mity/md4c) | 0.5.2 | Parse Markdown from Swift using a shared library, and run md2html with two static dependencies |
 | [miniz](https://github.com/richgel999/miniz) | 3.1.2 | Compress and decompress from Swift in normal and configure-generated amalgamated modes |
 | [LibYAML](https://github.com/yaml/libyaml) | 0.2.5 | Parse YAML from Swift with GNU C99 and a private generated config header |
 | [yaml-cpp](https://github.com/jbeder/yaml-cpp) | 0.9.0 | Parse YAML from C++ while preserving GNU C++11 |
@@ -73,11 +73,13 @@ printf '' | swift run --package-path xxhash-swiftpm -c release xxhsum -H0 -
 ```
 
 `--executable` replaces the public header options. It supports a selected
-standalone C/C++ executable or one linked to a single in-tree leaf static
-library whose archive matches the configured link command. Both are built
-from sources. The linker language must match the executable source language.
-Extra CMake linker flags, system and external link inputs,
-transitive link graphs, and packaging or install layouts are not converted.
+standalone C/C++ executable or a linear chain of up to two in-tree static
+libraries. The ordered archive paths must match the configured link command.
+The tool and its libraries are built from sources. Use Unix Makefiles or
+Ninja; the linker language must match the executable source language.
+Internal dependency names may use hyphens, mapped to underscores unless
+the result collides. Extra CMake linker flags, system or external link inputs,
+branching graphs, and install layouts are not converted.
 SwiftPM uses the selected target name (or explicit `--module-name`) for its
 executable, not a CMake output-name override.
 
