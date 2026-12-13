@@ -177,6 +177,18 @@ def verify(key):
         source = next(p for p in work.iterdir() if p.is_dir())
         converter = os.environ.get("CMAKE2SPM_BIN", str(ROOT / "build" / "cmake2spm"))
         target = {"pugixml": "pugixml-static", "yaml-cpp": "yaml-cpp"}.get(key, module)
+        if key in {"xxhash", "pugixml", "brotli", "zlib"}:
+            definitions = [arg for arg in args if arg.startswith("-D")]
+            result = subprocess.run(
+                [converter, str(source), "--list-targets", "--cmake-source", cmake_source, *definitions],
+                text=True, stdout=subprocess.PIPE, check=True)
+            lines = result.stdout.splitlines()
+            if f"{target}\tSTATIC_LIBRARY" not in lines or lines != sorted(lines):
+                raise RuntimeError(f"Discovery omitted the sorted static target for {key}: {lines}")
+            if key == "brotli" and "brotlicommon\tSTATIC_LIBRARY" not in lines:
+                raise RuntimeError("Discovery omitted the Brotli common library")
+            if (source / "Package.swift").exists():
+                raise RuntimeError("Discovery must not write a manifest")
         original = source
         if key in {"zlib", "jansson", "cmark", "libyaml", "miniz"}:
             before = {path.relative_to(original): path.read_bytes()

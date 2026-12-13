@@ -14,7 +14,8 @@ const char *usage =
     "Usage: cmake2spm PROJECT TARGET (--headers DIR | --header FILE... | --export-header FILE...) "
     "[--cmake-source DIR] [--module-name NAME] [--link-library NAME[@linux|@macos] ...] "
     "[--stage-dir NEW_DIR --generated-header BUILD_HEADER[=STAGED_ALIAS] ...] "
-    "[-DNAME=VALUE ...] [--omit-flag=FLAG ...]";
+    "[-DNAME=VALUE ...] [--omit-flag=FLAG ...]\n"
+    "       cmake2spm PROJECT --list-targets [--cmake-source DIR] [-DNAME=VALUE ...]";
 
 Options parse(int argc, char **argv) {
     Options o;
@@ -28,7 +29,8 @@ Options parse(int argc, char **argv) {
             return std::string(argv[i]);
         };
         const auto option = arg.substr(0, arg.find('='));
-        if (option == "--headers") o.headers = value();
+        if (arg == "--list-targets") o.list_targets = true;
+        else if (option == "--headers") o.headers = value();
         else if (option == "--header") o.header.push_back(value());
         else if (option == "--export-header") o.exported_headers.push_back(value());
         else if (option == "--cmake-source") o.cmake_source = value();
@@ -43,14 +45,22 @@ Options parse(int argc, char **argv) {
         else positional.push_back(arg);
     }
     const int header_modes = !o.headers.empty() + !o.header.empty() + !o.exported_headers.empty();
+    for (const auto &d : o.defines)
+        if (d.empty() || d.find('=') == std::string::npos) fail("Expected -DNAME=VALUE");
+    if (o.list_targets) {
+        if (positional.size() != 1 || header_modes != 0 || !o.module_name.empty() ||
+            !o.extra_libraries.empty() || !o.stage_dir.empty() ||
+            !o.generated_headers.empty() || !o.omit.empty())
+            fail("--list-targets accepts only PROJECT, --cmake-source and -D options.");
+        o.project = positional[0];
+        return o;
+    }
     if (positional.size() != 2 || header_modes != 1) fail(usage);
     o.project = positional[0];
     o.target = positional[1];
     if (o.module_name.empty()) o.module_name = o.target;
     if (!std::regex_match(o.module_name, std::regex("[A-Za-z][A-Za-z0-9_]*")))
         fail("Set --module-name to a valid Swift module identifier.");
-    for (const auto &d : o.defines)
-        if (d.empty() || d.find('=') == std::string::npos) fail("Expected -DNAME=VALUE");
     if (!o.generated_headers.empty() && o.stage_dir.empty())
         fail("--generated-header requires --stage-dir to protect the original checkout.");
     if (!o.exported_headers.empty() && o.stage_dir.empty())
@@ -67,7 +77,9 @@ int main(int argc, char **argv) {
         return 0;
     }
     try {
-        cmake2spm::generate(parse(argc, argv));
+        const auto options = parse(argc, argv);
+        if (options.list_targets) cmake2spm::list_targets(options, std::cout);
+        else cmake2spm::generate(options);
         return 0;
     } catch (const std::exception &error) {
         std::cerr << "cmake2spm: " << error.what() << '\n';

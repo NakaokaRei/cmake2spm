@@ -10,18 +10,33 @@
 #include <spawn.h>
 #include <sys/utsname.h>
 #include <sys/wait.h>
+#include <unistd.h>
 
 extern char **environ;
 
 namespace cmake2spm {
 
 namespace {
-void run(Strings command) {
+int spawn(pid_t &pid, const std::vector<char *> &argv, bool diagnostics_to_stderr) {
+    if (!diagnostics_to_stderr)
+        return posix_spawnp(&pid, argv[0], nullptr, nullptr, argv.data(), environ);
+    posix_spawn_file_actions_t actions;
+    const auto setup = posix_spawn_file_actions_init(&actions);
+    if (setup != 0) return setup;
+    const auto redirect = posix_spawn_file_actions_adddup2(&actions, STDERR_FILENO, STDOUT_FILENO);
+    const auto result = redirect == 0
+        ? posix_spawnp(&pid, argv[0], &actions, nullptr, argv.data(), environ)
+        : redirect;
+    posix_spawn_file_actions_destroy(&actions);
+    return result;
+}
+
+void run(Strings command, bool diagnostics_to_stderr) {
     std::vector<char *> argv;
     for (auto &value : command) argv.push_back(value.data());
     argv.push_back(nullptr);
     pid_t pid;
-    const int result = posix_spawnp(&pid, argv[0], nullptr, nullptr, argv.data(), environ);
+    const int result = spawn(pid, argv, diagnostics_to_stderr);
     if (result != 0) throw std::system_error(result, std::generic_category(), command[0]);
     int status;
     while (waitpid(pid, &status, 0) < 0) {
@@ -31,15 +46,17 @@ void run(Strings command) {
 }
 } // namespace
 
-void configure(const fs::path &source, const fs::path &build, const Strings &defines) {
+void configure(const fs::path &source, const fs::path &build, const Strings &defines,
+               bool diagnostics_to_stderr) {
     const auto query = build / ".cmake/api/v1/query/codemodel-v2";
     fs::create_directories(query.parent_path());
     create_file(query, "");
     Strings command{"cmake", "-S", source.string(), "-B", build.string()};
     for (const auto &d : defines) command.push_back("-D" + d);
-    run(command);
+    run(command, diagnostics_to_stderr);
 }
 
+namespace {
 fs::path find_reply_index(const fs::path &reply) {
     fs::path index_path;
     for (const auto &entry : fs::directory_iterator(reply)) {
@@ -51,6 +68,17 @@ fs::path find_reply_index(const fs::path &reply) {
     }
     if (index_path.empty()) fail("Missing CMake File API index.");
     return index_path;
+}
+} // namespace
+
+Json read_configuration(const fs::path &reply) {
+    const auto index = read_reply(find_reply_index(reply));
+    const auto model = read_reply(reply_file(reply, index.at("reply").at("codemodel-v2")));
+    if (model.at("version").at("major") != 2 || model.at("version").at("minor").get<int>() < 9)
+        fail("CMake 4.2+ (codemodel v2.9+) is required.");
+    const auto &configurations = model.at("configurations");
+    if (configurations.size() != 1) fail("Expected exactly one CMake configuration.");
+    return configurations.at(0);
 }
 
 fs::path reply_file(const fs::path &reply, const Json &entry) {
