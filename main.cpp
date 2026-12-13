@@ -156,7 +156,7 @@ void strip_native_arch(Strings &flags) {
 }
 
 const char *usage =
-    "Usage: cmake2spm PROJECT TARGET (--headers DIR | --header FILE...) "
+    "Usage: cmake2spm PROJECT TARGET (--headers DIR | --header FILE... | --export-header FILE...) "
     "[--cmake-source DIR] [--module-name NAME] [--link-library NAME[@linux|@macos] ...] "
     "[--stage-dir NEW_DIR --generated-header BUILD_HEADER[=STAGED_ALIAS] ...] "
     "[-DNAME=VALUE ...] [--omit-flag=FLAG ...]";
@@ -164,7 +164,7 @@ const char *usage =
 struct Options {
     fs::path project, stage_dir;
     std::string target, module_name, headers, cmake_source = ".";
-    Strings header, defines, omit, extra_libraries, generated_headers;
+    Strings header, defines, omit, extra_libraries, generated_headers, exported_headers;
 };
 
 Options parse(int argc, char **argv) {
@@ -181,6 +181,7 @@ Options parse(int argc, char **argv) {
         const auto option = arg.substr(0, arg.find('='));
         if (option == "--headers") o.headers = value();
         else if (option == "--header") o.header.push_back(value());
+        else if (option == "--export-header") o.exported_headers.push_back(value());
         else if (option == "--cmake-source") o.cmake_source = value();
         else if (option == "--module-name") o.module_name = value();
         else if (option == "--link-library") o.extra_libraries.push_back(value());
@@ -192,7 +193,8 @@ Options parse(int argc, char **argv) {
         else if (!arg.empty() && arg[0] == '-') fail("Unknown option: " + arg);
         else positional.push_back(arg);
     }
-    if (positional.size() != 2 || o.headers.empty() == o.header.empty()) fail(usage);
+    const int header_modes = !o.headers.empty() + !o.header.empty() + !o.exported_headers.empty();
+    if (positional.size() != 2 || header_modes != 1) fail(usage);
     o.project = positional[0];
     o.target = positional[1];
     if (o.module_name.empty()) o.module_name = o.target;
@@ -202,6 +204,8 @@ Options parse(int argc, char **argv) {
         if (d.empty() || d.find('=') == std::string::npos) fail("Expected -DNAME=VALUE");
     if (!o.generated_headers.empty() && o.stage_dir.empty())
         fail("--generated-header requires --stage-dir to protect the original checkout.");
+    if (!o.exported_headers.empty() && o.stage_dir.empty())
+        fail("--export-header requires --stage-dir to protect the original checkout.");
     if (!o.stage_dir.empty() && fs::path(o.cmake_source).lexically_normal() != ".")
         fail("Staged mode currently requires CMakeLists.txt at the project root.");
     return o;
@@ -234,14 +238,18 @@ void convert(const Options &o) {
     const auto cmake_root = fs::weakly_canonical(root / o.cmake_source);
     if (!within(root, cmake_root) || !fs::is_regular_file(cmake_root / "CMakeLists.txt"))
         fail("Expected CMakeLists.txt inside the package root.");
-    const bool generate_module = o.headers.empty();
-    const auto header_root = fs::weakly_canonical(root / (generate_module ? "SwiftPMHeaders" : o.headers));
+    const bool generate_module = !o.header.empty();
+    const bool export_headers = !o.exported_headers.empty();
+    const auto auxiliary = root / "SwiftPMHeaders";
+    const auto header_root = fs::weakly_canonical(export_headers ? auxiliary / o.module_name
+                                      : generate_module ? auxiliary : root / o.headers);
     if (header_root == root || !within(root, header_root)) fail("Public headers must be in a subdirectory.");
     std::string modulemap;
-    if (!generate_module) {
-        if (!fs::is_directory(header_root)) fail("The public header directory does not exist.");
-    } else {
-        if (exists_any(root / "SwiftPMHeaders")) fail("SwiftPMHeaders already exists; refusing to overwrite it.");
+    if ((export_headers || generate_module) && exists_any(auxiliary))
+        fail("SwiftPMHeaders already exists; refusing to overwrite it.");
+    if (!generate_module && !export_headers && !fs::is_directory(header_root))
+        fail("The public header directory does not exist.");
+    if (generate_module) {
         modulemap = "module " + o.module_name + " {\n";
         for (const auto &header : std::set<std::string>(o.header.begin(), o.header.end())) {
             const auto path = fs::weakly_canonical(root / header);
@@ -297,6 +305,15 @@ void convert(const Options &o) {
         fs::create_directories(destination.parent_path());
         fs::copy_file(generated, destination, fs::copy_options::overwrite_existing);
     }
+    std::map<fs::path, fs::path> exports;
+    for (const auto &requested : o.exported_headers) {
+        const auto relative = relative_header(requested);
+        const auto path = root / relative;
+        if (path != fs::weakly_canonical(path) || !fs::is_regular_file(path))
+            fail("Expected an existing staged header without symlinks: " + requested);
+        if (!exports.emplace(relative.filename(), path).second)
+            fail("Duplicate public header filename: " + relative.filename().string());
+    }
     const auto reply = build.path / ".cmake/api/v1/reply";
     fs::path index_path;
     for (const auto &entry : fs::directory_iterator(reply)) {
@@ -340,7 +357,6 @@ void convert(const Options &o) {
     std::string cxx_standard;
     std::set<std::string> c_standards;
     std::set<std::string> active, names, converted_sources;
-    const auto auxiliary = root / "SwiftPMHeaders";
     std::function<const Target &(const std::string &)> analyze;
     analyze = [&](const std::string &id) -> const Target & {
         if (const auto existing = converted.find(id); existing != converted.end()) return existing->second;
@@ -500,7 +516,7 @@ void convert(const Options &o) {
         fail("SwiftPM uses a package-wide C standard; cannot mix explicit and implicit C modes.");
     const bool uses_c99 = c_standards.count("99") != 0;
     if (generate_module && primary.cxx) modulemap.insert(modulemap.find('\n') + 1, "  requires cplusplus\n");
-    const bool needs_auxiliary = generate_module || converted.size() > 1;
+    const bool needs_auxiliary = generate_module || export_headers || converted.size() > 1;
     if (needs_auxiliary && exists_any(auxiliary)) fail("SwiftPMHeaders already exists; refusing to overwrite it.");
     const auto name = swift(o.module_name);
     std::ostringstream output;
@@ -537,6 +553,10 @@ void convert(const Options &o) {
     if (!fs::create_directory(auxiliary)) fail("SwiftPMHeaders already exists; refusing to overwrite it.");
     try {
         if (generate_module) create_file(auxiliary / "module.modulemap", modulemap);
+        if (export_headers) {
+            fs::create_directory(header_root);
+            for (const auto &[name, path] : exports) fs::copy_file(path, header_root / name);
+        }
         for (const auto &[id, target] : converted) {
             if (id != selected_id) {
                 fs::create_directory(target.headers);

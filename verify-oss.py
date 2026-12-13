@@ -95,7 +95,8 @@ precondition(json_integer_value(json_object_get(document, "answer")) == 42)""",
     ),
     "cmark": (
         "commonmark/cmark", "0.31.1", "3da93db5469c30588cfeb283d9d62edfc6ded9eb0edc10a4f5bbfb7d722ea802",
-        "cmark", [".", "--headers", "src",
+        "cmark", [".", "--export-header", "src/cmark.h", "--export-header", "src/cmark_export.h",
+         "--export-header", "src/cmark_version.h",
          "--generated-header", "src/cmark_export.h", "--generated-header", "src/cmark_version.h",
          "-DBUILD_SHARED_LIBS=OFF", "-DBUILD_TESTING=OFF",
          "-DCMAKE_POLICY_VERSION_MINIMUM=3.5", "-DCMAKE_BUILD_TYPE=SwiftPM",
@@ -147,6 +148,25 @@ def verify(key):
             manifest = (source / "Package.swift").read_text()
             if "cLanguageStandard: .c99" not in manifest:
                 raise RuntimeError("CMark must retain ISO C99 in the SwiftPM manifest")
+            exports = source / "SwiftPMHeaders" / "cmark"
+            expected = {"cmark.h", "cmark_export.h", "cmark_version.h"}
+            if ('publicHeadersPath: "SwiftPMHeaders/cmark"' not in manifest
+                    or {path.name for path in exports.iterdir()} != expected):
+                raise RuntimeError("CMark must export only its three public headers")
+            if any((exports / name).read_bytes() != (source / "src" / name).read_bytes()
+                   for name in expected):
+                raise RuntimeError("CMark public copies must match the staged headers")
+            for label, extra, diagnostic in (
+                ("duplicate", "src/cmark.h", "Duplicate public header filename"),
+                ("escape", "../cmark.h", "Expected a relative header path"),
+            ):
+                failed = work / label
+                rejected = subprocess.run(
+                    [converter, str(original), target, "--cmake-source", cmake_source,
+                     *args[:-1], str(failed), "--export-header", extra],
+                    text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                if rejected.returncode == 0 or diagnostic not in rejected.stdout or failed.exists():
+                    raise RuntimeError(f"CMark should reject the {label} export and clean up staging")
         if key == "jansson":
             built = (source / "include/jansson_config.h").read_bytes()
             if not built or (source / "src/jansson_config.h").read_bytes() != built:
@@ -195,8 +215,16 @@ let package = Package(
         else:
             (source_dir / "main.swift").write_text(f"import {module}\n{body}\n")
         for configuration in ("debug", "release"):
-            subprocess.run(["swift", "run", "--package-path", str(consumer), "-c", configuration, "Smoke"],
-                           env=env, check=True)
+            command = ["swift", "run", "--package-path", str(consumer), "-c", configuration, "Smoke"]
+            if key == "cmark":
+                result = subprocess.run(command, env=env, text=True, stdout=subprocess.PIPE,
+                                        stderr=subprocess.STDOUT)
+                print(result.stdout, end="", flush=True)
+                result.check_returncode()
+                if "umbrella header" in result.stdout:
+                    raise RuntimeError("CMark Swift import reported an umbrella-header warning")
+            else:
+                subprocess.run(command, env=env, check=True)
             print(f"PASS: {repo} {tag} ({configuration})", flush=True)
 
 
