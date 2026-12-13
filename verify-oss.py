@@ -34,7 +34,7 @@ precondition(Int(mz_uncompress(&output, &outputSize, compressed, compressedSize)
 precondition(outputSize == input.count && output == input)"""
 STAGED_CASES = {
     "zlib", "jansson", "cmark", "libyaml", "miniz", "miniz-amalgamated", "json-c",
-    "zlib-ng", "libcbor", "xxhash", "cpu-features", "double-conversion",
+    "zlib-ng", "libcbor", "xxhash", "xxhsum", "cpu-features", "double-conversion",
 }
 CASES = {
     "double-conversion": (
@@ -91,6 +91,12 @@ precondition(normalized[0] == 0xC3 && normalized[1] == 0xA9 && normalized[2] == 
         "xxhash", ["cmake_unofficial", "--header", "xxhash.h", "-DBUILD_SHARED_LIBS=OFF",
          "-DXXHASH_BUILD_XXHSUM=OFF", "-DCMAKE_BUILD_TYPE=SwiftPM"],
         "precondition(XXH32(nil, 0, 0) == 0x02CC5D05)",
+    ),
+    "xxhsum": (
+        "Cyan4973/xxHash", "v0.8.3", "aae608dfe8213dfd05d909a57718ef82f30722c392344583d3f39050c7f29a80",
+        "xxhsum", ["cmake_unofficial", "--executable", "-DBUILD_SHARED_LIBS=OFF",
+         "-DXXHASH_BUILD_XXHSUM=ON", "-DCMAKE_BUILD_TYPE=SwiftPM"],
+        None,
     ),
     "lz4": (
         "lz4/lz4", "v1.10.0", "537512904744b35e232912055ccf8ec66d768639ff3abe5788d90d792ec5f48b",
@@ -489,6 +495,19 @@ def verify(key):
         (block / "cmake").write_text("#!/bin/sh\necho 'Unexpected CMake invocation' >&2\nexit 99\n")
         (block / "cmake").chmod(0o755)
         env = dict(os.environ, PATH=str(block) + os.pathsep + os.environ["PATH"])
+        if key == "xxhsum":
+            manifest = (source / "Package.swift").read_text()
+            if ('.executable(name: "xxhsum", targets: ["xxhsum"])' not in manifest
+                    or 'dependencies: ["xxhash"]' not in manifest):
+                raise RuntimeError("xxhsum must be an executable using its in-tree static dependency")
+            for configuration in ("debug", "release"):
+                result = subprocess.run(
+                    ["swift", "run", "--package-path", str(source), "-c", configuration, "xxhsum", "-H0", "-"],
+                    env=env, input="", capture_output=True, text=True)
+                if result.returncode != 0 or result.stdout.split()[:1] != ["02cc5d05"]:
+                    raise RuntimeError(f"xxhsum {configuration}: {result.stderr}\n{result.stdout}")
+                print(f"PASS: {repo} {tag} xxhsum executable ({configuration})", flush=True)
+            return
         consumer = work / "consumer"
         (consumer / "Sources" / "Smoke").mkdir(parents=True)
         settings = ", swiftSettings: [.interoperabilityMode(.Cxx)]" if key == "pugixml" else ""

@@ -28,11 +28,12 @@ void convert(const Options &o) {
     const auto auxiliary = root / "SwiftPMHeaders";
     const auto header_root = fs::weakly_canonical(export_headers ? auxiliary / o.module_name
                                       : generate_module ? auxiliary : root / o.headers);
-    if (header_root == root || !within(root, header_root)) fail("Public headers must be in a subdirectory.");
+    if (!o.executable && (header_root == root || !within(root, header_root)))
+        fail("Public headers must be in a subdirectory.");
     std::string modulemap;
     if (!o.print_manifest && (export_headers || generate_module) && exists_any(auxiliary))
         fail("SwiftPMHeaders already exists; refusing to overwrite it.");
-    if (!generate_module && !export_headers && !fs::is_directory(header_root))
+    if (!o.executable && !generate_module && !export_headers && !fs::is_directory(header_root))
         fail("The public header directory does not exist.");
     if (generate_module) {
         modulemap = "module " + o.module_name + " {\n";
@@ -89,13 +90,22 @@ void convert(const Options &o) {
 
         const auto type = target.at("type").get<std::string>();
         result.dynamic = type == "SHARED_LIBRARY";
+        result.executable = type == "EXECUTABLE" && id == selected_id && o.executable;
+        if (o.executable && id == selected_id && !result.executable)
+            fail("--executable requires a CMake EXECUTABLE target.");
+        if (o.executable && (object_edge || result.dynamic || populated(target, "objectDependencies")))
+            fail("Executable conversion supports only a standalone tool or one leaf static library.");
+        if (o.executable && id != selected_id &&
+            (type != "STATIC_LIBRARY" || populated(target, "dependencies") ||
+             populated(target, "linkLibraries") || populated(target, "interfaceLinkLibraries")))
+            fail("Executable dependencies must be leaf static libraries.");
         if (object_edge) {
             if (type != "OBJECT_LIBRARY" || populated(target, "dependencies") ||
                 populated(target, "objectDependencies") || populated(target, "linkLibraries") ||
                 populated(target, "interfaceLinkLibraries"))
                 fail("Expected a leaf OBJECT_LIBRARY for a declared object dependency: " + result.name);
             result.object_artifacts = read_object_artifacts(target, build_root);
-        } else if (type != "STATIC_LIBRARY" && !result.dynamic) {
+        } else if (type != "STATIC_LIBRARY" && !result.dynamic && !result.executable) {
             fail("Only static and standalone shared libraries can be converted as products.");
         }
         if (result.dynamic) {
@@ -104,11 +114,27 @@ void convert(const Options &o) {
                 populated(target, "objectDependencies"))
                 fail("Shared libraries must be the sole target with no explicit link dependencies.");
             validate_shared_link(target.at("link"));
-        } else if (populated(target, "link")) {
+        } else if (!result.executable && populated(target, "link")) {
             fail("Custom or object build inputs are not supported: " + result.name);
         }
         if (populated(target, "fileDependencies"))
             fail("Custom or object build inputs are not supported: " + result.name);
+        fs::path executable_archive;
+        if (result.executable) {
+            const auto links = target.value("linkLibraries", Json::array());
+            if (links.size() > 1 || populated(target, "interfaceLinkLibraries"))
+                fail("Executable conversion supports only a standalone tool or one leaf static library.");
+            if (!links.empty()) {
+                if (!links.at(0).contains("id"))
+                    fail("Executable conversion requires an in-tree static dependency.");
+                const auto dependency = entries.find(links.at(0).at("id").get<std::string>());
+                if (dependency == entries.end()) fail("Executable dependency is not an in-tree target.");
+                const auto data = read_reply(reply_file(reply, dependency->second));
+                if (data.at("type") != "STATIC_LIBRARY")
+                    fail("Executable dependencies must be leaf static libraries.");
+                executable_archive = read_static_archive(data, build_root);
+            }
+        }
         auto &libraries = result.libraries;
         std::set<std::string> direct, object_ids;
         std::set<fs::path> pending_objects;
@@ -155,6 +181,8 @@ void convert(const Options &o) {
             if (result.reachable.count(dependency_id) == 0)
                 fail("Unsupported non-link build dependency: " + dependency_id);
         }
+        if (result.executable)
+            validate_executable_link(target.at("link"), build_root, executable_archive);
         for (const auto &source : target.at("sources")) {
             const auto file = fs::weakly_canonical(cmake_root / source.at("path").get<std::string>());
             if (source.value("isGenerated", false) && !source.contains("compileGroupIndex") &&
@@ -188,6 +216,8 @@ void convert(const Options &o) {
         const auto &group = groups.at(0);
         const auto language = group.at("language").get<std::string>();
         if (language != "C" && language != "CXX") fail("Expected a C or C++ compile group.");
+        if (result.executable && target.at("link").value("language", "") != language)
+            fail("Executable CMake linker language must match its compile language.");
         result.cxx = language == "CXX";
         for (const auto *key : {"precompileHeaders", "sysroot"})
             if (populated(group, key)) fail(std::string("Unsupported compiler setting: ") + key);
@@ -298,7 +328,7 @@ void convert(const Options &o) {
             }
             if (include.value("isSystem", false) || !within(root, path) || !fs::is_directory(path))
                 fail("External or system include directories are not supported.");
-            if (path != result.headers) {
+            if (result.executable || path != result.headers) {
                 const auto setting = ".headerSearchPath(" + swift(path.lexically_relative(root).generic_string()) + ")";
                 if (std::find(settings.begin(), settings.end(), setting) == settings.end())
                     settings.push_back(setting);
@@ -336,7 +366,7 @@ void convert(const Options &o) {
     if (generate_module && primary.cxx) modulemap.insert(modulemap.find('\n') + 1, "  requires cplusplus\n");
     const bool needs_auxiliary = generate_module || export_headers || converted.size() > 1;
     if (!o.print_manifest && needs_auxiliary && exists_any(auxiliary)) fail("SwiftPMHeaders already exists; refusing to overwrite it.");
-    const auto output = render_manifest(root, o.module_name, converted, primary.dynamic, c_dialect, cxx_standard);
+    const auto output = render_manifest(root, o.module_name, converted, primary, c_dialect, cxx_standard);
     if (o.print_manifest) {
         std::cout << output;
         return;

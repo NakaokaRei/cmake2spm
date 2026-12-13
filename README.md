@@ -39,7 +39,7 @@ fixtures are downloaded to temporary directories, not vendored.
 | [Google cpu_features](https://github.com/google/cpu_features) | 0.10.1 | Read host CPU info from Swift, rebuilding CMake object dependencies |
 | [Google double-conversion](https://github.com/google/double-conversion) | 3.4.0 | Parse a decimal from C++ with upstream nested header paths and explicit Linux libm |
 | [utf8proc](https://github.com/JuliaStrings/utf8proc) | 2.12.0 | Normalize decomposed Unicode to exact NFC UTF-8 bytes from Swift |
-| [xxHash](https://github.com/Cyan4973/xxHash) | 0.8.3 | Verify the XXH32 empty-input hash after staged conversion of a nested CMake project |
+| [xxHash](https://github.com/Cyan4973/xxHash) | 0.8.3 | Verify the XXH32 empty-input hash from Swift and from the separately converted xxhsum executable |
 | [LZ4](https://github.com/lz4/lz4) | 1.10.0 | Compress and decompress a byte array |
 | [Brotli](https://github.com/google/brotli) | 1.1.0 | Decode a byte array using the generated decoder and its common library |
 | [pugixml](https://github.com/zeux/pugixml) | 1.15 | Parse XML from Swift using C++ interoperability |
@@ -58,6 +58,28 @@ fixtures are downloaded to temporary directories, not vendored.
 Verified locally on x86_64 Linux with CMake 4.5.1 and Swift 6.2.4.
 GitHub Actions runs the compatibility suite on Ubuntu 24.04 and macOS 15.
 
+
+## Build a CMake command-line executable with SwiftPM
+
+For an xxHash v0.8.3 checkout named `xxHash`:
+
+```sh
+./build/cmake2spm xxHash xxhsum --executable --cmake-source cmake_unofficial \
+  --stage-dir xxhash-swiftpm -DBUILD_SHARED_LIBS=OFF -DXXHASH_BUILD_XXHSUM=ON \
+  -DCMAKE_BUILD_TYPE=SwiftPM
+printf '' | swift run --package-path xxhash-swiftpm -c release xxhsum -H0 -
+# 02cc5d05  stdin
+```
+
+`--executable` replaces the public header options. It supports a selected
+standalone C/C++ executable or one linked to a single in-tree leaf static
+library whose archive matches the configured link command. Both are built
+from sources. The linker language must match the executable source language.
+Extra CMake linker flags, system and external link inputs,
+transitive link graphs, and packaging or install layouts are not converted.
+SwiftPM uses the selected target name (or explicit `--module-name`) for its
+executable, not a CMake output-name override.
+
 ## Find a CMake target name
 
 ```sh
@@ -66,7 +88,7 @@ GitHub Actions runs the compatibility suite on Ubuntu 24.04 and macOS 15.
 ```
 
 Discovery lists the targets returned by the configured CMake File API as
-tab-separated name and type, sorted by name. Use a `STATIC_LIBRARY` name or a standalone `SHARED_LIBRARY` name as the second
+tab-separated name and type, sorted by name. Use a `STATIC_LIBRARY` name, a standalone `SHARED_LIBRARY` name, or an `EXECUTABLE` name with `--executable` as the second
 argument of the conversion command. Listing a target does not
 guarantee its flags or dependencies can be translated. CMake aliases and
 imported names are not necessarily present in the listing.
