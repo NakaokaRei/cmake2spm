@@ -74,6 +74,24 @@ the staged-mode regular-files-only rules, so ordinary configure writes
 do not alter your checkout. **This is not a sandbox:** use only trusted
 CMake projects.
 
+## Select a CMake configuration
+
+Single-configuration generators work as before. If the CMake File API
+reports multiple configurations, choose one by exact name instead of
+letting the converter guess:
+
+```sh
+CMAKE_GENERATOR="Ninja Multi-Config" ./build/cmake2spm CAdder --list-targets --configuration Debug
+CMAKE_GENERATOR="Ninja Multi-Config" ./build/cmake2spm CAdder CAdder --headers include \
+  --configuration Debug --omit-flag=-g
+```
+
+This selects one CMake snapshot for both the target inventory and the
+generated package. It does not generate separate SwiftPM Debug and Release
+settings. The example explicitly leaves debug-symbol flags to SwiftPM;
+other unsupported flags still need review. The multi-config tests use
+Ninja, which must be installed for these commands.
+
 ## Supported subset
 
 The converter uses one evaluated CMake configuration and supports a single

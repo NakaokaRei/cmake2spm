@@ -71,14 +71,29 @@ fs::path find_reply_index(const fs::path &reply) {
 }
 } // namespace
 
-Json read_configuration(const fs::path &reply) {
+Json read_configuration(const fs::path &reply, const std::string &requested) {
     const auto index = read_reply(find_reply_index(reply));
     const auto model = read_reply(reply_file(reply, index.at("reply").at("codemodel-v2")));
     if (model.at("version").at("major") != 2 || model.at("version").at("minor").get<int>() < 9)
         fail("CMake 4.2+ (codemodel v2.9+) is required.");
     const auto &configurations = model.at("configurations");
-    if (configurations.size() != 1) fail("Expected exactly one CMake configuration.");
-    return configurations.at(0);
+    if (configurations.empty()) fail("CMake reported no configurations.");
+    if (requested.empty() && configurations.size() == 1) return configurations.at(0);
+
+    Strings names;
+    const Json *selected = nullptr;
+    for (const auto &configuration : configurations) {
+        const auto name = configuration.at("name").get<std::string>();
+        names.push_back(name.empty() ? "(unnamed)" : name);
+        if (!requested.empty() && name == requested) {
+            if (selected) fail("CMake reported duplicate configuration names: " + requested);
+            selected = &configuration;
+        }
+    }
+    if (selected) return *selected;
+    const auto available = " Available: " + join(names);
+    if (requested.empty()) fail("Multiple CMake configurations; specify --configuration." + available);
+    fail("CMake configuration not found: " + requested + "." + available);
 }
 
 fs::path reply_file(const fs::path &reply, const Json &entry) {

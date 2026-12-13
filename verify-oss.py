@@ -259,8 +259,13 @@ def verify(key):
                       for path in original.rglob("*") if path.is_file()}
             source = work / "staged"
             args = [*args, "--stage-dir", str(source)]
-        subprocess.run([converter, str(original), target,
-                        "--cmake-source", cmake_source, *args], check=True)
+        command = [converter, str(original), target, "--cmake-source", cmake_source, *args]
+        if key == "cjson":
+            # Exercise the same real C target through one explicit Ninja Multi-Config snapshot.
+            command += ["--configuration", "SwiftPM", "-DCMAKE_CONFIGURATION_TYPES=Debug;SwiftPM"]
+            subprocess.run(command, env=dict(os.environ, CMAKE_GENERATOR="Ninja Multi-Config"), check=True)
+        else:
+            subprocess.run(command, check=True)
         if key in {"zlib", "jansson", "cmark", "libyaml", "miniz", "json-c", "zlib-ng"}:
             after = {path.relative_to(original): path.read_bytes()
                      for path in original.rglob("*") if path.is_file()}
