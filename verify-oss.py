@@ -81,6 +81,26 @@ int main() {
     return fmt::format("{} + {} = {}", 2, 3, 5) == "2 + 3 = 5" ? 0 : 1;
 }""",
     ),
+    "libyaml": (
+        "yaml/libyaml", "0.2.5", "fa240dbf262be053f3898006d502d514936c818e422afdcf33921c63bed9bf2e",
+        "yaml", [".", "--export-header", "include/yaml.h", "--generated-header", "include/config.h",
+         "-DCMAKE_POLICY_VERSION_MINIMUM=3.5", "-DBUILD_SHARED_LIBS=OFF", "-DBUILD_TESTING=OFF",
+         "-DCMAKE_C_STANDARD=99", "-DCMAKE_C_STANDARD_REQUIRED=ON", "-DCMAKE_C_EXTENSIONS=ON"],
+        """var parser = yaml_parser_t()
+precondition(yaml_parser_initialize(&parser) == 1)
+defer { yaml_parser_delete(&parser) }
+Array("'42'".utf8).withUnsafeBufferPointer { input in
+    yaml_parser_set_input_string(&parser, input.baseAddress!, input.count)
+    var document = yaml_document_t()
+    precondition(yaml_parser_load(&parser, &document) == 1)
+    defer { yaml_document_delete(&document) }
+    let root = yaml_document_get_root_node(&document)!.pointee
+    precondition(root.type == YAML_SCALAR_NODE)
+    let scalar = root.data.scalar
+    precondition(String(decoding: UnsafeBufferPointer(start: scalar.value, count: scalar.length),
+                        as: UTF8.self) == "42")
+}""",
+    ),
     "yaml-cpp": (
         "jbeder/yaml-cpp", "yaml-cpp-0.9.0", "25cb043240f828a8c51beb830569634bc7ac603978e0f69d6b63558dadefd49a",
         "YamlCpp", [".", "--headers", "include", "--module-name", "YamlCpp",
@@ -142,14 +162,14 @@ def verify(key):
         converter = os.environ.get("CMAKE2SPM_BIN", str(ROOT / "build" / "cmake2spm"))
         target = {"pugixml": "pugixml-static", "yaml-cpp": "yaml-cpp"}.get(key, module)
         original = source
-        if key in {"zlib", "jansson", "cmark"}:
+        if key in {"zlib", "jansson", "cmark", "libyaml"}:
             before = {path.relative_to(original): path.read_bytes()
                       for path in original.rglob("*") if path.is_file()}
             source = work / "staged"
             args = [*args, "--stage-dir", str(source)]
         subprocess.run([converter, str(original), target,
                         "--cmake-source", cmake_source, *args], check=True)
-        if key in {"zlib", "jansson", "cmark"}:
+        if key in {"zlib", "jansson", "cmark", "libyaml"}:
             after = {path.relative_to(original): path.read_bytes()
                      for path in original.rglob("*") if path.is_file()}
             if before != after:
@@ -203,6 +223,12 @@ def verify(key):
             if not all(marker in manifest for marker in ('name: "pugixml"', "cxxSettings:",
                        "cxxLanguageStandard: .cxx17", '.linkedLibrary("m", .when(platforms: [.linux]))')):
                 raise RuntimeError("The generated pugixml manifest omitted C++ or link settings")
+        if key == "libyaml":
+            manifest = (source / "Package.swift").read_text()
+            if "cLanguageStandard: .gnu99" not in manifest:
+                raise RuntimeError("libyaml must retain the configured GNU C99 mode")
+            if {path.name for path in (source / "SwiftPMHeaders/yaml").iterdir()} != {"yaml.h"}:
+                raise RuntimeError("libyaml's generated config.h must remain private")
         if key == "yaml-cpp":
             manifest = (source / "Package.swift").read_text()
             if "cxxLanguageStandard: .gnucxx11" not in manifest:

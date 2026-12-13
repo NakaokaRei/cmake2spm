@@ -16,7 +16,7 @@ std::string swift(const std::string &value) {
 
 std::string render_manifest(const fs::path &root, const std::string &module_name,
                             const std::map<std::string, Target> &converted,
-                            bool uses_c99, const std::string &cxx_standard) {
+                            const std::string &c_dialect, const std::string &cxx_standard) {
     const auto name = swift(module_name);
     std::ostringstream output;
     output << "// swift-tools-version: 5.9\n"
@@ -42,7 +42,7 @@ std::string render_manifest(const fs::path &root, const std::string &module_name
                << "        )";
     }
     output << "\n    ]";
-    if (uses_c99) output << ",\n    cLanguageStandard: .c99";
+    if (!c_dialect.empty()) output << ",\n    cLanguageStandard: ." << c_dialect;
     if (!cxx_standard.empty()) output << ",\n    cxxLanguageStandard: ." << cxx_standard;
     output << "\n)\n";
     return output.str();

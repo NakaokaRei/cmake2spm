@@ -68,7 +68,7 @@ void convert(const Options &o) {
     if (selected_id.empty()) fail("CMake target not found: " + o.target);
     std::map<std::string, Target> converted;
     std::string cxx_standard;
-    std::set<std::string> c_standards;
+    std::set<std::string> c_dialects;
     std::set<std::string> active, names, converted_sources;
     std::function<const Target &(const std::string &)> analyze;
     analyze = [&](const std::string &id) -> const Target & {
@@ -144,8 +144,7 @@ void convert(const Options &o) {
         const auto standard = group.value("languageStandard", Json::object()).value("standard", "");
         if (!result.cxx) {
             if (!standard.empty() && standard != "99")
-                fail("The only supported explicit C language standard is ISO C99: " + result.name);
-            c_standards.insert(standard);
+                fail("The only supported explicit C language standard is C99: " + result.name);
         }
         if (result.cxx) {
             if (standard != "11" && standard != "14" && standard != "17" && standard != "20")
@@ -176,12 +175,19 @@ void convert(const Options &o) {
             const auto &mapped_flag = gnu ? gnu_flag : iso_flag;
             flags.erase(std::remove(flags.begin(), flags.end(), mapped_flag), flags.end());
         } else if (standard == "99") {
-            // SwiftPM emits the ISO mode from cLanguageStandard; do not drop GNU dialects.
+            bool iso = false, gnu = false;
             for (const auto &flag : flags) {
-                if (flag.rfind("-std=", 0) == 0 && flag != "-std=c99")
-                    fail("C99 target explicitly selects a different C dialect: " + flag);
+                if (flag == "-std=c99") iso = true;
+                else if (flag == "-std=gnu99") gnu = true;
+                else if (flag.rfind("-std=", 0) == 0)
+                    fail("C99 target explicitly selects a different C standard: " + flag);
             }
-            flags.erase(std::remove(flags.begin(), flags.end(), "-std=c99"), flags.end());
+            if (iso && gnu) fail("C target selects conflicting ISO and GNU dialects: " + result.name);
+            c_dialects.insert(gnu ? "gnu99" : "c99");
+            const auto mapped_flag = gnu ? "-std=gnu99" : "-std=c99";
+            flags.erase(std::remove(flags.begin(), flags.end(), mapped_flag), flags.end());
+        } else {
+            c_dialects.insert("");
         }
         Strings unsupported;
         for (const auto &flag : flags)
@@ -236,13 +242,16 @@ void convert(const Options &o) {
     };
 
     const auto &primary = analyze(selected_id);
-    if (c_standards.size() > 1)
-        fail("SwiftPM uses a package-wide C standard; cannot mix explicit and implicit C modes.");
-    const bool uses_c99 = c_standards.count("99") != 0;
+    if (c_dialects.size() > 1) {
+        if (c_dialects.count("") != 0)
+            fail("SwiftPM uses a package-wide C standard; cannot mix explicit and implicit C modes.");
+        fail("SwiftPM requires a single C dialect across this package.");
+    }
+    const auto c_dialect = c_dialects.empty() ? std::string{} : *c_dialects.begin();
     if (generate_module && primary.cxx) modulemap.insert(modulemap.find('\n') + 1, "  requires cplusplus\n");
     const bool needs_auxiliary = generate_module || export_headers || converted.size() > 1;
     if (needs_auxiliary && exists_any(auxiliary)) fail("SwiftPMHeaders already exists; refusing to overwrite it.");
-    const auto output = render_manifest(root, o.module_name, converted, uses_c99, cxx_standard);
+    const auto output = render_manifest(root, o.module_name, converted, c_dialect, cxx_standard);
     if (!needs_auxiliary) {
         create_file(manifest, output);
         return;
