@@ -1,8 +1,40 @@
 # cmake2spm
 
-Generate a source-based `Package.swift` for one CMake static C or C++ library product.
-CMake runs during generation only. SwiftPM compiles the original C sources;
-no prebuilt library, binary target, or CMake build plugin is used.
+**Experimental project.** cmake2spm generates a source-based `Package.swift` for
+a supported C or C++ target in an existing CMake project. It reads the build
+model that CMake resolves for one configuration, rather than translating
+`CMakeLists.txt` line by line. Once the package is generated, SwiftPM compiles
+the C or C++ sources without invoking CMake or using a prebuilt binary.
+
+## When is it useful?
+
+- **Use an existing C or C++ library from Swift.** Generate a SwiftPM package
+  from an upstream project that ships CMake files but no `Package.swift`.
+- **Add SwiftPM support without replacing CMake.** Use the generated manifest as
+  a starting point for a SwiftPM build while keeping CMake for existing users.
+- **Test whether a target can build from source with SwiftPM.** For supported
+  targets, try a library or command-line tool locally without first creating
+  an XCFramework or maintaining a separate hand-written manifest.
+
+This is not a general CMake-to-SwiftPM migration tool. It does not automatically
+map external packages such as those found by `find_package()`. Review the
+generated manifest and test it on the platforms you intend to support. See
+[the supported subset](#supported-subset) for details.
+
+## Why build from source instead of shipping a binary?
+
+With a source package, SwiftPM builds the C or C++ library as part of the
+consumer's build. You don't have to prebuild and redistribute a binary for
+every supported platform and architecture whenever the library changes.
+Consumers can also step into the library's source while debugging or try a
+local patch. cmake2spm saves the work of manually recreating supported CMake
+settings in `Package.swift`; CMake is needed to generate the package, not to
+build it afterward. Platform-specific settings still need to be reviewed and
+tested on each intended destination.
+
+A prebuilt binary can be a better choice when compiling the library is slow,
+the source can't be distributed, or the original CMake build relies on
+settings this converter cannot reproduce.
 
 ## Quick start
 
