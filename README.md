@@ -42,6 +42,7 @@ fixtures are downloaded to temporary directories, not vendored.
 | [pugixml](https://github.com/zeux/pugixml) | 1.15 | Parse XML from Swift using C++ interoperability |
 | [zlib](https://github.com/madler/zlib) | 1.3.1 | Compress and decompress from a staged package using generated zconf.h |
 | [fmt](https://github.com/fmtlib/fmt) | 11.2.0 | Format values from a native C++ SwiftPM executable |
+| [LibYAML](https://github.com/yaml/libyaml) | 0.2.5 | Parse YAML from Swift with GNU C99 and a private generated config header |
 | [yaml-cpp](https://github.com/jbeder/yaml-cpp) | 0.9.0 | Parse YAML from C++ while preserving GNU C++11 |
 | [Jansson](https://github.com/akheron/jansson) | 2.14.1 | Read JSON from Swift using both private and public generated headers |
 | [cmark](https://github.com/commonmark/cmark) | 0.31.1 | Parse Markdown from Swift with ISO C99 and exactly three public headers |
@@ -67,10 +68,10 @@ Release-only optimization flags. Passing tests does not prove ABI or build-flag
 parity with the original CMake build. Run it only on CMake projects you trust,
 because configure executes project code.
 
-For C targets, an explicit ISO C99 requirement becomes SwiftPM's
-`cLanguageStandard: .c99`. The converter does not translate GNU C dialects,
-other explicit C standards, or a mix of C99 and implicit C modes in the same
-package.
+For C targets, ISO C99 maps to `.c99` and an explicit GNU C99 mode
+(`-std=gnu99`) maps to `.gnu99` in SwiftPM. The converter does not
+translate other explicit C standards or mix ISO, GNU, and implicit C modes
+in the same package.
 
 For C++ targets, the CMake File API must report a supported standard (11,
 14, 17 or 20); explicit GNU dialect flags map to SwiftPM's matching mode (for

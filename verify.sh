@@ -49,6 +49,15 @@ if "$bin" "$work/MixedC99" CAdder --headers include >"$work/c-standard.log" 2>&1
 fi
 grep -F 'cannot mix explicit and implicit C modes' "$work/c-standard.log" >/dev/null
 test ! -e "$work/MixedC99/Package.swift"
+cat >> "$work/MixedC99/CMakeLists.txt" <<'CMAKE'
+set_target_properties(Dependency PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON C_EXTENSIONS ON)
+CMAKE
+if "$bin" "$work/MixedC99" CAdder --headers include >"$work/c-standard.log" 2>&1; then
+    echo 'Generator should not mix ISO C99 and GNU C99 across targets' >&2
+    exit 1
+fi
+grep -F 'requires a single C dialect' "$work/c-standard.log" >/dev/null
+test ! -e "$work/MixedC99/Package.swift"
 mkdir -p "$work/MixedCxx/include"
 cat > "$work/MixedCxx/CMakeLists.txt" <<'CMAKE'
 cmake_minimum_required(VERSION 4.2)
