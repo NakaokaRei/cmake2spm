@@ -32,7 +32,30 @@ var output = [UInt8](repeating: 0, count: input.count)
 var outputSize = UInt(output.count)
 precondition(Int(mz_uncompress(&output, &outputSize, compressed, compressedSize)) == Int(MZ_OK))
 precondition(outputSize == input.count && output == input)"""
+STAGED_CASES = {
+    "zlib", "jansson", "cmark", "libyaml", "miniz", "miniz-amalgamated", "json-c",
+    "zlib-ng", "libcbor", "xxhash", "cpu-features", "double-conversion",
+}
 CASES = {
+    "double-conversion": (
+        "google/double-conversion", "v3.4.0", "42fd4d980ea86426e457b24bdfa835a6f5ad9517ddb01cdb42b99ab9c8dd5dc9",
+        "DoubleConversion", [".", "--module-name", "DoubleConversion", "--link-library", "m@linux",
+         *(f"--export-header=double-conversion/{header}=double-conversion/{header}"
+           for header in ("double-conversion.h", "double-to-string.h", "string-to-double.h", "utils.h")),
+         "-DBUILD_SHARED_LIBS=OFF", "-DBUILD_TESTING=OFF", "-DCMAKE_CXX_STANDARD=17",
+         "-DCMAKE_CXX_EXTENSIONS=OFF", "-DCMAKE_BUILD_TYPE=SwiftPM"],
+        """#include <double-conversion/double-conversion.h>
+
+int main() {
+    const double_conversion::StringToDoubleConverter converter(
+        double_conversion::StringToDoubleConverter::NO_FLAGS, 0.0, -1.0, nullptr, nullptr);
+    constexpr char input[] = "-42125e-3";
+    int processed = 0;
+    constexpr int length = sizeof(input) - 1;
+    const double value = converter.StringToDouble(input, length, &processed);
+    return (processed == length && value == -42.125) ? 0 : 1;
+}""",
+    ),
     "cpu-features": (
         "google/cpu_features", "v0.10.1", "52639b380fced11d738f8b151dbfee63fb94957731d07f1966c812e5b90cbad4",
         "cpu_features", [".", "--export-header", "include/cpu_features_macros.h",
@@ -292,7 +315,7 @@ def verify(key):
             f.extractall(work, filter="data")
         source = next(p for p in work.iterdir() if p.is_dir())
         converter = os.environ.get("CMAKE2SPM_BIN", str(ROOT / "build" / "cmake2spm"))
-        target = {"pugixml": "pugixml-static", "yaml-cpp": "yaml-cpp", "json-c": "json-c", "zlib-ng": "zlib-ng", "libcbor": "cbor"}.get(key, module)
+        target = {"double-conversion": "double-conversion", "pugixml": "pugixml-static", "yaml-cpp": "yaml-cpp", "json-c": "json-c", "zlib-ng": "zlib-ng", "libcbor": "cbor"}.get(key, module)
         if key in {"xxhash", "pugixml", "brotli", "zlib"}:
             definitions = [arg for arg in args if arg.startswith("-D")]
             result = subprocess.run(
@@ -311,7 +334,7 @@ def verify(key):
                            "arm64": "cpuinfo_aarch64.h"}[machine]
             args = [*args, "--export-header", f"include/{arch_header}"]
         original = source
-        if key in {"zlib", "jansson", "cmark", "libyaml", "miniz", "miniz-amalgamated", "json-c", "zlib-ng", "libcbor", "xxhash", "cpu-features"}:
+        if key in STAGED_CASES:
             before = {path.relative_to(original): path.read_bytes()
                       for path in original.rglob("*") if path.is_file()}
             source = work / "staged"
@@ -328,11 +351,16 @@ def verify(key):
             subprocess.run(command, env=dict(os.environ, CMAKE_GENERATOR="Ninja Multi-Config"), check=True)
         else:
             subprocess.run(command, check=True)
-        if key in {"zlib", "jansson", "cmark", "libyaml", "miniz", "miniz-amalgamated", "json-c", "zlib-ng", "libcbor", "xxhash", "cpu-features"}:
+        if key in STAGED_CASES:
             after = {path.relative_to(original): path.read_bytes()
                      for path in original.rglob("*") if path.is_file()}
             if before != after:
                 raise RuntimeError(f"Staging changed files in the original {key} checkout")
+        if key == "double-conversion":
+            manifest = (source / "Package.swift").read_text()
+            if '.linkedLibrary("m", .when(platforms: [.linux]))' not in manifest:
+                raise RuntimeError("double-conversion must carry the explicit Linux math library")
+
         if key == "zlib-ng":
             manifest = (source / "Package.swift").read_text()
             exports = source / "SwiftPMHeaders/ZlibNG"
@@ -464,7 +492,7 @@ def verify(key):
         consumer = work / "consumer"
         (consumer / "Sources" / "Smoke").mkdir(parents=True)
         settings = ", swiftSettings: [.interoperabilityMode(.Cxx)]" if key == "pugixml" else ""
-        dialect = {"pugixml": "cxx17", "fmt": "cxx17", "yaml-cpp": "gnucxx11"}.get(key)
+        dialect = {"double-conversion": "cxx17", "pugixml": "cxx17", "fmt": "cxx17", "yaml-cpp": "gnucxx11"}.get(key)
         standard = f",\n    cxxLanguageStandard: .{dialect}" if dialect else ""
         (consumer / "Package.swift").write_text(f"""// swift-tools-version: 5.9
 import PackageDescription
@@ -475,7 +503,7 @@ let package = Package(
 )
 """)
         source_dir = consumer / "Sources" / "Smoke"
-        if key in {"fmt", "yaml-cpp"}:
+        if key in {"fmt", "yaml-cpp", "double-conversion"}:
             (source_dir / "main.cpp").write_text(body + "\n")
         else:
             (source_dir / "main.swift").write_text(f"import {module}\n{body}\n")
