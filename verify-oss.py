@@ -1,0 +1,89 @@
+"""Download pinned source archives; build and exercise each from a separate Swift package."""
+from concurrent.futures import ThreadPoolExecutor
+from hashlib import sha256
+from pathlib import Path
+import os
+import subprocess
+import sys
+import tarfile
+import tempfile
+import urllib.request
+
+ROOT = Path(__file__).resolve().parent
+CASES = {
+    "cjson": (
+        "DaveGamble/cJSON", "v1.7.19", "7fa616e3046edfa7a28a32d5f9eacfd23f92900fe1f8ccd988c1662f30454562",
+        "cjson", [".", "--header", "cJSON.h", "-DCMAKE_POLICY_VERSION_MINIMUM=3.5",
+         "-DBUILD_SHARED_LIBS=OFF", "-DENABLE_CJSON_TEST=OFF", "-DENABLE_CUSTOM_COMPILER_FLAGS=OFF",
+         "--omit-flag=-fvisibility=hidden"],
+        'let parsed = cJSON_Parse("[123]")!\ndefer { cJSON_Delete(parsed) }\nprecondition(cJSON_GetArrayItem(parsed, 0).pointee.valueint == 123)',
+    ),
+    "xxhash": (
+        "Cyan4973/xxHash", "v0.8.3", "aae608dfe8213dfd05d909a57718ef82f30722c392344583d3f39050c7f29a80",
+        "xxhash", ["cmake_unofficial", "--header", "xxhash.h", "-DBUILD_SHARED_LIBS=OFF",
+         "-DXXHASH_BUILD_XXHSUM=OFF", "-DCMAKE_BUILD_TYPE=SwiftPM"],
+        "precondition(XXH32(nil, 0, 0) == 0x02CC5D05)",
+    ),
+    "lz4": (
+        "lz4/lz4", "v1.10.0", "537512904744b35e232912055ccf8ec66d768639ff3abe5788d90d792ec5f48b",
+        "lz4_static", ["build/cmake", "--header", "lib/lz4.h", "--header", "lib/lz4hc.h",
+         "--header", "lib/lz4frame.h", "--header", "lib/lz4file.h", "-DBUILD_SHARED_LIBS=OFF",
+         "-DBUILD_STATIC_LIBS=ON", "-DLZ4_BUILD_CLI=OFF", "--omit-flag=-fPIC"],
+        """let input: [CChar] = [1, 2, 3, 4]
+var compressed = [CChar](repeating: 0, count: Int(LZ4_compressBound(4)))
+let capacity = Int32(compressed.count)
+let count = LZ4_compress_default(input, &compressed, 4, capacity)
+precondition(count > 0)
+var output = [CChar](repeating: 0, count: 4)
+precondition(LZ4_decompress_safe(compressed, &output, count, 4) == 4 && output == input)""",
+    ),
+}
+
+
+def verify(key):
+    repo, tag, digest, module, (cmake_source, *args), body = CASES[key]
+    with tempfile.TemporaryDirectory(prefix=key + "-spm-") as tmp:
+        work = Path(tmp)
+        archive = work / "source.tar.gz"
+        local_cache = os.environ.get("CMAKE2SPM_FIXTURE_CACHE")
+        if local_cache:
+            archive.write_bytes((Path(local_cache) / (key + ".tgz")).read_bytes())
+        else:
+            with urllib.request.urlopen(f"https://codeload.github.com/{repo}/tar.gz/refs/tags/{tag}", timeout=60) as f:
+                archive.write_bytes(f.read(20_000_001))
+        if sha256(archive.read_bytes()).hexdigest() != digest:
+            raise ValueError(f"{key}: archive SHA-256 mismatch")
+        with tarfile.open(archive) as f:
+            f.extractall(work, filter="data")
+        source = next(p for p in work.iterdir() if p.is_dir())
+        subprocess.run([sys.executable, str(ROOT / "cmake2spm.py"), str(source), module,
+                        "--cmake-source", cmake_source, *args], check=True)
+        cmakelists = source / cmake_source / "CMakeLists.txt"
+        cmakelists.rename(work / "original-CMakeLists.txt")
+        block = work / "bin"
+        block.mkdir()
+        (block / "cmake").write_text("#!/bin/sh\necho 'Unexpected CMake invocation' >&2\nexit 99\n")
+        (block / "cmake").chmod(0o755)
+        env = dict(os.environ, PATH=str(block) + os.pathsep + os.environ["PATH"])
+        consumer = work / "consumer"
+        (consumer / "Sources" / "Smoke").mkdir(parents=True)
+        (consumer / "Package.swift").write_text(f"""// swift-tools-version: 5.9
+import PackageDescription
+let package = Package(
+    name: "Smoke",
+    dependencies: [.package(name: "Fixture", path: "../{source.name}")],
+    targets: [.executableTarget(name: "Smoke", dependencies: [.product(name: "{module}", package: "Fixture")])]
+)
+""")
+        (consumer / "Sources" / "Smoke" / "main.swift").write_text(
+            f"import {module}\n{body}\nprint(\"PASS: {repo} {tag}\")\n"
+        )
+        for configuration in ("debug", "release"):
+            subprocess.run(["swift", "run", "--package-path", str(consumer), "-c", configuration, "Smoke"],
+                           env=env, check=True)
+
+
+if __name__ == "__main__":
+    cases = sys.argv[1:] or list(CASES)
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        list(pool.map(verify, cases))

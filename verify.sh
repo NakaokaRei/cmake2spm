@@ -1,0 +1,21 @@
+#!/bin/sh
+set -eu
+demo=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+mkdir "$work/CAdder" "$work/Consumer" "$work/no-cmake"
+cp -R "$demo/CAdder/CMakeLists.txt" "$demo/CAdder/include" "$demo/CAdder/src" "$work/CAdder/"
+cp -R "$demo/Consumer/Package.swift" "$demo/Consumer/Sources" "$work/Consumer/"
+python3 "$demo/cmake2spm.py" "$work/CAdder" CAdder --headers include
+grep -F '.define("ADDER_BIAS", to: "1")' "$work/CAdder/Package.swift" >/dev/null
+if python3 "$demo/cmake2spm.py" "$work/CAdder" CAdder --headers include; then
+    echo 'Generator should refuse to overwrite Package.swift' >&2
+    exit 1
+fi
+mv "$work/CAdder/CMakeLists.txt" "$work/original-CMakeLists.txt"
+printf '#!/bin/sh\necho "SwiftPM attempted to run CMake" >&2\nexit 99\n' > "$work/no-cmake/cmake"
+chmod +x "$work/no-cmake/cmake"
+PATH="$work/no-cmake:$PATH" swift build --package-path "$work/CAdder"
+result=$(PATH="$work/no-cmake:$PATH" swift run --package-path "$work/Consumer" Consumer)
+test "$result" = "42"
+printf 'Swift consumer linked the C library and returned %s\n' "$result"
