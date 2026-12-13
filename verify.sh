@@ -359,3 +359,55 @@ PATH="$work/no-cmake:$PATH" swift build --package-path "$work/CAdder"
 result=$(PATH="$work/no-cmake:$PATH" swift run --package-path "$work/Consumer" Consumer)
 test "$result" = "42"
 printf 'Swift consumer linked the C library and returned %s\n' "$result"
+
+
+mkdir -p "$work/ExecGraph"
+cat > "$work/ExecGraph/CMakeLists.txt" <<'CMAKE'
+cmake_minimum_required(VERSION 4.2)
+project(ExecGraph LANGUAGES C)
+add_executable(Tool main.c)
+add_library(Lib STATIC library.c)
+add_executable(LinkedTool linked.c)
+target_link_libraries(LinkedTool PRIVATE Lib)
+if(EXTRA_LINK_OPTION)
+    target_link_options(Tool PRIVATE "-fuse-ld=unrecognized")
+endif()
+if(EXTRA_SYSTEM_LIBRARY)
+    target_link_libraries(Tool PRIVATE m)
+endif()
+if(EXTRA_TRANSITIVE_DEP)
+    add_library(Deep STATIC deep.c)
+    target_link_libraries(Lib PRIVATE Deep)
+endif()
+CMAKE
+printf 'int main(void) { return 0; }\n' > "$work/ExecGraph/main.c"
+printf 'int answer(void) { return 42; }\n' > "$work/ExecGraph/library.c"
+printf 'int answer(void); int main(void) { return answer() != 42; }\n' > "$work/ExecGraph/linked.c"
+printf 'int deep(void) { return 1; }\n' > "$work/ExecGraph/deep.c"
+reject_exe() {
+    diagnostic=$1
+    shift
+    if "$bin" "$work/ExecGraph" "$@" --executable --stage-dir "$work/ExecOut" >"$work/exec.log" 2>&1; then
+        echo "Unexpected executable conversion: $*" >&2
+        exit 1
+    fi
+    grep -F -- "$diagnostic" "$work/exec.log" >/dev/null
+    test ! -e "$work/ExecOut"
+}
+reject_exe '--executable requires a CMake EXECUTABLE target.' Lib
+reject_exe 'does not accept public header options' Tool --header main.h
+reject_exe 'does not accept extra linker libraries' Tool --link-library m
+reject_exe 'Unsupported executable link flag' Tool -DEXTRA_LINK_OPTION=ON
+reject_exe 'requires an in-tree static dependency' Tool -DEXTRA_SYSTEM_LIBRARY=ON
+reject_exe 'Executable dependencies must be leaf static libraries' LinkedTool -DEXTRA_TRANSITIVE_DEP=ON
+"$bin" "$work/ExecGraph" Tool --executable --print-manifest >"$work/tool.swift"
+grep -F '.executableTarget(' "$work/tool.swift" >/dev/null
+test ! -e "$work/ExecGraph/Package.swift"
+"$bin" "$work/ExecGraph" Tool --executable --stage-dir "$work/Standalone"
+cmp "$work/tool.swift" "$work/Standalone/Package.swift"
+"$bin" "$work/ExecGraph" LinkedTool --executable --stage-dir "$work/ExecOut"
+grep -F 'dependencies: ["Lib"]' "$work/ExecOut/Package.swift" >/dev/null
+for pair in Standalone:Tool ExecOut:LinkedTool; do
+    rm "$work/${pair%:*}/CMakeLists.txt"
+    PATH="$work/no-cmake:$PATH" swift run --package-path "$work/${pair%:*}" "${pair#*:}"
+done

@@ -18,6 +18,9 @@ bool populated(const Json &obj, const std::string &key);
 Strings split_flags(const std::string &flags);
 void strip_native_arch(Strings &flags);
 void validate_shared_link(const Json &link);
+fs::path read_static_archive(const Json &target, const fs::path &build_root);
+void validate_executable_link(const Json &link, const fs::path &build_root,
+                              const fs::path &expected_archive);
 std::set<fs::path> read_object_artifacts(const Json &target, const fs::path &build_root);
 
 } // namespace cmake2spm

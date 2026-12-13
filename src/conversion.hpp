@@ -13,6 +13,7 @@ namespace fs = std::filesystem;
 struct Options {
     bool list_targets = false;
     bool print_manifest = false;
+    bool executable = false;
     fs::path project, stage_dir;
     std::string target, module_name, headers, configuration, cmake_source = ".";
     Strings header, defines, omit, extra_libraries, generated_headers, generated_sources, exported_headers, stage_excludes;

@@ -177,6 +177,49 @@ void validate_shared_link(const Json &link) {
     }
 }
 
+fs::path read_static_archive(const Json &target, const fs::path &build_root) {
+    const auto artifacts = target.value("artifacts", Json::array());
+    if (artifacts.size() != 1) fail("Expected exactly one static dependency archive.");
+    const auto path = fs::weakly_canonical(build_root / artifacts.at(0).at("path").get<std::string>());
+    if (!within(build_root, path) || path.extension() != ".a")
+        fail("Invalid static dependency archive: " + path.string());
+    return path;
+}
+
+void validate_executable_link(const Json &link, const fs::path &build_root,
+                              const fs::path &expected_archive) {
+    if (populated(link, "lto") || populated(link, "sysroot"))
+        fail("LTO and custom sysroots are not supported for executables.");
+    bool matched = false;
+    Strings flags;
+    for (const auto &entry : link.value("commandFragments", Json::array())) {
+        const auto &fragment = entry.at("fragment").get<std::string>();
+        const auto tokens = split_flags(fragment);
+        if (tokens.empty()) continue;
+        const auto &role = entry.at("role");
+        if (role == "flags") {
+            flags.insert(flags.end(), tokens.begin(), tokens.end());
+        } else if (!matched && role == "libraries" && tokens.size() == 1 &&
+                   !tokens.front().empty() && tokens.front().front() != '-' &&
+                   !expected_archive.empty() &&
+                   fs::weakly_canonical(build_root / tokens.front()) == expected_archive) {
+            matched = true;
+        } else {
+            fail("Unsupported executable link fragment: " + fragment);
+        }
+    }
+    strip_native_arch(flags);
+    for (const auto &flag : flags) {
+#if defined(__APPLE__)
+        // CMake's Darwin driver defaults. No search paths or dylib inputs are accepted.
+        if (flag == "-Wl,-search_paths_first" || flag == "-Wl,-headerpad_max_install_names") continue;
+#endif
+        fail("Unsupported executable link flag: " + flag);
+    }
+    if (!expected_archive.empty() && !matched)
+        fail("Executable link command did not contain its declared dependency archive.");
+}
+
 std::set<fs::path> read_object_artifacts(const Json &target, const fs::path &build_root) {
     const auto name = target.at("name").get<std::string>();
     std::set<fs::path> artifacts;

@@ -15,7 +15,7 @@ std::string swift(const std::string &value) {
 }
 
 std::string render_manifest(const fs::path &root, const std::string &module_name,
-                            const std::map<std::string, Target> &converted, bool dynamic,
+                            const std::map<std::string, Target> &converted, const Target &primary,
                             const std::string &c_dialect, const std::string &cxx_standard) {
     const auto name = swift(module_name);
     std::ostringstream output;
@@ -24,21 +24,23 @@ std::string render_manifest(const fs::path &root, const std::string &module_name
            << "import PackageDescription\n\n"
            << "let package = Package(\n"
            << "    name: " << name << ",\n"
-           << "    products: [.library(name: " << name << (dynamic ? ", type: .dynamic" : "")
+           << "    products: [." << (primary.executable ? "executable" : "library")
+           << "(name: " << name << (primary.dynamic ? ", type: .dynamic" : "")
            << ", targets: [" << name << "])],\n"
            << "    targets: [\n";
     bool first = true;
     for (const auto &[id, target] : converted) {
         if (!first) output << ",\n";
         first = false;
-        output << "        .target(\n"
+        output << (target.executable ? "        .executableTarget(\n" : "        .target(\n")
                << "            name: " << swift(target.name) << ",\n";
         if (!target.dependencies.empty())
             output << "            dependencies: [" << join(target.dependencies) << "],\n";
         output << "            path: \".\",\n"
-               << "            sources: [" << join(target.sources) << "],\n"
-               << "            publicHeadersPath: " << swift(target.headers.lexically_relative(root).generic_string()) << ",\n"
-               << (target.cxx ? "            cxxSettings: [" : "            cSettings: [") << join(target.settings) << "],\n"
+               << "            sources: [" << join(target.sources) << "],\n";
+        if (!target.executable)
+            output << "            publicHeadersPath: " << swift(target.headers.lexically_relative(root).generic_string()) << ",\n";
+        output << (target.cxx ? "            cxxSettings: [" : "            cSettings: [") << join(target.settings) << "],\n"
                << "            linkerSettings: [" << join(target.libraries) << "]\n"
                << "        )";
     }
