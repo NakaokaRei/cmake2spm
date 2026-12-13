@@ -10,6 +10,10 @@ import tempfile
 import urllib.request
 
 ROOT = Path(__file__).resolve().parent
+JSON_C_HEADERS = ("json.h", "json_config.h", "arraylist.h", "debug.h", "json_c_version.h",
+                  "json_inttypes.h", "json_object.h", "json_object_iterator.h", "json_tokener.h",
+                  "json_types.h", "json_util.h", "json_visit.h", "linkhash.h", "printbuf.h",
+                  "json_pointer.h", "json_patch.h")
 CASES = {
     "cjson": (
         "DaveGamble/cJSON", "v1.7.19", "7fa616e3046edfa7a28a32d5f9eacfd23f92900fe1f8ccd988c1662f30454562",
@@ -130,6 +134,25 @@ int main() {
     return node["answer"][1].as<int>() == 42 ? 0 : 1;
 }""",
     ),
+    "json-c": (
+        "json-c/json-c", "json-c-0.19-20260627",
+        "f17a6d7d265cf840dfd8f0f46a606d98c6b5b26dc7cfe27275d1546a213086c8",
+        "JSONC", [".", "--module-name", "JSONC", "--stage-exclude", "tests",
+         *[item for header in JSON_C_HEADERS for item in ("--export-header", header)],
+         "--generated-header", "config.h", "--generated-header", "json.h",
+         "--generated-header", "json_config.h", "-DBUILD_TESTING=OFF", "-DBUILD_APPS=OFF",
+         "-DBUILD_SHARED_LIBS=OFF", "-DDISABLE_WERROR=ON", "-DDISABLE_EXTRA_LIBS=ON",
+         "-DCMAKE_BUILD_TYPE=SwiftPM", "--omit-flag=-ffunction-sections",
+         "--omit-flag=-fdata-sections", "--omit-flag=-Wall", "--omit-flag=-Wcast-qual",
+         "--omit-flag=-Wno-error=deprecated-declarations", "--omit-flag=-Wextra",
+         "--omit-flag=-Wwrite-strings", "--omit-flag=-Wno-unused-parameter",
+         "--omit-flag=-Wstrict-prototypes", "--omit-flag=-Wno-shorten-64-to-32", "--omit-flag=-fPIC"],
+        """let root = json_tokener_parse(#"{"outer":{"answer":42}}"#)!
+defer { _ = json_object_put(root) }
+var value: OpaquePointer?
+precondition(json_pointer_get(root, "/outer/answer", &value) == 0)
+precondition(json_object_get_int(value) == 42)""",
+    ),
     "jansson": (
         "akheron/jansson", "v2.14.1", "979210eaffdffbcf54cfc34d047fccde13f21b529a381df26db871d886f729a4",
         "jansson", [".", "--header", "src/jansson.h",
@@ -176,7 +199,7 @@ def verify(key):
             f.extractall(work, filter="data")
         source = next(p for p in work.iterdir() if p.is_dir())
         converter = os.environ.get("CMAKE2SPM_BIN", str(ROOT / "build" / "cmake2spm"))
-        target = {"pugixml": "pugixml-static", "yaml-cpp": "yaml-cpp"}.get(key, module)
+        target = {"pugixml": "pugixml-static", "yaml-cpp": "yaml-cpp", "json-c": "json-c"}.get(key, module)
         if key in {"xxhash", "pugixml", "brotli", "zlib"}:
             definitions = [arg for arg in args if arg.startswith("-D")]
             result = subprocess.run(
@@ -190,14 +213,14 @@ def verify(key):
             if (source / "Package.swift").exists():
                 raise RuntimeError("Discovery must not write a manifest")
         original = source
-        if key in {"zlib", "jansson", "cmark", "libyaml", "miniz"}:
+        if key in {"zlib", "jansson", "cmark", "libyaml", "miniz", "json-c"}:
             before = {path.relative_to(original): path.read_bytes()
                       for path in original.rglob("*") if path.is_file()}
             source = work / "staged"
             args = [*args, "--stage-dir", str(source)]
         subprocess.run([converter, str(original), target,
                         "--cmake-source", cmake_source, *args], check=True)
-        if key in {"zlib", "jansson", "cmark", "libyaml", "miniz"}:
+        if key in {"zlib", "jansson", "cmark", "libyaml", "miniz", "json-c"}:
             after = {path.relative_to(original): path.read_bytes()
                      for path in original.rglob("*") if path.is_file()}
             if before != after:
@@ -251,6 +274,15 @@ def verify(key):
             if not all(marker in manifest for marker in ('name: "pugixml"', "cxxSettings:",
                        "cxxLanguageStandard: .cxx17", '.linkedLibrary("m", .when(platforms: [.linux]))')):
                 raise RuntimeError("The generated pugixml manifest omitted C++ or link settings")
+        if key == "json-c":
+            manifest = (source / "Package.swift").read_text()
+            public = source / "SwiftPMHeaders/JSONC"
+            if ('.define("_REENTRANT")' not in manifest
+                    or {p.name for p in public.iterdir()} != set(JSON_C_HEADERS)
+                    or not (source / "config.h").is_file()
+                    or (source / "tests").exists()
+                    or not (original / "tests/test_parse.test").is_symlink()):
+                raise RuntimeError("json-c must retain its compile definition and separate test/private inputs")
         if key == "miniz":
             manifest = (source / "Package.swift").read_text()
             if "cLanguageStandard: .gnu90" not in manifest or not (source / "miniz_export.h").is_file():

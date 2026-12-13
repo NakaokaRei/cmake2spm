@@ -1,5 +1,6 @@
 #include "files.hpp"
 
+#include <algorithm>
 #include <cerrno>
 #include <cstdlib>
 #include <stdexcept>
@@ -54,10 +55,20 @@ bool header_extension(const fs::path &path) {
     return extension == ".h" || extension == ".hpp" || extension == ".hh" || extension == ".hxx";
 }
 
-void copy_checkout(const fs::path &source, const fs::path &staged) {
+void copy_checkout(const fs::path &source, const fs::path &staged, const Strings &excluded_dirs) {
+    std::set<fs::path> excludes;
+    for (const fs::path dir : excluded_dirs) {
+        auto path = (source / dir).lexically_normal();
+        if (path.filename().empty()) path = path.parent_path();
+        if (dir.empty() || dir.is_absolute() || std::find(dir.begin(), dir.end(), "..") != dir.end() ||
+            path == source || !within(source, path) || path != fs::weakly_canonical(path) ||
+            !fs::is_directory(path))
+            fail("--stage-exclude must name an existing directory inside the project without symlinks: " + dir.string());
+        excludes.insert(path);
+    }
     for (auto entry = fs::recursive_directory_iterator(source); entry != fs::recursive_directory_iterator(); ++entry) {
         const auto name = entry->path().filename();
-        if (name == ".git" || name == ".build" || name == ".swiftpm") {
+        if (excludes.count(entry->path()) || name == ".git" || name == ".build" || name == ".swiftpm") {
             entry.disable_recursion_pending();
             continue;
         }

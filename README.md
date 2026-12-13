@@ -45,6 +45,7 @@ fixtures are downloaded to temporary directories, not vendored.
 | [miniz](https://github.com/richgel999/miniz) | 3.1.2 | Compress and decompress from Swift, preserving GNU C90 and a generated export header |
 | [LibYAML](https://github.com/yaml/libyaml) | 0.2.5 | Parse YAML from Swift with GNU C99 and a private generated config header |
 | [yaml-cpp](https://github.com/jbeder/yaml-cpp) | 0.9.0 | Parse YAML from C++ while preserving GNU C++11 |
+| [json-c](https://github.com/json-c/json-c) | 0.19 | Resolve a JSON Pointer from Swift, with test-only files excluded and compiler macro preserved |
 | [Jansson](https://github.com/akheron/jansson) | 2.14.1 | Read JSON from Swift using both private and public generated headers |
 | [cmark](https://github.com/commonmark/cmark) | 0.31.1 | Parse Markdown from Swift with ISO C99 and exactly three public headers |
 
@@ -76,7 +77,8 @@ CMake projects.
 The converter uses one evaluated CMake configuration and supports a single
 static library product with its in-tree static link dependencies. Each target
 must have one homogeneous C or C++ compile group, checked-in sources, in-tree includes and simple
-definitions. The system math library link (`m`) is supported. Generated sources, build-only dependencies, external targets and overlapping
+definitions. Simple attached compiler options such as `-DNAME=VALUE` are kept
+as SwiftPM definitions too; conflicting macro definitions are rejected. The system math library link (`m`) is supported. Generated sources, build-only dependencies, external targets and overlapping
 source files are not supported. Opt-in staged packages can include selected
 configure-time generated headers. Dependent targets are internal to the package: only the selected
 product is exported, and public headers must not require separate dependency
@@ -124,6 +126,13 @@ staged package, where it can replace the checkout's fallback header. Unlisted
 generated inputs are rejected. Configure-time outputs are host-specific;
 generate separately for each target environment. Staged mode protects the
 checkout from ordinary project configure writes, but does not sandbox CMake.
+
+Use repeatable `--stage-exclude DIR` to omit an existing, project-relative
+directory from the disposable discovery or staged conversion copy. This is
+useful when disabled test or documentation folders contain symlinks or large
+assets. Excluded directories must not be required for the configured build;
+choose the matching CMake options (for example, turn off tests). Files outside
+excluded directories still follow the regular-files-only staging rules.
 
 When a public header uses a quoted include and expects a generated header beside
 it, specify an additional staged copy with `--generated-header BUILD_PATH=ALIAS`.

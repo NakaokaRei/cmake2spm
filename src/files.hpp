@@ -22,7 +22,7 @@ void create_file(const fs::path &file, const std::string &content);
 bool within(const fs::path &root, const fs::path &path);
 bool exists_any(const fs::path &path);
 bool header_extension(const fs::path &path);
-void copy_checkout(const fs::path &source, const fs::path &staged);
+void copy_checkout(const fs::path &source, const fs::path &staged, const Strings &excluded_dirs);
 
 std::set<fs::path> stage_generated_headers(const fs::path &root, const fs::path &build_root,
                                             const Strings &requested_paths);

@@ -7,7 +7,10 @@ trap 'rm -rf "$work"' EXIT
 mkdir "$work/CAdder" "$work/Consumer" "$work/no-cmake"
 cp -R "$demo/CAdder/CMakeLists.txt" "$demo/CAdder/include" "$demo/CAdder/src" "$work/CAdder/"
 cp -R "$demo/Consumer/Package.swift" "$demo/Consumer/Sources" "$work/Consumer/"
+printf '\ntarget_compile_options(CAdder PRIVATE -DRAW_DEFINITION=42)\n' >> "$work/CAdder/CMakeLists.txt"
+printf '\n#if !defined(RAW_DEFINITION) || RAW_DEFINITION != 42\n#error missing forwarded definition\n#endif\n' >> "$work/CAdder/src/adder.c"
 "$bin" "$work/CAdder" CAdder --headers include
+grep -F '.define("RAW_DEFINITION", to: "42")' "$work/CAdder/Package.swift" >/dev/null
 grep -F '.define("ADDER_BIAS", to: "1")' "$work/CAdder/Package.swift" >/dev/null
 if "$bin" "$work/CAdder" CAdder --headers include; then
     echo 'Generator should refuse to overwrite Package.swift' >&2
@@ -22,6 +25,15 @@ if "$bin" "$work/BadTarget" CAdder --headers include >"$work/bad.log" 2>&1; then
 fi
 grep -E 'Custom or object build inputs|Unsupported non-link build dependency' "$work/bad.log" >/dev/null
 test ! -e "$work/BadTarget/Package.swift"
+mkdir "$work/Conflict"
+cp -R "$demo/CAdder/CMakeLists.txt" "$demo/CAdder/include" "$demo/CAdder/src" "$work/Conflict/"
+printf '\ntarget_compile_options(CAdder PRIVATE -DADDER_BIAS=2)\n' >> "$work/Conflict/CMakeLists.txt"
+if "$bin" "$work/Conflict" CAdder --headers include >"$work/conflict.log" 2>&1; then
+    echo 'Generator should reject conflicting compile definitions' >&2
+    exit 1
+fi
+grep -F 'Conflicting definitions for macro: ADDER_BIAS' "$work/conflict.log" >/dev/null
+test ! -e "$work/Conflict/Package.swift"
 mkdir "$work/Reserved"
 printf 'preserve me\n' > "$work/Reserved/keep"
 if "$bin" "$work/BadTarget" CAdder --headers include --stage-dir "$work/Reserved" >"$work/stage.log" 2>&1; then
@@ -106,7 +118,9 @@ endif()
 CMAKE
 printf 'int main(void) { return 0; }\n' > "$work/Discovery/project/main.c"
 printf 'leave this alone\n' > "$work/Discovery/Package.swift"
-"$bin" "$work/Discovery" --list-targets --cmake-source project -DENABLE_SECOND=ON \
+mkdir "$work/Discovery/optional"
+ln -s nowhere "$work/Discovery/optional/not-a-file"
+"$bin" "$work/Discovery" --list-targets --cmake-source project --stage-exclude optional/ -DENABLE_SECOND=ON \
     >"$work/targets.txt" 2>"$work/targets.log"
 printf 'First\tSTATIC_LIBRARY\nSecond\tSTATIC_LIBRARY\nTool\tEXECUTABLE\n' >"$work/expected.txt"
 cmp "$work/targets.txt" "$work/expected.txt"
@@ -119,6 +133,13 @@ if "$bin" "$work/Discovery" --list-targets --cmake-source ../CAdder >"$work/targ
 fi
 test ! -s "$work/targets.txt"
 grep -F 'relative CMake directory inside the project' "$work/targets.log" >/dev/null
+if "$bin" "$work/Discovery" --list-targets --cmake-source project --stage-exclude ../CAdder >"$work/targets.txt" 2>"$work/targets.log"; then
+    echo 'Discovery should reject an exclusion outside the project' >&2
+    exit 1
+fi
+test ! -s "$work/targets.txt"
+grep -F 'must name an existing directory inside the project' "$work/targets.log" >/dev/null
+test -L "$work/Discovery/optional/not-a-file"
 if "$bin" "$work/Discovery" --list-targets --headers include >"$work/targets.txt" 2>"$work/targets.log"; then
     echo 'Discovery should reject conversion-only options' >&2
     exit 1

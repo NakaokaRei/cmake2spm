@@ -190,6 +190,14 @@ void convert(const Options &o) {
         } else {
             c_dialects.insert("");
         }
+        Strings definitions;
+        for (const auto &entry : group.value("defines", Json::array()))
+            definitions.push_back(entry.at("define").get<std::string>());
+        flags.erase(std::remove_if(flags.begin(), flags.end(), [&](const std::string &flag) {
+            if (flag.rfind("-D", 0) != 0 || flag.size() == 2) return false;
+            definitions.push_back(flag.substr(2));
+            return true;
+        }), flags.end());
         Strings unsupported;
         for (const auto &flag : flags)
             if (std::find(o.omit.begin(), o.omit.end(), flag) == o.omit.end()) unsupported.push_back(flag);
@@ -229,11 +237,16 @@ void convert(const Options &o) {
                     settings.push_back(setting);
             }
         }
-        for (const auto &entry : group.value("defines", Json::array())) {
-            const auto value = entry.at("define").get<std::string>();
+        std::map<std::string, std::string> unique_macros;
+        for (const auto &value : definitions) {
             const auto equals = value.find('=');
             const auto key = value.substr(0, equals);
             if (!std::regex_match(key, std::regex("[A-Za-z_][A-Za-z0-9_]*"))) fail("Invalid macro: " + key);
+            const auto [existing, inserted] = unique_macros.emplace(key, value);
+            if (!inserted) {
+                if (existing->second != value) fail("Conflicting definitions for macro: " + key);
+                continue;
+            }
             settings.push_back(".define(" + swift(key) +
                                (equals == std::string::npos ? "" : ", to: " + swift(value.substr(equals + 1))) + ")");
         }
@@ -294,7 +307,7 @@ void generate(Options options) {
         fail("--stage-dir must be a new directory outside the input project.");
     if (!fs::create_directory(staged)) fail("Cannot reserve the staging directory.");
     try {
-        copy_checkout(source, staged);
+        copy_checkout(source, staged, options.stage_excludes);
         options.project = staged;
         convert(options);
     } catch (...) {
