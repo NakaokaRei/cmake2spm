@@ -13,7 +13,7 @@ using cmake2spm::Strings;
 const char *usage =
     "Usage: cmake2spm PROJECT TARGET (--headers DIR | --header FILE... | --export-header FILE[=DEST]...) "
     "[--cmake-source DIR] [--configuration NAME] [--module-name NAME] [--link-library NAME[@linux|@macos] ...] "
-    "[--stage-dir NEW_DIR --stage-exclude DIR ... --generated-header BUILD_HEADER[=STAGED_ALIAS] ...] "
+    "[--stage-dir NEW_DIR --stage-exclude DIR ... --generated-header BUILD_HEADER[=STAGED_ALIAS] ... --generated-source BUILD_C_FILE ...] "
     "[-DNAME=VALUE ...] [--omit-flag=FLAG ...]\n"
     "       cmake2spm PROJECT --list-targets [--cmake-source DIR] [--configuration NAME] [--stage-exclude DIR ...] [-DNAME=VALUE ...]";
 
@@ -44,6 +44,7 @@ Options parse(int argc, char **argv) {
         else if (option == "--stage-dir") o.stage_dir = value();
         else if (option == "--stage-exclude") o.stage_excludes.push_back(value());
         else if (option == "--generated-header") o.generated_headers.push_back(value());
+        else if (option == "--generated-source") o.generated_sources.push_back(value());
         else if (option == "--omit-flag") o.omit.push_back(value());
         else if (arg == "-D") o.defines.push_back(value());
         else if (arg.rfind("-D", 0) == 0) o.defines.push_back(arg.substr(2));
@@ -56,7 +57,7 @@ Options parse(int argc, char **argv) {
     if (o.list_targets) {
         if (positional.size() != 1 || header_modes != 0 || !o.module_name.empty() ||
             !o.extra_libraries.empty() || !o.stage_dir.empty() ||
-            !o.generated_headers.empty() || !o.omit.empty())
+            !o.generated_headers.empty() || !o.generated_sources.empty() || !o.omit.empty())
             fail("--list-targets accepts only PROJECT, --cmake-source, --configuration, --stage-exclude and -D options.");
         o.project = positional[0];
         return o;
@@ -69,6 +70,8 @@ Options parse(int argc, char **argv) {
         fail("Set --module-name to a valid Swift module identifier.");
     if (!o.stage_excludes.empty() && o.stage_dir.empty())
         fail("--stage-exclude requires --stage-dir or --list-targets.");
+    if (!o.generated_sources.empty() && o.stage_dir.empty())
+        fail("--generated-source requires --stage-dir to protect the original checkout.");
     if (!o.generated_headers.empty() && o.stage_dir.empty())
         fail("--generated-header requires --stage-dir to protect the original checkout.");
     if (!o.exported_headers.empty() && o.stage_dir.empty())

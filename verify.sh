@@ -162,6 +162,44 @@ CMAKE
     grep -F "cLanguageStandard: .gnu$dialect" "$package/Package.swift" >/dev/null
     swift build --package-path "$package"
 done
+mkdir -p "$work/GeneratedCopy/include"
+cat > "$work/GeneratedCopy/CMakeLists.txt" <<'CMAKE'
+cmake_minimum_required(VERSION 4.2)
+project(GeneratedCopy LANGUAGES C)
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/ready.c" "int value(void) { return 42; }\n")
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/unused.c" "int unused(void) { return 0; }\n")
+add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/later.c"
+    COMMAND ${CMAKE_COMMAND} -E touch "${CMAKE_CURRENT_BINARY_DIR}/later.c")
+add_library(GeneratedCopy STATIC "${CMAKE_CURRENT_BINARY_DIR}/ready.c")
+CMAKE
+printf 'int value(void);\n' > "$work/GeneratedCopy/include/value.h"
+generated() {
+    "$bin" "$work/GeneratedCopy" GeneratedCopy --headers include --stage-dir "$work/GeneratedOutput" "$@"
+}
+reject_generated() {
+    diagnostic=$1
+    shift
+    if generated "$@" >"$work/generated.log" 2>&1; then
+        echo 'Generator should reject an unsupported generated C input' >&2
+        exit 1
+    fi
+    grep -F "$diagnostic" "$work/generated.log" >/dev/null
+    test ! -e "$work/GeneratedOutput"
+}
+reject_generated 'Generated input is not an explicitly staged header or C source'
+reject_generated 'Missing configure-generated C source' --generated-source later.c
+reject_generated 'not compiled by the selected target graph' --generated-source ready.c --generated-source unused.c
+reject_generated 'Expected a relative configure-generated .c file' --generated-source ../ready.c
+printf '/* original file */\n' > "$work/GeneratedCopy/ready.c"
+reject_generated 'would overwrite or follow a staged input' --generated-source ready.c
+grep -Fx '/* original file */' "$work/GeneratedCopy/ready.c" >/dev/null
+rm "$work/GeneratedCopy/ready.c"
+generated --generated-source ready.c
+test ! -e "$work/GeneratedCopy/ready.c"
+test ! -e "$work/GeneratedCopy/Package.swift"
+grep -F 'sources: ["ready.c"]' "$work/GeneratedOutput/Package.swift" >/dev/null
+rm "$work/GeneratedOutput/CMakeLists.txt"
+PATH="$work/no-cmake:$PATH" swift build --package-path "$work/GeneratedOutput"
 mkdir -p "$work/ObjectGraph/include"
 cat > "$work/ObjectGraph/CMakeLists.txt" <<'CMAKE'
 cmake_minimum_required(VERSION 4.2)
