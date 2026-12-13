@@ -22,6 +22,19 @@ if "$bin" "$work/BadTarget" CAdder --headers include >"$work/bad.log" 2>&1; then
 fi
 grep -E 'Custom or object build inputs|Unsupported non-link build dependency' "$work/bad.log" >/dev/null
 test ! -e "$work/BadTarget/Package.swift"
+mkdir "$work/Reserved"
+printf 'preserve me\n' > "$work/Reserved/keep"
+if "$bin" "$work/BadTarget" CAdder --headers include --stage-dir "$work/Reserved" >"$work/stage.log" 2>&1; then
+    echo 'Generator should not overwrite an existing staging destination' >&2
+    exit 1
+fi
+grep -F 'must be a new directory' "$work/stage.log" >/dev/null
+grep -Fx 'preserve me' "$work/Reserved/keep" >/dev/null
+if "$bin" "$work/BadTarget" CAdder --headers include --stage-dir "$work/BadTarget/new" >"$work/stage.log" 2>&1; then
+    echo 'Generator should reject staging inside the original checkout' >&2
+    exit 1
+fi
+test ! -e "$work/BadTarget/new"
 mv "$work/CAdder/CMakeLists.txt" "$work/original-CMakeLists.txt"
 printf '#!/bin/sh\necho "SwiftPM attempted to run CMake" >&2\nexit 99\n' > "$work/no-cmake/cmake"
 chmod +x "$work/no-cmake/cmake"

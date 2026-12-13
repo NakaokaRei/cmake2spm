@@ -40,6 +40,7 @@ fixtures are downloaded to temporary directories, not vendored.
 | [LZ4](https://github.com/lz4/lz4) | 1.10.0 | Compress and decompress a byte array |
 | [Brotli](https://github.com/google/brotli) | 1.1.0 | Decode a byte array using the generated decoder and its common library |
 | [pugixml](https://github.com/zeux/pugixml) | 1.15 | Parse XML from Swift using C++ interoperability |
+| [zlib](https://github.com/madler/zlib) | 1.3.1 | Compress and decompress from a staged package using generated zconf.h |
 
 Verified locally on x86_64 Linux with CMake 4.5.1 and Swift 6.2.4.
 GitHub Actions runs the compatibility suite on Ubuntu 24.04 and macOS 15.
@@ -49,9 +50,9 @@ GitHub Actions runs the compatibility suite on Ubuntu 24.04 and macOS 15.
 The converter uses one evaluated CMake configuration and supports a single
 static library product with its in-tree static link dependencies. Each target
 must have one homogeneous C or C++ compile group, checked-in sources, in-tree includes and simple
-definitions. The system math library link (`m`) is supported. Generated or
-build-only dependencies, external targets and overlapping source files are not
-supported. Dependent targets are internal to the package: only the selected
+definitions. The system math library link (`m`) is supported. Generated sources, build-only dependencies, external targets and overlapping
+source files are not supported. Opt-in staged packages can include selected
+configure-time generated headers. Dependent targets are internal to the package: only the selected
 product is exported, and public headers must not require separate dependency
 module imports. It is not
 a translation of arbitrary CMake semantics. Unmapped flags and dependencies
@@ -69,4 +70,24 @@ invalid Swift module names such as `pugixml-static`. `--link-library m@linux`
 records the Linux math-library requirement for pugixml explicitly; the
 converter does not infer implicit compiler link choices.
 
-Next: generated headers (zlib).
+## Staged packages with generated headers
+
+For an upstream project that generates a header at CMake configure time or
+rewrites files in its own checkout during configure, use a new sibling output
+directory:
+
+```sh
+./build/cmake2spm /path/to/zlib-source zlibstatic \
+  --stage-dir /path/to/zlib-swiftpm --header zlib.h --generated-header zconf.h \
+  -DZLIB_BUILD_EXAMPLES=OFF -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+swift build --package-path /path/to/zlib-swiftpm
+```
+
+Staged mode copies the source tree (excluding Git and SwiftPM metadata) before
+running CMake. It requires a root CMakeLists.txt, regular files and directories,
+and an output directory that does not already exist. Each explicitly selected
+header is copied from the configure output to the same relative path in the
+staged package, where it can replace the checkout's fallback header. Unlisted
+generated inputs are rejected. Configure-time outputs are host-specific;
+generate separately for each target environment. Staged mode protects the
+checkout from ordinary project configure writes, but does not sandbox CMake.
