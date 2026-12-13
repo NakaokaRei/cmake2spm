@@ -71,8 +71,9 @@ fs::path find_reply_index(const fs::path &reply) {
 }
 } // namespace
 
-Json read_configuration(const fs::path &reply, const std::string &requested) {
+Json read_configuration(const fs::path &reply, const std::string &requested, std::string *generator) {
     const auto index = read_reply(find_reply_index(reply));
+    if (generator) *generator = index.at("cmake").at("generator").at("name").get<std::string>();
     const auto model = read_reply(reply_file(reply, index.at("reply").at("codemodel-v2")));
     if (model.at("version").at("major") != 2 || model.at("version").at("minor").get<int>() < 9)
         fail("CMake 4.2+ (codemodel v2.9+) is required.");
@@ -186,11 +187,22 @@ fs::path read_static_archive(const Json &target, const fs::path &build_root) {
     return path;
 }
 
-void validate_executable_link(const Json &link, const fs::path &build_root,
-                              const fs::path &expected_archive) {
+void validate_executable_link(const Json &target, const fs::path &build_root,
+                              const std::string &generator, const std::vector<fs::path> &archives) {
+    const auto &link = target.at("link");
     if (populated(link, "lto") || populated(link, "sysroot"))
         fail("LTO and custom sysroots are not supported for executables.");
-    bool matched = false;
+    // Makefiles runs link.txt in the target's build subdirectory; Ninja starts at the top.
+    auto working_directory = build_root;
+    if (generator == "Unix Makefiles") {
+        const auto subdirectory = target.at("paths").at("build").get<std::string>();
+        working_directory = fs::weakly_canonical(build_root / subdirectory);
+        if (!within(build_root, working_directory))
+            fail("Executable link working directory is outside the build tree.");
+    } else if (generator != "Ninja" && generator != "Ninja Multi-Config") {
+        fail("Unsupported CMake generator for executables: " + generator);
+    }
+    std::size_t matched = 0;
     Strings flags;
     for (const auto &entry : link.value("commandFragments", Json::array())) {
         const auto &fragment = entry.at("fragment").get<std::string>();
@@ -199,11 +211,10 @@ void validate_executable_link(const Json &link, const fs::path &build_root,
         const auto &role = entry.at("role");
         if (role == "flags") {
             flags.insert(flags.end(), tokens.begin(), tokens.end());
-        } else if (!matched && role == "libraries" && tokens.size() == 1 &&
+        } else if (role == "libraries" && tokens.size() == 1 && matched < archives.size() &&
                    !tokens.front().empty() && tokens.front().front() != '-' &&
-                   !expected_archive.empty() &&
-                   fs::weakly_canonical(build_root / tokens.front()) == expected_archive) {
-            matched = true;
+                   fs::weakly_canonical(working_directory / tokens.front()) == archives.at(matched)) {
+            ++matched;
         } else {
             fail("Unsupported executable link fragment: " + fragment);
         }
@@ -216,8 +227,8 @@ void validate_executable_link(const Json &link, const fs::path &build_root,
 #endif
         fail("Unsupported executable link flag: " + flag);
     }
-    if (!expected_archive.empty() && !matched)
-        fail("Executable link command did not contain its declared dependency archive.");
+    if (matched != archives.size())
+        fail("Executable link command did not contain its full declared archive chain.");
 }
 
 std::set<fs::path> read_object_artifacts(const Json &target, const fs::path &build_root) {

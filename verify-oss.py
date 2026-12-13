@@ -34,7 +34,7 @@ precondition(Int(mz_uncompress(&output, &outputSize, compressed, compressedSize)
 precondition(outputSize == input.count && output == input)"""
 STAGED_CASES = {
     "zlib", "jansson", "cmark", "libyaml", "miniz", "miniz-amalgamated", "json-c",
-    "zlib-ng", "libcbor", "xxhash", "xxhsum", "cpu-features", "double-conversion",
+    "zlib-ng", "libcbor", "xxhash", "xxhsum", "cpu-features", "double-conversion", "md2html",
 }
 CASES = {
     "double-conversion": (
@@ -199,6 +199,13 @@ precondition(outputLength == input.count && output == input)""",
 int main() {
     return fmt::format("{} + {} = {}", 2, 3, 5) == "2 + 3 = 5" ? 0 : 1;
 }""",
+    ),
+    "md2html": (
+        "mity/md4c", "release-0.5.2", "55d0111d48fb11883aaee91465e642b8b640775a4d6993c2d0e7a8092758ef21",
+        "md2html", [".", "--executable", "-DBUILD_SHARED_LIBS=OFF", "-DBUILD_MD2HTML_EXECUTABLE=ON",
+         "-DCMAKE_BUILD_TYPE=SwiftPM", "--omit-flag=-Wall", "--omit-flag=-Wextra",
+         "--omit-flag=-Wshadow", "--omit-flag=-Wdeclaration-after-statement"],
+        None,
     ),
     "md4c": (
         "mity/md4c", "release-0.5.2", "55d0111d48fb11883aaee91465e642b8b640775a4d6993c2d0e7a8092758ef21",
@@ -381,6 +388,12 @@ def verify(key):
             # Exercise the same real C target through one explicit Ninja Multi-Config snapshot.
             command += ["--configuration", "SwiftPM", "-DCMAKE_CONFIGURATION_TYPES=Debug;SwiftPM"]
             subprocess.run(command, env=dict(os.environ, CMAKE_GENERATOR="Ninja Multi-Config"), check=True)
+        elif key == "md2html":
+            subprocess.run(command, env=dict(os.environ, CMAKE_GENERATOR="Unix Makefiles"), check=True)
+            ninja_manifest = subprocess.check_output(
+                [*command[:-2], "--print-manifest"], env=dict(os.environ, CMAKE_GENERATOR="Ninja"))
+            if ninja_manifest != (source / "Package.swift").read_bytes():
+                raise RuntimeError("Makefiles and Ninja must resolve to the same md2html manifest")
         else:
             subprocess.run(command, check=True)
         if key in STAGED_CASES:
@@ -523,18 +536,22 @@ def verify(key):
         (block / "cmake").write_text("#!/bin/sh\necho 'Unexpected CMake invocation' >&2\nexit 99\n")
         (block / "cmake").chmod(0o755)
         env = dict(os.environ, PATH=str(block) + os.pathsep + os.environ["PATH"])
-        if key == "xxhsum":
+        if key in {"xxhsum", "md2html"}:
             manifest = (source / "Package.swift").read_text()
-            if ('.executable(name: "xxhsum", targets: ["xxhsum"])' not in manifest
-                    or 'dependencies: ["xxhash"]' not in manifest):
-                raise RuntimeError("xxhsum must be an executable using its in-tree static dependency")
+            expected_edges = {"xxhsum": ["xxhash"], "md2html": ["md4c_html", "md4c"]}
+            if (f'.executable(name: "{module}", targets: ["{module}"])' not in manifest
+                    or any(f'dependencies: ["{name}"]' not in manifest for name in expected_edges[key])):
+                raise RuntimeError(f"{key} must use its in-tree static dependencies")
+            options, input_text = (["-H0", "-"], "") if key == "xxhsum" else ([], "# SwiftPM\n\n**HTML**\n")
             for configuration in ("debug", "release"):
                 result = subprocess.run(
-                    ["swift", "run", "--package-path", str(source), "-c", configuration, "xxhsum", "-H0", "-"],
-                    env=env, input="", capture_output=True, text=True)
-                if result.returncode != 0 or result.stdout.split()[:1] != ["02cc5d05"]:
-                    raise RuntimeError(f"xxhsum {configuration}: {result.stderr}\n{result.stdout}")
-                print(f"PASS: {repo} {tag} xxhsum executable ({configuration})", flush=True)
+                    ["swift", "run", "--package-path", str(source), "-c", configuration, module, *options],
+                    env=env, input=input_text, capture_output=True, text=True)
+                expected = (result.stdout.split()[:1] == ["02cc5d05"] if key == "xxhsum" else
+                            result.stdout == "<h1>SwiftPM</h1>\n<p><strong>HTML</strong></p>\n")
+                if result.returncode != 0 or not expected:
+                    raise RuntimeError(f"{key} {configuration}: {result.stderr}\n{result.stdout}")
+                print(f"PASS: {repo} {tag} {module} executable ({configuration})", flush=True)
             return
         consumer = work / "consumer"
         (consumer / "Sources" / "Smoke").mkdir(parents=True)

@@ -4,6 +4,7 @@
 
 #include <map>
 #include <set>
+#include <vector>
 
 namespace cmake2spm {
 
@@ -16,6 +17,7 @@ struct Target {
     Strings sources, settings, libraries, dependencies;
     std::set<std::string> reachable;
     std::set<fs::path> object_artifacts;
+    std::vector<fs::path> executable_archive_chain;
 };
 
 std::string swift(const std::string &value);

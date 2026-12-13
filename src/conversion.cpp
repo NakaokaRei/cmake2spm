@@ -54,7 +54,8 @@ void convert(const Options &o) {
     std::set<fs::path> used_generated_sources;
     const auto exports = select_exports(root, o.exported_headers);
     const auto reply = build.path / ".cmake/api/v1/reply";
-    const auto configuration = read_configuration(reply, o.configuration);
+    std::string generator;
+    const auto configuration = read_configuration(reply, o.configuration, o.executable ? &generator : nullptr);
     std::map<std::string, Json> entries;
     std::string selected_id;
     for (const auto &entry : configuration.at("targets")) {
@@ -78,11 +79,15 @@ void convert(const Options &o) {
             return existing->second;
         }
         if (!active.insert(id).second) fail("Cycle in linked CMake targets: " + id);
+        if (o.executable && active.size() > 3)
+            fail("An executable may link at most two in-tree static dependencies in a chain.");
         const auto entry = entries.find(id);
         if (entry == entries.end()) fail("A linked target is not an in-tree build target: " + id);
         const auto target = read_reply(reply_file(reply, entry->second));
         Target result;
         result.name = id == selected_id ? o.module_name : target.at("name").get<std::string>();
+        if (o.executable && id != selected_id)
+            std::replace(result.name.begin(), result.name.end(), '-', '_');
         if (!std::regex_match(result.name, std::regex("[A-Za-z][A-Za-z0-9_]*")) ||
             !names.insert(result.name).second)
             fail("Invalid or duplicate SwiftPM target name: " + result.name);
@@ -93,12 +98,15 @@ void convert(const Options &o) {
         result.executable = type == "EXECUTABLE" && id == selected_id && o.executable;
         if (o.executable && id == selected_id && !result.executable)
             fail("--executable requires a CMake EXECUTABLE target.");
-        if (o.executable && (object_edge || result.dynamic || populated(target, "objectDependencies")))
-            fail("Executable conversion supports only a standalone tool or one leaf static library.");
-        if (o.executable && id != selected_id &&
-            (type != "STATIC_LIBRARY" || populated(target, "dependencies") ||
-             populated(target, "linkLibraries") || populated(target, "interfaceLinkLibraries")))
-            fail("Executable dependencies must be leaf static libraries.");
+        if (o.executable && (object_edge || populated(target, "objectDependencies")))
+            fail("Object dependencies are not supported for executables.");
+        if (o.executable && id != selected_id) {
+            if (type != "STATIC_LIBRARY" || populated(target, "archive"))
+                fail("Executable dependencies must be in-tree static libraries without custom archive options.");
+            result.executable_archive_chain.push_back(read_static_archive(target, build_root));
+        }
+        if (result.executable && populated(target, "interfaceLinkLibraries"))
+            fail("An executable may not declare interface link libraries.");
         if (object_edge) {
             if (type != "OBJECT_LIBRARY" || populated(target, "dependencies") ||
                 populated(target, "objectDependencies") || populated(target, "linkLibraries") ||
@@ -119,28 +127,22 @@ void convert(const Options &o) {
         }
         if (populated(target, "fileDependencies"))
             fail("Custom or object build inputs are not supported: " + result.name);
-        fs::path executable_archive;
-        if (result.executable) {
-            const auto links = target.value("linkLibraries", Json::array());
-            if (links.size() > 1 || populated(target, "interfaceLinkLibraries"))
-                fail("Executable conversion supports only a standalone tool or one leaf static library.");
-            if (!links.empty()) {
-                if (!links.at(0).contains("id"))
-                    fail("Executable conversion requires an in-tree static dependency.");
-                const auto dependency = entries.find(links.at(0).at("id").get<std::string>());
-                if (dependency == entries.end()) fail("Executable dependency is not an in-tree target.");
-                const auto data = read_reply(reply_file(reply, dependency->second));
-                if (data.at("type") != "STATIC_LIBRARY")
-                    fail("Executable dependencies must be leaf static libraries.");
-                executable_archive = read_static_archive(data, build_root);
-            }
-        }
         auto &libraries = result.libraries;
         std::set<std::string> direct, object_ids;
         std::set<fs::path> pending_objects;
         const auto add_dependency = [&](const std::string &dependency_id, const Target &dependency) {
             if (!direct.insert(dependency_id).second) return;
             result.dependencies.push_back(swift(dependency.name));
+            if (o.executable) {
+                if (direct.size() != 1)
+                    fail("Executable static dependencies must form one non-branching chain.");
+                for (const auto &archive : dependency.executable_archive_chain) {
+                    const auto &chain = result.executable_archive_chain;
+                    if (std::find(chain.begin(), chain.end(), archive) != chain.end())
+                        fail("Multiple executable dependencies claim the same archive.");
+                    result.executable_archive_chain.push_back(archive);
+                }
+            }
             result.reachable.insert(dependency_id);
             result.reachable.insert(dependency.reachable.begin(), dependency.reachable.end());
         };
@@ -165,6 +167,7 @@ void convert(const Options &o) {
                         add_dependency(dependency_id, analyze(dependency_id, false));
                     continue;
                 }
+                if (o.executable) fail("Executable conversion requires an in-tree static dependency.");
                 const auto lib = link.value("fragment", "");
                 if (lib != "m"
 #if defined(__linux__)
@@ -182,7 +185,7 @@ void convert(const Options &o) {
                 fail("Unsupported non-link build dependency: " + dependency_id);
         }
         if (result.executable)
-            validate_executable_link(target.at("link"), build_root, executable_archive);
+            validate_executable_link(target, build_root, generator, result.executable_archive_chain);
         for (const auto &source : target.at("sources")) {
             const auto file = fs::weakly_canonical(cmake_root / source.at("path").get<std::string>());
             if (source.value("isGenerated", false) && !source.contains("compileGroupIndex") &&
