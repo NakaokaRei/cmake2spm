@@ -157,12 +157,13 @@ void strip_native_arch(Strings &flags) {
 
 const char *usage =
     "Usage: cmake2spm PROJECT TARGET (--headers DIR | --header FILE...) "
-    "[--cmake-source DIR] [-DNAME=VALUE ...] [--omit-flag=FLAG ...]";
+    "[--cmake-source DIR] [--module-name NAME] [--link-library NAME[@linux|@macos] ...] "
+    "[-DNAME=VALUE ...] [--omit-flag=FLAG ...]";
 
 struct Options {
     fs::path project;
-    std::string target, headers, cmake_source = ".";
-    Strings header, defines, omit;
+    std::string target, module_name, headers, cmake_source = ".";
+    Strings header, defines, omit, extra_libraries;
 };
 
 Options parse(int argc, char **argv) {
@@ -180,6 +181,8 @@ Options parse(int argc, char **argv) {
         if (option == "--headers") o.headers = value();
         else if (option == "--header") o.header.push_back(value());
         else if (option == "--cmake-source") o.cmake_source = value();
+        else if (option == "--module-name") o.module_name = value();
+        else if (option == "--link-library") o.extra_libraries.push_back(value());
         else if (option == "--omit-flag") o.omit.push_back(value());
         else if (arg == "-D") o.defines.push_back(value());
         else if (arg.rfind("-D", 0) == 0) o.defines.push_back(arg.substr(2));
@@ -189,8 +192,9 @@ Options parse(int argc, char **argv) {
     if (positional.size() != 2 || o.headers.empty() == o.header.empty()) fail(usage);
     o.project = positional[0];
     o.target = positional[1];
-    if (!std::regex_match(o.target, std::regex("[A-Za-z][A-Za-z0-9_]*")))
-        fail("Select a target whose name is a valid module identifier.");
+    if (o.module_name.empty()) o.module_name = o.target;
+    if (!std::regex_match(o.module_name, std::regex("[A-Za-z][A-Za-z0-9_]*")))
+        fail("Set --module-name to a valid Swift module identifier.");
     for (const auto &d : o.defines)
         if (d.empty() || d.find('=') == std::string::npos) fail("Expected -DNAME=VALUE");
     return o;
@@ -211,11 +215,13 @@ void convert(const Options &o) {
         if (!fs::is_directory(header_root)) fail("The public header directory does not exist.");
     } else {
         if (exists_any(root / "SwiftPMHeaders")) fail("SwiftPMHeaders already exists; refusing to overwrite it.");
-        modulemap = "module " + o.target + " {\n";
+        modulemap = "module " + o.module_name + " {\n";
         for (const auto &header : std::set<std::string>(o.header.begin(), o.header.end())) {
             const auto path = fs::weakly_canonical(root / header);
-            if (!within(root, path) || path.extension() != ".h" || !fs::is_regular_file(path))
-                fail("Expected an existing .h file in the package: " + header);
+            const auto extension = path.extension();
+            if (!within(root, path) || (extension != ".h" && extension != ".hpp" &&
+                extension != ".hh" && extension != ".hxx") || !fs::is_regular_file(path))
+                fail("Expected an existing C or C++ header in the package: " + header);
             modulemap += "  header " + swift("../" + path.lexically_relative(root).generic_string()) + "\n";
         }
         modulemap += "  export *\n}\n";
@@ -262,11 +268,13 @@ void convert(const Options &o) {
     if (selected_id.empty()) fail("CMake target not found: " + o.target);
     struct Target {
         std::string name;
+        bool cxx = false;
         fs::path headers;
         Strings sources, settings, libraries, dependencies;
         std::set<std::string> reachable;
     };
     std::map<std::string, Target> converted;
+    std::string cxx_standard;
     std::set<std::string> active, names, converted_sources;
     const auto auxiliary = root / "SwiftPMHeaders";
     std::function<const Target &(const std::string &)> analyze;
@@ -277,7 +285,7 @@ void convert(const Options &o) {
         if (entry == entries.end()) fail("A linked target is not an in-tree build target: " + id);
         const auto target = read(json_path(entry->second));
         Target result;
-        result.name = target.at("name").get<std::string>();
+        result.name = id == selected_id ? o.module_name : target.at("name").get<std::string>();
         if (!std::regex_match(result.name, std::regex("[A-Za-z][A-Za-z0-9_]*")) ||
             !names.insert(result.name).second)
             fail("Invalid or duplicate SwiftPM target name: " + result.name);
@@ -312,18 +320,50 @@ void convert(const Options &o) {
         }
         for (const auto &source : target.at("sources"))
             if (source.value("isGenerated", false)) fail("Generated inputs are not supported.");
+        if (id == selected_id) {
+            for (const auto &override : o.extra_libraries) {
+                const auto delimiter = override.find('@');
+                const auto lib = override.substr(0, delimiter);
+                const auto host = delimiter == std::string::npos ? "" : override.substr(delimiter + 1);
+                if (!std::regex_match(lib, std::regex("[A-Za-z0-9_+-]+")) ||
+                    (delimiter != std::string::npos && host != "linux" && host != "macos"))
+                    fail("Expected --link-library NAME or NAME@linux or NAME@macos.");
+                const auto unconditioned = ".linkedLibrary(" + swift(lib) + ")";
+                if (std::find(libraries.begin(), libraries.end(), unconditioned) != libraries.end()) continue;
+                const auto setting = host.empty() ? unconditioned :
+                    ".linkedLibrary(" + swift(lib) + ", .when(platforms: [." + (host == "macos" ? "macOS" : "linux") + "]))";
+                if (std::find(libraries.begin(), libraries.end(), setting) == libraries.end())
+                    libraries.push_back(setting);
+            }
+        }
         const auto groups = target.value("compileGroups", Json::array());
-        if (groups.size() != 1 || groups.at(0).at("language") != "C")
-            fail("Expected exactly one C compile group.");
+        if (groups.size() != 1) fail("Expected exactly one homogeneous C or C++ compile group.");
         const auto &group = groups.at(0);
-        for (const auto *key : {"languageStandard", "precompileHeaders", "sysroot"})
-            if (populated(group, key)) fail(std::string("Unsupported C compiler setting: ") + key);
+        const auto language = group.at("language").get<std::string>();
+        if (language != "C" && language != "CXX") fail("Expected a C or C++ compile group.");
+        result.cxx = language == "CXX";
+        for (const auto *key : {"precompileHeaders", "sysroot"})
+            if (populated(group, key)) fail(std::string("Unsupported compiler setting: ") + key);
+        const auto standard = group.value("languageStandard", Json::object()).value("standard", "");
+        if (!result.cxx && !standard.empty()) fail("An explicit C language standard is not supported yet.");
+        if (result.cxx) {
+            if (standard != "11" && standard != "14" && standard != "17" && standard != "20")
+                fail("Expected a C++11, 14, 17 or 20 standard reported by CMake: " + result.name);
+            if (!cxx_standard.empty() && standard != cxx_standard)
+                fail("SwiftPM requires a single C++ standard across this package.");
+            cxx_standard = standard;
+        }
         Strings flags;
         for (const auto &fragment : group.value("compileCommandFragments", Json::array())) {
             auto tokens = split_flags(fragment.at("fragment").get<std::string>());
             flags.insert(flags.end(), tokens.begin(), tokens.end());
         }
         strip_native_arch(flags);
+        if (result.cxx) {
+            // SwiftPM emits this same ISO mode from cxxLanguageStandard.
+            const std::string dialect_flag = "-std=c++" + standard;
+            flags.erase(std::remove(flags.begin(), flags.end(), dialect_flag), flags.end());
+        }
         Strings unsupported;
         for (const auto &flag : flags)
             if (std::find(o.omit.begin(), o.omit.end(), flag) == o.omit.end()) unsupported.push_back(flag);
@@ -335,14 +375,17 @@ void convert(const Options &o) {
         for (const auto &position : group.at("sourceIndexes")) {
             const auto &entry = target.at("sources").at(position.get<std::size_t>());
             const auto path = fs::weakly_canonical(cmake_root / entry.at("path").get<std::string>());
-            if (!within(root, path) || path.extension() != ".c" || !fs::is_regular_file(path))
-                fail("Expected C source inside the project: " + path.string());
+            const auto extension = path.extension();
+            const bool valid_extension = result.cxx ?
+                (extension == ".cc" || extension == ".cpp" || extension == ".cxx") : extension == ".c";
+            if (!within(root, path) || !valid_extension || !fs::is_regular_file(path))
+                fail("Expected a supported source file inside the project: " + path.string());
             const auto source = path.lexically_relative(root).generic_string();
             if (!converted_sources.insert(source).second)
                 fail("Overlapping source files across linked targets: " + source);
             sources.push_back(swift(source));
         }
-        if (sources.empty()) fail("No C sources found.");
+        if (sources.empty()) fail("No C or C++ sources found.");
         std::sort(sources.begin(), sources.end());
         for (const auto &include : group.value("includes", Json::array())) {
             const auto path = fs::weakly_canonical(include.at("path").get<std::string>());
@@ -364,10 +407,11 @@ void convert(const Options &o) {
         return converted.emplace(id, std::move(result)).first->second;
     };
 
-    analyze(selected_id);
+    const auto &primary = analyze(selected_id);
+    if (generate_module && primary.cxx) modulemap.insert(modulemap.find('\n') + 1, "  requires cplusplus\n");
     const bool needs_auxiliary = generate_module || converted.size() > 1;
     if (needs_auxiliary && exists_any(auxiliary)) fail("SwiftPMHeaders already exists; refusing to overwrite it.");
-    const auto name = swift(o.target);
+    const auto name = swift(o.module_name);
     std::ostringstream output;
     output << "// swift-tools-version: 5.9\n"
            << "// Generated from CMake File API. Do not edit by hand.\n"
@@ -387,11 +431,13 @@ void convert(const Options &o) {
         output << "            path: \".\",\n"
                << "            sources: [" << join(target.sources) << "],\n"
                << "            publicHeadersPath: " << swift(target.headers.lexically_relative(root).generic_string()) << ",\n"
-               << "            cSettings: [" << join(target.settings) << "],\n"
+               << (target.cxx ? "            cxxSettings: [" : "            cSettings: [") << join(target.settings) << "],\n"
                << "            linkerSettings: [" << join(target.libraries) << "]\n"
                << "        )";
     }
-    output << "\n    ]\n)\n";
+    output << "\n    ]";
+    if (!cxx_standard.empty()) output << ",\n    cxxLanguageStandard: .cxx" << cxx_standard;
+    output << "\n)\n";
     if (!needs_auxiliary) {
         create_file(manifest, output.str());
         return;
