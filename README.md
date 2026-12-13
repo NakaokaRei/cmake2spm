@@ -42,6 +42,7 @@ fixtures are downloaded to temporary directories, not vendored.
 | [pugixml](https://github.com/zeux/pugixml) | 1.15 | Parse XML from Swift using C++ interoperability |
 | [zlib](https://github.com/madler/zlib) | 1.3.1 | Compress and decompress from a staged package using generated zconf.h |
 | [fmt](https://github.com/fmtlib/fmt) | 11.2.0 | Format values from a native C++ SwiftPM executable |
+| [Jansson](https://github.com/akheron/jansson) | 2.14.1 | Read JSON from Swift using both private and public generated headers |
 
 Verified locally on x86_64 Linux with CMake 4.5.1 and Swift 6.2.4.
 GitHub Actions runs the compatibility suite on Ubuntu 24.04 and macOS 15.
@@ -92,3 +93,12 @@ staged package, where it can replace the checkout's fallback header. Unlisted
 generated inputs are rejected. Configure-time outputs are host-specific;
 generate separately for each target environment. Staged mode protects the
 checkout from ordinary project configure writes, but does not sandbox CMake.
+
+When a public header uses a quoted include and expects a generated header beside
+it, specify an additional staged copy with `--generated-header BUILD_PATH=ALIAS`.
+For Jansson, use `--header src/jansson.h`,
+`--generated-header include/jansson_config.h=src/jansson_config.h`, and
+`--generated-header private_include/jansson_private_config.h`. The original
+build-relative paths are still mirrored for the C compiler; the alias lets the
+Swift consumer import the public header without extra search flags. Aliases
+cannot overwrite an existing staged file.
