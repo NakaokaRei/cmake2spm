@@ -43,7 +43,7 @@ fixtures are downloaded to temporary directories, not vendored.
 | [zlib](https://github.com/madler/zlib) | 1.3.1 | Compress and decompress from a staged package using generated zconf.h |
 | [fmt](https://github.com/fmtlib/fmt) | 11.2.0 | Format values from a native C++ SwiftPM executable |
 | [Jansson](https://github.com/akheron/jansson) | 2.14.1 | Read JSON from Swift using both private and public generated headers |
-| [cmark](https://github.com/commonmark/cmark) | 0.31.1 | Parse Markdown from Swift and preserve the ISO C99 build mode |
+| [cmark](https://github.com/commonmark/cmark) | 0.31.1 | Parse Markdown from Swift with ISO C99 and exactly three public headers |
 
 Verified locally on x86_64 Linux with CMake 4.5.1 and Swift 6.2.4.
 GitHub Actions runs the compatibility suite on Ubuntu 24.04 and macOS 15.
@@ -108,3 +108,13 @@ For Jansson, use `--header src/jansson.h`,
 build-relative paths are still mirrored for the C compiler; the alias lets the
 Swift consumer import the public header without extra search flags. Aliases
 cannot overwrite an existing staged file.
+
+Use `--export-header FILE` (repeatable, staged mode only) when public headers
+need a dedicated include directory. It replaces `--header` or `--headers`.
+Paths are relative to the staged checkout and can select both source and
+explicitly staged generated headers. Files are copied by basename into
+`SwiftPMHeaders/<module>`; names must be unique. List every needed public
+header and companion, since nested include layouts are not reproduced.
+For cmark, export `src/cmark.h`, `src/cmark_export.h`, and `src/cmark_version.h`,
+and keep the two existing `--generated-header` options for the generated files.
+Private headers stay in `src`.
