@@ -12,10 +12,10 @@ using cmake2spm::Strings;
 
 const char *usage =
     "Usage: cmake2spm PROJECT TARGET (--headers DIR | --header FILE... | --export-header FILE...) "
-    "[--cmake-source DIR] [--module-name NAME] [--link-library NAME[@linux|@macos] ...] "
+    "[--cmake-source DIR] [--configuration NAME] [--module-name NAME] [--link-library NAME[@linux|@macos] ...] "
     "[--stage-dir NEW_DIR --stage-exclude DIR ... --generated-header BUILD_HEADER[=STAGED_ALIAS] ...] "
     "[-DNAME=VALUE ...] [--omit-flag=FLAG ...]\n"
-    "       cmake2spm PROJECT --list-targets [--cmake-source DIR] [--stage-exclude DIR ...] [-DNAME=VALUE ...]";
+    "       cmake2spm PROJECT --list-targets [--cmake-source DIR] [--configuration NAME] [--stage-exclude DIR ...] [-DNAME=VALUE ...]";
 
 Options parse(int argc, char **argv) {
     Options o;
@@ -34,6 +34,11 @@ Options parse(int argc, char **argv) {
         else if (option == "--header") o.header.push_back(value());
         else if (option == "--export-header") o.exported_headers.push_back(value());
         else if (option == "--cmake-source") o.cmake_source = value();
+        else if (option == "--configuration") {
+            if (!o.configuration.empty()) fail("Specify --configuration only once.");
+            o.configuration = value();
+            if (o.configuration.empty()) fail("Expected a nonempty --configuration name.");
+        }
         else if (option == "--module-name") o.module_name = value();
         else if (option == "--link-library") o.extra_libraries.push_back(value());
         else if (option == "--stage-dir") o.stage_dir = value();
@@ -52,7 +57,7 @@ Options parse(int argc, char **argv) {
         if (positional.size() != 1 || header_modes != 0 || !o.module_name.empty() ||
             !o.extra_libraries.empty() || !o.stage_dir.empty() ||
             !o.generated_headers.empty() || !o.omit.empty())
-            fail("--list-targets accepts only PROJECT, --cmake-source, --stage-exclude and -D options.");
+            fail("--list-targets accepts only PROJECT, --cmake-source, --configuration, --stage-exclude and -D options.");
         o.project = positional[0];
         return o;
     }

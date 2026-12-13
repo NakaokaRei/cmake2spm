@@ -5,6 +5,8 @@ bin=${CMAKE2SPM_BIN:-"$demo/build/cmake2spm"}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/CAdder" "$work/Consumer" "$work/no-cmake"
+printf '#!/bin/sh\necho "SwiftPM attempted to run CMake" >&2\nexit 99\n' > "$work/no-cmake/cmake"
+chmod +x "$work/no-cmake/cmake"
 cp -R "$demo/CAdder/CMakeLists.txt" "$demo/CAdder/include" "$demo/CAdder/src" "$work/CAdder/"
 cp -R "$demo/Consumer/Package.swift" "$demo/Consumer/Sources" "$work/Consumer/"
 printf '\ntarget_compile_options(CAdder PRIVATE -DRAW_DEFINITION=42)\n' >> "$work/CAdder/CMakeLists.txt"
@@ -185,9 +187,47 @@ if "$bin" "$work/SharedReject" SharedReject --headers include >"$work/shared.log
 fi
 grep -F 'Shared libraries must be the sole target' "$work/shared.log" >/dev/null
 test ! -e "$work/SharedReject/Package.swift"
+mkdir -p "$work/Configurations/include"
+cat > "$work/Configurations/CMakeLists.txt" <<'CMAKE'
+cmake_minimum_required(VERSION 4.2)
+project(Configurations LANGUAGES C)
+add_library(Configurations STATIC answer.c)
+target_compile_definitions(Configurations PRIVATE
+    "$<$<CONFIG:Alpha>:ANSWER=7>"
+    "$<$<CONFIG:Beta>:ANSWER=42>"
+)
+if(NOT CMAKE_CONFIGURATION_TYPES)
+    message(FATAL_ERROR "Expected a multi-config generator")
+endif()
+CMAKE
+printf '#if ANSWER != 42\n#error unexpected snapshot\n#endif\nint answer(void) { return ANSWER; }\n' > "$work/Configurations/answer.c"
+printf 'int answer(void);\n' > "$work/Configurations/include/answer.h"
+multi() {
+    CMAKE_GENERATOR="Ninja Multi-Config" "$bin" "$work/Configurations" "-DCMAKE_CONFIGURATION_TYPES=Alpha;Beta" "$@"
+}
+if multi Configurations --headers include >"$work/config.log" 2>&1; then
+    echo 'Generator should not guess which configuration to use' >&2
+    exit 1
+fi
+grep -F 'Multiple CMake configurations; specify --configuration. Available: Alpha, Beta' "$work/config.log" >/dev/null
+if multi Configurations --headers include --configuration Release >"$work/config.log" 2>&1; then
+    echo 'Generator should not fall back to a different configuration' >&2
+    exit 1
+fi
+grep -F 'CMake configuration not found: Release. Available: Alpha, Beta' "$work/config.log" >/dev/null
+test ! -e "$work/Configurations/Package.swift"
+printf 'Configurations\tSTATIC_LIBRARY\n' > "$work/config-expected.txt"
+multi --list-targets --configuration Beta >"$work/config-targets.txt" 2>"$work/config.log"
+cmp "$work/config-expected.txt" "$work/config-targets.txt"
+multi Configurations --headers include --configuration Beta
+grep -F '.define("ANSWER", to: "42")' "$work/Configurations/Package.swift" >/dev/null
+if grep -F '.define("ANSWER", to: "7")' "$work/Configurations/Package.swift" >/dev/null; then
+    echo 'Settings from an unselected configuration leaked into the manifest' >&2
+    exit 1
+fi
+rm "$work/Configurations/CMakeLists.txt"
+PATH="$work/no-cmake:$PATH" swift build --package-path "$work/Configurations"
 mv "$work/CAdder/CMakeLists.txt" "$work/original-CMakeLists.txt"
-printf '#!/bin/sh\necho "SwiftPM attempted to run CMake" >&2\nexit 99\n' > "$work/no-cmake/cmake"
-chmod +x "$work/no-cmake/cmake"
 PATH="$work/no-cmake:$PATH" swift build --package-path "$work/CAdder"
 result=$(PATH="$work/no-cmake:$PATH" swift run --package-path "$work/Consumer" Consumer)
 test "$result" = "42"

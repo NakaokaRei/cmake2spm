@@ -26,7 +26,7 @@ void list_targets(const Options &options, std::ostream &output) {
     configure(copy / cmake_source.lexically_relative(source), build, options.defines, true);
 
     const auto reply = build / ".cmake/api/v1/reply";
-    const auto configuration = read_configuration(reply);
+    const auto configuration = read_configuration(reply, options.configuration);
     std::set<std::pair<std::string, std::string>> targets;
     for (const auto &entry : configuration.at("targets")) {
         const auto target = read_reply(reply_file(reply, entry));

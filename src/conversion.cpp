@@ -50,7 +50,7 @@ void convert(const Options &o) {
     const auto approved_headers = stage_generated_headers(root, build_root, o.generated_headers);
     const auto exports = select_exports(root, o.exported_headers);
     const auto reply = build.path / ".cmake/api/v1/reply";
-    const auto configuration = read_configuration(reply);
+    const auto configuration = read_configuration(reply, o.configuration);
     std::map<std::string, Json> entries;
     std::string selected_id;
     for (const auto &entry : configuration.at("targets")) {
