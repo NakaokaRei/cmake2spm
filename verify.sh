@@ -162,6 +162,35 @@ CMAKE
     grep -F "cLanguageStandard: .gnu$dialect" "$package/Package.swift" >/dev/null
     swift build --package-path "$package"
 done
+mkdir -p "$work/Preview/include"
+cat > "$work/Preview/CMakeLists.txt" <<'CMAKE'
+cmake_minimum_required(VERSION 4.2)
+project(Preview LANGUAGES C)
+file(WRITE "${CMAKE_CURRENT_SOURCE_DIR}/configure-write" "temporary copy")
+add_library(Preview STATIC answer.c)
+CMAKE
+printf 'int answer(void) { return 42; }\n' > "$work/Preview/answer.c"
+printf 'int answer(void);\n' > "$work/Preview/include/answer.h"
+printf 'existing manifest\n' > "$work/Preview/Package.swift"
+"$bin" "$work/Preview" Preview --headers include --print-manifest \
+    >"$work/preview.swift" 2>"$work/preview.log"
+head -n 1 "$work/preview.swift" | grep -Fx '// swift-tools-version: 5.9' >/dev/null
+grep -Fx 'existing manifest' "$work/Preview/Package.swift" >/dev/null
+test ! -e "$work/Preview/configure-write"
+test ! -e "$work/Preview/SwiftPMHeaders"
+mkdir "$work/Preview/SwiftPMHeaders"
+printf 'keep this module map\n' > "$work/Preview/SwiftPMHeaders/module.modulemap"
+"$bin" "$work/Preview" Preview --header include/answer.h --print-manifest \
+    >"$work/preview-module.swift" 2>"$work/preview.log"
+grep -F 'publicHeadersPath: "SwiftPMHeaders"' "$work/preview-module.swift" >/dev/null
+grep -Fx 'keep this module map' "$work/Preview/SwiftPMHeaders/module.modulemap" >/dev/null
+if "$bin" "$work/Preview" Preview --headers include --print-manifest \
+    --stage-dir "$work/PreviewOutput" >"$work/rejected.swift" 2>"$work/preview.log"; then
+    echo 'Preview should not be combined with a persistent staged output' >&2
+    exit 1
+fi
+test ! -e "$work/PreviewOutput"
+test ! -s "$work/rejected.swift"
 mkdir -p "$work/GeneratedCopy/include"
 cat > "$work/GeneratedCopy/CMakeLists.txt" <<'CMAKE'
 cmake_minimum_required(VERSION 4.2)

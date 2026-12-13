@@ -14,7 +14,7 @@ const char *usage =
     "Usage: cmake2spm PROJECT TARGET (--headers DIR | --header FILE... | --export-header FILE[=DEST]...) "
     "[--cmake-source DIR] [--configuration NAME] [--module-name NAME] [--link-library NAME[@linux|@macos] ...] "
     "[--stage-dir NEW_DIR --stage-exclude DIR ... --generated-header BUILD_HEADER[=STAGED_ALIAS] ... --generated-source BUILD_C_FILE ...] "
-    "[-DNAME=VALUE ...] [--omit-flag=FLAG ...]\n"
+    "[-DNAME=VALUE ...] [--omit-flag=FLAG ...] [--print-manifest]\n"
     "       cmake2spm PROJECT --list-targets [--cmake-source DIR] [--configuration NAME] [--stage-exclude DIR ...] [-DNAME=VALUE ...]";
 
 Options parse(int argc, char **argv) {
@@ -30,6 +30,7 @@ Options parse(int argc, char **argv) {
         };
         const auto option = arg.substr(0, arg.find('='));
         if (arg == "--list-targets") o.list_targets = true;
+        else if (arg == "--print-manifest") o.print_manifest = true;
         else if (option == "--headers") o.headers = value();
         else if (option == "--header") o.header.push_back(value());
         else if (option == "--export-header") o.exported_headers.push_back(value());
@@ -55,7 +56,7 @@ Options parse(int argc, char **argv) {
     for (const auto &d : o.defines)
         if (d.empty() || d.find('=') == std::string::npos) fail("Expected -DNAME=VALUE");
     if (o.list_targets) {
-        if (positional.size() != 1 || header_modes != 0 || !o.module_name.empty() ||
+        if (positional.size() != 1 || header_modes != 0 || o.print_manifest || !o.module_name.empty() ||
             !o.extra_libraries.empty() || !o.stage_dir.empty() ||
             !o.generated_headers.empty() || !o.generated_sources.empty() || !o.omit.empty())
             fail("--list-targets accepts only PROJECT, --cmake-source, --configuration, --stage-exclude and -D options.");
@@ -68,14 +69,18 @@ Options parse(int argc, char **argv) {
     if (o.module_name.empty()) o.module_name = o.target;
     if (!std::regex_match(o.module_name, std::regex("[A-Za-z][A-Za-z0-9_]*")))
         fail("Set --module-name to a valid Swift module identifier.");
-    if (!o.stage_excludes.empty() && o.stage_dir.empty())
-        fail("--stage-exclude requires --stage-dir or --list-targets.");
-    if (!o.generated_sources.empty() && o.stage_dir.empty())
-        fail("--generated-source requires --stage-dir to protect the original checkout.");
-    if (!o.generated_headers.empty() && o.stage_dir.empty())
-        fail("--generated-header requires --stage-dir to protect the original checkout.");
-    if (!o.exported_headers.empty() && o.stage_dir.empty())
-        fail("--export-header requires --stage-dir to protect the original checkout.");
+    if (o.print_manifest && !o.stage_dir.empty())
+        fail("--print-manifest uses a disposable copy; do not combine it with --stage-dir.");
+    if (o.stage_dir.empty() && !o.print_manifest) {
+        if (!o.stage_excludes.empty())
+            fail("--stage-exclude requires --stage-dir, --print-manifest or --list-targets.");
+        if (!o.generated_sources.empty())
+            fail("--generated-source requires --stage-dir or --print-manifest.");
+        if (!o.generated_headers.empty())
+            fail("--generated-header requires --stage-dir or --print-manifest.");
+        if (!o.exported_headers.empty())
+            fail("--export-header requires --stage-dir or --print-manifest.");
+    }
     return o;
 }
 } // namespace

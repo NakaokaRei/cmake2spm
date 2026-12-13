@@ -77,6 +77,22 @@ the staged-mode regular-files-only rules, so ordinary configure writes
 do not alter your checkout. **This is not a sandbox:** use only trusted
 CMake projects.
 
+## Preview the manifest
+
+```sh
+./build/cmake2spm CAdder CAdder --headers include --print-manifest
+```
+
+This runs conversion checks in a disposable copy and writes the prospective
+`Package.swift` to stdout, leaving an existing manifest and source checkout
+alone. CMake diagnostics go to stderr. It does not build the package or persist
+the generated headers and sources, so use normal conversion to produce a
+buildable package. Options such as `--generated-header` and `--generated-source`
+also work for previews because the copy is already staged. Do not pass
+`--stage-dir` with preview, and run it only on trusted CMake projects. If you
+redirect stdout, choose a separate file: the shell truncates the destination
+before the tool starts.
+
 ## Select a CMake configuration
 
 Single-configuration generators work as before. If the CMake File API
