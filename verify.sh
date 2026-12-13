@@ -52,6 +52,51 @@ CMAKE
         exit 1
     fi
 fi
+mkdir -p "$work/SystemZlib/include"
+printf 'const char *system_version(void);\n' > "$work/SystemZlib/include/version.h"
+printf '#include <zlib.h>\nconst char *system_version(void) { return zlibVersion(); }\n' > "$work/SystemZlib/version.c"
+cat > "$work/SystemZlib/CMakeLists.txt" <<'CMAKE'
+cmake_minimum_required(VERSION 4.2)
+project(SystemZlib LANGUAGES C)
+find_package(ZLIB MODULE REQUIRED)
+add_library(SystemZlib STATIC version.c)
+target_link_libraries(SystemZlib PRIVATE ZLIB::ZLIB)
+CMAKE
+if "$bin" "$work/SystemZlib" SystemZlib --headers include >"$work/zlib.log" 2>&1; then
+    echo 'An imported zlib dependency must be explicitly mapped' >&2
+    exit 1
+fi
+grep -F 'Unsupported imported CMake dependency: ZLIB::ZLIB' "$work/zlib.log" >/dev/null
+test ! -e "$work/SystemZlib/Package.swift"
+"$bin" "$work/SystemZlib" SystemZlib --headers include --system-zlib --print-manifest >"$work/zlib.swift"
+test "$(grep -Fc '.linkedLibrary("z")' "$work/zlib.swift")" -eq 1
+mkdir "$work/unrelated"
+printf '%s\n' 'target_include_directories(SystemZlib SYSTEM PRIVATE "../unrelated")' >> "$work/SystemZlib/CMakeLists.txt"
+if "$bin" "$work/SystemZlib" SystemZlib --headers include --system-zlib >"$work/zlib.log" 2>&1; then
+    echo 'The zlib mapping must not waive unrelated include checks' >&2
+    exit 1
+fi
+grep -F 'External or system include directories are not supported' "$work/zlib.log" >/dev/null
+test ! -e "$work/SystemZlib/Package.swift"
+if "$bin" "$work/CAdder" CAdder --headers include --system-zlib --print-manifest >"$work/zlib.log" 2>&1; then
+    echo 'An unused zlib mapping should be rejected' >&2
+    exit 1
+fi
+grep -F 'does not link an imported ZLIB::ZLIB' "$work/zlib.log" >/dev/null
+cat > "$work/SystemZlib/CMakeLists.txt" <<'CMAKE'
+cmake_minimum_required(VERSION 4.2)
+project(SystemZlib LANGUAGES C)
+add_library(ZLIB::ZLIB UNKNOWN IMPORTED)
+set_target_properties(ZLIB::ZLIB PROPERTIES IMPORTED_LOCATION "${CMAKE_CURRENT_SOURCE_DIR}/libfake.a")
+add_library(SystemZlib STATIC version.c)
+target_link_libraries(SystemZlib PRIVATE ZLIB::ZLIB)
+CMAKE
+if "$bin" "$work/SystemZlib" SystemZlib --headers include --system-zlib >"$work/zlib.log" 2>&1; then
+    echo 'An arbitrary imported target named ZLIB::ZLIB must not be mapped' >&2
+    exit 1
+fi
+grep -F 'Unsupported imported CMake dependency: ZLIB::ZLIB' "$work/zlib.log" >/dev/null
+test ! -e "$work/SystemZlib/Package.swift"
 mkdir "$work/BadTarget"
 cp -R "$demo/CAdder/CMakeLists.txt" "$demo/CAdder/include" "$demo/CAdder/src" "$work/BadTarget/"
 printf '\nadd_custom_target(generate_placeholder)\nadd_dependencies(CAdder generate_placeholder)\n' >> "$work/BadTarget/CMakeLists.txt"

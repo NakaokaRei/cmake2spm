@@ -67,6 +67,13 @@ void convert(const Options &o) {
         selected_id = id;
     }
     if (selected_id.empty()) fail("CMake target not found: " + o.target);
+    std::map<std::string, Json> abstract_entries;
+    for (const auto &entry : configuration.value("abstractTargets", Json::array())) {
+        const auto id = entry.at("id").get<std::string>();
+        if (entries.count(id) || !abstract_entries.emplace(id, entry).second)
+            fail("Duplicate CMake target ID: " + id);
+    }
+    std::string system_zlib_id;
     std::map<std::string, Target> converted;
     std::string cxx_standard;
     std::set<std::string> c_dialects;
@@ -97,6 +104,8 @@ void convert(const Options &o) {
             : auxiliary / result.name;
 
         const auto type = target.at("type").get<std::string>();
+        if (o.system_zlib && id == selected_id && type != "STATIC_LIBRARY")
+            fail("--system-zlib requires a static library.");
         result.dynamic = type == "SHARED_LIBRARY";
         result.executable = type == "EXECUTABLE" && id == selected_id && o.executable;
         if (o.executable && id == selected_id && !result.executable)
@@ -166,6 +175,25 @@ void convert(const Options &o) {
             for (const auto &link : target.value(key, Json::array())) {
                 if (link.contains("id")) {
                     const auto dependency_id = link.at("id").get<std::string>();
+                    const auto abstract = abstract_entries.find(dependency_id);
+                    if (abstract != abstract_entries.end()) {
+                        const auto imported = read_reply(reply_file(reply, abstract->second));
+                        if (imported.value("imported", false)) {
+                            const auto name = imported.at("name").get<std::string>();
+                            if (name != "ZLIB::ZLIB" || !o.system_zlib || id != selected_id ||
+                                !plain_imported_zlib(imported))
+                                fail("Unsupported imported CMake dependency: " + name +
+                                     (name == "ZLIB::ZLIB" && !o.system_zlib
+                                         ? " (select --system-zlib to use the destination toolchain's zlib)." : "."));
+                            if (system_zlib_id.empty()) {
+                                libraries.push_back(".linkedLibrary(\"z\")");
+                                system_zlib_id = dependency_id;
+                            } else if (system_zlib_id != dependency_id) {
+                                fail("--system-zlib found multiple distinct ZLIB::ZLIB targets.");
+                            }
+                            continue;
+                        }
+                    }
                     if (!object_ids.count(dependency_id))
                         add_dependency(dependency_id, analyze(dependency_id, false));
                     continue;
@@ -370,6 +398,8 @@ void convert(const Options &o) {
     }
     const auto c_dialect = c_dialects.empty() ? std::string{} : *c_dialects.begin();
     if (generate_module && primary.cxx) modulemap.insert(modulemap.find('\n') + 1, "  requires cplusplus\n");
+    if (o.system_zlib && system_zlib_id.empty())
+        fail("--system-zlib was specified but the selected library does not link an imported ZLIB::ZLIB.");
     const bool needs_auxiliary = generate_module || export_headers || converted.size() > 1;
     if (!o.print_manifest && needs_auxiliary && exists_any(auxiliary)) fail("SwiftPMHeaders already exists; refusing to overwrite it.");
     const auto output = render_manifest(root, o.module_name, converted, primary, c_dialect, cxx_standard);

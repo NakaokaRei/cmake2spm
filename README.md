@@ -91,6 +91,7 @@ fixtures are downloaded to temporary directories, not vendored.
 | [yaml-cpp](https://github.com/jbeder/yaml-cpp) | 0.9.0 | Parse YAML from C++ while preserving GNU C++11 |
 | [libcbor](https://github.com/PJK/libcbor) | 0.14.0 | Read a CBOR integer from Swift with C17 and nested public headers |
 | [json-c](https://github.com/json-c/json-c) | 0.19 | Resolve a JSON Pointer from Swift, with test-only files excluded and compiler macro preserved |
+| [ZZIPlib](https://github.com/gdraheim/zziplib) | 0.13.80 | Read a deflated ZIP member from Swift using the destination system zlib |
 | [libogg](https://github.com/xiph/ogg) | 1.3.6 | Round-trip bit fields from Swift with the configure-generated public header |
 | [JsonCpp](https://github.com/open-source-parsers/jsoncpp) | 1.9.6 | Round-trip JSON from a C++ consumer while preserving ISO C++11 |
 | [Jansson](https://github.com/akheron/jansson) | 2.14.1 | Read JSON from Swift using both private and public generated headers |
@@ -208,8 +209,8 @@ CMake artifacts are translated, as internal SwiftPM targets rebuilt from source.
 Direct object-library products and prebuilt object files are not supported.
 Simple attached compiler options such as `-DNAME=VALUE` are kept
 as SwiftPM definitions too; conflicting macro definitions are rejected. System library links for `m` and, on Linux, `dl` are supported. Build-time
-generated sources, build-only dependencies, external targets and overlapping
-source files are not supported. Opt-in staged packages can include selected
+generated sources, build-only dependencies, and overlapping source files are not supported.
+External targets are unsupported apart from the [explicit system zlib mapping](#link-the-destination-toolchains-zlib). Opt-in staged packages can include selected
 configure-time generated headers. Dependent targets are internal to the package: only the selected
 product is exported, and public headers must not require separate dependency
 module imports. It is not
@@ -234,6 +235,23 @@ must enable `.interoperabilityMode(.Cxx)` itself. `--module-name` overrides
 invalid Swift module names such as `pugixml-static`. `--link-library m@linux`
 records the Linux math-library requirement for pugixml explicitly; the
 converter does not infer implicit compiler link choices.
+
+## Link the destination toolchain's zlib
+
+If the selected static library links the imported `ZLIB::ZLIB` target supplied by
+CMake's `FindZLIB` module, explicitly opt in with `--system-zlib`:
+
+```sh
+./build/cmake2spm MyProject MyLibrary --headers include --system-zlib
+```
+
+The generated manifest links `z` and expects `zlib.h` and the library in the
+destination compiler's ordinary search paths (for example, the macOS SDK or
+the Linux zlib development package). SwiftPM builds the converted target from
+source, not zlib. It does not copy the library chosen by CMake or turn custom
+zlib locations into portable paths. This is not a general importer: other
+external targets, transitive imported libraries and external include paths
+remain unsupported.
 
 ## Staged packages with generated headers
 
