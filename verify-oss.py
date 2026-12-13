@@ -316,6 +316,11 @@ def verify(key):
                       for path in original.rglob("*") if path.is_file()}
             source = work / "staged"
             args = [*args, "--stage-dir", str(source)]
+        preview = None
+        if key == "miniz-amalgamated":
+            preview = subprocess.check_output(
+                [converter, str(original), target, "--cmake-source", cmake_source,
+                 *args[:-2], "--print-manifest"])
         command = [converter, str(original), target, "--cmake-source", cmake_source, *args]
         if key == "cjson":
             # Exercise the same real C target through one explicit Ninja Multi-Config snapshot.
@@ -427,6 +432,8 @@ def verify(key):
             if '.library(name: "md4c", type: .dynamic,' not in manifest:
                 raise RuntimeError("The selected CMake shared library must become a dynamic product")
         if key == "miniz-amalgamated":
+            if preview != (source / "Package.swift").read_bytes():
+                raise RuntimeError("Preview must match the persistent miniz manifest byte-for-byte")
             manifest = (source / "Package.swift").read_text()
             generated = source / "amalgamation/miniz.c"
             if ('sources: ["amalgamation/miniz.c"]' not in manifest

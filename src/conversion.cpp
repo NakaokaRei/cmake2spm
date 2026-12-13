@@ -18,7 +18,8 @@ namespace {
 void convert(const Options &o) {
     const auto root = fs::weakly_canonical(o.project);
     const auto manifest = root / "Package.swift";
-    if (exists_any(manifest)) fail("Package.swift already exists; refusing to overwrite it.");
+    if (!o.print_manifest && exists_any(manifest))
+        fail("Package.swift already exists; refusing to overwrite it.");
     const auto cmake_root = fs::weakly_canonical(root / o.cmake_source);
     if (!within(root, cmake_root) || !fs::is_regular_file(cmake_root / "CMakeLists.txt"))
         fail("Expected CMakeLists.txt inside the package root.");
@@ -29,7 +30,7 @@ void convert(const Options &o) {
                                       : generate_module ? auxiliary : root / o.headers);
     if (header_root == root || !within(root, header_root)) fail("Public headers must be in a subdirectory.");
     std::string modulemap;
-    if ((export_headers || generate_module) && exists_any(auxiliary))
+    if (!o.print_manifest && (export_headers || generate_module) && exists_any(auxiliary))
         fail("SwiftPMHeaders already exists; refusing to overwrite it.");
     if (!generate_module && !export_headers && !fs::is_directory(header_root))
         fail("The public header directory does not exist.");
@@ -45,7 +46,7 @@ void convert(const Options &o) {
     }
 
     const TempDirectory build;
-    configure(cmake_root, build.path, o.defines);
+    configure(cmake_root, build.path, o.defines, o.print_manifest);
     const auto build_root = fs::canonical(build.path);
     const auto approved_headers = stage_generated_headers(root, build_root, o.generated_headers);
     const auto staged_sources = stage_generated_sources(root, build_root, o.generated_sources);
@@ -334,8 +335,12 @@ void convert(const Options &o) {
     const auto c_dialect = c_dialects.empty() ? std::string{} : *c_dialects.begin();
     if (generate_module && primary.cxx) modulemap.insert(modulemap.find('\n') + 1, "  requires cplusplus\n");
     const bool needs_auxiliary = generate_module || export_headers || converted.size() > 1;
-    if (needs_auxiliary && exists_any(auxiliary)) fail("SwiftPMHeaders already exists; refusing to overwrite it.");
+    if (!o.print_manifest && needs_auxiliary && exists_any(auxiliary)) fail("SwiftPMHeaders already exists; refusing to overwrite it.");
     const auto output = render_manifest(root, o.module_name, converted, primary.dynamic, c_dialect, cxx_standard);
+    if (o.print_manifest) {
+        std::cout << output;
+        return;
+    }
     if (!needs_auxiliary) {
         create_file(manifest, output);
         return;
@@ -364,13 +369,8 @@ void convert(const Options &o) {
         throw;
     }
 }
-} // namespace
 
-void generate(Options options) {
-    if (options.stage_dir.empty()) {
-        convert(options);
-        return;
-    }
+void convert_staged(Options options) {
     const auto source = fs::canonical(options.project);
     options.cmake_source = relative_cmake_source(source, options.cmake_source).generic_string();
     const auto requested = fs::absolute(options.stage_dir).lexically_normal();
@@ -387,6 +387,20 @@ void generate(Options options) {
         std::error_code ignored;
         fs::remove_all(staged, ignored);
         throw;
+    }
+}
+
+} // namespace
+
+void generate(Options options) {
+    if (options.print_manifest) {
+        const TempDirectory scratch;
+        options.stage_dir = scratch.path / "source";
+        convert_staged(std::move(options));
+    } else if (!options.stage_dir.empty()) {
+        convert_staged(std::move(options));
+    } else {
+        convert(options);
     }
 }
 
