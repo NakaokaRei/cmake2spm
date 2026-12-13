@@ -33,6 +33,10 @@ jobs:
           swift --version
           cmake --version
           python --version
+      - name: Build the C++ converter
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --parallel
       - name: Verify the bundled C fixture
         run: sh verify.sh
       - name: Test cJSON, xxHash, and LZ4 with SwiftPM

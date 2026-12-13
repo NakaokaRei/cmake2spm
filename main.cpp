@@ -1,0 +1,362 @@
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <cerrno>
+#include <cctype>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <regex>
+#include <set>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <system_error>
+#include <vector>
+
+#include <fcntl.h>
+#include <spawn.h>
+#include <sys/utsname.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+extern char **environ;
+
+namespace {
+namespace fs = std::filesystem;
+using Json = nlohmann::json;
+using Strings = std::vector<std::string>;
+
+[[noreturn]] void fail(const std::string &message) { throw std::runtime_error(message); }
+[[noreturn]] void os_error(const std::string &message) {
+    throw std::system_error(errno, std::generic_category(), message);
+}
+
+struct TempDirectory {
+    fs::path path;
+    TempDirectory() {
+        auto pattern = (fs::temp_directory_path() / "cmake2spm-XXXXXX").string();
+        if (!mkdtemp(pattern.data())) os_error("mkdtemp");
+        path = pattern;
+    }
+    ~TempDirectory() { std::error_code ignored; fs::remove_all(path, ignored); }
+    TempDirectory(const TempDirectory &) = delete;
+    TempDirectory &operator=(const TempDirectory &) = delete;
+};
+
+void run(Strings command) {
+    std::vector<char *> argv;
+    for (auto &value : command) argv.push_back(value.data());
+    argv.push_back(nullptr);
+    pid_t pid;
+    const int result = posix_spawnp(&pid, argv[0], nullptr, nullptr, argv.data(), environ);
+    if (result != 0) throw std::system_error(result, std::generic_category(), command[0]);
+    int status;
+    while (waitpid(pid, &status, 0) < 0) {
+        if (errno != EINTR) os_error("waitpid");
+    }
+    if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) fail(command[0] + " failed");
+}
+
+void create_file(const fs::path &file, const std::string &content) {
+    const int fd = open(file.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0666);
+    if (fd < 0) os_error("Cannot create " + file.string());
+    for (std::size_t offset = 0; offset < content.size();) {
+        const auto count = write(fd, content.data() + offset, content.size() - offset);
+        if (count < 0 && errno == EINTR) continue;
+        if (count <= 0) {
+            const int error = count < 0 ? errno : EIO;
+            close(fd);
+            unlink(file.c_str());
+            throw std::system_error(error, std::generic_category(), "Cannot write " + file.string());
+        }
+        offset += static_cast<std::size_t>(count);
+    }
+    if (close(fd) != 0) {
+        const int error = errno;
+        unlink(file.c_str());
+        throw std::system_error(error, std::generic_category(), "Cannot close " + file.string());
+    }
+}
+
+Json read(const fs::path &path) {
+    std::ifstream stream(path);
+    if (!stream) fail("Cannot read " + path.string());
+    return Json::parse(stream);
+}
+
+bool within(const fs::path &root, const fs::path &path) {
+    auto rel = path.lexically_relative(root);
+    return !rel.empty() && !rel.is_absolute() && *rel.begin() != "..";
+}
+bool exists_any(const fs::path &path) { return fs::exists(fs::symlink_status(path)); }
+
+std::string swift(const std::string &value) {
+    static const std::regex supported("[A-Za-z0-9_./+= -]*");
+    if (!std::regex_match(value, supported)) fail("Unsupported Swift string: " + value);
+    return Json(value).dump();
+}
+
+std::string join(const Strings &values) {
+    std::string output;
+    for (const auto &value : values) {
+        if (!output.empty()) output += ", ";
+        output += value;
+    }
+    return output;
+}
+bool populated(const Json &obj, const std::string &key) {
+    if (!obj.contains(key) || obj.at(key).is_null()) return false;
+    const auto &value = obj.at(key);
+    return value.is_boolean() ? value.get<bool>() : !value.empty();
+}
+
+Strings split_flags(const std::string &flags) {
+    Strings result;
+    std::string token;
+    char quote = 0;
+    bool started = false;
+    for (std::size_t i = 0; i < flags.size(); ++i) {
+        char ch = flags[i];
+        if (ch == '\\' && quote != '\'') {
+            if (++i == flags.size()) fail("Truncated escape in compile flags");
+            if (quote == '"' && flags[i] != '"' && flags[i] != '\\') token += '\\';
+            token += flags[i]; started = true;
+        } else if (quote) {
+            if (ch == quote) quote = 0;
+            else token += ch;
+        } else if (ch == '\'' || ch == '"') {
+            started = true; quote = ch;
+        } else if (std::isspace(static_cast<unsigned char>(ch))) {
+            if (started) { result.push_back(token); token.clear(); started = false; }
+        } else {
+            token += ch; started = true;
+        }
+    }
+    if (quote) fail("Unterminated quote in compile flags");
+    if (started) result.push_back(token);
+    return result;
+}
+
+void strip_native_arch(Strings &flags) {
+    const auto arch = std::find(flags.begin(), flags.end(), "-arch");
+    if (arch == flags.end()) return;
+    utsname host{};
+    if (uname(&host) != 0) os_error("uname");
+    const std::string machine = host.machine;
+    if (std::string(host.sysname) != "Darwin" ||
+        std::count(flags.begin(), flags.end(), "-arch") != 1 || arch + 1 == flags.end() ||
+        (machine != "arm64" && machine != "x86_64") || *(arch + 1) != machine)
+        fail("Cross-architecture or universal CMake compilation is not supported.");
+    flags.erase(arch, arch + 2);
+}
+
+const char *usage =
+    "Usage: cmake2spm PROJECT TARGET (--headers DIR | --header FILE...) "
+    "[--cmake-source DIR] [-DNAME=VALUE ...] [--omit-flag=FLAG ...]";
+
+struct Options {
+    fs::path project;
+    std::string target, headers, cmake_source = ".";
+    Strings header, defines, omit;
+};
+
+Options parse(int argc, char **argv) {
+    Options o;
+    Strings positional;
+    for (int i = 1; i < argc; ++i) {
+        const std::string arg = argv[i];
+        auto value = [&] {
+            const auto equal = arg.find('=');
+            if (equal != std::string::npos) return arg.substr(equal + 1);
+            if (++i >= argc) fail("Missing value for " + arg);
+            return std::string(argv[i]);
+        };
+        const auto option = arg.substr(0, arg.find('='));
+        if (option == "--headers") o.headers = value();
+        else if (option == "--header") o.header.push_back(value());
+        else if (option == "--cmake-source") o.cmake_source = value();
+        else if (option == "--omit-flag") o.omit.push_back(value());
+        else if (arg == "-D") o.defines.push_back(value());
+        else if (arg.rfind("-D", 0) == 0) o.defines.push_back(arg.substr(2));
+        else if (!arg.empty() && arg[0] == '-') fail("Unknown option: " + arg);
+        else positional.push_back(arg);
+    }
+    if (positional.size() != 2 || o.headers.empty() == o.header.empty()) fail(usage);
+    o.project = positional[0];
+    o.target = positional[1];
+    if (!std::regex_match(o.target, std::regex("[A-Za-z][A-Za-z0-9_]*")))
+        fail("Select a target whose name is a valid module identifier.");
+    for (const auto &d : o.defines)
+        if (d.empty() || d.find('=') == std::string::npos) fail("Expected -DNAME=VALUE");
+    return o;
+}
+
+void convert(const Options &o) {
+    const auto root = fs::weakly_canonical(o.project);
+    const auto manifest = root / "Package.swift";
+    if (exists_any(manifest)) fail("Package.swift already exists; refusing to overwrite it.");
+    const auto cmake_root = fs::weakly_canonical(root / o.cmake_source);
+    if (!within(root, cmake_root) || !fs::is_regular_file(cmake_root / "CMakeLists.txt"))
+        fail("Expected CMakeLists.txt inside the package root.");
+    const bool generate_module = o.headers.empty();
+    const auto header_root = fs::weakly_canonical(root / (generate_module ? "SwiftPMHeaders" : o.headers));
+    if (header_root == root || !within(root, header_root)) fail("Public headers must be in a subdirectory.");
+    std::string modulemap;
+    if (!generate_module) {
+        if (!fs::is_directory(header_root)) fail("The public header directory does not exist.");
+    } else {
+        if (exists_any(root / "SwiftPMHeaders")) fail("SwiftPMHeaders already exists; refusing to overwrite it.");
+        modulemap = "module " + o.target + " {\n";
+        for (const auto &header : std::set<std::string>(o.header.begin(), o.header.end())) {
+            const auto path = fs::weakly_canonical(root / header);
+            if (!within(root, path) || path.extension() != ".h" || !fs::is_regular_file(path))
+                fail("Expected an existing .h file in the package: " + header);
+            modulemap += "  header " + swift("../" + path.lexically_relative(root).generic_string()) + "\n";
+        }
+        modulemap += "  export *\n}\n";
+    }
+
+    const TempDirectory build;
+    const auto query = build.path / ".cmake/api/v1/query/codemodel-v2";
+    fs::create_directories(query.parent_path());
+    create_file(query, "");
+    Strings command{"cmake", "-S", cmake_root.string(), "-B", build.path.string()};
+    for (const auto &d : o.defines) command.push_back("-D" + d);
+    run(command);
+    const auto reply = build.path / ".cmake/api/v1/reply";
+    fs::path index_path;
+    for (const auto &entry : fs::directory_iterator(reply)) {
+        if (entry.path().filename().string().rfind("index-", 0) == 0 &&
+            entry.path().extension() == ".json") {
+            if (!index_path.empty()) fail("Multiple CMake File API indexes in temporary build.");
+            index_path = entry.path();
+        }
+    }
+    if (index_path.empty()) fail("Missing CMake File API index.");
+    auto json_path = [&](const Json &entry) {
+        const auto filename = fs::path(entry.at("jsonFile").get<std::string>());
+        if (filename.filename() != filename || filename.extension() != ".json")
+            fail("Invalid File API reply filename.");
+        return reply / filename;
+    };
+    const auto index = read(index_path);
+    const auto model = read(json_path(index.at("reply").at("codemodel-v2")));
+    if (model.at("version").at("major") != 2 || model.at("version").at("minor").get<int>() < 9)
+        fail("CMake 4.2+ (codemodel v2.9+) is required.");
+    const auto &configurations = model.at("configurations");
+    if (configurations.size() != 1) fail("Expected exactly one CMake configuration.");
+    Json target;
+    for (const auto &entry : configurations.at(0).at("targets")) {
+        if (entry.at("name") != o.target) continue;
+        if (!target.is_null()) fail("Ambiguous CMake target: " + o.target);
+        target = read(json_path(entry));
+    }
+    if (target.is_null()) fail("CMake target not found: " + o.target);
+    if (target.at("type") != "STATIC_LIBRARY") fail("Only static libraries are supported.");
+    for (const auto *key : {"dependencies", "link", "fileDependencies"})
+        if (populated(target, key)) fail("Other CMake targets and custom build inputs are not yet supported.");
+    Strings libraries;
+    for (const auto *key : {"linkLibraries", "interfaceLinkLibraries"}) {
+        for (const auto &link : target.value(key, Json::array())) {
+            if (link.contains("id") || link.value("fragment", "") != "m")
+                fail("Unsupported link relationship: " + link.dump());
+            if (libraries.empty()) libraries.push_back(".linkedLibrary(\"m\")");
+        }
+    }
+    for (const auto &source : target.at("sources"))
+        if (source.value("isGenerated", false)) fail("Generated inputs are not supported.");
+    const auto groups = target.value("compileGroups", Json::array());
+    if (groups.size() != 1 || groups.at(0).at("language") != "C")
+        fail("Expected exactly one C compile group.");
+    const auto &group = groups.at(0);
+    for (const auto *key : {"languageStandard", "precompileHeaders", "sysroot"})
+        if (populated(group, key)) fail(std::string("Unsupported C compiler setting: ") + key);
+    Strings flags;
+    for (const auto &fragment : group.value("compileCommandFragments", Json::array())) {
+        auto tokens = split_flags(fragment.at("fragment").get<std::string>());
+        flags.insert(flags.end(), tokens.begin(), tokens.end());
+    }
+    strip_native_arch(flags);
+    Strings unsupported;
+    for (const auto &flag : flags)
+        if (std::find(o.omit.begin(), o.omit.end(), flag) == o.omit.end()) unsupported.push_back(flag);
+    if (!unsupported.empty()) fail("Unmapped compiler flags: " + join(unsupported));
+    if (!flags.empty()) std::cerr << "Explicitly omitted compiler flags: " << join(flags) << '\n';
+
+    Strings sources, settings;
+    for (const auto &position : group.at("sourceIndexes")) {
+        const auto &entry = target.at("sources").at(position.get<std::size_t>());
+        const auto path = fs::weakly_canonical(cmake_root / entry.at("path").get<std::string>());
+        if (!within(root, path) || path.extension() != ".c" || !fs::is_regular_file(path))
+            fail("Expected C source inside the project: " + path.string());
+        sources.push_back(swift(path.lexically_relative(root).generic_string()));
+    }
+    if (sources.empty()) fail("No C sources found.");
+    std::sort(sources.begin(), sources.end());
+    for (const auto &include : group.value("includes", Json::array())) {
+        const auto path = fs::weakly_canonical(include.at("path").get<std::string>());
+        if (include.value("isSystem", false) || !within(root, path) || !fs::is_directory(path))
+            fail("External or system include directories are not supported.");
+        if (path != header_root)
+            settings.push_back(".headerSearchPath(" + swift(path.lexically_relative(root).generic_string()) + ")");
+    }
+    for (const auto &entry : group.value("defines", Json::array())) {
+        const auto value = entry.at("define").get<std::string>();
+        const auto equals = value.find('=');
+        const auto key = value.substr(0, equals);
+        if (!std::regex_match(key, std::regex("[A-Za-z_][A-Za-z0-9_]*"))) fail("Invalid macro: " + key);
+        settings.push_back(".define(" + swift(key) +
+                           (equals == std::string::npos ? "" : ", to: " + swift(value.substr(equals + 1))) + ")");
+    }
+
+    const auto name = swift(o.target);
+    std::ostringstream output;
+    output << "// swift-tools-version: 5.9\n"
+           << "// Generated from CMake File API. Do not edit by hand.\n"
+           << "import PackageDescription\n\n"
+           << "let package = Package(\n"
+           << "    name: " << name << ",\n"
+           << "    products: [.library(name: " << name << ", targets: [" << name << "])],\n"
+           << "    targets: [\n"
+           << "        .target(\n"
+           << "            name: " << name << ",\n"
+           << "            path: \".\",\n"
+           << "            sources: [" << join(sources) << "],\n"
+           << "            publicHeadersPath: " << swift(header_root.lexically_relative(root).generic_string()) << ",\n"
+           << "            cSettings: [" << join(settings) << "],\n"
+           << "            linkerSettings: [" << join(libraries) << "]\n"
+           << "        )\n    ]\n)\n";
+    if (!generate_module) {
+        create_file(manifest, output.str());
+        return;
+    }
+    if (!fs::create_directory(header_root)) fail("SwiftPMHeaders already exists; refusing to overwrite it.");
+    bool wrote_module = false;
+    try {
+        create_file(header_root / "module.modulemap", modulemap);
+        wrote_module = true;
+        create_file(manifest, output.str());
+    } catch (...) {
+        std::error_code ignored;
+        if (wrote_module) fs::remove(header_root / "module.modulemap", ignored);
+        fs::remove(header_root, ignored);
+        throw;
+    }
+}
+} // namespace
+
+int main(int argc, char **argv) {
+    if (argc == 2 && (std::string(argv[1]) == "--help" || std::string(argv[1]) == "-h")) {
+        std::cout << usage << '\n';
+        return 0;
+    }
+    try {
+        convert(parse(argc, argv));
+        return 0;
+    } catch (const std::exception &error) {
+        std::cerr << "cmake2spm: " << error.what() << '\n';
+        return 1;
+    }
+}

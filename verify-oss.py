@@ -56,7 +56,8 @@ def verify(key):
         with tarfile.open(archive) as f:
             f.extractall(work, filter="data")
         source = next(p for p in work.iterdir() if p.is_dir())
-        subprocess.run([sys.executable, str(ROOT / "cmake2spm.py"), str(source), module,
+        converter = os.environ.get("CMAKE2SPM_BIN", str(ROOT / "build" / "cmake2spm"))
+        subprocess.run([converter, str(source), module,
                         "--cmake-source", cmake_source, *args], check=True)
         cmakelists = source / cmake_source / "CMakeLists.txt"
         cmakelists.rename(work / "original-CMakeLists.txt")

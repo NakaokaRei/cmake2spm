@@ -6,11 +6,15 @@ no prebuilt library, binary target, or CMake build plugin is used.
 
 ## Quick start
 
-Requires CMake 4.2+ (File API codemodel v2.9), Python 3.10+, and a C toolchain.
-Build the generated package with Swift 5.9+.
+Build the C++17 CLI with CMake 4.2+ on Linux or macOS. CMake downloads a
+checksum-pinned nlohmann/json dependency when configuring the CLI. The converter
+has no Python runtime dependency. Generate with CMake 4.2+ and a C toolchain;
+build the generated package with Swift 5.9+.
 
 ```sh
-python3 cmake2spm.py CAdder CAdder --headers include
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+./build/cmake2spm CAdder CAdder --headers include
 swift build --package-path CAdder
 swift run --package-path Consumer Consumer
 ```
@@ -36,7 +40,7 @@ fixtures are downloaded to temporary directories, not vendored.
 | [LZ4](https://github.com/lz4/lz4) | 1.10.0 | Compress and decompress a byte array |
 
 Verified locally on x86_64 Linux with CMake 4.5.1 and Swift 6.2.4.
-Other operating systems and versions are not yet verified.
+GitHub Actions runs the compatibility suite on Ubuntu 24.04 and macOS 15.
 
 ## Supported subset
 
