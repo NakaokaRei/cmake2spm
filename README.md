@@ -71,6 +71,10 @@ requires Python 3.12+ and tests pinned, SHA-256-checked upstream archives.
 It creates a local Swift or C++ consumer, removes the entry-point CMakeLists.txt,
 and builds and runs the consumer with SwiftPM in Debug and Release. The fmt fixture passes `-DCMAKE_CXX_STANDARD=17` explicitly so CMake reports the requested standard instead of relying on the host compiler's default. The
 fixtures are downloaded to temporary directories, not vendored.
+The zlib fixture also commits the generated source package to a disposable
+local Git repository and checks a clean consumer using a Git URL and exact
+version. It verifies the resolved tag, manifest, module map, and headers, then
+runs the consumer with CMake disabled. It does not publish a repository.
 
 | Library | Version | Runtime check |
 | --- | --- | --- |
