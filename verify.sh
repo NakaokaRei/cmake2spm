@@ -190,6 +190,29 @@ if "$bin" "$work/SharedReject" SharedReject --headers include >"$work/shared.log
 fi
 grep -F 'Shared libraries must be the sole target' "$work/shared.log" >/dev/null
 test ! -e "$work/SharedReject/Package.swift"
+mkdir -p "$work/NestedStage/cmake" "$work/NestedStage/include"
+cat > "$work/NestedStage/cmake/CMakeLists.txt" <<'CMAKE'
+cmake_minimum_required(VERSION 4.2)
+project(NestedStage LANGUAGES C)
+file(WRITE "${CMAKE_CURRENT_SOURCE_DIR}/configure-write" "copy only")
+add_library(NestedStage STATIC ../answer.c)
+CMAKE
+printf 'int answer(void) { return 42; }\n' > "$work/NestedStage/answer.c"
+printf 'int answer(void);\n' > "$work/NestedStage/include/answer.h"
+if "$bin" "$work/NestedStage" NestedStage --headers include --cmake-source ../CAdder \
+    --stage-dir "$work/EscapedStage" > "$work/nested-stage.log" 2>&1; then
+    echo 'Staged conversion should not configure outside the original project' >&2
+    exit 1
+fi
+grep -F 'relative CMake directory inside the project' "$work/nested-stage.log" >/dev/null
+test ! -e "$work/EscapedStage"
+"$bin" "$work/NestedStage" NestedStage --headers include --cmake-source cmake --stage-dir "$work/NestedOutput"
+test ! -e "$work/NestedStage/cmake/configure-write"
+test ! -e "$work/NestedStage/Package.swift"
+test -f "$work/NestedOutput/cmake/configure-write"
+grep -F 'sources: ["answer.c"]' "$work/NestedOutput/Package.swift" >/dev/null
+rm "$work/NestedOutput/cmake/CMakeLists.txt"
+PATH="$work/no-cmake:$PATH" swift build --package-path "$work/NestedOutput"
 mkdir -p "$work/Configurations/include"
 cat > "$work/Configurations/CMakeLists.txt" <<'CMAKE'
 cmake_minimum_required(VERSION 4.2)

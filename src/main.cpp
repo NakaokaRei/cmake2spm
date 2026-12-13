@@ -73,8 +73,6 @@ Options parse(int argc, char **argv) {
         fail("--generated-header requires --stage-dir to protect the original checkout.");
     if (!o.exported_headers.empty() && o.stage_dir.empty())
         fail("--export-header requires --stage-dir to protect the original checkout.");
-    if (!o.stage_dir.empty() && std::filesystem::path(o.cmake_source).lexically_normal() != ".")
-        fail("Staged mode currently requires CMakeLists.txt at the project root.");
     return o;
 }
 } // namespace

@@ -10,11 +10,7 @@ namespace cmake2spm {
 
 void list_targets(const Options &options, std::ostream &output) {
     const auto source = fs::canonical(options.project);
-    const fs::path relative(options.cmake_source);
-    const auto cmake_source = fs::weakly_canonical(source / relative);
-    if (relative.is_absolute() || !within(source, cmake_source) ||
-        !fs::is_regular_file(cmake_source / "CMakeLists.txt"))
-        fail("--cmake-source must name a relative CMake directory inside the project.");
+    const auto cmake_source = relative_cmake_source(source, options.cmake_source);
 
     const TempDirectory scratch;
     if (within(source, fs::canonical(scratch.path)))
@@ -23,7 +19,7 @@ void list_targets(const Options &options, std::ostream &output) {
     const auto build = scratch.path / "build";
     fs::create_directory(copy);
     copy_checkout(source, copy, options.stage_excludes);
-    configure(copy / cmake_source.lexically_relative(source), build, options.defines, true);
+    configure(copy / cmake_source, build, options.defines, true);
 
     const auto reply = build / ".cmake/api/v1/reply";
     const auto configuration = read_configuration(reply, options.configuration);
