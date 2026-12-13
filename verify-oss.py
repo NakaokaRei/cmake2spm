@@ -2,9 +2,11 @@
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 from pathlib import Path
+import json
 import os
 import platform
 import re
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -381,6 +383,43 @@ precondition(cmark_node_get_heading_level(cmark_node_first_child(document)) == 2
 }
 
 
+def verify_tagged_zlib(work, source, consumer, env):
+    """Exercise Git URL resolution without publishing a fixture repository."""
+    git = ["git", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", "-c", "tag.gpgSign=false"]
+    required = ("Package.swift", "SwiftPMHeaders/module.modulemap", "zlib.h", "zconf.h")
+    subprocess.run([*git, "init", "-q", str(source)], check=True)
+    subprocess.run([*git, "-C", str(source), "add", "--all"], check=True)
+    subprocess.run([*git, "-C", str(source), "add", "-f", "--", *required], check=True)
+    subprocess.run([*git, "-C", str(source), "-c", "user.name=Fixture", "-c",
+                    "user.email=fixture@example.invalid", "commit", "-qm", "Generated SwiftPM fixture"], check=True)
+    subprocess.run([*git, "-C", str(source), "tag", "1.0.0"], check=True)
+    revision = subprocess.check_output([*git, "-C", str(source), "rev-parse", "HEAD"], text=True).strip()
+    tag_repo = work / "zlib-fixture.git"
+    subprocess.run([*git, "clone", "--quiet", "--bare", "--no-hardlinks", str(source), str(tag_repo)], check=True)
+
+    tagged = work / "tagged-consumer"
+    shutil.copytree(consumer / "Sources", tagged / "Sources")
+    uri = tag_repo.resolve().as_uri()
+    manifest = (consumer / "Package.swift").read_text()
+    local = f'.package(name: "Fixture", path: "../{source.name}")'
+    manifest = manifest.replace(local, f'.package(url: "{uri}", exact: "1.0.0")')
+    if uri not in manifest:
+        raise RuntimeError("Tag test did not replace the local-path dependency")
+    (tagged / "Package.swift").write_text(manifest.replace('package: "Fixture"', 'package: "zlib-fixture"'))
+    for configuration in ("debug", "release"):
+        subprocess.run(["swift", "run", "--package-path", str(tagged), "-c", configuration, "Smoke"],
+                       env=env, check=True)
+    resolved = json.loads((tagged / "Package.resolved").read_text())
+    matches = [pin for pin in resolved["pins"] if pin["identity"] == "zlib-fixture"]
+    if len(matches) != 1 or matches[0]["state"] != {"revision": revision, "version": "1.0.0"}:
+        raise RuntimeError("SwiftPM did not resolve the expected generated zlib tag and revision")
+    checkout = tagged / ".build" / "checkouts" / "zlib-fixture"
+    if (checkout / "CMakeLists.txt").exists() or any(
+            (checkout / path).read_bytes() != (source / path).read_bytes() for path in required):
+        raise RuntimeError("Fresh Git checkout did not preserve the generated manifest and headers")
+    print("PASS: generated zlib package resolved from exact Git tag (debug and release)", flush=True)
+
+
 def verify(key):
     repo, tag, digest, module, (cmake_source, *args), body = CASES[key]
     with tempfile.TemporaryDirectory(prefix=key + "-spm-") as tmp:
@@ -658,6 +697,8 @@ let package = Package(
                 if not (bin_path / f"libmd4c.{suffix}").is_file():
                     raise RuntimeError("SwiftPM did not build the expected shared library")
             print(f"PASS: {repo} {tag} ({configuration})", flush=True)
+        if key == "zlib":
+            verify_tagged_zlib(work, source, consumer, env)
 
 
 if __name__ == "__main__":
