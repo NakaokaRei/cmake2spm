@@ -40,6 +40,7 @@ fixtures are downloaded to temporary directories, not vendored.
 | [LZ4](https://github.com/lz4/lz4) | 1.10.0 | Compress and decompress a byte array |
 | [Brotli](https://github.com/google/brotli) | 1.1.0 | Decode a byte array using the generated decoder and its common library |
 | [pugixml](https://github.com/zeux/pugixml) | 1.15 | Parse XML from Swift using C++ interoperability |
+| [zlib-ng](https://github.com/zlib-ng/zlib-ng) | 2.3.3 | Compress and decompress from Swift in ISO C11 using portable fallbacks |
 | [zlib](https://github.com/madler/zlib) | 1.3.1 | Compress and decompress from a staged package using generated zconf.h |
 | [fmt](https://github.com/fmtlib/fmt) | 11.2.0 | Format values from a native C++ SwiftPM executable |
 | [MD4C](https://github.com/mity/md4c) | 0.5.2 | Parse a Markdown heading from Swift through a SwiftPM-built shared library |
@@ -96,8 +97,8 @@ Release-only optimization flags. Passing tests does not prove ABI or build-flag
 parity with the original CMake build. Run it only on CMake projects you trust,
 because configure executes project code.
 
-For C targets, ISO C90 and C99 map to `.c90` and `.c99`; explicit GNU
-modes map to `.gnu90` and `.gnu99`. Equivalent C90 spellings such as
+For C targets, ISO C90, C99 and C11 map to `.c90`, `.c99` and `.c11`;
+explicit GNU modes map to `.gnu90`, `.gnu99` and `.gnu11`. Equivalent C90 spellings such as
 `-std=gnu89` are normalized. SwiftPM uses one C mode for the entire package:
 mixing dialects, standards, or explicit and implicit modes is rejected.
 

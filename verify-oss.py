@@ -61,6 +61,25 @@ precondition(String(decoding: output.prefix(length), as: UTF8.self) == "cmake2sp
 _ = document.load_string("<root><value>42</value></root>")
 precondition(document.child("root").child("value").text().as_int() == 42)""",
     ),
+    "zlib-ng": (
+        "zlib-ng/zlib-ng", "2.3.3", "f9c65aa9c852eb8255b636fd9f07ce1c406f061ec19a2e7d508b318ca0c907d1",
+        "ZlibNG", [".", "--module-name", "ZlibNG",
+         "--generated-header", "zlib-ng.h", "--generated-header", "zconf-ng.h",
+         "--generated-header", "zlib_name_mangling-ng.h", "--generated-header", "gzread_mangle.h",
+         "--export-header", "zlib-ng.h", "--export-header", "zconf-ng.h",
+         "--export-header", "zlib_name_mangling-ng.h",
+         "-DBUILD_SHARED_LIBS=OFF", "-DZLIB_ENABLE_TESTS=OFF", "-DWITH_GTEST=OFF",
+         "-DWITH_OPTIM=OFF", "-DWITH_RUNTIME_CPU_DETECTION=OFF", "-DWITH_CRC32_CHORBA=OFF",
+         "-DCMAKE_BUILD_TYPE=SwiftPM", "--omit-flag=-Wall"],
+        """let plain = Array("zlib-ng C11".utf8)
+var compressed = [UInt8](repeating: 0, count: zng_compressBound(plain.count))
+var compressedSize = compressed.count
+precondition(zng_compress(&compressed, &compressedSize, plain, plain.count) == Z_OK)
+var output = [UInt8](repeating: 0, count: plain.count)
+var outputSize = output.count
+precondition(zng_uncompress(&output, &outputSize, compressed, compressedSize) == Z_OK)
+precondition(outputSize == plain.count && output == plain)""",
+    ),
     "zlib": (
         "madler/zlib", "v1.3.1", "17e88863f3600672ab49182f217281b6fc4d3c762bde361935e436a95214d05c",
         "zlibstatic", [".", "--header", "zlib.h", "--generated-header", "zconf.h",
@@ -221,7 +240,7 @@ def verify(key):
             f.extractall(work, filter="data")
         source = next(p for p in work.iterdir() if p.is_dir())
         converter = os.environ.get("CMAKE2SPM_BIN", str(ROOT / "build" / "cmake2spm"))
-        target = {"pugixml": "pugixml-static", "yaml-cpp": "yaml-cpp", "json-c": "json-c"}.get(key, module)
+        target = {"pugixml": "pugixml-static", "yaml-cpp": "yaml-cpp", "json-c": "json-c", "zlib-ng": "zlib-ng"}.get(key, module)
         if key in {"xxhash", "pugixml", "brotli", "zlib"}:
             definitions = [arg for arg in args if arg.startswith("-D")]
             result = subprocess.run(
@@ -235,18 +254,26 @@ def verify(key):
             if (source / "Package.swift").exists():
                 raise RuntimeError("Discovery must not write a manifest")
         original = source
-        if key in {"zlib", "jansson", "cmark", "libyaml", "miniz", "json-c"}:
+        if key in {"zlib", "jansson", "cmark", "libyaml", "miniz", "json-c", "zlib-ng"}:
             before = {path.relative_to(original): path.read_bytes()
                       for path in original.rglob("*") if path.is_file()}
             source = work / "staged"
             args = [*args, "--stage-dir", str(source)]
         subprocess.run([converter, str(original), target,
                         "--cmake-source", cmake_source, *args], check=True)
-        if key in {"zlib", "jansson", "cmark", "libyaml", "miniz", "json-c"}:
+        if key in {"zlib", "jansson", "cmark", "libyaml", "miniz", "json-c", "zlib-ng"}:
             after = {path.relative_to(original): path.read_bytes()
                      for path in original.rglob("*") if path.is_file()}
             if before != after:
                 raise RuntimeError(f"Staging changed files in the original {key} checkout")
+        if key == "zlib-ng":
+            manifest = (source / "Package.swift").read_text()
+            exports = source / "SwiftPMHeaders/ZlibNG"
+            if ("cLanguageStandard: .c11" not in manifest
+                    or {path.name for path in exports.iterdir()} !=
+                       {"zlib-ng.h", "zconf-ng.h", "zlib_name_mangling-ng.h"}
+                    or not (source / "gzread_mangle.h").is_file()):
+                raise RuntimeError("zlib-ng must retain ISO C11 and export only public headers")
         if key == "zlib":
             if (source / "zconf.h").read_bytes() == before[Path("zconf.h")]:
                 raise RuntimeError("The staged package needs the configured zconf.h, not the shipped header")
