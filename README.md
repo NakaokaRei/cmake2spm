@@ -21,6 +21,21 @@ map external packages such as those found by `find_package()`. Review the
 generated manifest and test it on the platforms you intend to support. See
 [the supported subset](#supported-subset) for details.
 
+## Why build from source instead of shipping a binary?
+
+With a source package, SwiftPM builds the C or C++ library as part of the
+consumer's build. You don't have to prebuild and redistribute a binary for
+every supported platform and architecture whenever the library changes.
+Consumers can also step into the library's source while debugging or try a
+local patch. cmake2spm saves the work of manually recreating supported CMake
+settings in `Package.swift`; CMake is needed to generate the package, not to
+build it afterward. Platform-specific settings still need to be reviewed and
+tested on each intended destination.
+
+A prebuilt binary can be a better choice when compiling the library is slow,
+the source can't be distributed, or the original CMake build relies on
+settings this converter cannot reproduce.
+
 ## Quick start
 
 Build the C++17 CLI with CMake 4.2+ on Linux or macOS. CMake downloads a
