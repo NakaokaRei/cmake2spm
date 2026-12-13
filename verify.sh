@@ -18,6 +18,40 @@ if "$bin" "$work/CAdder" CAdder --headers include; then
     echo 'Generator should refuse to overwrite Package.swift' >&2
     exit 1
 fi
+if cmake --version | awk -F '[ .]+' 'NR == 1 { exit !($3 > 4 || ($3 == 4 && $4 >= 5)) }'; then
+    "$bin" "$work/CAdder" CAdder --auto-headers --print-manifest > "$work/auto.swift"
+    cmp "$work/auto.swift" "$work/CAdder/Package.swift"
+    mkdir -p "$work/AutoHeaders/include" "$work/AutoHeaders/other" "$work/outside"
+    cp "$demo/CAdder/src/adder.c" "$work/AutoHeaders/adder.c"
+    ln -s include "$work/AutoHeaders/alias"
+    cat > "$work/AutoHeaders/base.txt" <<'CMAKE'
+cmake_minimum_required(VERSION 4.2)
+project(AutoHeaders LANGUAGES C)
+add_library(AutoHeaders STATIC adder.c)
+CMAKE
+    reject_auto_headers() {
+        cp "$work/AutoHeaders/base.txt" "$work/AutoHeaders/CMakeLists.txt"
+        printf '%s\n' "$1" >> "$work/AutoHeaders/CMakeLists.txt"
+        if "$bin" "$work/AutoHeaders" AutoHeaders --auto-headers >"$work/auto.log" 2>&1; then
+            echo "Auto headers should reject: $1" >&2
+            exit 1
+        fi
+        grep -F "$2" "$work/auto.log" >/dev/null || { cat "$work/auto.log" >&2; exit 1; }
+        test ! -e "$work/AutoHeaders/Package.swift"
+    }
+    reject_auto_headers 'target_include_directories(AutoHeaders PRIVATE include)' 'no public include directory'
+    reject_auto_headers 'target_include_directories(AutoHeaders PUBLIC include other)' 'multiple public include directories'
+    reject_auto_headers 'target_include_directories(AutoHeaders INTERFACE ../outside)' 'below the source directory'
+    reject_auto_headers 'target_include_directories(AutoHeaders INTERFACE .)' 'below the source directory'
+    reject_auto_headers 'target_include_directories(AutoHeaders INTERFACE "${CMAKE_BINARY_DIR}")' 'below the source directory'
+    reject_auto_headers 'target_include_directories(AutoHeaders INTERFACE alias)' 'cannot follow a symlink'
+    reject_auto_headers 'target_include_directories(AutoHeaders INTERFACE missing)' 'existing public include directory'
+    reject_auto_headers 'target_include_directories(AutoHeaders SYSTEM INTERFACE include)' 'system or language-specific public includes'
+    if "$bin" "$work/CAdder" CAdder --auto-headers --headers include --print-manifest >/dev/null 2>&1; then
+        echo 'Auto headers cannot be combined with explicit headers' >&2
+        exit 1
+    fi
+fi
 mkdir "$work/BadTarget"
 cp -R "$demo/CAdder/CMakeLists.txt" "$demo/CAdder/include" "$demo/CAdder/src" "$work/BadTarget/"
 printf '\nadd_custom_target(generate_placeholder)\nadd_dependencies(CAdder generate_placeholder)\n' >> "$work/BadTarget/CMakeLists.txt"

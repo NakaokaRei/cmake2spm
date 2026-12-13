@@ -41,15 +41,22 @@ settings this converter cannot reproduce.
 Build the C++17 CLI with CMake 4.2+ on Linux or macOS. CMake downloads a
 checksum-pinned nlohmann/json dependency when configuring the CLI. The converter
 has no Python runtime dependency. Generate with CMake 4.2+ and a C toolchain;
-build the generated package with Swift 5.9+.
+build the generated package with Swift 5.9+. The CI matrix uses CMake 4.5.1
+and the Swift toolchain installed on each runner.
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build
+./build/cmake2spm CAdder --list-targets
 ./build/cmake2spm CAdder CAdder --headers include
 swift build --package-path CAdder
 swift run --package-path Consumer Consumer
 ```
+
+In this bundled example, the first `CAdder` is the project directory and the
+second is the CMake target; they do not need to match. For example, the
+[xxHash walkthrough](#build-a-cmake-command-line-executable-with-swiftpm)
+uses the `xxHash` directory and the `xxhsum` target.
 
 Pass `--cmake-source path` if CMake's source root is a subdirectory. Use
 `--header path/to/public.h` (repeatable) for an explicit Clang module map, or
@@ -135,6 +142,21 @@ options or create a `Package.swift`. It configures a disposable copy using
 the staged-mode regular-files-only rules, so ordinary configure writes
 do not alter your checkout. **This is not a sandbox:** use only trusted
 CMake projects.
+
+## Detect a public include directory
+
+With CMake 4.5+ (File API codemodel v2.12), replace the explicit header options
+with `--auto-headers`:
+
+```sh
+./build/cmake2spm CAdder CAdder --auto-headers
+```
+
+This uses the selected library's public include metadata, not its private
+compiler search paths. It requires exactly one existing directory below the
+package root and rejects system, language-specific, build-tree, external,
+and symlinked paths. If there is no unique supported directory, use an
+explicit header option instead. Explicit options still work with CMake 4.2+.
 
 ## Preview the manifest
 

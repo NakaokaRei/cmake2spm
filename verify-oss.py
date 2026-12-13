@@ -416,6 +416,16 @@ def verify(key):
                 [*command[:-2], "--print-manifest"], env=dict(os.environ, CMAKE_GENERATOR="Ninja"))
             if ninja_manifest != (source / "Package.swift").read_bytes():
                 raise RuntimeError("Makefiles and Ninja must resolve to the same md2html manifest")
+        elif key == "jsoncpp":
+            version = subprocess.check_output(["cmake", "--version"], text=True).splitlines()[0].split()[2]
+            if tuple(map(int, version.split(".")[:2])) >= (4, 5):
+                explicit = subprocess.check_output([*command, "--print-manifest"])
+                headers = command.index("--headers")
+                subprocess.run([*command[:headers], "--auto-headers", *command[headers + 2:]], check=True)
+                if explicit != (source / "Package.swift").read_bytes():
+                    raise RuntimeError("Auto and explicit JsonCpp header paths must produce the same manifest")
+            else:
+                subprocess.run(command, check=True)
         else:
             subprocess.run(command, check=True)
         if key in STAGED_CASES:

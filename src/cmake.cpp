@@ -71,12 +71,14 @@ fs::path find_reply_index(const fs::path &reply) {
 }
 } // namespace
 
-Json read_configuration(const fs::path &reply, const std::string &requested, std::string *generator) {
+Json read_configuration(const fs::path &reply, const std::string &requested, std::string *generator, bool require_interface_includes) {
     const auto index = read_reply(find_reply_index(reply));
     if (generator) *generator = index.at("cmake").at("generator").at("name").get<std::string>();
     const auto model = read_reply(reply_file(reply, index.at("reply").at("codemodel-v2")));
     if (model.at("version").at("major") != 2 || model.at("version").at("minor").get<int>() < 9)
         fail("CMake 4.2+ (codemodel v2.9+) is required.");
+    if (require_interface_includes && model.at("version").at("minor").get<int>() < 12)
+        fail("--auto-headers requires CMake 4.5+ (codemodel v2.12+). Use an explicit header option.");
     const auto &configurations = model.at("configurations");
     if (configurations.empty()) fail("CMake reported no configurations.");
     if (requested.empty() && configurations.size() == 1) return configurations.at(0);
@@ -95,6 +97,41 @@ Json read_configuration(const fs::path &reply, const std::string &requested, std
     const auto available = " Available: " + join(names);
     if (requested.empty()) fail("Multiple CMake configurations; specify --configuration." + available);
     fail("CMake configuration not found: " + requested + "." + available);
+}
+
+fs::path read_public_include(const Json &target, const fs::path &root, const fs::path &build_root) {
+    const auto type = target.at("type").get<std::string>();
+    if (type != "STATIC_LIBRARY" && type != "SHARED_LIBRARY")
+        fail("--auto-headers requires a static or shared CMake library.");
+    const auto includes = target.find("interfaceIncludes");
+    if (includes == target.end() || includes->empty())
+        fail("--auto-headers found no public include directory. Use an explicit header option.");
+    if (!includes->is_array()) fail("Invalid interfaceIncludes in the CMake reply.");
+
+    std::set<fs::path> paths;
+    for (const auto &include : *includes) {
+        if (include.value("isSystem", false) || include.contains("languages"))
+            fail("--auto-headers cannot use system or language-specific public includes.");
+        const fs::path candidate = include.at("path").get<std::string>();
+        auto normalized = candidate.lexically_normal();
+        if (!normalized.has_filename()) normalized = normalized.parent_path();
+        if (!candidate.is_absolute() || normalized == root || !within(root, normalized) ||
+            within(build_root, normalized))
+            fail("--auto-headers requires public includes below the source directory, not the build tree: " +
+                 candidate.string());
+        fs::path prefix;
+        for (const auto &component : candidate) {
+            prefix /= component;
+            if (fs::is_symlink(prefix))
+                fail("--auto-headers cannot follow a symlink in a public include path: " + candidate.string());
+        }
+        if (!fs::is_directory(candidate) || fs::canonical(candidate) != normalized)
+            fail("--auto-headers requires an existing public include directory: " + candidate.string());
+        paths.insert(normalized);
+    }
+    if (paths.size() != 1)
+        fail("--auto-headers found multiple public include directories. Use an explicit header option.");
+    return *paths.begin();
 }
 
 fs::path reply_file(const fs::path &reply, const Json &entry) {
