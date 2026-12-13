@@ -316,8 +316,7 @@ void generate(Options options) {
         return;
     }
     const auto source = fs::canonical(options.project);
-    if (!fs::is_directory(source) || !fs::is_regular_file(source / "CMakeLists.txt"))
-        fail("Expected a CMake source directory.");
+    options.cmake_source = relative_cmake_source(source, options.cmake_source).generic_string();
     const auto requested = fs::absolute(options.stage_dir).lexically_normal();
     if (requested.filename().empty()) fail("Expected a named staging directory.");
     const auto staged = fs::canonical(requested.parent_path()) / requested.filename();

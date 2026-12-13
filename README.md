@@ -36,7 +36,8 @@ fixtures are downloaded to temporary directories, not vendored.
 | Library | Version | Runtime check |
 | --- | --- | --- |
 | [cJSON](https://github.com/DaveGamble/cJSON) | 1.7.19 | Parse a JSON array |
-| [xxHash](https://github.com/Cyan4973/xxHash) | 0.8.3 | Verify the XXH32 empty-input hash |
+| [utf8proc](https://github.com/JuliaStrings/utf8proc) | 2.12.0 | Normalize decomposed Unicode to exact NFC UTF-8 bytes from Swift |
+| [xxHash](https://github.com/Cyan4973/xxHash) | 0.8.3 | Verify the XXH32 empty-input hash after staged conversion of a nested CMake project |
 | [LZ4](https://github.com/lz4/lz4) | 1.10.0 | Compress and decompress a byte array |
 | [Brotli](https://github.com/google/brotli) | 1.1.0 | Decode a byte array using the generated decoder and its common library |
 | [pugixml](https://github.com/zeux/pugixml) | 1.15 | Parse XML from Swift using C++ interoperability |
@@ -144,8 +145,10 @@ swift build --package-path /path/to/zlib-swiftpm
 ```
 
 Staged mode copies the source tree (excluding Git and SwiftPM metadata) before
-running CMake. It requires a root CMakeLists.txt, regular files and directories,
-and an output directory that does not already exist. Each explicitly selected
+running CMake. It requires regular files and directories and an output
+directory that does not already exist. For a nested CMakeLists.txt, pass
+`--cmake-source DIR` relative to the original project root; the same
+subdirectory is configured inside the copy, not in the original checkout. Each explicitly selected
 header is copied from the configure output to the same relative path in the
 staged package, where it can replace the checkout's fallback header. Unlisted
 generated inputs are rejected. Configure-time outputs are host-specific;

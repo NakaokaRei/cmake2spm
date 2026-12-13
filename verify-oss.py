@@ -24,6 +24,15 @@ CASES = {
          "--omit-flag=-fvisibility=hidden"],
         'let parsed = cJSON_Parse("[123]")!\ndefer { cJSON_Delete(parsed) }\nprecondition(cJSON_GetArrayItem(parsed, 0).pointee.valueint == 123)',
     ),
+    "utf8proc": (
+        "JuliaStrings/utf8proc", "v2.12.0", "f564011d38b2888d583d510b08e69ffa15aa117155db1b9b49ef1dfe1fa25111",
+        "utf8proc", [".", "--header", "utf8proc.h", "-DBUILD_SHARED_LIBS=OFF",
+         "-DUTF8PROC_ENABLE_TESTING=OFF", "-DUTF8PROC_INSTALL=OFF", "--omit-flag=-fPIC"],
+        """let input: [UInt8] = [0x65, 0xCC, 0x81, 0]
+let normalized = utf8proc_NFC(input)!
+defer { utf8proc_free(normalized) }
+precondition(normalized[0] == 0xC3 && normalized[1] == 0xA9 && normalized[2] == 0)""",
+    ),
     "xxhash": (
         "Cyan4973/xxHash", "v0.8.3", "aae608dfe8213dfd05d909a57718ef82f30722c392344583d3f39050c7f29a80",
         "xxhash", ["cmake_unofficial", "--header", "xxhash.h", "-DBUILD_SHARED_LIBS=OFF",
@@ -272,7 +281,7 @@ def verify(key):
             if (source / "Package.swift").exists():
                 raise RuntimeError("Discovery must not write a manifest")
         original = source
-        if key in {"zlib", "jansson", "cmark", "libyaml", "miniz", "json-c", "zlib-ng", "libcbor"}:
+        if key in {"zlib", "jansson", "cmark", "libyaml", "miniz", "json-c", "zlib-ng", "libcbor", "xxhash"}:
             before = {path.relative_to(original): path.read_bytes()
                       for path in original.rglob("*") if path.is_file()}
             source = work / "staged"
@@ -284,7 +293,7 @@ def verify(key):
             subprocess.run(command, env=dict(os.environ, CMAKE_GENERATOR="Ninja Multi-Config"), check=True)
         else:
             subprocess.run(command, check=True)
-        if key in {"zlib", "jansson", "cmark", "libyaml", "miniz", "json-c", "zlib-ng", "libcbor"}:
+        if key in {"zlib", "jansson", "cmark", "libyaml", "miniz", "json-c", "zlib-ng", "libcbor", "xxhash"}:
             after = {path.relative_to(original): path.read_bytes()
                      for path in original.rglob("*") if path.is_file()}
             if before != after:

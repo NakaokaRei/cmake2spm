@@ -50,6 +50,14 @@ bool within(const fs::path &root, const fs::path &path) {
 }
 bool exists_any(const fs::path &path) { return fs::exists(fs::symlink_status(path)); }
 
+fs::path relative_cmake_source(const fs::path &source, const fs::path &requested) {
+    const auto cmake_source = fs::weakly_canonical(source / requested);
+    if (requested.is_absolute() || !within(source, cmake_source) ||
+        !fs::is_regular_file(cmake_source / "CMakeLists.txt"))
+        fail("--cmake-source must name a relative CMake directory inside the project.");
+    return cmake_source.lexically_relative(source);
+}
+
 bool header_extension(const fs::path &path) {
     const auto extension = path.extension();
     return extension == ".h" || extension == ".hpp" || extension == ".hh" || extension == ".hxx";
