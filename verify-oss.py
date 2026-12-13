@@ -81,6 +81,18 @@ int main() {
     return fmt::format("{} + {} = {}", 2, 3, 5) == "2 + 3 = 5" ? 0 : 1;
 }""",
     ),
+    "jansson": (
+        "akheron/jansson", "v2.14.1", "979210eaffdffbcf54cfc34d047fccde13f21b529a381df26db871d886f729a4",
+        "jansson", [".", "--header", "src/jansson.h",
+         "--generated-header", "include/jansson_config.h=src/jansson_config.h",
+         "--generated-header", "private_include/jansson_private_config.h",
+         "-DCMAKE_POLICY_VERSION_MINIMUM=3.5", "-DJANSSON_BUILD_DOCS=OFF",
+         "-DJANSSON_WITHOUT_TESTS=ON", "-DJANSSON_BUILD_SHARED_LIBS=OFF",
+         "--omit-flag=-Wno-format-truncation", "--omit-flag=-fPIC"],
+        """let document = json_loads(#"{"answer":42}"#, 0, nil)!
+defer { json_delete(document) }
+precondition(json_integer_value(json_object_get(document, "answer")) == 42)""",
+    ),
 }
 
 
@@ -103,20 +115,35 @@ def verify(key):
         converter = os.environ.get("CMAKE2SPM_BIN", str(ROOT / "build" / "cmake2spm"))
         target = "pugixml-static" if key == "pugixml" else module
         original = source
-        if key == "zlib":
+        if key in {"zlib", "jansson"}:
             before = {path.relative_to(original): path.read_bytes()
                       for path in original.rglob("*") if path.is_file()}
             source = work / "staged"
             args = [*args, "--stage-dir", str(source)]
         subprocess.run([converter, str(original), target,
                         "--cmake-source", cmake_source, *args], check=True)
-        if key == "zlib":
+        if key in {"zlib", "jansson"}:
             after = {path.relative_to(original): path.read_bytes()
                      for path in original.rglob("*") if path.is_file()}
             if before != after:
-                raise RuntimeError("Staging changed files in the original zlib checkout")
+                raise RuntimeError(f"Staging changed files in the original {key} checkout")
+        if key == "zlib":
             if (source / "zconf.h").read_bytes() == before[Path("zconf.h")]:
                 raise RuntimeError("The staged package needs the configured zconf.h, not the shipped header")
+        if key == "jansson":
+            built = (source / "include/jansson_config.h").read_bytes()
+            if not built or (source / "src/jansson_config.h").read_bytes() != built:
+                raise RuntimeError("The public header alias must match the generated header")
+            if not (source / "private_include/jansson_private_config.h").is_file():
+                raise RuntimeError("The private generated header is missing")
+            conflicting = [arg.replace("include/jansson_config.h=src/jansson_config.h",
+                                       "include/jansson_config.h=src/jansson.h") for arg in args]
+            conflicting[-1] = str(work / "conflicting")
+            rejected = subprocess.run([converter, str(original), target, "--cmake-source", cmake_source, *conflicting],
+                                      text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            if (rejected.returncode == 0 or "alias would overwrite a staged input" not in rejected.stdout
+                    or (work / "conflicting").exists()):
+                raise RuntimeError("The staging alias should not overwrite an existing file")
         if key == "brotli":
             manifest = (source / "Package.swift").read_text()
             if 'dependencies: ["brotlicommon"]' not in manifest:

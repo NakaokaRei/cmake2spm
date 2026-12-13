@@ -158,7 +158,7 @@ void strip_native_arch(Strings &flags) {
 const char *usage =
     "Usage: cmake2spm PROJECT TARGET (--headers DIR | --header FILE...) "
     "[--cmake-source DIR] [--module-name NAME] [--link-library NAME[@linux|@macos] ...] "
-    "[--stage-dir NEW_DIR --generated-header BUILD_RELATIVE_HEADER ...] "
+    "[--stage-dir NEW_DIR --generated-header BUILD_HEADER[=STAGED_ALIAS] ...] "
     "[-DNAME=VALUE ...] [--omit-flag=FLAG ...]";
 
 struct Options {
@@ -261,21 +261,41 @@ void convert(const Options &o) {
     run(command);
     std::set<fs::path> approved_headers;
     const auto build_root = fs::canonical(build.path);
-    for (const auto &requested : o.generated_headers) {
-        const fs::path relative(requested);
-        const auto normalized = relative.lexically_normal();
-        if (relative.empty() || relative.is_absolute() || normalized.empty() ||
+    std::map<fs::path, fs::path> staged_headers;
+    const auto relative_header = [](const std::string &value) {
+        const fs::path raw(value);
+        const auto normalized = raw.lexically_normal();
+        if (raw.empty() || raw.is_absolute() || normalized.empty() ||
             *normalized.begin() == ".." || !header_extension(normalized))
-            fail("Expected a build-relative generated header: " + requested);
-        const auto generated = fs::weakly_canonical(build_root / normalized);
+            fail("Expected a relative header path: " + value);
+        return normalized;
+    };
+    for (const auto &requested : o.generated_headers) {
+        const auto equals = requested.find('=');
+        const auto relative = relative_header(requested.substr(0, equals));
+        const auto generated = fs::weakly_canonical(build_root / relative);
         if (!within(build_root, generated) || !fs::is_regular_file(generated))
-            fail("Missing generated header inside the configure directory: " + requested);
-        const auto destination = fs::weakly_canonical(root / normalized);
-        if (!within(root, destination) || destination != root / normalized)
-            fail("Generated header would follow a source symlink: " + requested);
+            fail("Missing generated header inside the configure directory: " + relative.string());
+        approved_headers.insert(generated);
+        const auto stage = [&](const fs::path &at, bool alias) {
+            const auto destination = fs::weakly_canonical(root / at);
+            if (!within(root, destination) || destination != root / at)
+                fail("Generated header would follow a source symlink: " + at.string());
+            if (alias && exists_any(destination))
+                fail("Generated header alias would overwrite a staged input: " + at.string());
+            const auto [entry, inserted] = staged_headers.emplace(destination, generated);
+            if (!inserted && entry->second != generated)
+                fail("Different generated headers map to the same staged path: " + at.string());
+        };
+        stage(relative, false);
+        if (equals != std::string::npos) {
+            const auto alias = relative_header(requested.substr(equals + 1));
+            if (alias != relative) stage(alias, true);
+        }
+    }
+    for (const auto &[destination, generated] : staged_headers) {
         fs::create_directories(destination.parent_path());
         fs::copy_file(generated, destination, fs::copy_options::overwrite_existing);
-        approved_headers.insert(generated);
     }
     const auto reply = build.path / ".cmake/api/v1/reply";
     fs::path index_path;
