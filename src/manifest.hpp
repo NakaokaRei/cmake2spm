@@ -14,6 +14,7 @@ struct Target {
     fs::path headers;
     Strings sources, settings, libraries, dependencies;
     std::set<std::string> reachable;
+    std::set<fs::path> object_artifacts;
 };
 
 std::string swift(const std::string &value);

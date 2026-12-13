@@ -177,4 +177,16 @@ void validate_shared_link(const Json &link) {
     }
 }
 
+std::set<fs::path> read_object_artifacts(const Json &target, const fs::path &build_root) {
+    const auto name = target.at("name").get<std::string>();
+    std::set<fs::path> artifacts;
+    for (const auto &artifact : target.value("artifacts", Json::array())) {
+        const auto path = fs::weakly_canonical(build_root / artifact.at("path").get<std::string>());
+        if (!within(build_root, path) || path.extension() != ".o" || !artifacts.insert(path).second)
+            fail("Invalid object artifact for " + name + ": " + path.string());
+    }
+    if (artifacts.empty()) fail("Object library has no reported artifacts: " + name);
+    return artifacts;
+}
+
 } // namespace cmake2spm

@@ -65,9 +65,14 @@ void convert(const Options &o) {
     std::string cxx_standard;
     std::set<std::string> c_dialects;
     std::set<std::string> active, names, converted_sources;
-    std::function<const Target &(const std::string &)> analyze;
-    analyze = [&](const std::string &id) -> const Target & {
-        if (const auto existing = converted.find(id); existing != converted.end()) return existing->second;
+    std::function<const Target &(const std::string &, bool)> analyze;
+    analyze = [&](const std::string &id, bool object_edge) -> const Target & {
+        if (const auto existing = converted.find(id); existing != converted.end()) {
+            const bool converted_as_object = !existing->second.object_artifacts.empty();
+            if (object_edge != converted_as_object)
+                fail("Unexpected object library relationship: " + id);
+            return existing->second;
+        }
         if (!active.insert(id).second) fail("Cycle in linked CMake targets: " + id);
         const auto entry = entries.find(id);
         if (entry == entries.end()) fail("A linked target is not an in-tree build target: " + id);
@@ -81,35 +86,65 @@ void convert(const Options &o) {
 
         const auto type = target.at("type").get<std::string>();
         result.dynamic = type == "SHARED_LIBRARY";
-        if (type != "STATIC_LIBRARY" && !result.dynamic)
-            fail("Only static and standalone shared libraries are supported.");
+        if (object_edge) {
+            if (type != "OBJECT_LIBRARY" || populated(target, "dependencies") ||
+                populated(target, "objectDependencies") || populated(target, "linkLibraries") ||
+                populated(target, "interfaceLinkLibraries"))
+                fail("Expected a leaf OBJECT_LIBRARY for a declared object dependency: " + result.name);
+            result.object_artifacts = read_object_artifacts(target, build_root);
+        } else if (type != "STATIC_LIBRARY" && !result.dynamic) {
+            fail("Only static and standalone shared libraries can be converted as products.");
+        }
         if (result.dynamic) {
             if (id != selected_id || populated(target, "dependencies") || !o.extra_libraries.empty() ||
-                populated(target, "linkLibraries") || populated(target, "interfaceLinkLibraries"))
+                populated(target, "linkLibraries") || populated(target, "interfaceLinkLibraries") ||
+                populated(target, "objectDependencies"))
                 fail("Shared libraries must be the sole target with no explicit link dependencies.");
             validate_shared_link(target.at("link"));
         } else if (populated(target, "link")) {
             fail("Custom or object build inputs are not supported: " + result.name);
         }
-        for (const auto *key : {"fileDependencies", "orderDependencies", "objectDependencies"})
-            if (populated(target, key)) fail("Custom or object build inputs are not supported: " + result.name);
+        if (populated(target, "fileDependencies"))
+            fail("Custom or object build inputs are not supported: " + result.name);
         auto &libraries = result.libraries;
-        std::set<std::string> direct;
+        std::set<std::string> direct, object_ids;
+        std::set<fs::path> pending_objects;
+        const auto add_dependency = [&](const std::string &dependency_id, const Target &dependency) {
+            if (!direct.insert(dependency_id).second) return;
+            result.dependencies.push_back(swift(dependency.name));
+            result.reachable.insert(dependency_id);
+            result.reachable.insert(dependency.reachable.begin(), dependency.reachable.end());
+        };
+        for (const auto &edge : target.value("objectDependencies", Json::array())) {
+            const auto dependency_id = edge.at("id").get<std::string>();
+            if (!object_ids.insert(dependency_id).second)
+                fail("Duplicate object dependency: " + dependency_id);
+            const auto &dependency = analyze(dependency_id, true);
+            add_dependency(dependency_id, dependency);
+            for (const auto &path : dependency.object_artifacts)
+                if (!pending_objects.insert(path).second)
+                    fail("Multiple dependencies claim the same object artifact: " + path.string());
+        }
+        for (const auto &edge : target.value("orderDependencies", Json::array()))
+            if (!object_ids.count(edge.at("id").get<std::string>()))
+                fail("Unsupported non-link build dependency: " + edge.at("id").get<std::string>());
         for (const auto *key : {"linkLibraries", "interfaceLinkLibraries"}) {
             for (const auto &link : target.value(key, Json::array())) {
                 if (link.contains("id")) {
                     const auto dependency_id = link.at("id").get<std::string>();
-                    if (direct.insert(dependency_id).second) {
-                        const auto &dependency = analyze(dependency_id);
-                        result.dependencies.push_back(swift(dependency.name));
-                        result.reachable.insert(dependency_id);
-                        result.reachable.insert(dependency.reachable.begin(), dependency.reachable.end());
-                    }
+                    if (!object_ids.count(dependency_id))
+                        add_dependency(dependency_id, analyze(dependency_id, false));
                     continue;
                 }
-                if (link.value("fragment", "") != "m")
-                    fail("Unsupported link relationship: " + link.dump());
-                if (libraries.empty()) libraries.push_back(".linkedLibrary(\"m\")");
+                const auto lib = link.value("fragment", "");
+                if (lib != "m"
+#if defined(__linux__)
+                    && lib != "dl"
+#endif
+                ) fail("Unsupported link relationship: " + link.dump());
+                const auto setting = ".linkedLibrary(" + swift(lib) + ")";
+                if (std::find(libraries.begin(), libraries.end(), setting) == libraries.end())
+                    libraries.push_back(setting);
             }
         }
         for (const auto &entry : target.value("dependencies", Json::array())) {
@@ -119,10 +154,16 @@ void convert(const Options &o) {
         }
         for (const auto &source : target.at("sources")) {
             const auto file = fs::weakly_canonical(cmake_root / source.at("path").get<std::string>());
+            if (source.value("isGenerated", false) && !source.contains("compileGroupIndex") &&
+                pending_objects.erase(file) == 1) continue;
+            if (file.extension() == ".o" || file.extension() == ".obj")
+                fail("Unowned object file is not supported: " + file.string());
             if ((source.value("isGenerated", false) || within(build_root, file)) &&
                 approved_headers.count(file) == 0)
                 fail("Generated input is not an explicitly staged header: " + file.string());
         }
+        if (!pending_objects.empty())
+            fail("Missing generated source entry for object artifact: " + pending_objects.begin()->string());
         if (id == selected_id) {
             for (const auto &override : o.extra_libraries) {
                 const auto delimiter = override.find('@');
@@ -234,6 +275,8 @@ void convert(const Options &o) {
             sources.push_back(swift(source));
         }
         if (sources.empty()) fail("No C or C++ sources found.");
+        if (object_edge && sources.size() != result.object_artifacts.size())
+            fail("Object artifact count does not match its compiled source count: " + result.name);
         std::sort(sources.begin(), sources.end());
         for (const auto &include : group.value("includes", Json::array())) {
             auto path = fs::weakly_canonical(include.at("path").get<std::string>());
@@ -269,7 +312,7 @@ void convert(const Options &o) {
         return converted.emplace(id, std::move(result)).first->second;
     };
 
-    const auto &primary = analyze(selected_id);
+    const auto &primary = analyze(selected_id, false);
     if (c_dialects.size() > 1) {
         if (c_dialects.count("") != 0)
             fail("SwiftPM uses a package-wide C standard; cannot mix explicit and implicit C modes.");
