@@ -93,6 +93,19 @@ int main() {
 defer { json_delete(document) }
 precondition(json_integer_value(json_object_get(document, "answer")) == 42)""",
     ),
+    "cmark": (
+        "commonmark/cmark", "0.31.1", "3da93db5469c30588cfeb283d9d62edfc6ded9eb0edc10a4f5bbfb7d722ea802",
+        "cmark", [".", "--headers", "src",
+         "--generated-header", "src/cmark_export.h", "--generated-header", "src/cmark_version.h",
+         "-DBUILD_SHARED_LIBS=OFF", "-DBUILD_TESTING=OFF",
+         "-DCMAKE_POLICY_VERSION_MINIMUM=3.5", "-DCMAKE_BUILD_TYPE=SwiftPM",
+         "--omit-flag=-fPIC", "--omit-flag=-fvisibility=hidden", "--omit-flag=-Wall",
+         "--omit-flag=-Wextra", "--omit-flag=-pedantic", "--omit-flag=-Wstrict-prototypes"],
+        """let markdown = "## Swift package"
+let document = cmark_parse_document(markdown, markdown.utf8.count, 0)!
+defer { cmark_node_free(document) }
+precondition(cmark_node_get_heading_level(cmark_node_first_child(document)) == 2)""",
+    ),
 }
 
 
@@ -115,14 +128,14 @@ def verify(key):
         converter = os.environ.get("CMAKE2SPM_BIN", str(ROOT / "build" / "cmake2spm"))
         target = "pugixml-static" if key == "pugixml" else module
         original = source
-        if key in {"zlib", "jansson"}:
+        if key in {"zlib", "jansson", "cmark"}:
             before = {path.relative_to(original): path.read_bytes()
                       for path in original.rglob("*") if path.is_file()}
             source = work / "staged"
             args = [*args, "--stage-dir", str(source)]
         subprocess.run([converter, str(original), target,
                         "--cmake-source", cmake_source, *args], check=True)
-        if key in {"zlib", "jansson"}:
+        if key in {"zlib", "jansson", "cmark"}:
             after = {path.relative_to(original): path.read_bytes()
                      for path in original.rglob("*") if path.is_file()}
             if before != after:
@@ -130,6 +143,10 @@ def verify(key):
         if key == "zlib":
             if (source / "zconf.h").read_bytes() == before[Path("zconf.h")]:
                 raise RuntimeError("The staged package needs the configured zconf.h, not the shipped header")
+        if key == "cmark":
+            manifest = (source / "Package.swift").read_text()
+            if "cLanguageStandard: .c99" not in manifest:
+                raise RuntimeError("CMark must retain ISO C99 in the SwiftPM manifest")
         if key == "jansson":
             built = (source / "include/jansson_config.h").read_bytes()
             if not built or (source / "src/jansson_config.h").read_bytes() != built:

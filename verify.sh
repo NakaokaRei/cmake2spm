@@ -35,6 +35,20 @@ if "$bin" "$work/BadTarget" CAdder --headers include --stage-dir "$work/BadTarge
     exit 1
 fi
 test ! -e "$work/BadTarget/new"
+mkdir "$work/MixedC99"
+cp -R "$demo/CAdder/CMakeLists.txt" "$demo/CAdder/include" "$demo/CAdder/src" "$work/MixedC99/"
+printf 'int dependency_value(void) { return 42; }\n' > "$work/MixedC99/src/dependency.c"
+cat >> "$work/MixedC99/CMakeLists.txt" <<'CMAKE'
+add_library(Dependency STATIC src/dependency.c)
+target_link_libraries(CAdder PRIVATE Dependency)
+set_target_properties(CAdder PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+CMAKE
+if "$bin" "$work/MixedC99" CAdder --headers include >"$work/c-standard.log" 2>&1; then
+    echo 'Generator should not change the modes of linked C targets' >&2
+    exit 1
+fi
+grep -F 'cannot mix explicit and implicit C modes' "$work/c-standard.log" >/dev/null
+test ! -e "$work/MixedC99/Package.swift"
 mv "$work/CAdder/CMakeLists.txt" "$work/original-CMakeLists.txt"
 printf '#!/bin/sh\necho "SwiftPM attempted to run CMake" >&2\nexit 99\n' > "$work/no-cmake/cmake"
 chmod +x "$work/no-cmake/cmake"

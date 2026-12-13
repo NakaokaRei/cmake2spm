@@ -43,6 +43,7 @@ fixtures are downloaded to temporary directories, not vendored.
 | [zlib](https://github.com/madler/zlib) | 1.3.1 | Compress and decompress from a staged package using generated zconf.h |
 | [fmt](https://github.com/fmtlib/fmt) | 11.2.0 | Format values from a native C++ SwiftPM executable |
 | [Jansson](https://github.com/akheron/jansson) | 2.14.1 | Read JSON from Swift using both private and public generated headers |
+| [cmark](https://github.com/commonmark/cmark) | 0.31.1 | Parse Markdown from Swift and preserve the ISO C99 build mode |
 
 Verified locally on x86_64 Linux with CMake 4.5.1 and Swift 6.2.4.
 GitHub Actions runs the compatibility suite on Ubuntu 24.04 and macOS 15.
@@ -64,6 +65,11 @@ xxHash and Brotli configure a custom `SwiftPM` configuration to avoid importing 
 Release-only optimization flags. Passing tests does not prove ABI or build-flag
 parity with the original CMake build. Run it only on CMake projects you trust,
 because configure executes project code.
+
+For C targets, an explicit ISO C99 requirement becomes SwiftPM's
+`cLanguageStandard: .c99`. The converter does not translate GNU C dialects,
+other explicit C standards, or a mix of C99 and implicit C modes in the same
+package.
 
 For C++ targets, the CMake File API must report a supported ISO standard (11,
 14, 17 or 20); all C++ targets must agree. A Swift client importing a C++ API
