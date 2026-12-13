@@ -18,6 +18,20 @@ JSON_C_HEADERS = ("json.h", "json_config.h", "arraylist.h", "debug.h", "json_c_v
                   "json_pointer.h", "json_patch.h")
 CBOR_PUBLIC = ("arrays.h", "bytestrings.h", "callbacks.h", "common.h", "data.h", "encoding.h",
                "floats_ctrls.h", "ints.h", "maps.h", "serialization.h", "streaming.h", "strings.h", "tags.h")
+MINIZ_DIGEST = "98468f8924934b723276680f85238b6c78bf1f8b49b4459cc9b7214a20e2e9fb"
+MINIZ_OPTIONS = [
+    "-DBUILD_TESTS=OFF", "-DBUILD_EXAMPLES=OFF", "-DBUILD_SHARED_LIBS=OFF", "-DCMAKE_BUILD_TYPE=SwiftPM",
+    "--omit-flag=-Wshadow", "--omit-flag=-Wformat=2", "--omit-flag=-Wall",
+    "--omit-flag=-Wno-overlength-strings", "--omit-flag=-pedantic",
+]
+MINIZ_BODY = """let input = Array("SwiftPM miniz".utf8)
+var compressed = [UInt8](repeating: 0, count: Int(mz_compressBound(UInt(input.count))))
+var compressedSize = UInt(compressed.count)
+precondition(Int(mz_compress(&compressed, &compressedSize, input, UInt(input.count))) == Int(MZ_OK))
+var output = [UInt8](repeating: 0, count: input.count)
+var outputSize = UInt(output.count)
+precondition(Int(mz_uncompress(&output, &outputSize, compressed, compressedSize)) == Int(MZ_OK))
+precondition(outputSize == input.count && output == input)"""
 CASES = {
     "cpu-features": (
         "google/cpu_features", "v0.10.1", "52639b380fced11d738f8b151dbfee63fb94957731d07f1966c812e5b90cbad4",
@@ -154,20 +168,15 @@ let status = markdown.withCString { md_parse($0, UInt32(markdown.utf8.count), &p
 precondition(status == 0 && level == 2)""",
     ),
     "miniz": (
-        "richgel999/miniz", "3.1.2", "98468f8924934b723276680f85238b6c78bf1f8b49b4459cc9b7214a20e2e9fb",
+        "richgel999/miniz", "3.1.2", MINIZ_DIGEST,
         "miniz", [".", "--header", "miniz.h", "--generated-header", "miniz_export.h",
-         "-DBUILD_TESTS=OFF", "-DBUILD_EXAMPLES=OFF", "-DBUILD_SHARED_LIBS=OFF",
-         "-DAMALGAMATE_SOURCES=OFF", "-DCMAKE_BUILD_TYPE=SwiftPM",
-         "--omit-flag=-Wshadow", "--omit-flag=-Wformat=2", "--omit-flag=-Wall",
-         "--omit-flag=-Wno-overlength-strings", "--omit-flag=-pedantic"],
-        """let input = Array("SwiftPM miniz".utf8)
-var compressed = [UInt8](repeating: 0, count: Int(mz_compressBound(UInt(input.count))))
-var compressedSize = UInt(compressed.count)
-precondition(Int(mz_compress(&compressed, &compressedSize, input, UInt(input.count))) == Int(MZ_OK))
-var output = [UInt8](repeating: 0, count: input.count)
-var outputSize = UInt(output.count)
-precondition(Int(mz_uncompress(&output, &outputSize, compressed, compressedSize)) == Int(MZ_OK))
-precondition(outputSize == input.count && output == input)""",
+         "-DAMALGAMATE_SOURCES=OFF", *MINIZ_OPTIONS], MINIZ_BODY,
+    ),
+    "miniz-amalgamated": (
+        "richgel999/miniz", "3.1.2", MINIZ_DIGEST,
+        "miniz", [".", "--export-header", "amalgamation/miniz.h",
+         "--generated-header", "amalgamation/miniz.h", "--generated-source", "amalgamation/miniz.c",
+         "-DAMALGAMATE_SOURCES=ON", *MINIZ_OPTIONS], MINIZ_BODY,
     ),
     "libyaml": (
         "yaml/libyaml", "0.2.5", "fa240dbf262be053f3898006d502d514936c818e422afdcf33921c63bed9bf2e",
@@ -302,7 +311,7 @@ def verify(key):
                            "arm64": "cpuinfo_aarch64.h"}[machine]
             args = [*args, "--export-header", f"include/{arch_header}"]
         original = source
-        if key in {"zlib", "jansson", "cmark", "libyaml", "miniz", "json-c", "zlib-ng", "libcbor", "xxhash", "cpu-features"}:
+        if key in {"zlib", "jansson", "cmark", "libyaml", "miniz", "miniz-amalgamated", "json-c", "zlib-ng", "libcbor", "xxhash", "cpu-features"}:
             before = {path.relative_to(original): path.read_bytes()
                       for path in original.rglob("*") if path.is_file()}
             source = work / "staged"
@@ -314,7 +323,7 @@ def verify(key):
             subprocess.run(command, env=dict(os.environ, CMAKE_GENERATOR="Ninja Multi-Config"), check=True)
         else:
             subprocess.run(command, check=True)
-        if key in {"zlib", "jansson", "cmark", "libyaml", "miniz", "json-c", "zlib-ng", "libcbor", "xxhash", "cpu-features"}:
+        if key in {"zlib", "jansson", "cmark", "libyaml", "miniz", "miniz-amalgamated", "json-c", "zlib-ng", "libcbor", "xxhash", "cpu-features"}:
             after = {path.relative_to(original): path.read_bytes()
                      for path in original.rglob("*") if path.is_file()}
             if before != after:
@@ -417,6 +426,13 @@ def verify(key):
             manifest = (source / "Package.swift").read_text()
             if '.library(name: "md4c", type: .dynamic,' not in manifest:
                 raise RuntimeError("The selected CMake shared library must become a dynamic product")
+        if key == "miniz-amalgamated":
+            manifest = (source / "Package.swift").read_text()
+            generated = source / "amalgamation/miniz.c"
+            if ('sources: ["amalgamation/miniz.c"]' not in manifest
+                    or generated.stat().st_size <= (original / "miniz.c").stat().st_size
+                    or (original / "amalgamation").exists()):
+                raise RuntimeError("The miniz amalgamation must be compiled from the generated source only")
         if key == "miniz":
             manifest = (source / "Package.swift").read_text()
             if "cLanguageStandard: .gnu90" not in manifest or not (source / "miniz_export.h").is_file():

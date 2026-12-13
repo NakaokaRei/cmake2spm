@@ -48,6 +48,8 @@ void convert(const Options &o) {
     configure(cmake_root, build.path, o.defines);
     const auto build_root = fs::canonical(build.path);
     const auto approved_headers = stage_generated_headers(root, build_root, o.generated_headers);
+    const auto staged_sources = stage_generated_sources(root, build_root, o.generated_sources);
+    std::set<fs::path> used_generated_sources;
     const auto exports = select_exports(root, o.exported_headers);
     const auto reply = build.path / ".cmake/api/v1/reply";
     const auto configuration = read_configuration(reply, o.configuration);
@@ -159,8 +161,8 @@ void convert(const Options &o) {
             if (file.extension() == ".o" || file.extension() == ".obj")
                 fail("Unowned object file is not supported: " + file.string());
             if ((source.value("isGenerated", false) || within(build_root, file)) &&
-                approved_headers.count(file) == 0)
-                fail("Generated input is not an explicitly staged header: " + file.string());
+                approved_headers.count(file) == 0 && staged_sources.count(file) == 0)
+                fail("Generated input is not an explicitly staged header or C source: " + file.string());
         }
         if (!pending_objects.empty())
             fail("Missing generated source entry for object artifact: " + pending_objects.begin()->string());
@@ -263,7 +265,11 @@ void convert(const Options &o) {
         auto &settings = result.settings;
         for (const auto &position : group.at("sourceIndexes")) {
             const auto &entry = target.at("sources").at(position.get<std::size_t>());
-            const auto path = fs::weakly_canonical(cmake_root / entry.at("path").get<std::string>());
+            auto path = fs::weakly_canonical(cmake_root / entry.at("path").get<std::string>());
+            if (const auto staged = staged_sources.find(path); staged != staged_sources.end()) {
+                used_generated_sources.insert(path);
+                path = staged->second;
+            }
             const auto extension = path.extension();
             const bool valid_extension = result.cxx ?
                 (extension == ".cc" || extension == ".cpp" || extension == ".cxx") : extension == ".c";
@@ -283,7 +289,10 @@ void convert(const Options &o) {
             if (within(build_root, path)) {
                 const auto was_staged = std::any_of(approved_headers.begin(), approved_headers.end(),
                                                     [&](const fs::path &file) { return within(path, file); });
-                if (!was_staged) fail("Build includes require an explicitly staged header.");
+                const auto has_generated_c = std::any_of(staged_sources.begin(), staged_sources.end(),
+                    [&](const auto &entry) { return within(path, entry.first); });
+                if (!was_staged && !has_generated_c)
+                    fail("Build includes require an explicitly staged header or C source.");
                 path = (root / path.lexically_relative(build_root)).lexically_normal();
             }
             if (include.value("isSystem", false) || !within(root, path) || !fs::is_directory(path))
@@ -313,6 +322,10 @@ void convert(const Options &o) {
     };
 
     const auto &primary = analyze(selected_id, false);
+    for (const auto &[file, destination] : staged_sources)
+        if (!used_generated_sources.count(file))
+            fail("Generated C source is not compiled by the selected target graph: " +
+                 destination.lexically_relative(root).generic_string());
     if (c_dialects.size() > 1) {
         if (c_dialects.count("") != 0)
             fail("SwiftPM uses a package-wide C standard; cannot mix explicit and implicit C modes.");

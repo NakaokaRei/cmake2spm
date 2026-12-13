@@ -46,7 +46,7 @@ fixtures are downloaded to temporary directories, not vendored.
 | [zlib](https://github.com/madler/zlib) | 1.3.1 | Compress and decompress from a staged package using generated zconf.h |
 | [fmt](https://github.com/fmtlib/fmt) | 11.2.0 | Format values from a native C++ SwiftPM executable |
 | [MD4C](https://github.com/mity/md4c) | 0.5.2 | Parse a Markdown heading from Swift through a SwiftPM-built shared library |
-| [miniz](https://github.com/richgel999/miniz) | 3.1.2 | Compress and decompress from Swift, preserving GNU C90 and a generated export header |
+| [miniz](https://github.com/richgel999/miniz) | 3.1.2 | Compress and decompress from Swift in normal and configure-generated amalgamated modes |
 | [LibYAML](https://github.com/yaml/libyaml) | 0.2.5 | Parse YAML from Swift with GNU C99 and a private generated config header |
 | [yaml-cpp](https://github.com/jbeder/yaml-cpp) | 0.9.0 | Parse YAML from C++ while preserving GNU C++11 |
 | [libcbor](https://github.com/PJK/libcbor) | 0.14.0 | Read a CBOR integer from Swift with C17 and nested public headers |
@@ -103,14 +103,15 @@ standalone shared library on macOS and Linux. SwiftPM builds the latter as
 a `.dynamic` product, with SwiftPM's naming and install metadata (not CMake's
 `OUTPUT_NAME` or versioned soname). Custom link flags and explicit dependencies
 of shared libraries are rejected. Each target
-must have one homogeneous C or C++ compile group, checked-in sources, in-tree includes and simple
+must have one homogeneous C or C++ compile group, checked-in sources (or
+explicitly staged configure-generated C sources), in-tree includes and simple
 definitions. Static libraries may embed leaf CMake object libraries through
 `$<TARGET_OBJECTS:...>`. Only object files matching the exact declared
 CMake artifacts are translated, as internal SwiftPM targets rebuilt from source.
 Direct object-library products and prebuilt object files are not supported.
 Simple attached compiler options such as `-DNAME=VALUE` are kept
-as SwiftPM definitions too; conflicting macro definitions are rejected. System library links for `m` and, on Linux, `dl` are supported. Other generated
-sources, build-only dependencies, external targets and overlapping
+as SwiftPM definitions too; conflicting macro definitions are rejected. System library links for `m` and, on Linux, `dl` are supported. Build-time
+generated sources, build-only dependencies, external targets and overlapping
 source files are not supported. Opt-in staged packages can include selected
 configure-time generated headers. Dependent targets are internal to the package: only the selected
 product is exported, and public headers must not require separate dependency
@@ -167,6 +168,15 @@ useful when disabled test or documentation folders contain symlinks or large
 assets. Excluded directories must not be required for the configured build;
 choose the matching CMake options (for example, turn off tests). Files outside
 excluded directories still follow the regular-files-only staging rules.
+
+Use repeatable `--generated-source BUILD_C_FILE` with `--stage-dir` for
+a `.c` file already present immediately after CMake configure. Paths are
+relative to the configure output and copied to the same relative path in
+the staged package. Each selected file must be compiled by the chosen
+target graph; it cannot replace a checked-in file or follow a symlink.
+This does not run any build-time generators or custom commands. For miniz
+with `-DAMALGAMATE_SOURCES=ON`, stage `amalgamation/miniz.c` with this option
+and `amalgamation/miniz.h` with `--generated-header`, then export the header.
 
 When a public header uses a quoted include and expects a generated header beside
 it, specify an additional staged copy with `--generated-header BUILD_PATH=ALIAS`.
