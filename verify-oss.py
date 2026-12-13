@@ -70,6 +70,17 @@ var outputLength = UInt(output.count)
 precondition(uncompress(&output, &outputLength, compressed, compressedLength) == Z_OK)
 precondition(outputLength == input.count && output == input)""",
     ),
+    "fmt": (
+        "fmtlib/fmt", "11.2.0", "bc23066d87ab3168f27cef3e97d545fa63314f5c79df5ea444d41d56f962c6af",
+        "fmt", [".", "--headers", "include", "-DBUILD_SHARED_LIBS=OFF", "-DFMT_TEST=OFF",
+         "-DFMT_DOC=OFF", "-DCMAKE_BUILD_TYPE=SwiftPM", "-DCMAKE_CXX_STANDARD=17",
+         "-DCMAKE_CXX_EXTENSIONS=OFF", "--omit-flag=-fvisibility=hidden",
+         "--omit-flag=-fvisibility-inlines-hidden"],
+        """#include <fmt/format.h>
+int main() {
+    return fmt::format("{} + {} = {}", 2, 3, 5) == "2 + 3 = 5" ? 0 : 1;
+}""",
+    ),
 }
 
 
@@ -125,7 +136,7 @@ def verify(key):
         consumer = work / "consumer"
         (consumer / "Sources" / "Smoke").mkdir(parents=True)
         settings = ", swiftSettings: [.interoperabilityMode(.Cxx)]" if key == "pugixml" else ""
-        standard = ",\n    cxxLanguageStandard: .cxx17" if key == "pugixml" else ""
+        standard = ",\n    cxxLanguageStandard: .cxx17" if key in {"pugixml", "fmt"} else ""
         (consumer / "Package.swift").write_text(f"""// swift-tools-version: 5.9
 import PackageDescription
 let package = Package(
@@ -134,12 +145,15 @@ let package = Package(
     targets: [.executableTarget(name: "Smoke", dependencies: [.product(name: "{module}", package: "Fixture")]{settings})]{standard}
 )
 """)
-        (consumer / "Sources" / "Smoke" / "main.swift").write_text(
-            f"import {module}\n{body}\nprint(\"PASS: {repo} {tag}\")\n"
-        )
+        source_dir = consumer / "Sources" / "Smoke"
+        if key == "fmt":
+            (source_dir / "main.cpp").write_text(body + "\n")
+        else:
+            (source_dir / "main.swift").write_text(f"import {module}\n{body}\n")
         for configuration in ("debug", "release"):
             subprocess.run(["swift", "run", "--package-path", str(consumer), "-c", configuration, "Smoke"],
                            env=env, check=True)
+            print(f"PASS: {repo} {tag} ({configuration})", flush=True)
 
 
 if __name__ == "__main__":
