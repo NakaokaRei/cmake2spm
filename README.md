@@ -121,3 +121,10 @@ header and companion, since nested include layouts are not reproduced.
 For cmark, export `src/cmark.h`, `src/cmark_export.h`, and `src/cmark_version.h`,
 and keep the two existing `--generated-header` options for the generated files.
 Private headers stay in `src`.
+
+## Source layout
+
+`src/main.cpp` handles CLI arguments. `src/cmake.cpp` runs configure and
+reads the File API; `src/conversion.cpp` validates and translates the target
+graph. `src/manifest.cpp` renders Package.swift, and `src/files.cpp` handles
+staging, path checks and file creation.

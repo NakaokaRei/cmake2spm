@@ -14,7 +14,13 @@ FetchContent_Declare(nlohmann_json
 )
 FetchContent_MakeAvailable(nlohmann_json)
 
-add_executable(cmake2spm main.cpp)
+add_executable(cmake2spm
+    src/main.cpp
+    src/cmake.cpp
+    src/conversion.cpp
+    src/files.cpp
+    src/manifest.cpp
+)
 target_compile_features(cmake2spm PRIVATE cxx_std_17)
 set_target_properties(cmake2spm PROPERTIES CXX_EXTENSIONS OFF)
 target_link_libraries(cmake2spm PRIVATE nlohmann_json::nlohmann_json)

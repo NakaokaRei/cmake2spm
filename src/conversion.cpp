@@ -1,236 +1,20 @@
-#include <nlohmann/json.hpp>
+#include "conversion.hpp"
+#include "cmake.hpp"
+#include "files.hpp"
+#include "manifest.hpp"
 
 #include <algorithm>
-#include <cerrno>
-#include <cctype>
-#include <cstdlib>
-#include <filesystem>
-#include <fstream>
 #include <functional>
-#include <map>
 #include <iostream>
+#include <map>
 #include <regex>
 #include <set>
-#include <sstream>
-#include <stdexcept>
-#include <string>
 #include <system_error>
 #include <utility>
-#include <vector>
 
-#include <fcntl.h>
-#include <spawn.h>
-#include <sys/utsname.h>
-#include <sys/wait.h>
-#include <unistd.h>
-
-extern char **environ;
+namespace cmake2spm {
 
 namespace {
-namespace fs = std::filesystem;
-using Json = nlohmann::json;
-using Strings = std::vector<std::string>;
-
-[[noreturn]] void fail(const std::string &message) { throw std::runtime_error(message); }
-[[noreturn]] void os_error(const std::string &message) {
-    throw std::system_error(errno, std::generic_category(), message);
-}
-
-struct TempDirectory {
-    fs::path path;
-    TempDirectory() {
-        auto pattern = (fs::temp_directory_path() / "cmake2spm-XXXXXX").string();
-        if (!mkdtemp(pattern.data())) os_error("mkdtemp");
-        path = pattern;
-    }
-    ~TempDirectory() { std::error_code ignored; fs::remove_all(path, ignored); }
-    TempDirectory(const TempDirectory &) = delete;
-    TempDirectory &operator=(const TempDirectory &) = delete;
-};
-
-void run(Strings command) {
-    std::vector<char *> argv;
-    for (auto &value : command) argv.push_back(value.data());
-    argv.push_back(nullptr);
-    pid_t pid;
-    const int result = posix_spawnp(&pid, argv[0], nullptr, nullptr, argv.data(), environ);
-    if (result != 0) throw std::system_error(result, std::generic_category(), command[0]);
-    int status;
-    while (waitpid(pid, &status, 0) < 0) {
-        if (errno != EINTR) os_error("waitpid");
-    }
-    if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) fail(command[0] + " failed");
-}
-
-void create_file(const fs::path &file, const std::string &content) {
-    const int fd = open(file.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0666);
-    if (fd < 0) os_error("Cannot create " + file.string());
-    for (std::size_t offset = 0; offset < content.size();) {
-        const auto count = write(fd, content.data() + offset, content.size() - offset);
-        if (count < 0 && errno == EINTR) continue;
-        if (count <= 0) {
-            const int error = count < 0 ? errno : EIO;
-            close(fd);
-            unlink(file.c_str());
-            throw std::system_error(error, std::generic_category(), "Cannot write " + file.string());
-        }
-        offset += static_cast<std::size_t>(count);
-    }
-    if (close(fd) != 0) {
-        const int error = errno;
-        unlink(file.c_str());
-        throw std::system_error(error, std::generic_category(), "Cannot close " + file.string());
-    }
-}
-
-Json read(const fs::path &path) {
-    std::ifstream stream(path);
-    if (!stream) fail("Cannot read " + path.string());
-    return Json::parse(stream);
-}
-
-bool within(const fs::path &root, const fs::path &path) {
-    auto rel = path.lexically_relative(root);
-    return !rel.empty() && !rel.is_absolute() && *rel.begin() != "..";
-}
-bool exists_any(const fs::path &path) { return fs::exists(fs::symlink_status(path)); }
-
-std::string swift(const std::string &value) {
-    static const std::regex supported("[A-Za-z0-9_./+= -]*");
-    if (!std::regex_match(value, supported)) fail("Unsupported Swift string: " + value);
-    return Json(value).dump();
-}
-
-std::string join(const Strings &values) {
-    std::string output;
-    for (const auto &value : values) {
-        if (!output.empty()) output += ", ";
-        output += value;
-    }
-    return output;
-}
-bool populated(const Json &obj, const std::string &key) {
-    if (!obj.contains(key) || obj.at(key).is_null()) return false;
-    const auto &value = obj.at(key);
-    return value.is_boolean() ? value.get<bool>() : !value.empty();
-}
-
-Strings split_flags(const std::string &flags) {
-    Strings result;
-    std::string token;
-    char quote = 0;
-    bool started = false;
-    for (std::size_t i = 0; i < flags.size(); ++i) {
-        char ch = flags[i];
-        if (ch == '\\' && quote != '\'') {
-            if (++i == flags.size()) fail("Truncated escape in compile flags");
-            if (quote == '"' && flags[i] != '"' && flags[i] != '\\') token += '\\';
-            token += flags[i]; started = true;
-        } else if (quote) {
-            if (ch == quote) quote = 0;
-            else token += ch;
-        } else if (ch == '\'' || ch == '"') {
-            started = true; quote = ch;
-        } else if (std::isspace(static_cast<unsigned char>(ch))) {
-            if (started) { result.push_back(token); token.clear(); started = false; }
-        } else {
-            token += ch; started = true;
-        }
-    }
-    if (quote) fail("Unterminated quote in compile flags");
-    if (started) result.push_back(token);
-    return result;
-}
-
-void strip_native_arch(Strings &flags) {
-    const auto arch = std::find(flags.begin(), flags.end(), "-arch");
-    if (arch == flags.end()) return;
-    utsname host{};
-    if (uname(&host) != 0) os_error("uname");
-    const std::string machine = host.machine;
-    if (std::string(host.sysname) != "Darwin" ||
-        std::count(flags.begin(), flags.end(), "-arch") != 1 || arch + 1 == flags.end() ||
-        (machine != "arm64" && machine != "x86_64") || *(arch + 1) != machine)
-        fail("Cross-architecture or universal CMake compilation is not supported.");
-    flags.erase(arch, arch + 2);
-}
-
-const char *usage =
-    "Usage: cmake2spm PROJECT TARGET (--headers DIR | --header FILE... | --export-header FILE...) "
-    "[--cmake-source DIR] [--module-name NAME] [--link-library NAME[@linux|@macos] ...] "
-    "[--stage-dir NEW_DIR --generated-header BUILD_HEADER[=STAGED_ALIAS] ...] "
-    "[-DNAME=VALUE ...] [--omit-flag=FLAG ...]";
-
-struct Options {
-    fs::path project, stage_dir;
-    std::string target, module_name, headers, cmake_source = ".";
-    Strings header, defines, omit, extra_libraries, generated_headers, exported_headers;
-};
-
-Options parse(int argc, char **argv) {
-    Options o;
-    Strings positional;
-    for (int i = 1; i < argc; ++i) {
-        const std::string arg = argv[i];
-        auto value = [&] {
-            const auto equal = arg.find('=');
-            if (equal != std::string::npos) return arg.substr(equal + 1);
-            if (++i >= argc) fail("Missing value for " + arg);
-            return std::string(argv[i]);
-        };
-        const auto option = arg.substr(0, arg.find('='));
-        if (option == "--headers") o.headers = value();
-        else if (option == "--header") o.header.push_back(value());
-        else if (option == "--export-header") o.exported_headers.push_back(value());
-        else if (option == "--cmake-source") o.cmake_source = value();
-        else if (option == "--module-name") o.module_name = value();
-        else if (option == "--link-library") o.extra_libraries.push_back(value());
-        else if (option == "--stage-dir") o.stage_dir = value();
-        else if (option == "--generated-header") o.generated_headers.push_back(value());
-        else if (option == "--omit-flag") o.omit.push_back(value());
-        else if (arg == "-D") o.defines.push_back(value());
-        else if (arg.rfind("-D", 0) == 0) o.defines.push_back(arg.substr(2));
-        else if (!arg.empty() && arg[0] == '-') fail("Unknown option: " + arg);
-        else positional.push_back(arg);
-    }
-    const int header_modes = !o.headers.empty() + !o.header.empty() + !o.exported_headers.empty();
-    if (positional.size() != 2 || header_modes != 1) fail(usage);
-    o.project = positional[0];
-    o.target = positional[1];
-    if (o.module_name.empty()) o.module_name = o.target;
-    if (!std::regex_match(o.module_name, std::regex("[A-Za-z][A-Za-z0-9_]*")))
-        fail("Set --module-name to a valid Swift module identifier.");
-    for (const auto &d : o.defines)
-        if (d.empty() || d.find('=') == std::string::npos) fail("Expected -DNAME=VALUE");
-    if (!o.generated_headers.empty() && o.stage_dir.empty())
-        fail("--generated-header requires --stage-dir to protect the original checkout.");
-    if (!o.exported_headers.empty() && o.stage_dir.empty())
-        fail("--export-header requires --stage-dir to protect the original checkout.");
-    if (!o.stage_dir.empty() && fs::path(o.cmake_source).lexically_normal() != ".")
-        fail("Staged mode currently requires CMakeLists.txt at the project root.");
-    return o;
-}
-
-bool header_extension(const fs::path &path) {
-    const auto extension = path.extension();
-    return extension == ".h" || extension == ".hpp" || extension == ".hh" || extension == ".hxx";
-}
-
-void copy_checkout(const fs::path &source, const fs::path &staged) {
-    for (auto entry = fs::recursive_directory_iterator(source); entry != fs::recursive_directory_iterator(); ++entry) {
-        const auto name = entry->path().filename();
-        if (name == ".git" || name == ".build" || name == ".swiftpm") {
-            entry.disable_recursion_pending();
-            continue;
-        }
-        const auto status = entry->symlink_status();
-        const auto destination = staged / entry->path().lexically_relative(source);
-        if (fs::is_directory(status)) fs::create_directory(destination);
-        else if (fs::is_regular_file(status)) fs::copy_file(entry->path(), destination);
-        else fail("Staged mode only copies regular files and directories: " + entry->path().string());
-    }
-}
-
 void convert(const Options &o) {
     const auto root = fs::weakly_canonical(o.project);
     const auto manifest = root / "Package.swift";
@@ -261,77 +45,13 @@ void convert(const Options &o) {
     }
 
     const TempDirectory build;
-    const auto query = build.path / ".cmake/api/v1/query/codemodel-v2";
-    fs::create_directories(query.parent_path());
-    create_file(query, "");
-    Strings command{"cmake", "-S", cmake_root.string(), "-B", build.path.string()};
-    for (const auto &d : o.defines) command.push_back("-D" + d);
-    run(command);
-    std::set<fs::path> approved_headers;
+    configure(cmake_root, build.path, o.defines);
     const auto build_root = fs::canonical(build.path);
-    std::map<fs::path, fs::path> staged_headers;
-    const auto relative_header = [](const std::string &value) {
-        const fs::path raw(value);
-        const auto normalized = raw.lexically_normal();
-        if (raw.empty() || raw.is_absolute() || normalized.empty() ||
-            *normalized.begin() == ".." || !header_extension(normalized))
-            fail("Expected a relative header path: " + value);
-        return normalized;
-    };
-    for (const auto &requested : o.generated_headers) {
-        const auto equals = requested.find('=');
-        const auto relative = relative_header(requested.substr(0, equals));
-        const auto generated = fs::weakly_canonical(build_root / relative);
-        if (!within(build_root, generated) || !fs::is_regular_file(generated))
-            fail("Missing generated header inside the configure directory: " + relative.string());
-        approved_headers.insert(generated);
-        const auto stage = [&](const fs::path &at, bool alias) {
-            const auto destination = fs::weakly_canonical(root / at);
-            if (!within(root, destination) || destination != root / at)
-                fail("Generated header would follow a source symlink: " + at.string());
-            if (alias && exists_any(destination))
-                fail("Generated header alias would overwrite a staged input: " + at.string());
-            const auto [entry, inserted] = staged_headers.emplace(destination, generated);
-            if (!inserted && entry->second != generated)
-                fail("Different generated headers map to the same staged path: " + at.string());
-        };
-        stage(relative, false);
-        if (equals != std::string::npos) {
-            const auto alias = relative_header(requested.substr(equals + 1));
-            if (alias != relative) stage(alias, true);
-        }
-    }
-    for (const auto &[destination, generated] : staged_headers) {
-        fs::create_directories(destination.parent_path());
-        fs::copy_file(generated, destination, fs::copy_options::overwrite_existing);
-    }
-    std::map<fs::path, fs::path> exports;
-    for (const auto &requested : o.exported_headers) {
-        const auto relative = relative_header(requested);
-        const auto path = root / relative;
-        if (path != fs::weakly_canonical(path) || !fs::is_regular_file(path))
-            fail("Expected an existing staged header without symlinks: " + requested);
-        if (!exports.emplace(relative.filename(), path).second)
-            fail("Duplicate public header filename: " + relative.filename().string());
-    }
+    const auto approved_headers = stage_generated_headers(root, build_root, o.generated_headers);
+    const auto exports = select_exports(root, o.exported_headers);
     const auto reply = build.path / ".cmake/api/v1/reply";
-    fs::path index_path;
-    for (const auto &entry : fs::directory_iterator(reply)) {
-        if (entry.path().filename().string().rfind("index-", 0) == 0 &&
-            entry.path().extension() == ".json") {
-            if (!index_path.empty()) fail("Multiple CMake File API indexes in temporary build.");
-            index_path = entry.path();
-        }
-    }
-    if (index_path.empty()) fail("Missing CMake File API index.");
-    auto json_path = [&](const Json &entry) {
-        const auto filename = fs::path(entry.at("jsonFile").get<std::string>());
-        if (filename.filename() != filename || filename.extension() != ".json")
-            fail("Invalid File API reply filename.");
-        return reply / filename;
-    };
-    const auto index = read(index_path);
-    const auto model = read(json_path(index.at("reply").at("codemodel-v2")));
+    const auto index = read_reply(find_reply_index(reply));
+    const auto model = read_reply(reply_file(reply, index.at("reply").at("codemodel-v2")));
     if (model.at("version").at("major") != 2 || model.at("version").at("minor").get<int>() < 9)
         fail("CMake 4.2+ (codemodel v2.9+) is required.");
     const auto &configurations = model.at("configurations");
@@ -346,13 +66,6 @@ void convert(const Options &o) {
         selected_id = id;
     }
     if (selected_id.empty()) fail("CMake target not found: " + o.target);
-    struct Target {
-        std::string name;
-        bool cxx = false;
-        fs::path headers;
-        Strings sources, settings, libraries, dependencies;
-        std::set<std::string> reachable;
-    };
     std::map<std::string, Target> converted;
     std::string cxx_standard;
     std::set<std::string> c_standards;
@@ -363,7 +76,7 @@ void convert(const Options &o) {
         if (!active.insert(id).second) fail("Cycle in linked CMake targets: " + id);
         const auto entry = entries.find(id);
         if (entry == entries.end()) fail("A linked target is not an in-tree build target: " + id);
-        const auto target = read(json_path(entry->second));
+        const auto target = read_reply(reply_file(reply, entry->second));
         Target result;
         result.name = id == selected_id ? o.module_name : target.at("name").get<std::string>();
         if (!std::regex_match(result.name, std::regex("[A-Za-z][A-Za-z0-9_]*")) ||
@@ -529,36 +242,9 @@ void convert(const Options &o) {
     if (generate_module && primary.cxx) modulemap.insert(modulemap.find('\n') + 1, "  requires cplusplus\n");
     const bool needs_auxiliary = generate_module || export_headers || converted.size() > 1;
     if (needs_auxiliary && exists_any(auxiliary)) fail("SwiftPMHeaders already exists; refusing to overwrite it.");
-    const auto name = swift(o.module_name);
-    std::ostringstream output;
-    output << "// swift-tools-version: 5.9\n"
-           << "// Generated from CMake File API. Do not edit by hand.\n"
-           << "import PackageDescription\n\n"
-           << "let package = Package(\n"
-           << "    name: " << name << ",\n"
-           << "    products: [.library(name: " << name << ", targets: [" << name << "])],\n"
-           << "    targets: [\n";
-    bool first = true;
-    for (const auto &[id, target] : converted) {
-        if (!first) output << ",\n";
-        first = false;
-        output << "        .target(\n"
-               << "            name: " << swift(target.name) << ",\n";
-        if (!target.dependencies.empty())
-            output << "            dependencies: [" << join(target.dependencies) << "],\n";
-        output << "            path: \".\",\n"
-               << "            sources: [" << join(target.sources) << "],\n"
-               << "            publicHeadersPath: " << swift(target.headers.lexically_relative(root).generic_string()) << ",\n"
-               << (target.cxx ? "            cxxSettings: [" : "            cSettings: [") << join(target.settings) << "],\n"
-               << "            linkerSettings: [" << join(target.libraries) << "]\n"
-               << "        )";
-    }
-    output << "\n    ]";
-    if (uses_c99) output << ",\n    cLanguageStandard: .c99";
-    if (!cxx_standard.empty()) output << ",\n    cxxLanguageStandard: ." << cxx_standard;
-    output << "\n)\n";
+    const auto output = render_manifest(root, o.module_name, converted, uses_c99, cxx_standard);
     if (!needs_auxiliary) {
-        create_file(manifest, output.str());
+        create_file(manifest, output);
         return;
     }
     if (!fs::create_directory(auxiliary)) fail("SwiftPMHeaders already exists; refusing to overwrite it.");
@@ -574,13 +260,14 @@ void convert(const Options &o) {
                 create_file(target.headers / "module.modulemap", "module " + target.name + " {}\n");
             }
         }
-        create_file(manifest, output.str());
+        create_file(manifest, output);
     } catch (...) {
         std::error_code ignored;
         fs::remove_all(auxiliary, ignored);
         throw;
     }
 }
+} // namespace
 
 void generate(Options options) {
     if (options.stage_dir.empty()) {
@@ -606,18 +293,5 @@ void generate(Options options) {
         throw;
     }
 }
-} // namespace
 
-int main(int argc, char **argv) {
-    if (argc == 2 && (std::string(argv[1]) == "--help" || std::string(argv[1]) == "-h")) {
-        std::cout << usage << '\n';
-        return 0;
-    }
-    try {
-        generate(parse(argc, argv));
-        return 0;
-    } catch (const std::exception &error) {
-        std::cerr << "cmake2spm: " << error.what() << '\n';
-        return 1;
-    }
-}
+} // namespace cmake2spm

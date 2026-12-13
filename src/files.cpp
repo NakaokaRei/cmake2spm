@@ -1,0 +1,130 @@
+#include "files.hpp"
+
+#include <cerrno>
+#include <cstdlib>
+#include <stdexcept>
+#include <system_error>
+
+#include <fcntl.h>
+#include <unistd.h>
+
+namespace cmake2spm {
+
+[[noreturn]] void fail(const std::string &message) { throw std::runtime_error(message); }
+[[noreturn]] void os_error(const std::string &message) {
+    throw std::system_error(errno, std::generic_category(), message);
+}
+
+TempDirectory::TempDirectory() {
+    auto pattern = (fs::temp_directory_path() / "cmake2spm-XXXXXX").string();
+    if (!mkdtemp(pattern.data())) os_error("mkdtemp");
+    path = pattern;
+}
+TempDirectory::~TempDirectory() { std::error_code ignored; fs::remove_all(path, ignored); }
+
+void create_file(const fs::path &file, const std::string &content) {
+    const int fd = open(file.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0666);
+    if (fd < 0) os_error("Cannot create " + file.string());
+    for (std::size_t offset = 0; offset < content.size();) {
+        const auto count = write(fd, content.data() + offset, content.size() - offset);
+        if (count < 0 && errno == EINTR) continue;
+        if (count <= 0) {
+            const int error = count < 0 ? errno : EIO;
+            close(fd);
+            unlink(file.c_str());
+            throw std::system_error(error, std::generic_category(), "Cannot write " + file.string());
+        }
+        offset += static_cast<std::size_t>(count);
+    }
+    if (close(fd) != 0) {
+        const int error = errno;
+        unlink(file.c_str());
+        throw std::system_error(error, std::generic_category(), "Cannot close " + file.string());
+    }
+}
+
+bool within(const fs::path &root, const fs::path &path) {
+    auto rel = path.lexically_relative(root);
+    return !rel.empty() && !rel.is_absolute() && *rel.begin() != "..";
+}
+bool exists_any(const fs::path &path) { return fs::exists(fs::symlink_status(path)); }
+
+bool header_extension(const fs::path &path) {
+    const auto extension = path.extension();
+    return extension == ".h" || extension == ".hpp" || extension == ".hh" || extension == ".hxx";
+}
+
+void copy_checkout(const fs::path &source, const fs::path &staged) {
+    for (auto entry = fs::recursive_directory_iterator(source); entry != fs::recursive_directory_iterator(); ++entry) {
+        const auto name = entry->path().filename();
+        if (name == ".git" || name == ".build" || name == ".swiftpm") {
+            entry.disable_recursion_pending();
+            continue;
+        }
+        const auto status = entry->symlink_status();
+        const auto destination = staged / entry->path().lexically_relative(source);
+        if (fs::is_directory(status)) fs::create_directory(destination);
+        else if (fs::is_regular_file(status)) fs::copy_file(entry->path(), destination);
+        else fail("Staged mode only copies regular files and directories: " + entry->path().string());
+    }
+}
+
+namespace {
+fs::path relative_header(const std::string &value) {
+    const fs::path raw(value);
+    const auto normalized = raw.lexically_normal();
+    if (raw.empty() || raw.is_absolute() || normalized.empty() ||
+        *normalized.begin() == ".." || !header_extension(normalized))
+        fail("Expected a relative header path: " + value);
+    return normalized;
+}
+} // namespace
+
+std::set<fs::path> stage_generated_headers(const fs::path &root, const fs::path &build_root,
+                                            const Strings &requested_paths) {
+    std::set<fs::path> approved_headers;
+    std::map<fs::path, fs::path> staged_headers;
+    for (const auto &requested : requested_paths) {
+        const auto equals = requested.find('=');
+        const auto relative = relative_header(requested.substr(0, equals));
+        const auto generated = fs::weakly_canonical(build_root / relative);
+        if (!within(build_root, generated) || !fs::is_regular_file(generated))
+            fail("Missing generated header inside the configure directory: " + relative.string());
+        approved_headers.insert(generated);
+        const auto stage = [&](const fs::path &at, bool alias) {
+            const auto destination = fs::weakly_canonical(root / at);
+            if (!within(root, destination) || destination != root / at)
+                fail("Generated header would follow a source symlink: " + at.string());
+            if (alias && exists_any(destination))
+                fail("Generated header alias would overwrite a staged input: " + at.string());
+            const auto [entry, inserted] = staged_headers.emplace(destination, generated);
+            if (!inserted && entry->second != generated)
+                fail("Different generated headers map to the same staged path: " + at.string());
+        };
+        stage(relative, false);
+        if (equals != std::string::npos) {
+            const auto alias = relative_header(requested.substr(equals + 1));
+            if (alias != relative) stage(alias, true);
+        }
+    }
+    for (const auto &[destination, generated] : staged_headers) {
+        fs::create_directories(destination.parent_path());
+        fs::copy_file(generated, destination, fs::copy_options::overwrite_existing);
+    }
+    return approved_headers;
+}
+
+std::map<fs::path, fs::path> select_exports(const fs::path &root, const Strings &requested_paths) {
+    std::map<fs::path, fs::path> exports;
+    for (const auto &requested : requested_paths) {
+        const auto relative = relative_header(requested);
+        const auto path = root / relative;
+        if (path != fs::weakly_canonical(path) || !fs::is_regular_file(path))
+            fail("Expected an existing staged header without symlinks: " + requested);
+        if (!exports.emplace(relative.filename(), path).second)
+            fail("Duplicate public header filename: " + relative.filename().string());
+    }
+    return exports;
+}
+
+} // namespace cmake2spm
