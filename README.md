@@ -37,6 +37,7 @@ fixtures are downloaded to temporary directories, not vendored.
 | --- | --- | --- |
 | [cJSON](https://github.com/DaveGamble/cJSON) | 1.7.19 | Parse a JSON array |
 | [Google cpu_features](https://github.com/google/cpu_features) | 0.10.1 | Read host CPU info from Swift, rebuilding CMake object dependencies |
+| [Google double-conversion](https://github.com/google/double-conversion) | 3.4.0 | Parse a decimal from C++ with upstream nested header paths and explicit Linux libm |
 | [utf8proc](https://github.com/JuliaStrings/utf8proc) | 2.12.0 | Normalize decomposed Unicode to exact NFC UTF-8 bytes from Swift |
 | [xxHash](https://github.com/Cyan4973/xxHash) | 0.8.3 | Verify the XXH32 empty-input hash after staged conversion of a nested CMake project |
 | [LZ4](https://github.com/lz4/lz4) | 1.10.0 | Compress and decompress a byte array |
