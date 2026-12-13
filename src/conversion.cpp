@@ -149,8 +149,8 @@ void convert(const Options &o) {
             if (populated(group, key)) fail(std::string("Unsupported compiler setting: ") + key);
         const auto standard = group.value("languageStandard", Json::object()).value("standard", "");
         if (!result.cxx) {
-            if (!standard.empty() && standard != "90" && standard != "99" && standard != "11")
-                fail("The only supported explicit C standards are C90, C99 and C11: " + result.name);
+            if (!standard.empty() && standard != "90" && standard != "99" && standard != "11" && standard != "17")
+                fail("The only supported explicit C standards are C90, C99, C11 and C17: " + result.name);
         }
         if (result.cxx) {
             if (standard != "11" && standard != "14" && standard != "17" && standard != "20")
@@ -189,9 +189,11 @@ void convert(const Options &o) {
                 if (!is_standard(flag)) continue;
                 const auto mode = flag.substr(5);
                 if (mode == iso_mode || (standard == "90" && (mode == "c89" || mode == "iso9899:1990")) ||
-                    (standard == "11" && mode == "iso9899:2011"))
+                    (standard == "11" && mode == "iso9899:2011") ||
+                    (standard == "17" && (mode == "c18" || mode == "iso9899:2018")))
                     iso = true;
-                else if (mode == gnu_mode || (standard == "90" && mode == "gnu89"))
+                else if (mode == gnu_mode || (standard == "90" && mode == "gnu89") ||
+                         (standard == "17" && mode == "gnu18"))
                     gnu = true;
                 else
                     fail("C" + standard + " target explicitly selects a different C standard: " + flag);
@@ -287,7 +289,11 @@ void convert(const Options &o) {
         if (generate_module) create_file(auxiliary / "module.modulemap", modulemap);
         if (export_headers) {
             fs::create_directory(header_root);
-            for (const auto &[name, path] : exports) fs::copy_file(path, header_root / name);
+            for (const auto &[name, path] : exports) {
+                const auto destination = header_root / name;
+                fs::create_directories(destination.parent_path());
+                fs::copy_file(path, destination);
+            }
         }
         for (const auto &[id, target] : converted) {
             if (id != selected_id) {

@@ -47,6 +47,7 @@ fixtures are downloaded to temporary directories, not vendored.
 | [miniz](https://github.com/richgel999/miniz) | 3.1.2 | Compress and decompress from Swift, preserving GNU C90 and a generated export header |
 | [LibYAML](https://github.com/yaml/libyaml) | 0.2.5 | Parse YAML from Swift with GNU C99 and a private generated config header |
 | [yaml-cpp](https://github.com/jbeder/yaml-cpp) | 0.9.0 | Parse YAML from C++ while preserving GNU C++11 |
+| [libcbor](https://github.com/PJK/libcbor) | 0.14.0 | Read a CBOR integer from Swift with C17 and nested public headers |
 | [json-c](https://github.com/json-c/json-c) | 0.19 | Resolve a JSON Pointer from Swift, with test-only files excluded and compiler macro preserved |
 | [Jansson](https://github.com/akheron/jansson) | 2.14.1 | Read JSON from Swift using both private and public generated headers |
 | [cmark](https://github.com/commonmark/cmark) | 0.31.1 | Parse Markdown from Swift with ISO C99 and exactly three public headers |
@@ -115,8 +116,8 @@ Release-only optimization flags. Passing tests does not prove ABI or build-flag
 parity with the original CMake build. Run it only on CMake projects you trust,
 because configure executes project code.
 
-For C targets, ISO C90, C99 and C11 map to `.c90`, `.c99` and `.c11`;
-explicit GNU modes map to `.gnu90`, `.gnu99` and `.gnu11`. Equivalent C90 spellings such as
+For C targets, ISO C90, C99, C11 and C17 map to `.c90`, `.c99`, `.c11` and `.c17`;
+explicit GNU modes map to `.gnu90`, `.gnu99`, `.gnu11` and `.gnu17`. Equivalent C90 spellings such as
 `-std=gnu89` are normalized. SwiftPM uses one C mode for the entire package:
 mixing dialects, standards, or explicit and implicit modes is rejected.
 
@@ -170,9 +171,13 @@ cannot overwrite an existing staged file.
 Use `--export-header FILE` (repeatable, staged mode only) when public headers
 need a dedicated include directory. It replaces `--header` or `--headers`.
 Paths are relative to the staged checkout and can select both source and
-explicitly staged generated headers. Files are copied by basename into
-`SwiftPMHeaders/<module>`; names must be unique. List every needed public
-header and companion, since nested include layouts are not reproduced.
+explicitly staged generated headers. Files are copied by basename by default into
+`SwiftPMHeaders/<module>`; destination paths must be unique. List every needed public
+header and companion. To retain a nested include layout, use
+`--export-header SOURCE=DEST` with a destination relative to the public include
+directory (e.g. `src/cbor/maps.h=cbor/maps.h`). Filter out internal headers;
+if using nested directories, choose a module name different from a top-level
+umbrella header basename so SwiftPM can infer the umbrella directory.
 For cmark, export `src/cmark.h`, `src/cmark_export.h`, and `src/cmark_version.h`,
 and keep the two existing `--generated-header` options for the generated files.
 Private headers stay in `src`.

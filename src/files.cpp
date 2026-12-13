@@ -128,12 +128,21 @@ std::set<fs::path> stage_generated_headers(const fs::path &root, const fs::path 
 std::map<fs::path, fs::path> select_exports(const fs::path &root, const Strings &requested_paths) {
     std::map<fs::path, fs::path> exports;
     for (const auto &requested : requested_paths) {
-        const auto relative = relative_header(requested);
+        const auto equals = requested.find('=');
+        const auto relative = relative_header(requested.substr(0, equals));
+        const auto destination = equals == std::string::npos
+            ? relative.filename() : relative_header(requested.substr(equals + 1));
         const auto path = root / relative;
         if (path != fs::weakly_canonical(path) || !fs::is_regular_file(path))
             fail("Expected an existing staged header without symlinks: " + requested);
-        if (!exports.emplace(relative.filename(), path).second)
-            fail("Duplicate public header filename: " + relative.filename().string());
+        if (!exports.emplace(destination, path).second)
+            fail("Duplicate public header destination: " + destination.generic_string());
+    }
+    for (const auto &entry : exports) {
+        for (auto parent = entry.first.parent_path(); !parent.empty(); parent = parent.parent_path()) {
+            if (exports.count(parent))
+                fail("Public header destination also used as a directory: " + parent.generic_string());
+        }
     }
     return exports;
 }

@@ -14,6 +14,8 @@ JSON_C_HEADERS = ("json.h", "json_config.h", "arraylist.h", "debug.h", "json_c_v
                   "json_inttypes.h", "json_object.h", "json_object_iterator.h", "json_tokener.h",
                   "json_types.h", "json_util.h", "json_visit.h", "linkhash.h", "printbuf.h",
                   "json_pointer.h", "json_patch.h")
+CBOR_PUBLIC = ("arrays.h", "bytestrings.h", "callbacks.h", "common.h", "data.h", "encoding.h",
+               "floats_ctrls.h", "ints.h", "maps.h", "serialization.h", "streaming.h", "strings.h", "tags.h")
 CASES = {
     "cjson": (
         "DaveGamble/cJSON", "v1.7.19", "7fa616e3046edfa7a28a32d5f9eacfd23f92900fe1f8ccd988c1662f30454562",
@@ -175,6 +177,22 @@ int main() {
     return node["answer"][1].as<int>() == 42 ? 0 : 1;
 }""",
     ),
+    "libcbor": (
+        "PJK/libcbor", "v0.14.0", "a8c1516e741562cf95aa4479c64916c3d4d2623e24fdc35e414e2320e7300aae",
+        "LibCBOR", [".", "--module-name", "LibCBOR", "--export-header", "src/cbor.h",
+         *[item for h in CBOR_PUBLIC for item in ("--export-header", f"src/cbor/{h}=cbor/{h}")],
+         "--generated-header", "cbor/configuration.h", "--generated-header", "src/cbor/cbor_export.h",
+         "--export-header", "cbor/configuration.h=cbor/configuration.h",
+         "--export-header", "src/cbor/cbor_export.h=cbor/cbor_export.h",
+         "-DBUILD_SHARED_LIBS=OFF", "-DWITH_TESTS=OFF", "-DWITH_EXAMPLES=OFF", "-DSANITIZE=OFF",
+         "-DCMAKE_C_STANDARD=17", "-DCMAKE_BUILD_TYPE=SwiftPM", "--omit-flag=-pedantic"],
+        """let input: [UInt8] = [0x18, 42]
+var result = cbor_load_result()
+var item = cbor_load(input, input.count, &result)
+precondition(item != nil && result.read == input.count)
+defer { cbor_decref(&item) }
+precondition(cbor_get_int(item) == 42)""",
+    ),
     "json-c": (
         "json-c/json-c", "json-c-0.19-20260627",
         "f17a6d7d265cf840dfd8f0f46a606d98c6b5b26dc7cfe27275d1546a213086c8",
@@ -240,7 +258,7 @@ def verify(key):
             f.extractall(work, filter="data")
         source = next(p for p in work.iterdir() if p.is_dir())
         converter = os.environ.get("CMAKE2SPM_BIN", str(ROOT / "build" / "cmake2spm"))
-        target = {"pugixml": "pugixml-static", "yaml-cpp": "yaml-cpp", "json-c": "json-c", "zlib-ng": "zlib-ng"}.get(key, module)
+        target = {"pugixml": "pugixml-static", "yaml-cpp": "yaml-cpp", "json-c": "json-c", "zlib-ng": "zlib-ng", "libcbor": "cbor"}.get(key, module)
         if key in {"xxhash", "pugixml", "brotli", "zlib"}:
             definitions = [arg for arg in args if arg.startswith("-D")]
             result = subprocess.run(
@@ -254,7 +272,7 @@ def verify(key):
             if (source / "Package.swift").exists():
                 raise RuntimeError("Discovery must not write a manifest")
         original = source
-        if key in {"zlib", "jansson", "cmark", "libyaml", "miniz", "json-c", "zlib-ng"}:
+        if key in {"zlib", "jansson", "cmark", "libyaml", "miniz", "json-c", "zlib-ng", "libcbor"}:
             before = {path.relative_to(original): path.read_bytes()
                       for path in original.rglob("*") if path.is_file()}
             source = work / "staged"
@@ -266,7 +284,7 @@ def verify(key):
             subprocess.run(command, env=dict(os.environ, CMAKE_GENERATOR="Ninja Multi-Config"), check=True)
         else:
             subprocess.run(command, check=True)
-        if key in {"zlib", "jansson", "cmark", "libyaml", "miniz", "json-c", "zlib-ng"}:
+        if key in {"zlib", "jansson", "cmark", "libyaml", "miniz", "json-c", "zlib-ng", "libcbor"}:
             after = {path.relative_to(original): path.read_bytes()
                      for path in original.rglob("*") if path.is_file()}
             if before != after:
@@ -295,7 +313,7 @@ def verify(key):
                    for name in expected):
                 raise RuntimeError("CMark public copies must match the staged headers")
             for label, extra, diagnostic in (
-                ("duplicate", "src/cmark.h", "Duplicate public header filename"),
+                ("duplicate", "src/cmark.h", "Duplicate public header destination"),
                 ("escape", "../cmark.h", "Expected a relative header path"),
             ):
                 failed = work / label
@@ -328,6 +346,25 @@ def verify(key):
             if not all(marker in manifest for marker in ('name: "pugixml"', "cxxSettings:",
                        "cxxLanguageStandard: .cxx17", '.linkedLibrary("m", .when(platforms: [.linux]))')):
                 raise RuntimeError("The generated pugixml manifest omitted C++ or link settings")
+        if key == "libcbor":
+            manifest = (source / "Package.swift").read_text()
+            public = source / "SwiftPMHeaders/LibCBOR"
+            expected = {"cbor.h", *(f"cbor/{h}" for h in CBOR_PUBLIC),
+                        "cbor/configuration.h", "cbor/cbor_export.h"}
+            if ("cLanguageStandard: .c17" not in manifest
+                    or {p.relative_to(public).as_posix() for p in public.rglob("*.h")} != expected):
+                raise RuntimeError("libcbor needs ISO C17 and precisely the nested public header tree")
+            for extra, diagnostic in (
+                ("src/cbor.h=../escaped.h", "Expected a relative header path"),
+                ("src/cbor.h=cbor/arrays.h", "Duplicate public header destination"),
+                ("src/cbor.h=cbor/arrays.h/nested.h", "Public header destination also used as a directory"),
+            ):
+                rejected_path = work / "rejected"
+                rejected = subprocess.run(
+                    [converter, str(original), target, *args[:-1], str(rejected_path), "--export-header", extra],
+                    text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                if rejected.returncode == 0 or diagnostic not in rejected.stdout or rejected_path.exists():
+                    raise RuntimeError(f"libcbor must reject invalid header destinations: {extra}")
         if key == "json-c":
             manifest = (source / "Package.swift").read_text()
             public = source / "SwiftPMHeaders/JSONC"

@@ -147,18 +147,21 @@ if "$bin" "$work/Discovery" --list-targets --headers include >"$work/targets.txt
     exit 1
 fi
 grep -F 'accepts only PROJECT' "$work/targets.log" >/dev/null
-mkdir -p "$work/Gnu11/include"
-cat > "$work/Gnu11/CMakeLists.txt" <<'CMAKE'
+for dialect in 11 17; do
+    package="$work/Gnu$dialect"
+    mkdir -p "$package/include"
+    cat > "$package/CMakeLists.txt" <<CMAKE
 cmake_minimum_required(VERSION 4.2)
-project(Gnu11 LANGUAGES C)
-add_library(Gnu11 STATIC answer.c)
-set_target_properties(Gnu11 PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS ON)
+project(GnuC LANGUAGES C)
+add_library(GnuC STATIC answer.c)
+set_target_properties(GnuC PROPERTIES C_STANDARD $dialect C_STANDARD_REQUIRED ON C_EXTENSIONS ON)
 CMAKE
-printf '_Static_assert(sizeof(int) >= 2, "int too small");\nint answer(void) { typeof(42) value = 42; return value; }\n' > "$work/Gnu11/answer.c"
-printf 'int answer(void);\n' > "$work/Gnu11/include/answer.h"
-"$bin" "$work/Gnu11" Gnu11 --headers include
-grep -F 'cLanguageStandard: .gnu11' "$work/Gnu11/Package.swift" >/dev/null
-swift build --package-path "$work/Gnu11"
+    printf '_Static_assert(__STDC_VERSION__ / 100 - 2000 == %s, "wrong standard");\nint answer(void) { typeof(42) value = 42; return value; }\n' "$dialect" > "$package/answer.c"
+    printf 'int answer(void);\n' > "$package/include/answer.h"
+    "$bin" "$package" GnuC --headers include
+    grep -F "cLanguageStandard: .gnu$dialect" "$package/Package.swift" >/dev/null
+    swift build --package-path "$package"
+done
 mkdir -p "$work/SharedReject/include"
 cat > "$work/SharedReject/CMakeLists.txt" <<'CMAKE'
 cmake_minimum_required(VERSION 4.2)

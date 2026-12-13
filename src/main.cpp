@@ -11,7 +11,7 @@ using cmake2spm::Options;
 using cmake2spm::Strings;
 
 const char *usage =
-    "Usage: cmake2spm PROJECT TARGET (--headers DIR | --header FILE... | --export-header FILE...) "
+    "Usage: cmake2spm PROJECT TARGET (--headers DIR | --header FILE... | --export-header FILE[=DEST]...) "
     "[--cmake-source DIR] [--configuration NAME] [--module-name NAME] [--link-library NAME[@linux|@macos] ...] "
     "[--stage-dir NEW_DIR --stage-exclude DIR ... --generated-header BUILD_HEADER[=STAGED_ALIAS] ...] "
     "[-DNAME=VALUE ...] [--omit-flag=FLAG ...]\n"
