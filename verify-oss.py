@@ -48,6 +48,15 @@ var length = output.count
 precondition(BrotliDecoderDecompress(input.count, input, &length, &output) == BROTLI_DECODER_RESULT_SUCCESS)
 precondition(String(decoding: output.prefix(length), as: UTF8.self) == "cmake2spm Brotli")""",
     ),
+    "pugixml": (
+        "zeux/pugixml", "v1.15", "b39647064d9e28297a34278bfb897092bf33b7c487906ddfc094c9e8868bddcb",
+        "pugixml", [".", "--headers", "src", "--module-name", "pugixml", "--link-library", "m@linux",
+         "-DBUILD_SHARED_LIBS=OFF", "-DPUGIXML_BUILD_TESTS=OFF", "-DCMAKE_CXX_STANDARD=17",
+         "-DCMAKE_CXX_EXTENSIONS=OFF", "--omit-flag=-fPIC"],
+        """var document = pugi.xml_document()
+_ = document.load_string("<root><value>42</value></root>")
+precondition(document.child("root").child("value").text().as_int() == 42)""",
+    ),
 }
 
 
@@ -68,12 +77,18 @@ def verify(key):
             f.extractall(work, filter="data")
         source = next(p for p in work.iterdir() if p.is_dir())
         converter = os.environ.get("CMAKE2SPM_BIN", str(ROOT / "build" / "cmake2spm"))
-        subprocess.run([converter, str(source), module,
+        target = "pugixml-static" if key == "pugixml" else module
+        subprocess.run([converter, str(source), target,
                         "--cmake-source", cmake_source, *args], check=True)
         if key == "brotli":
             manifest = (source / "Package.swift").read_text()
             if 'dependencies: ["brotlicommon"]' not in manifest:
                 raise RuntimeError("The generated decoder omitted the brotlicommon target dependency")
+        if key == "pugixml":
+            manifest = (source / "Package.swift").read_text()
+            if not all(marker in manifest for marker in ('name: "pugixml"', "cxxSettings:",
+                       "cxxLanguageStandard: .cxx17", '.linkedLibrary("m", .when(platforms: [.linux]))')):
+                raise RuntimeError("The generated pugixml manifest omitted C++ or link settings")
         cmakelists = source / cmake_source / "CMakeLists.txt"
         cmakelists.rename(work / "original-CMakeLists.txt")
         block = work / "bin"
@@ -83,12 +98,14 @@ def verify(key):
         env = dict(os.environ, PATH=str(block) + os.pathsep + os.environ["PATH"])
         consumer = work / "consumer"
         (consumer / "Sources" / "Smoke").mkdir(parents=True)
+        settings = ", swiftSettings: [.interoperabilityMode(.Cxx)]" if key == "pugixml" else ""
+        standard = ",\n    cxxLanguageStandard: .cxx17" if key == "pugixml" else ""
         (consumer / "Package.swift").write_text(f"""// swift-tools-version: 5.9
 import PackageDescription
 let package = Package(
     name: "Smoke",
     dependencies: [.package(name: "Fixture", path: "../{source.name}")],
-    targets: [.executableTarget(name: "Smoke", dependencies: [.product(name: "{module}", package: "Fixture")])]
+    targets: [.executableTarget(name: "Smoke", dependencies: [.product(name: "{module}", package: "Fixture")]{settings})]{standard}
 )
 """)
         (consumer / "Sources" / "Smoke" / "main.swift").write_text(

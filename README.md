@@ -1,6 +1,6 @@
 # cmake2spm
 
-Generate a source-based `Package.swift` for one CMake static C library.
+Generate a source-based `Package.swift` for one CMake static C or C++ library product.
 CMake runs during generation only. SwiftPM compiles the original C sources;
 no prebuilt library, binary target, or CMake build plugin is used.
 
@@ -39,6 +39,7 @@ fixtures are downloaded to temporary directories, not vendored.
 | [xxHash](https://github.com/Cyan4973/xxHash) | 0.8.3 | Verify the XXH32 empty-input hash |
 | [LZ4](https://github.com/lz4/lz4) | 1.10.0 | Compress and decompress a byte array |
 | [Brotli](https://github.com/google/brotli) | 1.1.0 | Decode a byte array using the generated decoder and its common library |
+| [pugixml](https://github.com/zeux/pugixml) | 1.15 | Parse XML from Swift using C++ interoperability |
 
 Verified locally on x86_64 Linux with CMake 4.5.1 and Swift 6.2.4.
 GitHub Actions runs the compatibility suite on Ubuntu 24.04 and macOS 15.
@@ -47,7 +48,7 @@ GitHub Actions runs the compatibility suite on Ubuntu 24.04 and macOS 15.
 
 The converter uses one evaluated CMake configuration and supports a single
 static library product with its in-tree static link dependencies. Each target
-must have one C compile group, checked-in sources, in-tree includes and simple
+must have one homogeneous C or C++ compile group, checked-in sources, in-tree includes and simple
 definitions. The system math library link (`m`) is supported. Generated or
 build-only dependencies, external targets and overlapping source files are not
 supported. Dependent targets are internal to the package: only the selected
@@ -61,4 +62,11 @@ Release-only optimization flags. Passing tests does not prove ABI or build-flag
 parity with the original CMake build. Run it only on CMake projects you trust,
 because configure executes project code.
 
-Next: a C++ source fixture (pugixml), then generated headers (zlib).
+For C++ targets, the CMake File API must report a supported ISO standard (11,
+14, 17 or 20); all C++ targets must agree. A Swift client importing a C++ API
+must enable `.interoperabilityMode(.Cxx)` itself. `--module-name` overrides
+invalid Swift module names such as `pugixml-static`. `--link-library m@linux`
+records the Linux math-library requirement for pugixml explicitly; the
+converter does not infer implicit compiler link choices.
+
+Next: generated headers (zlib).
