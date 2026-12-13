@@ -1,6 +1,7 @@
 from pathlib import Path
 import argparse
 import json
+import platform
 import re
 import shlex
 import subprocess
@@ -21,6 +22,19 @@ def swift(s):
     if re.search(r'[^A-Za-z0-9_./+= -]', s):
         fail(f"Unsupported string: {s!r}")
     return json.dumps(s)
+
+
+def build_flags(tokens):
+    """Drop only the single native Darwin architecture selected by CMake."""
+    selectors = [index for index, token in enumerate(tokens) if token == "-arch"]
+    if not selectors:
+        return tokens
+    index = selectors[0]
+    machine = platform.machine()
+    if (platform.system() != "Darwin" or len(selectors) != 1 or index + 1 >= len(tokens)
+            or machine not in {"arm64", "x86_64"} or tokens[index + 1] != machine):
+        fail("Cross-architecture or universal CMake compilation is not supported.")
+    return tokens[:index] + tokens[index + 2:]
 
 
 def main():
@@ -105,6 +119,7 @@ def main():
         fail("Custom compiler flags, C dialects, PCHs and sysroots are outside this demo.")
     flags = [token for fragment in group.get("compileCommandFragments", [])
              for token in shlex.split(fragment["fragment"])]
+    flags = build_flags(flags)
     unsupported = [flag for flag in flags if flag not in args.omit_flag]
     if unsupported:
         fail("Unmapped compiler flags: " + ", ".join(unsupported))
