@@ -289,16 +289,16 @@ does not need to know the FetchContent name or prepare a source directory:
 swift build --package-path MyPackage
 ```
 
-The experimental mode accepts one `FetchContent_MakeAvailable` request with a
-single HTTPS archive and a `SHA256` `URL_HASH`. In a temporary configure, CMake
-evaluates the declaration, downloads the archive, and checks the checksum.
+The experimental mode accepts up to two distinct dependencies requested via
+`FetchContent_MakeAvailable`; each must use one HTTPS archive and a
+`SHA256` `URL_HASH`. In a temporary configure, CMake
+evaluates each declaration, downloads its archive, and checks its checksum.
 This opts into source acquisition rather than FetchContent's optional
-`find_package()` fallback. The
-converter stages its source under `SwiftPMFetchContent/`, configures again
-with that local source, and verifies the selected static library directly
-links its one static leaf. The generated package builds source with SwiftPM;
-it needs no CMake, dependency download, or separate dependency manifest to
-build. A different project may still need its own CMake options.
+`find_package()` fallback. The converter stages the sources under
+`SwiftPMFetchContent/`, configures again with the local sources, and verifies
+that the selected library directly links one independent static leaf per
+archive. SwiftPM then builds from source without CMake, another download, or
+a separate dependency manifest. A different project may still need its own CMake options.
 
 Use this mode only on trusted projects: CMake runs project code during
 configure; the provider is not a sandbox. Custom dependency providers,
@@ -334,7 +334,8 @@ respectively, by running separate Swift consumers in Debug and Release after
 removing both CMake entry points. A proven private FetchContent target can
 replace hyphens with underscores (for example, `pugixml-static` becomes
 `pugixml_static`); colliding target names are rejected. The selected public
-product name is not changed.
+product name is not changed. The mixed C/C++ fixture stages and builds both
+cJSON and pugixml together without dependency-specific command-line inputs.
 
 ## Link the destination toolchain's zlib
 
