@@ -271,8 +271,7 @@ unrelated external paths.
 
 Use a simple HTTPS URL for distributable manifests. Absolute `file://` Git URLs
 can be used for local tests, but are not portable. The converter does not fetch
-or verify the SwiftPM repository during generation, infer names or versions,
-or convert `FetchContent` automatically.
+or verify the SwiftPM repository during generation, or infer SwiftPM names or versions from CMake imports.
 
 For a real example, the Swift cmark 0.7.1 fixture maps the CMake imported
 target `libcmark-gfm` to product `cmark-gfm` from
@@ -281,6 +280,32 @@ temporary CMake install, deletes that install, then checks that a separate
 Swift consumer can fetch the exact tag over HTTPS and render Markdown.
 
 ## Bundle a pinned FetchContent source dependency
+
+For a narrow class of CMake projects, the person converting the library
+does not need to know the FetchContent name or prepare a source directory:
+
+```sh
+./build/cmake2spm MyProject MyLibrary --headers include --stage-dir MyPackage --auto-fetchcontent
+swift build --package-path MyPackage
+```
+
+The experimental mode accepts one `FetchContent_MakeAvailable` request with a
+single HTTPS archive and a `SHA256` `URL_HASH`. In a temporary configure, CMake
+evaluates the declaration, downloads the archive, and checks the checksum.
+This opts into source acquisition rather than FetchContent's optional
+`find_package()` fallback. The
+converter stages its source under `SwiftPMFetchContent/`, configures again
+with that local source, and verifies the selected static library directly
+links its one static leaf. The generated package builds source with SwiftPM;
+it needs no CMake, dependency download, or separate dependency manifest to
+build. A different project may still need its own CMake options.
+
+Use this mode only on trusted projects: CMake runs project code during
+configure; the provider is not a sandbox. Custom dependency providers,
+download options, Git repositories, generated inputs and more complex graphs
+are outside this experimental mode.
+
+### Use an existing snapshot instead
 
 If the dependency does not have a Swift package, the experimental
 `--fetchcontent-source NAME=DIR` mode converts one locally supplied

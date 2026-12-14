@@ -12,7 +12,7 @@ using cmake2spm::Strings;
 
 const char *usage =
     "Usage: cmake2spm PROJECT TARGET (--auto-headers | --headers DIR | --header FILE... | --export-header FILE[=DEST]... | --executable) "
-    "[--system-zlib | --package-map FILE | --fetchcontent-source NAME=DIR] [--cmake-source DIR] [--configuration NAME] [--module-name NAME] [--link-library NAME[@linux|@macos] ...] "
+    "[--system-zlib | --package-map FILE | --auto-fetchcontent | --fetchcontent-source NAME=DIR] [--cmake-source DIR] [--configuration NAME] [--module-name NAME] [--link-library NAME[@linux|@macos] ...] "
     "[--stage-dir NEW_DIR --stage-exclude DIR ... --generated-header BUILD_HEADER[=STAGED_ALIAS] ... --generated-source BUILD_C_FILE ...] "
     "[-DNAME=VALUE ...] [--omit-flag=FLAG ...] [--print-manifest]\n"
     "       cmake2spm PROJECT --list-targets [--cmake-source DIR] [--configuration NAME] [--stage-exclude DIR ...] [-DNAME=VALUE ...]";
@@ -34,6 +34,7 @@ Options parse(int argc, char **argv) {
         else if (arg == "--executable") o.executable = true;
         else if (arg == "--auto-headers") o.auto_headers = true;
         else if (arg == "--system-zlib") o.system_zlib = true;
+        else if (arg == "--auto-fetchcontent") o.auto_fetchcontent = true;
         else if (option == "--fetchcontent-source") {
             if (!o.fetchcontent_source.empty()) fail("Specify --fetchcontent-source only once.");
             o.fetchcontent_source = value();
@@ -71,7 +72,7 @@ Options parse(int argc, char **argv) {
     if (o.list_targets) {
         if (positional.size() != 1 || header_modes != 0 || o.executable || o.print_manifest || !o.module_name.empty() ||
             !o.extra_libraries.empty() || o.system_zlib || !o.package_map.empty() || !o.stage_dir.empty() ||
-            !o.fetchcontent_source.empty() ||
+            o.auto_fetchcontent || !o.fetchcontent_source.empty() ||
             !o.generated_headers.empty() || !o.generated_sources.empty() || !o.omit.empty())
             fail("--list-targets accepts only PROJECT, --cmake-source, --configuration, --stage-exclude and -D options.");
         o.project = positional[0];
@@ -82,12 +83,15 @@ Options parse(int argc, char **argv) {
     if (o.executable && o.system_zlib) fail("--system-zlib requires a static library.");
     if (!o.package_map.empty() && (o.executable || o.system_zlib))
         fail("--package-map requires a static library and cannot be combined with --system-zlib.");
-    if (!o.fetchcontent_source.empty()) {
+    if (o.auto_fetchcontent && !o.fetchcontent_source.empty())
+        fail("--auto-fetchcontent and --fetchcontent-source are mutually exclusive.");
+    if (o.auto_fetchcontent || !o.fetchcontent_source.empty()) {
+        const std::string mode = o.auto_fetchcontent ? "--auto-fetchcontent" : "--fetchcontent-source";
         if (o.executable || o.system_zlib || !o.package_map.empty() || !o.generated_sources.empty()
             || !o.generated_headers.empty())
-            fail("--fetchcontent-source requires a static source library without other external or generated-input modes.");
+            fail(mode + " requires a static source library without other external or generated-input modes.");
         if (o.stage_dir.empty() && !o.print_manifest)
-            fail("--fetchcontent-source requires --stage-dir or --print-manifest.");
+            fail(mode + " requires --stage-dir or --print-manifest.");
     }
     if (o.executable && !o.extra_libraries.empty())
         fail("--executable does not accept extra linker libraries.");

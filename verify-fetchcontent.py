@@ -87,30 +87,68 @@ int wrapper_answer(void) {
     if (pack / "vendor" / "cJSON-1.7.19" / "Package.swift").exists():
         raise RuntimeError("The fetched library must not require its own Package.swift")
 
+    archived_source = pack / "vendor" / "cJSON-1.7.19"
+    expected_cjson = (archived_source / "cJSON.c").read_bytes()
+    shutil.rmtree(vendor)
+    fresh = snapshot(parent)
+    auto_command = [*command, "--auto-fetchcontent", "--stage-dir", str(work / "auto")]
+
+    def reject_auto(contents, expected, *extra):
+        recipe_path.write_text(contents)
+        result = subprocess.run([*auto_command, *extra], capture_output=True, text=True, timeout=150)
+        if result.returncode == 0 or expected not in result.stderr or (work / "auto").exists():
+            raise RuntimeError(f"Expected {expected!r} without automatic staged output:\n{result.stdout}\n{result.stderr}")
+
+    reject_auto(recipe, "cannot be combined with CMake acquisition", "-DCMAKE_PROJECT_TOP_LEVEL_INCLUDES=some-provider.cmake")
+    reject_auto(recipe.replace(f" URL_HASH SHA256={DIGEST}", ""), "requires a single HTTPS URL and a SHA256 URL_HASH")
+    reject_auto(recipe.replace(f'URL "{URL}"', 'GIT_REPOSITORY "https://github.com/DaveGamble/cJSON.git"'),
+                "requires a single HTTPS URL and a SHA256 URL_HASH")
+    reject_auto(recipe.replace("URL_HASH SHA256=", 'BINARY_DIR "${CMAKE_BINARY_DIR}/decoy" URL_HASH SHA256='),
+                "requires fresh default FetchContent paths")
+    reject_auto(recipe.replace(f"URL_HASH SHA256={DIGEST}", f"URL_HASH SHA256={DIGEST} URL_HASH SHA256={DIGEST}"),
+                "cannot use duplicate declaration keys")
+    reject_auto(recipe.replace(DIGEST, "0" * 64), "Hash mismatch", "-DCMAKE_MESSAGE_LOG_LEVEL=VERBOSE")
+    recipe_path.write_text(recipe)
+    subprocess.run(auto_command, check=True, timeout=150)
+    if snapshot(parent) != fresh:
+        raise RuntimeError("Automatic conversion modified the original checkout")
+    auto = work / "auto"
+    automatic_source = auto / "SwiftPMFetchContent" / "json_vendor"
+    if (automatic_source / "cJSON.c").read_bytes() != expected_cjson:
+        raise RuntimeError("Automatically acquired source differs from the pinned cJSON snapshot")
+    if (auto / "Package.swift").read_text() != manifest.replace(
+            "vendor/cJSON-1.7.19", "SwiftPMFetchContent/json_vendor"):
+        raise RuntimeError("Automatic and manual conversion must emit equivalent source manifests")
     shutil.rmtree(parent)
-    (pack / "CMakeLists.txt").unlink()
-    (pack / "vendor" / "cJSON-1.7.19" / "CMakeLists.txt").unlink()
+    for package, dep in ((pack, archived_source), (auto, automatic_source)):
+        (package / "CMakeLists.txt").unlink()
+        (dep / "CMakeLists.txt").unlink()
     blocked = work / "bin"
     blocked.mkdir()
     (blocked / "cmake").write_text("#!/bin/sh\necho 'Unexpected CMake invocation' >&2\nexit 99\n")
     (blocked / "cmake").chmod(0o755)
-    env = dict(os.environ, PATH=str(blocked) + os.pathsep + os.environ["PATH"])
+    env = dict(os.environ, PATH=str(blocked) + os.pathsep + os.environ["PATH"],
+               https_proxy="http://127.0.0.1:9", http_proxy="http://127.0.0.1:9",
+               all_proxy="http://127.0.0.1:9", no_proxy="")
     consumer = work / "consumer"
     app = consumer / "Sources" / "Smoke"
     app.mkdir(parents=True)
-    (consumer / "Package.swift").write_text("""// swift-tools-version: 5.9
+    consumer_recipe = """// swift-tools-version: 5.9
 import PackageDescription
 let package = Package(name: "Smoke",
     dependencies: [.package(path: "../staged")],
     targets: [.executableTarget(name: "Smoke", dependencies: [
         .product(name: "JsonWrapper", package: "staged")
     ])])
-""")
+"""
     (app / "main.swift").write_text("import JsonWrapper\nprecondition(wrapper_answer() == 42)\n")
-    for configuration in ("debug", "release"):
-        subprocess.run(["swift", "run", "--package-path", str(consumer), "-c", configuration, "Smoke"],
-                       env=env, check=True)
-    print("PASS: FetchContent cJSON built from staged source in one package (debug and release)", flush=True)
+    for package in (pack, auto):
+        (consumer / "Package.swift").write_text(consumer_recipe.replace("staged", package.name))
+        for configuration in ("debug", "release"):
+            subprocess.run(["swift", "run", "--package-path", str(consumer),
+                            "--scratch-path", str(work / f"build-{package.name}"), "-c", configuration, "Smoke"],
+                           env=env, check=True)
+    print("PASS: manual and automatic FetchContent cJSON source packages (debug and release)", flush=True)
 
 
 if __name__ == "__main__":

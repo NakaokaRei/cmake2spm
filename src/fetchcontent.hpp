@@ -11,6 +11,8 @@ struct FetchContentSource {
     fs::path build;
 };
 
+std::string acquire_fetchcontent(const fs::path &root, const fs::path &cmake_root, const Strings &defines);
+
 std::optional<FetchContentSource> prepare_fetchcontent(const std::string &spec, const fs::path &root,
                                                       const fs::path &build, Strings &defines);
 
