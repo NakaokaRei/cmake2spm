@@ -97,6 +97,59 @@ if "$bin" "$work/SystemZlib" SystemZlib --headers include --system-zlib >"$work/
 fi
 grep -F 'Unsupported imported CMake dependency: ZLIB::ZLIB' "$work/zlib.log" >/dev/null
 test ! -e "$work/SystemZlib/Package.swift"
+if cmake --version | awk -F '[ .]+' 'NR == 1 { exit !($3 > 4 || ($3 == 4 && $4 >= 5)) }'; then
+    mkdir -p "$work/PackageClient/include" "$work/FoundFoo/include" "$work/map-unrelated"
+    printf 'int client(void);\n' > "$work/PackageClient/include/client.h"
+    printf '#include <foo.h>\nint client(void) { return foo(); }\n' > "$work/PackageClient/client.c"
+    printf 'int foo(void);\n' > "$work/FoundFoo/include/foo.h"
+    cat > "$work/FoundFoo/FooConfig.cmake" <<'CMAKE'
+add_library(Foo::Foo STATIC IMPORTED)
+set_target_properties(Foo::Foo PROPERTIES
+  IMPORTED_LOCATION "${CMAKE_CURRENT_LIST_DIR}/libfoo.a"
+  INTERFACE_INCLUDE_DIRECTORIES "${CMAKE_CURRENT_LIST_DIR}/include")
+CMAKE
+    cat > "$work/PackageClient/CMakeLists.txt" <<'CMAKE'
+cmake_minimum_required(VERSION 4.2)
+project(PackageClient LANGUAGES C)
+find_package(Foo CONFIG REQUIRED)
+add_library(PackageClient STATIC client.c)
+target_include_directories(PackageClient PUBLIC include)
+target_link_libraries(PackageClient PRIVATE Foo::Foo)
+CMAKE
+    printf '%s\n' '{"Foo::Foo":{"url":"https://example.com/acme/foo-source.git","version":"1.2.3","product":"CFoo"}}' > "$work/packages.json"
+    mapped_client() {
+        "$bin" "$work/PackageClient" PackageClient --headers include --package-map "$work/packages.json" "-DFoo_DIR=$work/FoundFoo" "$@"
+    }
+    reject_mapping() {
+        if mapped_client >"$work/package-error.log" 2>&1; then
+            echo "Package mapping should fail: $1" >&2
+            exit 1
+        fi
+        grep -F "$1" "$work/package-error.log" >/dev/null || { cat "$work/package-error.log" >&2; exit 1; }
+        test ! -e "$work/PackageClient/Package.swift"
+    }
+    mapped_client --print-manifest > "$work/mapped.swift"
+    grep -F '.package(url: "https://example.com/acme/foo-source.git", exact: "1.2.3")' "$work/mapped.swift" >/dev/null
+    grep -F '.product(name: "CFoo", package: "foo-source")' "$work/mapped.swift" >/dev/null
+    if grep -F "$work/FoundFoo" "$work/mapped.swift"; then
+        echo 'Packaged include provenance must not leak absolute configure-time paths' >&2
+        exit 1
+    fi
+    cp "$work/packages.json" "$work/good-packages.json"
+    sed 's/1\.2\.3/main/' "$work/good-packages.json" > "$work/packages.json"
+    reject_mapping 'requires an exact MAJOR.MINOR.PATCH version'
+    sed 's/Foo::Foo/Other::Other/' "$work/good-packages.json" > "$work/packages.json"
+    reject_mapping 'Unsupported imported CMake dependency: Foo::Foo'
+    printf '%s\n' '{"Foo::Foo":{"url":"https://example.com/foo","version":"1.0.0","version":"2.0.0","product":"CFoo"}}' > "$work/packages.json"
+    reject_mapping 'Duplicate key in --package-map JSON'
+    cp "$work/good-packages.json" "$work/packages.json"
+    cp "$work/PackageClient/CMakeLists.txt" "$work/package-client-good.txt"
+    printf '%s\n' 'target_include_directories(PackageClient PRIVATE "../map-unrelated")' >> "$work/PackageClient/CMakeLists.txt"
+    reject_mapping 'External or system include directories are not supported'
+    cp "$work/package-client-good.txt" "$work/PackageClient/CMakeLists.txt"
+    printf '%s\n' 'set_property(TARGET Foo::Foo PROPERTY INTERFACE_LINK_LIBRARIES m)' >> "$work/FoundFoo/FooConfig.cmake"
+    reject_mapping 'Mapped CMake target must be a leaf imported library'
+fi
 mkdir "$work/BadTarget"
 cp -R "$demo/CAdder/CMakeLists.txt" "$demo/CAdder/include" "$demo/CAdder/src" "$work/BadTarget/"
 printf '\nadd_custom_target(generate_placeholder)\nadd_dependencies(CAdder generate_placeholder)\n' >> "$work/BadTarget/CMakeLists.txt"

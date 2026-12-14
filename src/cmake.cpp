@@ -71,14 +71,14 @@ fs::path find_reply_index(const fs::path &reply) {
 }
 } // namespace
 
-Json read_configuration(const fs::path &reply, const std::string &requested, std::string *generator, bool require_interface_includes) {
+Json read_configuration(const fs::path &reply, const std::string &requested, std::string *generator, const char *interface_option) {
     const auto index = read_reply(find_reply_index(reply));
     if (generator) *generator = index.at("cmake").at("generator").at("name").get<std::string>();
     const auto model = read_reply(reply_file(reply, index.at("reply").at("codemodel-v2")));
     if (model.at("version").at("major") != 2 || model.at("version").at("minor").get<int>() < 9)
         fail("CMake 4.2+ (codemodel v2.9+) is required.");
-    if (require_interface_includes && model.at("version").at("minor").get<int>() < 12)
-        fail("--auto-headers requires CMake 4.5+ (codemodel v2.12+). Use an explicit header option.");
+    if (interface_option && model.at("version").at("minor").get<int>() < 12)
+        fail(std::string(interface_option) + " requires CMake 4.5+ (codemodel v2.12+).");
     const auto &configurations = model.at("configurations");
     if (configurations.empty()) fail("CMake reported no configurations.");
     if (requested.empty() && configurations.size() == 1) return configurations.at(0);
@@ -99,12 +99,20 @@ Json read_configuration(const fs::path &reply, const std::string &requested, std
     fail("CMake configuration not found: " + requested + "." + available);
 }
 
-bool plain_imported_zlib(const Json &target) {
-    if (!target.value("imported", false) || target.at("name") != "ZLIB::ZLIB" ||
-        target.at("type") != "UNKNOWN_LIBRARY") return false;
+bool plain_imported_library(const Json &target) {
+    const auto &type = target.at("type");
+    if (!target.value("imported", false) ||
+        (type != "UNKNOWN_LIBRARY" && type != "STATIC_LIBRARY" && type != "SHARED_LIBRARY")) return false;
     for (const auto *key : {"linkLibraries", "interfaceLinkLibraries", "dependencies", "orderDependencies",
-                            "objectDependencies", "sources", "interfaceSourceIndexes", "link", "archive"})
+                            "objectDependencies", "compileDependencies", "interfaceCompileDependencies",
+                            "sources", "interfaceSourceIndexes", "link", "archive"})
         if (populated(target, key)) return false;
+    return true;
+}
+
+bool plain_imported_zlib(const Json &target) {
+    if (!plain_imported_library(target) || target.at("name") != "ZLIB::ZLIB" ||
+        target.at("type") != "UNKNOWN_LIBRARY") return false;
     const auto &graph = target.at("backtraceGraph");
     const auto &node = graph.at("nodes").at(target.at("backtrace").get<std::size_t>());
     const fs::path file = graph.at("files").at(node.at("file").get<std::size_t>()).get<std::string>();
