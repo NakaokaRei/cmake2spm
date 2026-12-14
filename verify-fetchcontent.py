@@ -155,7 +155,7 @@ let package = Package(name: "Smoke",
     print("PASS: manual and automatic FetchContent cJSON source packages (debug and release)", flush=True)
 
 
-def verify_cxx(work):
+def verify_cxx(work, dual=False):
     parent = work / "parent"
     include = parent / "include"
     include.mkdir(parents=True)
@@ -179,6 +179,29 @@ int xml_value(const char *text) {
     return doc.child("root").child("value").text().as_int(-1);
 }
 """)
+    recipe_file = parent / "CMakeLists.txt"
+    if dual:
+        recipe_file.write_text(recipe_file.read_text().replace(
+            "project(XmlWrapper LANGUAGES CXX)", "project(XmlWrapper LANGUAGES C CXX)").replace(
+            "FetchContent_MakeAvailable(xml_vendor)", f"""FetchContent_Declare(json_vendor
+    URL "{URL}" URL_HASH SHA256={DIGEST})
+FetchContent_MakeAvailable(xml_vendor json_vendor)""").replace(
+            "PRIVATE pugixml::static)", "PRIVATE pugixml::static cjson)"))
+        (include / "wrapper.hpp").write_text((include / "wrapper.hpp").read_text() +
+                                               "int json_value(const char *text);\n")
+        wrapper = parent / "wrapper.cpp"
+        wrapper.write_text(wrapper.read_text() + """
+#include "cJSON.h"
+int json_value(const char *text) {
+    auto *doc = cJSON_Parse(text);
+    auto *value = cJSON_GetObjectItemCaseSensitive(doc, "value");
+    const int result = cJSON_IsNumber(value) ? value->valueint : -1;
+    cJSON_Delete(doc);
+    return result;
+}
+""")
+        recipe_file.write_text(recipe_file.read_text() +
+            'target_include_directories(XmlWrapper PRIVATE "${json_vendor_SOURCE_DIR}")\n')
     fixture = snapshot(parent)
     pack = work / "package"
     converter = os.environ.get("CMAKE2SPM_BIN", str(Path(__file__).resolve().parent / "build" / "cmake2spm"))
@@ -187,11 +210,23 @@ int xml_value(const char *text) {
                "-DPUGIXML_BUILD_TESTS=OFF", "-DPUGIXML_INSTALL=OFF",
                "-DCMAKE_CXX_STANDARD=17", "-DCMAKE_CXX_EXTENSIONS=OFF", "--omit-flag=-fPIC",
                "--link-library", "m@linux"]
-    rejected = subprocess.run([*command, "--module-name", "pugixml_static"],
-                              capture_output=True, text=True, timeout=150)
-    if (rejected.returncode == 0 or pack.exists() or
-            "Invalid or duplicate SwiftPM target name: pugixml_static" not in rejected.stderr):
-        raise RuntimeError(f"Expected normalized name collision to fail:\n{rejected.stdout}\n{rejected.stderr}")
+    if dual:
+        command += ["-DENABLE_CJSON_TEST=OFF", "-DENABLE_CUSTOM_COMPILER_FLAGS=OFF",
+                    "-DCMAKE_BUILD_TYPE=SwiftPM", "-DCMAKE_POLICY_VERSION_MINIMUM=3.5",
+                    "--omit-flag=-fvisibility=hidden"]
+        recipe = recipe_file.read_text()
+        recipe_file.write_text(recipe.replace("PRIVATE pugixml::static cjson)", "PRIVATE pugixml::static)"))
+        rejected = subprocess.run(command, capture_output=True, text=True, timeout=150)
+        if (rejected.returncode == 0 or pack.exists() or
+                "must directly link one static target from each" not in rejected.stderr):
+            raise RuntimeError(f"Expected an unused archive to fail:\n{rejected.stdout}\n{rejected.stderr}")
+        recipe_file.write_text(recipe)
+    else:
+        rejected = subprocess.run([*command, "--module-name", "pugixml_static"],
+                                  capture_output=True, text=True, timeout=150)
+        if (rejected.returncode == 0 or pack.exists() or
+                "Invalid or duplicate SwiftPM target name: pugixml_static" not in rejected.stderr):
+            raise RuntimeError(f"Expected normalized name collision to fail:\n{rejected.stdout}\n{rejected.stderr}")
     subprocess.run(command, check=True, timeout=150)
     if snapshot(parent) != fixture:
         raise RuntimeError("FetchContent C++ conversion modified the original checkout")
@@ -200,11 +235,18 @@ int xml_value(const char *text) {
                 'sources: ["SwiftPMFetchContent/xml_vendor/src/pugixml.cpp"]',
                 'products: [.library(name: "XmlWrapper", targets: ["XmlWrapper"])]',
                 'cxxLanguageStandard: .cxx17')
+    if dual:
+        expected = tuple(x for x in expected if not x.startswith("dependencies:")) + (
+            'dependencies: ["pugixml_static", "cjson"]',
+            'sources: ["SwiftPMFetchContent/json_vendor/cJSON.c"]',
+        )
     if any(part not in manifest for part in expected) or str(work) in manifest or ".package(" in manifest:
         raise RuntimeError("The staged package must preserve the private C++ source target")
     shutil.rmtree(parent)
     (pack / "CMakeLists.txt").unlink()
     (pack / "SwiftPMFetchContent" / "xml_vendor" / "CMakeLists.txt").unlink()
+    if dual:
+        (pack / "SwiftPMFetchContent" / "json_vendor" / "CMakeLists.txt").unlink()
     env = block_cmake(work)
     consumer = work / "consumer"
     app = consumer / "Sources" / "Smoke"
@@ -221,6 +263,9 @@ let package = Package(name: "Smoke",
 precondition(xml_value("<root><value>42</value></root>") == 42)
 precondition(xml_value("not XML") == -1)
 """)
+    if dual:
+        source = app / "main.swift"
+        source.write_text(source.read_text() + 'precondition(json_value(#"{"value":42}"#) == 42)\n')
     for configuration in ("debug", "release"):
         subprocess.run(["swift", "run", "--package-path", str(consumer), "-c", configuration, "Smoke"],
                        env=env, check=True)
@@ -231,3 +276,4 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="cmake2spm-fetch-") as scratch:
         verify(Path(scratch) / "c")
         verify_cxx(Path(scratch) / "cxx")
+        verify_cxx(Path(scratch) / "dual", dual=True)

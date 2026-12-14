@@ -2,7 +2,7 @@
 
 #include "conversion.hpp"
 
-#include <optional>
+#include <vector>
 
 namespace cmake2spm {
 
@@ -11,9 +11,9 @@ struct FetchContentSource {
     fs::path build;
 };
 
-std::string acquire_fetchcontent(const fs::path &root, const fs::path &cmake_root, const Strings &defines);
+Strings acquire_fetchcontent(const fs::path &root, const fs::path &cmake_root, const Strings &defines);
 
-std::optional<FetchContentSource> prepare_fetchcontent(const std::string &spec, const fs::path &root,
+std::vector<FetchContentSource> prepare_fetchcontent(const Strings &specs, const fs::path &root,
                                                       const fs::path &build, Strings &defines);
 
 } // namespace cmake2spm

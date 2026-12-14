@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <regex>
+#include <set>
 
 namespace cmake2spm {
 
@@ -27,8 +28,10 @@ function(_cmake2spm_observe method name)
   endif()
   string(TOLOWER "${name}" lower)
   set(seen "${CMAKE_BINARY_DIR}/cmake2spm-fetch-name")
-  if(EXISTS "${seen}")
-    message(FATAL_ERROR "--auto-fetchcontent supports one FetchContent request")
+  get_property(names GLOBAL PROPERTY _cmake2spm_fetch_names)
+  list(LENGTH names count)
+  if(lower IN_LIST names OR count GREATER_EQUAL 2)
+    message(FATAL_ERROR "--auto-fetchcontent supports at most two distinct FetchContent requests")
   endif()
   # Reject duplicate keys before parsing; otherwise the two CMake parsers
   # might not agree about which value is effective.
@@ -69,7 +72,8 @@ function(_cmake2spm_observe method name)
   if(was_populated)
     message(FATAL_ERROR "--auto-fetchcontent cannot use a previously populated dependency")
   endif()
-  file(WRITE "${seen}" "${name}\n")
+  set_property(GLOBAL APPEND PROPERTY _cmake2spm_fetch_names "${lower}")
+  file(APPEND "${seen}" "${name}\n")
 endfunction()
 cmake_language(SET_DEPENDENCY_PROVIDER _cmake2spm_observe
   SUPPORTED_METHODS FETCHCONTENT_MAKEAVAILABLE_SERIAL)
@@ -77,7 +81,7 @@ cmake_language(SET_DEPENDENCY_PROVIDER _cmake2spm_observe
 
 } // namespace
 
-std::string acquire_fetchcontent(const fs::path &root, const fs::path &cmake_root, const Strings &defines) {
+Strings acquire_fetchcontent(const fs::path &root, const fs::path &cmake_root, const Strings &defines) {
     if (cmake_root != root)
         fail("--auto-fetchcontent requires a root CMakeLists.txt.");
     if (const auto *toolchain = std::getenv("CMAKE_TOOLCHAIN_FILE"); toolchain && *toolchain)
@@ -111,54 +115,64 @@ std::string acquire_fetchcontent(const fs::path &root, const fs::path &cmake_roo
     if (!fs::is_regular_file(fs::symlink_status(record)))
         fail("No supported FetchContent_MakeAvailable request reached the CMake dependency provider.");
     std::ifstream observation(record);
-    if (!std::getline(observation, name) ||
-        !std::regex_match(name, std::regex("[A-Za-z][A-Za-z0-9_]*")))
-        fail("No supported FetchContent_MakeAvailable request reached the CMake dependency provider.");
-    auto lower = name;
-    for (auto &c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    const auto source = base / (lower + "-src");
-    if (source != fs::weakly_canonical(source) || !fs::is_directory(source) ||
-        !fs::is_regular_file(fs::symlink_status(source / "CMakeLists.txt")))
-        fail("CMake did not materialize the declared dependency at the expected source directory.");
-    if (!fs::create_directory(destination)) fail("Cannot stage the acquired FetchContent dependency.");
-    const auto staged = destination / lower;
-    if (!fs::create_directory(staged)) fail("Cannot stage the acquired FetchContent dependency.");
-    copy_checkout(source, staged, {});
-    return name + "=" + staged.lexically_relative(root).generic_string();
+    Strings specs;
+    std::set<std::string> names;
+    if (!fs::create_directory(destination)) fail("Cannot stage the acquired FetchContent dependencies.");
+    while (std::getline(observation, name)) {
+        if (!std::regex_match(name, std::regex("[A-Za-z][A-Za-z0-9_]*")) || specs.size() >= 2)
+            fail("Invalid FetchContent dependency observation.");
+        auto lower = name;
+        for (auto &c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (!names.insert(lower).second) fail("Duplicate FetchContent dependency observation.");
+        const auto source = base / (lower + "-src");
+        if (source != fs::weakly_canonical(source) || !fs::is_directory(source) ||
+            !fs::is_regular_file(fs::symlink_status(source / "CMakeLists.txt")))
+            fail("CMake did not materialize the declared dependency at the expected source directory.");
+        const auto staged = destination / lower;
+        if (!fs::create_directory(staged)) fail("Cannot stage the acquired FetchContent dependency.");
+        copy_checkout(source, staged, {});
+        specs.push_back(name + "=" + staged.lexically_relative(root).generic_string());
+    }
+    if (specs.empty() || !observation.eof()) fail("Invalid FetchContent dependency observation.");
+    return specs;
 }
 
-std::optional<FetchContentSource> prepare_fetchcontent(const std::string &spec, const fs::path &root,
-                                                      const fs::path &build, Strings &defines) {
-    if (spec.empty()) return std::nullopt;
-    const auto split = spec.find('=');
-    const auto name = spec.substr(0, split);
-    if (split == std::string::npos || !std::regex_match(name, std::regex("[A-Za-z][A-Za-z0-9_]*")))
-        fail("Expected --fetchcontent-source NAME=DIR.");
-    const fs::path relative = spec.substr(split + 1);
-    if (relative.empty() || relative.is_absolute() ||
-        std::any_of(relative.begin(), relative.end(), [](const fs::path &part) { return part == ".."; }))
-        fail("--fetchcontent-source requires a relative, in-project source directory.");
-    auto candidate = (root / relative).lexically_normal();
-    if (!candidate.has_filename()) candidate = candidate.parent_path();
-    const auto source = fs::weakly_canonical(candidate);
-    if (source == root || source != candidate || !within(root, source)
-        || !fs::is_directory(source) || !fs::is_regular_file(source / "CMakeLists.txt"))
-        fail("--fetchcontent-source requires an existing source subdirectory in the staged project.");
-    if (source.string().find(';') != std::string::npos || build.string().find(';') != std::string::npos)
-        fail("--fetchcontent-source cannot use semicolons in CMake paths.");
+std::vector<FetchContentSource> prepare_fetchcontent(const Strings &specs, const fs::path &root,
+                                                     const fs::path &build, Strings &defines) {
+    if (specs.empty()) return {};
     for (const auto &d : defines) {
         const auto start = d.find_first_not_of(" \t\r\n");
         if (start != std::string::npos && d.compare(start, 13, "FETCHCONTENT_") == 0)
             fail("--fetchcontent-source cannot be combined with -DFETCHCONTENT_ overrides.");
     }
-    std::string upper = name, lower = name;
-    for (auto &c : upper) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
-    for (auto &c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     const auto base = build / "_deps";
-    defines.push_back("FETCHCONTENT_SOURCE_DIR_" + upper + ":PATH=" + source.string());
+    std::vector<FetchContentSource> sources;
+    for (const auto &spec : specs) {
+        const auto split = spec.find('=');
+        const auto name = spec.substr(0, split);
+        if (split == std::string::npos || !std::regex_match(name, std::regex("[A-Za-z][A-Za-z0-9_]*")))
+            fail("Expected --fetchcontent-source NAME=DIR.");
+        const fs::path relative = spec.substr(split + 1);
+        if (relative.empty() || relative.is_absolute() ||
+            std::any_of(relative.begin(), relative.end(), [](const fs::path &part) { return part == ".."; }))
+            fail("--fetchcontent-source requires a relative, in-project source directory.");
+        auto candidate = (root / relative).lexically_normal();
+        if (!candidate.has_filename()) candidate = candidate.parent_path();
+        const auto source = fs::weakly_canonical(candidate);
+        if (source == root || source != candidate || !within(root, source)
+            || !fs::is_directory(source) || !fs::is_regular_file(source / "CMakeLists.txt"))
+            fail("--fetchcontent-source requires an existing source subdirectory in the staged project.");
+        if (source.string().find(';') != std::string::npos || build.string().find(';') != std::string::npos)
+            fail("--fetchcontent-source cannot use semicolons in CMake paths.");
+        std::string upper = name, lower = name;
+        for (auto &c : upper) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+        for (auto &c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        defines.push_back("FETCHCONTENT_SOURCE_DIR_" + upper + ":PATH=" + source.string());
+        sources.push_back({source, base / (lower + "-build")});
+    }
     defines.push_back("FETCHCONTENT_BASE_DIR:PATH=" + base.string());
     defines.push_back("FETCHCONTENT_FULLY_DISCONNECTED:BOOL=ON");
-    return FetchContentSource{source, base / (lower + "-build")};
+    return sources;
 }
 
 } // namespace cmake2spm
