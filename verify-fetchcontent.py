@@ -288,8 +288,10 @@ precondition(xml_value("not XML") == -1)
         c_app = c_consumer / "Sources" / "Smoke"
         c_app.mkdir(parents=True)
         swift_manifest = (consumer / "Package.swift").read_text()
-        (c_consumer / "Package.swift").write_text(
-            swift_manifest.replace(", swiftSettings: [.interoperabilityMode(.Cxx)]", ""))
+        plain_manifest = swift_manifest.replace(", swiftSettings: [.interoperabilityMode(.Cxx)]", "")
+        if "interoperabilityMode" in plain_manifest:
+            raise RuntimeError("The plain Swift consumer must not enable C++ interoperability")
+        (c_consumer / "Package.swift").write_text(plain_manifest)
         (c_app / "main.swift").write_text("""import XmlWrapper
 precondition(xml_value_c("<root><value>42</value></root>") == 42)
 precondition(xml_value_c("not XML") == -1)
