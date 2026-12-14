@@ -106,7 +106,9 @@ std::set<fs::path> stage_generated_headers(const fs::path &root, const fs::path 
     for (const auto &requested : requested_paths) {
         const auto equals = requested.find('=');
         const auto relative = relative_header(requested.substr(0, equals));
-        const auto generated = fs::weakly_canonical(build_root / relative);
+        const auto generated = build_root / relative;
+        if (generated != fs::weakly_canonical(generated))
+            fail("Generated header must not follow a symlink: " + relative.string());
         if (!within(build_root, generated) || !fs::is_regular_file(generated))
             fail("Missing generated header inside the configure directory: " + relative.string());
         approved_headers.insert(generated);
