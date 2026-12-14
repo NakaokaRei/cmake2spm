@@ -242,8 +242,8 @@ converter does not infer implicit compiler link choices.
 
 ## Map an imported CMake target to a SwiftPM product
 
-With CMake 4.5+, `--package-map FILE` can replace one directly linked,
-namespaced imported library of the selected static target with a SwiftPM
+With CMake 4.5+, `--package-map FILE` can replace one directly linked
+imported library of the selected static target with a SwiftPM
 product. For example, save this as `packages.json`:
 
 ```json
@@ -273,6 +273,12 @@ Use a simple HTTPS URL for distributable manifests. Absolute `file://` Git URLs
 can be used for local tests, but are not portable. The converter does not fetch
 or verify the SwiftPM repository during generation, infer names or versions,
 or convert `FetchContent` automatically.
+
+For a real example, the Swift cmark 0.7.1 fixture maps the CMake imported
+target `libcmark-gfm` to product `cmark-gfm` from
+`https://github.com/swiftlang/swift-cmark.git`. The test configures against a
+temporary CMake install, deletes that install, then checks that a separate
+Swift consumer can fetch the exact tag over HTTPS and render Markdown.
 
 ## Link the destination toolchain's zlib
 

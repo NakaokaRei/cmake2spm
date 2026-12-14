@@ -41,3 +41,5 @@ jobs:
         run: sh verify.sh
       - name: Test C, C++ and staged libraries with SwiftPM
         run: python verify-oss.py
+      - name: Verify a mapped SwiftPM package over HTTPS
+        run: python verify-https-package.py
