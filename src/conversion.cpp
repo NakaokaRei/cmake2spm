@@ -52,7 +52,9 @@ void convert(const Options &o) {
     const TempDirectory build;
     const auto build_root = fs::canonical(build.path);
     auto defines = o.defines;
-    const auto fetched = prepare_fetchcontent(o.fetchcontent_source, root, build_root, defines);
+    const auto fetch_spec = o.auto_fetchcontent
+        ? acquire_fetchcontent(root, cmake_root, defines) : o.fetchcontent_source;
+    const auto fetched = prepare_fetchcontent(fetch_spec, root, build_root, defines);
     configure(cmake_root, build.path, defines, o.print_manifest);
     const auto approved_headers = stage_generated_headers(root, build_root, o.generated_headers);
     const auto staged_sources = stage_generated_sources(root, build_root, o.generated_sources);
@@ -113,7 +115,7 @@ void convert(const Options &o) {
         bool is_fetched = false;
         if (fetched) {
             if (type != "STATIC_LIBRARY" || object_edge || populated(target, "archive"))
-                fail("--fetchcontent-source only supports ordinary static source libraries.");
+                fail("FetchContent staging only supports ordinary static source libraries.");
             const auto &paths = target.at("paths");
             const auto target_source = fs::weakly_canonical(cmake_root / paths.at("source").get<std::string>());
             const auto target_build = fs::weakly_canonical(build_root / paths.at("build").get<std::string>());
@@ -125,7 +127,7 @@ void convert(const Options &o) {
                 fetched_id = id;
                 is_fetched = true;
             } else if (id != selected_id) {
-                fail("--fetchcontent-source only supports the declared dependency alongside the selected library.");
+                fail("FetchContent staging only supports the declared dependency alongside the selected library.");
             }
         }
         if (o.system_zlib && id == selected_id && type != "STATIC_LIBRARY")

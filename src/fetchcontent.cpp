@@ -1,11 +1,131 @@
 #include "fetchcontent.hpp"
+#include "cmake.hpp"
 #include "files.hpp"
 
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
+#include <fstream>
 #include <regex>
 
 namespace cmake2spm {
+
+namespace {
+
+// Observe the effective declaration without fulfilling it: CMake performs the
+// actual download, checksum verification, extraction, and add_subdirectory.
+constexpr const char *provider = R"cmake(
+if(CMAKE_VERSION VERSION_LESS 4.2)
+  message(FATAL_ERROR "--auto-fetchcontent requires CMake 4.2+")
+endif()
+if(NOT CMAKE_PROJECT_TOP_LEVEL_INCLUDES STREQUAL CMAKE_CURRENT_LIST_FILE)
+  message(FATAL_ERROR "--auto-fetchcontent cannot replace existing top-level CMake includes")
+endif()
+function(_cmake2spm_observe method name)
+  if(NOT name MATCHES "^[A-Za-z][A-Za-z0-9_]*$")
+    message(FATAL_ERROR "Unsupported FetchContent name for automatic staging")
+  endif()
+  string(TOLOWER "${name}" lower)
+  set(seen "${CMAKE_BINARY_DIR}/cmake2spm-fetch-name")
+  if(EXISTS "${seen}")
+    message(FATAL_ERROR "--auto-fetchcontent supports one FetchContent request")
+  endif()
+  # Reject duplicate keys before parsing; otherwise the two CMake parsers
+  # might not agree about which value is effective.
+  set(keywords)
+  math(EXPR last "${ARGC} - 1")
+  foreach(i RANGE 2 "${last}")
+    set(token "${ARGV${i}}")
+    if(token MATCHES "^(URL|URL_HASH|SOURCE_DIR|BINARY_DIR|DOWNLOAD_EXTRACT_TIMESTAMP)$")
+      if(token IN_LIST keywords)
+        message(FATAL_ERROR "--auto-fetchcontent cannot use duplicate declaration keys")
+      endif()
+      list(APPEND keywords "${token}")
+    endif()
+  endforeach()
+  # CMake can insert this separator between default paths and declared arguments.
+  cmake_parse_arguments(PARSE_ARGV 2 dep
+    "EXTERNALPROJECT_INTERNAL_ARGUMENT_SEPARATOR"
+    "SOURCE_DIR;BINARY_DIR;DOWNLOAD_EXTRACT_TIMESTAMP;URL;URL_HASH" "")
+  string(LENGTH "${dep_URL_HASH}" hash_length)
+  if(dep_UNPARSED_ARGUMENTS OR dep_KEYWORDS_MISSING_VALUES
+     OR NOT dep_URL MATCHES "^https://[A-Za-z0-9.-]+/[A-Za-z0-9/_.%+~-]+$"
+     OR NOT dep_URL_HASH MATCHES "^SHA256=[0-9a-fA-F]+$" OR NOT hash_length EQUAL 71)
+    message(FATAL_ERROR "--auto-fetchcontent requires a single HTTPS URL and a SHA256 URL_HASH with no custom download options")
+  endif()
+  set(base "${CMAKE_BINARY_DIR}/_deps")
+  if(NOT FETCHCONTENT_BASE_DIR STREQUAL base
+     OR NOT dep_SOURCE_DIR STREQUAL "${base}/${lower}-src"
+     OR NOT dep_BINARY_DIR STREQUAL "${base}/${lower}-build"
+     OR EXISTS "${dep_SOURCE_DIR}" OR IS_SYMLINK "${dep_SOURCE_DIR}"
+     OR EXISTS "${dep_BINARY_DIR}" OR IS_SYMLINK "${dep_BINARY_DIR}"
+     OR FETCHCONTENT_FULLY_DISCONNECTED OR FETCHCONTENT_UPDATES_DISCONNECTED
+     OR NOT FETCHCONTENT_TRY_FIND_PACKAGE_MODE STREQUAL "NEVER"
+     OR NOT CMAKE_TLS_VERIFY)
+    message(FATAL_ERROR "--auto-fetchcontent requires fresh default FetchContent paths and acquisition settings")
+  endif()
+  include(FetchContent)
+  FetchContent_GetProperties("${name}" POPULATED was_populated)
+  if(was_populated)
+    message(FATAL_ERROR "--auto-fetchcontent cannot use a previously populated dependency")
+  endif()
+  file(WRITE "${seen}" "${name}\n")
+endfunction()
+cmake_language(SET_DEPENDENCY_PROVIDER _cmake2spm_observe
+  SUPPORTED_METHODS FETCHCONTENT_MAKEAVAILABLE_SERIAL)
+)cmake";
+
+} // namespace
+
+std::string acquire_fetchcontent(const fs::path &root, const fs::path &cmake_root, const Strings &defines) {
+    if (cmake_root != root)
+        fail("--auto-fetchcontent requires a root CMakeLists.txt.");
+    if (const auto *toolchain = std::getenv("CMAKE_TOOLCHAIN_FILE"); toolchain && *toolchain)
+        fail("--auto-fetchcontent cannot be combined with a CMake toolchain file.");
+    const auto destination = root / "SwiftPMFetchContent";
+    if (exists_any(destination))
+        fail("SwiftPMFetchContent already exists; refusing to overwrite it.");
+    const std::regex override_key(
+        R"(^[ \t]*(FETCHCONTENT_|CMAKE_PROJECT_|CMAKE_TOOLCHAIN_FILE[:=]|CMAKE_TLS_|CMAKE_NETRC|CMAKE_POLICY_.*CMP0168))");
+    for (const auto &define : defines)
+        if (std::regex_search(define, override_key))
+            fail("--auto-fetchcontent cannot be combined with CMake acquisition or project hook overrides.");
+
+    const TempDirectory acquire;
+    const auto scratch = fs::canonical(acquire.path);
+    if (scratch.string().find(';') != std::string::npos)
+        fail("--auto-fetchcontent cannot use semicolons in CMake paths.");
+    const auto include = scratch / "observe-fetch.cmake";
+    const auto base = scratch / "_deps";
+    create_file(include, provider);
+    auto settings = defines;
+    settings.push_back("CMAKE_PROJECT_TOP_LEVEL_INCLUDES:FILEPATH=" + include.string());
+    settings.push_back("FETCHCONTENT_BASE_DIR:PATH=" + base.string());
+    settings.push_back("FETCHCONTENT_TRY_FIND_PACKAGE_MODE:STRING=NEVER");
+    settings.push_back("FETCHCONTENT_FULLY_DISCONNECTED:BOOL=OFF");
+    settings.push_back("FETCHCONTENT_UPDATES_DISCONNECTED:BOOL=OFF");
+    settings.push_back("CMAKE_TLS_VERIFY:BOOL=ON");
+    configure(root, scratch, settings, true);
+    const auto record = scratch / "cmake2spm-fetch-name";
+    std::string name;
+    if (!fs::is_regular_file(fs::symlink_status(record)))
+        fail("No supported FetchContent_MakeAvailable request reached the CMake dependency provider.");
+    std::ifstream observation(record);
+    if (!std::getline(observation, name) ||
+        !std::regex_match(name, std::regex("[A-Za-z][A-Za-z0-9_]*")))
+        fail("No supported FetchContent_MakeAvailable request reached the CMake dependency provider.");
+    auto lower = name;
+    for (auto &c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    const auto source = base / (lower + "-src");
+    if (source != fs::weakly_canonical(source) || !fs::is_directory(source) ||
+        !fs::is_regular_file(fs::symlink_status(source / "CMakeLists.txt")))
+        fail("CMake did not materialize the declared dependency at the expected source directory.");
+    if (!fs::create_directory(destination)) fail("Cannot stage the acquired FetchContent dependency.");
+    const auto staged = destination / lower;
+    if (!fs::create_directory(staged)) fail("Cannot stage the acquired FetchContent dependency.");
+    copy_checkout(source, staged, {});
+    return name + "=" + staged.lexically_relative(root).generic_string();
+}
 
 std::optional<FetchContentSource> prepare_fetchcontent(const std::string &spec, const fs::path &root,
                                                       const fs::path &build, Strings &defines) {
