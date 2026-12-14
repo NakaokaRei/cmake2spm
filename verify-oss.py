@@ -37,7 +37,7 @@ precondition(Int(mz_uncompress(&output, &outputSize, compressed, compressedSize)
 precondition(outputSize == input.count && output == input)"""
 STAGED_CASES = {
     "zlib", "jansson", "cmark", "libyaml", "miniz", "miniz-amalgamated", "json-c",
-    "zlib-ng", "libcbor", "xxhash", "xxhsum", "cpu-features", "double-conversion", "md2html", "ogg", "zziplib",
+    "zlib-ng", "libcbor", "xxhash", "xxhsum", "cpu-features", "double-conversion", "md2html", "ogg", "zziplib", "zziplib-package",
 }
 CASES = {
     "zziplib": (
@@ -383,10 +383,12 @@ precondition(cmark_node_get_heading_level(cmark_node_first_child(document)) == 2
 }
 
 
-def verify_tagged_zlib(work, source, consumer, env):
-    """Exercise Git URL resolution without publishing a fixture repository."""
+CASES["zziplib-package"] = CASES["zziplib"]
+
+
+def make_tagged_fixture(work, source, required):
+    """Create a throwaway SCM dependency from the committed package files."""
     git = ["git", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", "-c", "tag.gpgSign=false"]
-    required = ("Package.swift", "SwiftPMHeaders/module.modulemap", "zlib.h", "zconf.h")
     subprocess.run([*git, "init", "-q", str(source)], check=True)
     subprocess.run([*git, "-C", str(source), "add", "--all"], check=True)
     subprocess.run([*git, "-C", str(source), "add", "-f", "--", *required], check=True)
@@ -397,9 +399,21 @@ def verify_tagged_zlib(work, source, consumer, env):
     tag_repo = work / "zlib-fixture.git"
     subprocess.run([*git, "clone", "--quiet", "--bare", "--no-hardlinks", str(source), str(tag_repo)], check=True)
 
+    return tag_repo.resolve().as_uri(), revision
+
+
+def check_zlib_pin(consumer, revision):
+    resolved = json.loads((consumer / "Package.resolved").read_text())
+    matches = [pin for pin in resolved["pins"] if pin["identity"] == "zlib-fixture"]
+    if len(matches) != 1 or matches[0]["state"] != {"revision": revision, "version": "1.0.0"}:
+        raise RuntimeError("SwiftPM did not resolve the expected generated zlib tag and revision")
+
+
+def verify_tagged_zlib(work, source, consumer, env):
+    required = ("Package.swift", "SwiftPMHeaders/module.modulemap", "zlib.h", "zconf.h")
+    uri, revision = make_tagged_fixture(work, source, required)
     tagged = work / "tagged-consumer"
     shutil.copytree(consumer / "Sources", tagged / "Sources")
-    uri = tag_repo.resolve().as_uri()
     manifest = (consumer / "Package.swift").read_text()
     local = f'.package(name: "Fixture", path: "../{source.name}")'
     manifest = manifest.replace(local, f'.package(url: "{uri}", exact: "1.0.0")')
@@ -409,10 +423,7 @@ def verify_tagged_zlib(work, source, consumer, env):
     for configuration in ("debug", "release"):
         subprocess.run(["swift", "run", "--package-path", str(tagged), "-c", configuration, "Smoke"],
                        env=env, check=True)
-    resolved = json.loads((tagged / "Package.resolved").read_text())
-    matches = [pin for pin in resolved["pins"] if pin["identity"] == "zlib-fixture"]
-    if len(matches) != 1 or matches[0]["state"] != {"revision": revision, "version": "1.0.0"}:
-        raise RuntimeError("SwiftPM did not resolve the expected generated zlib tag and revision")
+    check_zlib_pin(tagged, revision)
     checkout = tagged / ".build" / "checkouts" / "zlib-fixture"
     if (checkout / "CMakeLists.txt").exists() or any(
             (checkout / path).read_bytes() != (source / path).read_bytes() for path in required):
@@ -420,24 +431,48 @@ def verify_tagged_zlib(work, source, consumer, env):
     print("PASS: generated zlib package resolved from exact Git tag (debug and release)", flush=True)
 
 
+def extract_fixture(work, key, repo, tag, digest):
+    archive = work / "source.tar.gz"
+    local_cache = os.environ.get("CMAKE2SPM_FIXTURE_CACHE")
+    if local_cache:
+        archive.write_bytes((Path(local_cache) / (key + ".tgz")).read_bytes())
+    else:
+        with urllib.request.urlopen(f"https://codeload.github.com/{repo}/tar.gz/refs/tags/{tag}", timeout=60) as f:
+            archive.write_bytes(f.read(20_000_001))
+    if sha256(archive.read_bytes()).hexdigest() != digest:
+        raise ValueError(f"{key}: archive SHA-256 mismatch")
+    with tarfile.open(archive) as f:
+        f.extractall(work, filter="data")
+    return next(p for p in work.iterdir() if p.is_dir())
+
+
+def prepare_mapped_zlib(work, converter):
+    zlib = work / "zlib-upstream"
+    zlib.mkdir()
+    repo, tag, digest, *_ = CASES["zlib"]
+    upstream = extract_fixture(zlib, "zlib", repo, tag, digest)
+    staged = work / "zlib-source-package"
+    headers = ("zlib.h", "zconf.h")
+    subprocess.run([converter, str(upstream), "zlibstatic", "--module-name", "SourceZlib",
+                    "--generated-header", "zconf.h", "--stage-dir", str(staged),
+                    *(f"--export-header={name}" for name in headers),
+                    "-DCMAKE_POLICY_VERSION_MINIMUM=3.5", "-DZLIB_BUILD_EXAMPLES=OFF"], check=True)
+    (staged / "CMakeLists.txt").unlink()
+    url, revision = make_tagged_fixture(work, staged, (
+        "Package.swift", *(f"SwiftPMHeaders/SourceZlib/{name}" for name in headers)))
+    mapping = work / "package-map.json"
+    mapping.write_text(json.dumps({"ZLIB::ZLIB": {"url": url, "version": "1.0.0", "product": "SourceZlib"}}))
+    return mapping, revision
+
+
 def verify(key):
     repo, tag, digest, module, (cmake_source, *args), body = CASES[key]
     with tempfile.TemporaryDirectory(prefix=key + "-spm-") as tmp:
         work = Path(tmp)
-        archive = work / "source.tar.gz"
-        local_cache = os.environ.get("CMAKE2SPM_FIXTURE_CACHE")
-        if local_cache:
-            archive.write_bytes((Path(local_cache) / (key + ".tgz")).read_bytes())
-        else:
-            with urllib.request.urlopen(f"https://codeload.github.com/{repo}/tar.gz/refs/tags/{tag}", timeout=60) as f:
-                archive.write_bytes(f.read(20_000_001))
-        if sha256(archive.read_bytes()).hexdigest() != digest:
-            raise ValueError(f"{key}: archive SHA-256 mismatch")
-        with tarfile.open(archive) as f:
-            f.extractall(work, filter="data")
-        source = next(p for p in work.iterdir() if p.is_dir())
+        archive_key = "zziplib" if key == "zziplib-package" else key
+        source = extract_fixture(work, archive_key, repo, tag, digest)
         converter = os.environ.get("CMAKE2SPM_BIN", str(ROOT / "build" / "cmake2spm"))
-        target = {"zziplib": "libzzip", "jsoncpp": "jsoncpp_static", "double-conversion": "double-conversion", "pugixml": "pugixml-static", "yaml-cpp": "yaml-cpp", "json-c": "json-c", "zlib-ng": "zlib-ng", "libcbor": "cbor"}.get(key, module)
+        target = {"zziplib": "libzzip", "zziplib-package": "libzzip", "jsoncpp": "jsoncpp_static", "double-conversion": "double-conversion", "pugixml": "pugixml-static", "yaml-cpp": "yaml-cpp", "json-c": "json-c", "zlib-ng": "zlib-ng", "libcbor": "cbor"}.get(key, module)
         if key in {"xxhash", "pugixml", "brotli", "zlib"}:
             definitions = [arg for arg in args if arg.startswith("-D")]
             result = subprocess.run(
@@ -455,6 +490,13 @@ def verify(key):
             arch_header = {"x86_64": "cpuinfo_x86.h", "aarch64": "cpuinfo_aarch64.h",
                            "arm64": "cpuinfo_aarch64.h"}[machine]
             args = [*args, "--export-header", f"include/{arch_header}"]
+        if key == "zziplib-package":
+            version = subprocess.check_output(["cmake", "--version"], text=True).splitlines()[0].split()[2]
+            if tuple(map(int, version.split(".")[:2])) < (4, 5):
+                print("SKIP: explicit package mapping requires CMake 4.5+", flush=True)
+                return
+            mapping, mapped_revision = prepare_mapped_zlib(work, converter)
+            args = [arg for arg in args if arg != "--system-zlib"] + ["--package-map", str(mapping)]
         original = source
         if key in STAGED_CASES:
             before = {path.relative_to(original): path.read_bytes()
@@ -669,10 +711,16 @@ let package = Package(
         else:
             (source_dir / "main.swift").write_text(f"import {module}\n{body}\n")
         extra = []
-        if key == "zziplib":
+        if key in {"zziplib", "zziplib-package"}:
             manifest = (source / "Package.swift").read_text()
-            if manifest.count('.linkedLibrary("z")') != 1 or str(work) in manifest or ".binaryTarget(" in manifest:
-                raise RuntimeError("ZZIPlib must link destination zlib without embedded paths or binaries")
+            if key == "zziplib-package":
+                if ('.product(name: "SourceZlib", package: "zlib-fixture")' not in manifest
+                        or '.linkedLibrary("z")' in manifest or str(work / "zlib-upstream") in manifest):
+                    raise RuntimeError("ZZIPlib must depend on the pinned source product, not system zlib")
+            elif manifest.count('.linkedLibrary("z")') != 1 or str(work) in manifest:
+                raise RuntimeError("ZZIPlib must link destination zlib without embedded paths")
+            if ".binaryTarget(" in manifest:
+                raise RuntimeError("ZZIPlib must be built from source")
             with ZipFile(work / "payload.zip", "w", ZIP_DEFLATED) as archive:
                 archive.writestr("member", b"SwiftPM external zlib")
                 if archive.getinfo("member").compress_type != ZIP_DEFLATED:
@@ -697,6 +745,9 @@ let package = Package(
                 if not (bin_path / f"libmd4c.{suffix}").is_file():
                     raise RuntimeError("SwiftPM did not build the expected shared library")
             print(f"PASS: {repo} {tag} ({configuration})", flush=True)
+        if key == "zziplib-package":
+            check_zlib_pin(consumer, mapped_revision)
+            print("PASS: ZZIPlib resolved and used the mapped zlib source package", flush=True)
         if key == "zlib":
             verify_tagged_zlib(work, source, consumer, env)
 

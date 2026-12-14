@@ -16,7 +16,8 @@ std::string swift(const std::string &value) {
 
 std::string render_manifest(const fs::path &root, const std::string &module_name,
                             const std::map<std::string, Target> &converted, const Target &primary,
-                            const std::string &c_dialect, const std::string &cxx_standard) {
+                            const std::string &c_dialect, const std::string &cxx_standard,
+                            const std::optional<PackageMapping> &package_map) {
     const auto name = swift(module_name);
     std::ostringstream output;
     output << "// swift-tools-version: 5.9\n"
@@ -26,8 +27,11 @@ std::string render_manifest(const fs::path &root, const std::string &module_name
            << "    name: " << name << ",\n"
            << "    products: [." << (primary.executable ? "executable" : "library")
            << "(name: " << name << (primary.dynamic ? ", type: .dynamic" : "")
-           << ", targets: [" << name << "])],\n"
-           << "    targets: [\n";
+           << ", targets: [" << name << "])],\n";
+    if (package_map)
+        output << "    dependencies: [.package(url: " << nlohmann::json(package_map->url).dump()
+               << ", exact: " << swift(package_map->version) << ")],\n";
+    output << "    targets: [\n";
     bool first = true;
     for (const auto &[id, target] : converted) {
         if (!first) output << ",\n";

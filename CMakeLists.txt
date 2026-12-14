@@ -21,6 +21,7 @@ add_executable(cmake2spm
     src/discovery.cpp
     src/files.cpp
     src/manifest.cpp
+    src/package_map.cpp
 )
 target_compile_features(cmake2spm PRIVATE cxx_std_17)
 set_target_properties(cmake2spm PROPERTIES CXX_EXTENSIONS OFF)

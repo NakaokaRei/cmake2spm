@@ -1,0 +1,62 @@
+#include "package_map.hpp"
+#include "files.hpp"
+
+#include <nlohmann/json.hpp>
+#include <cctype>
+#include <fstream>
+#include <map>
+#include <regex>
+#include <set>
+
+namespace cmake2spm {
+namespace {
+
+std::string package_identity(const std::string &url) {
+    static const std::regex https(R"(https://[A-Za-z0-9.-]+(/[A-Za-z0-9._~-]+)+)");
+    static const std::regex file(R"(file://(/[A-Za-z0-9._~-]+)+)");
+    if (!std::regex_match(url, https) && !std::regex_match(url, file))
+        fail("--package-map requires a simple HTTPS Git URL or an absolute file:// Git URL.");
+    auto name = url.substr(url.rfind('/') + 1);
+    if (name.size() > 4 && name.compare(name.size() - 4, 4, ".git") == 0) name.resize(name.size() - 4);
+    if (!std::regex_match(name, std::regex("[A-Za-z0-9][A-Za-z0-9_-]*")))
+        fail("--package-map needs a URL ending in an unambiguous Git package name.");
+    for (auto &c : name) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return name;
+}
+
+} // namespace
+
+std::optional<PackageMapping> read_package_map(const fs::path &path) {
+    if (path.empty()) return std::nullopt;
+    if (!fs::is_regular_file(path) || fs::file_size(path) > 32 * 1024)
+        fail("--package-map requires a regular JSON file of at most 32 KiB.");
+    std::ifstream input(path);
+    if (!input) fail("Cannot open --package-map file.");
+    using Json = nlohmann::json;
+    std::map<int, std::set<std::string>> keys;
+    const auto map = Json::parse(input, [&](int depth, Json::parse_event_t event, Json &value) {
+        if (event == Json::parse_event_t::object_start) keys[depth + 1].clear();
+        if (event == Json::parse_event_t::key && !keys[depth].insert(value.get<std::string>()).second)
+            fail("Duplicate key in --package-map JSON.");
+        return true;
+    }, false);
+    if (!map.is_object() || map.size() != 1)
+        fail("--package-map must be a JSON object mapping exactly one CMake target.");
+    const auto entry = map.begin();
+    const auto name = entry.key();
+    if (!std::regex_match(name, std::regex("[A-Za-z0-9_.+-]+(::[A-Za-z0-9_.+-]+)+")))
+        fail("--package-map requires a namespaced CMake imported target.");
+    if (!entry->is_object() || entry->size() != 3 || !entry->contains("url") ||
+        !entry->contains("version") || !entry->contains("product") ||
+        !entry->at("url").is_string() || !entry->at("version").is_string() || !entry->at("product").is_string())
+        fail("--package-map requires string fields url, version, and product.");
+    PackageMapping result{name, entry->at("url"), entry->at("version"), entry->at("product"), {}};
+    if (!std::regex_match(result.version, std::regex("(0|[1-9][0-9]{0,8})(\\.(0|[1-9][0-9]{0,8})){2}")))
+        fail("--package-map requires an exact MAJOR.MINOR.PATCH version.");
+    if (!std::regex_match(result.product, std::regex("[A-Za-z0-9][A-Za-z0-9_+.-]*")))
+        fail("--package-map requires a simple SwiftPM product name.");
+    result.identity = package_identity(result.url);
+    return result;
+}
+
+} // namespace cmake2spm

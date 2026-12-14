@@ -9,6 +9,7 @@
 #include <map>
 #include <regex>
 #include <set>
+#include <string_view>
 #include <system_error>
 #include <utility>
 
@@ -46,6 +47,7 @@ void convert(const Options &o) {
         modulemap += "  export *\n}\n";
     }
 
+    const auto package_map = read_package_map(o.package_map);
     const TempDirectory build;
     configure(cmake_root, build.path, o.defines, o.print_manifest);
     const auto build_root = fs::canonical(build.path);
@@ -56,7 +58,7 @@ void convert(const Options &o) {
     const auto reply = build.path / ".cmake/api/v1/reply";
     std::string generator;
     const auto configuration = read_configuration(reply, o.configuration, o.executable ? &generator : nullptr,
-                                                  o.auto_headers);
+                                                  package_map ? "--package-map" : o.auto_headers ? "--auto-headers" : nullptr);
     std::map<std::string, Json> entries;
     std::string selected_id;
     for (const auto &entry : configuration.at("targets")) {
@@ -73,7 +75,7 @@ void convert(const Options &o) {
         if (entries.count(id) || !abstract_entries.emplace(id, entry).second)
             fail("Duplicate CMake target ID: " + id);
     }
-    std::string system_zlib_id;
+    std::string system_zlib_id, mapped_package_id;
     std::map<std::string, Target> converted;
     std::string cxx_standard;
     std::set<std::string> c_dialects;
@@ -106,6 +108,8 @@ void convert(const Options &o) {
         const auto type = target.at("type").get<std::string>();
         if (o.system_zlib && id == selected_id && type != "STATIC_LIBRARY")
             fail("--system-zlib requires a static library.");
+        if (package_map && id == selected_id && type != "STATIC_LIBRARY")
+            fail("--package-map requires a static library.");
         result.dynamic = type == "SHARED_LIBRARY";
         result.executable = type == "EXECUTABLE" && id == selected_id && o.executable;
         if (o.executable && id == selected_id && !result.executable)
@@ -171,6 +175,8 @@ void convert(const Options &o) {
         for (const auto &edge : target.value("orderDependencies", Json::array()))
             if (!object_ids.count(edge.at("id").get<std::string>()))
                 fail("Unsupported non-link build dependency: " + edge.at("id").get<std::string>());
+        std::set<std::size_t> mapped_link_sites;
+        std::map<fs::path, bool> mapped_includes;
         for (const auto *key : {"linkLibraries", "interfaceLinkLibraries"}) {
             for (const auto &link : target.value(key, Json::array())) {
                 if (link.contains("id")) {
@@ -180,6 +186,38 @@ void convert(const Options &o) {
                         const auto imported = read_reply(reply_file(reply, abstract->second));
                         if (imported.value("imported", false)) {
                             const auto name = imported.at("name").get<std::string>();
+                            if (package_map && id == selected_id && name == package_map->cmake_target) {
+                                if (!plain_imported_library(imported))
+                                    fail("Mapped CMake target must be a leaf imported library: " + name);
+                                if (!mapped_package_id.empty() && mapped_package_id != dependency_id)
+                                    fail("Ambiguous mapped CMake target: " + name);
+                                if (std::string_view(key) == "linkLibraries") {
+                                    if (link.contains("fromDependency") || !link.contains("backtrace"))
+                                        fail("Mapped dependency must be linked directly by target_link_libraries: " + name);
+                                    const auto &graph = target.at("backtraceGraph");
+                                    const auto site = link.at("backtrace").get<std::size_t>();
+                                    const auto &node = graph.at("nodes").at(site);
+                                    if (!node.contains("command") ||
+                                        graph.at("commands").at(node.at("command").get<std::size_t>()) != "target_link_libraries")
+                                        fail("Mapped dependency must be linked directly by target_link_libraries: " + name);
+                                    mapped_link_sites.insert(site);
+                                }
+                                if (mapped_package_id.empty()) {
+                                    for (const auto &include : imported.value("interfaceIncludes", Json::array())) {
+                                        const fs::path path = include.at("path").get<std::string>();
+                                        if (!path.is_absolute() || include.contains("languages"))
+                                            fail("Mapped dependency has unsupported public include metadata: " + name);
+                                        const auto dir = fs::weakly_canonical(path);
+                                        if (within(root, dir) || within(build_root, dir) || !fs::is_directory(dir)
+                                            || !mapped_includes.emplace(dir, include.value("isSystem", false)).second)
+                                            fail("Mapped dependency has unsupported or ambiguous public include paths: " + name);
+                                    }
+                                    result.dependencies.push_back(".product(name: " + swift(package_map->product) +
+                                                                  ", package: " + swift(package_map->identity) + ")");
+                                }
+                                mapped_package_id = dependency_id;
+                                continue;
+                            }
                             if (name != "ZLIB::ZLIB" || !o.system_zlib || id != selected_id ||
                                 !plain_imported_zlib(imported))
                                 fail("Unsupported imported CMake dependency: " + name +
@@ -208,6 +246,18 @@ void convert(const Options &o) {
                 const auto setting = ".linkedLibrary(" + swift(lib) + ")";
                 if (std::find(libraries.begin(), libraries.end(), setting) == libraries.end())
                     libraries.push_back(setting);
+            }
+        }
+        if (package_map && id == selected_id && (mapped_package_id.empty() || mapped_link_sites.empty()))
+            fail("Selected CMake target does not directly link the mapped import: " + package_map->cmake_target);
+        if (package_map) {
+            for (const auto *key : {"compileDependencies", "interfaceCompileDependencies"}) {
+                for (const auto &edge : target.value(key, Json::array())) {
+                    const auto dependency_id = edge.at("id").get<std::string>();
+                    if (object_ids.count(dependency_id) || result.reachable.count(dependency_id)
+                        || (id == selected_id && dependency_id == mapped_package_id)) continue;
+                    fail("Unsupported compile-only dependency with --package-map: " + dependency_id);
+                }
             }
         }
         for (const auto &entry : target.value("dependencies", Json::array())) {
@@ -351,6 +401,9 @@ void convert(const Options &o) {
         std::sort(sources.begin(), sources.end());
         for (const auto &include : group.value("includes", Json::array())) {
             auto path = fs::weakly_canonical(include.at("path").get<std::string>());
+            if (const auto mapped = mapped_includes.find(path); mapped != mapped_includes.end() &&
+                include.contains("backtrace") && mapped_link_sites.count(include.at("backtrace").get<std::size_t>()) &&
+                include.value("isSystem", false) == mapped->second) continue;
             if (within(build_root, path)) {
                 const auto was_staged = std::any_of(approved_headers.begin(), approved_headers.end(),
                                                     [&](const fs::path &file) { return within(path, file); });
@@ -402,7 +455,7 @@ void convert(const Options &o) {
         fail("--system-zlib was specified but the selected library does not link an imported ZLIB::ZLIB.");
     const bool needs_auxiliary = generate_module || export_headers || converted.size() > 1;
     if (!o.print_manifest && needs_auxiliary && exists_any(auxiliary)) fail("SwiftPMHeaders already exists; refusing to overwrite it.");
-    const auto output = render_manifest(root, o.module_name, converted, primary, c_dialect, cxx_standard);
+    const auto output = render_manifest(root, o.module_name, converted, primary, c_dialect, cxx_standard, package_map);
     if (o.print_manifest) {
         std::cout << output;
         return;
