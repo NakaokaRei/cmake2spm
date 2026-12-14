@@ -327,6 +327,11 @@ mkdir -p "$work/GeneratedCopy/include"
 cat > "$work/GeneratedCopy/CMakeLists.txt" <<'CMAKE'
 cmake_minimum_required(VERSION 4.2)
 project(GeneratedCopy LANGUAGES C)
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/real/config.h" "#define GENERATED_VALUE 42\n")
+file(CREATE_LINK "${CMAKE_CURRENT_BINARY_DIR}/real/config.h"
+                 "${CMAKE_CURRENT_BINARY_DIR}/linked.h" SYMBOLIC)
+file(CREATE_LINK "${CMAKE_CURRENT_BINARY_DIR}/real"
+                 "${CMAKE_CURRENT_BINARY_DIR}/linked-dir" SYMBOLIC)
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/ready.c" "int value(void) { return 42; }\n")
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/unused.c" "int unused(void) { return 0; }\n")
 add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/later.c"
@@ -341,7 +346,7 @@ reject_generated() {
     diagnostic=$1
     shift
     if generated "$@" >"$work/generated.log" 2>&1; then
-        echo 'Generator should reject an unsupported generated C input' >&2
+        echo 'Generator should reject an unsupported generated input' >&2
         exit 1
     fi
     grep -F "$diagnostic" "$work/generated.log" >/dev/null
@@ -355,7 +360,11 @@ printf '/* original file */\n' > "$work/GeneratedCopy/ready.c"
 reject_generated 'would overwrite or follow a staged input' --generated-source ready.c
 grep -Fx '/* original file */' "$work/GeneratedCopy/ready.c" >/dev/null
 rm "$work/GeneratedCopy/ready.c"
-generated --generated-source ready.c
+reject_generated 'Generated header must not follow a symlink' --generated-header linked.h
+reject_generated 'Generated header must not follow a symlink' --generated-header linked-dir/config.h
+generated --generated-source ready.c --generated-header real/config.h
+grep -Fx '#define GENERATED_VALUE 42' "$work/GeneratedOutput/real/config.h" >/dev/null
+test ! -e "$work/GeneratedCopy/real"
 test ! -e "$work/GeneratedCopy/ready.c"
 test ! -e "$work/GeneratedCopy/Package.swift"
 grep -F 'sources: ["ready.c"]' "$work/GeneratedOutput/Package.swift" >/dev/null
