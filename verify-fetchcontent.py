@@ -16,6 +16,16 @@ def snapshot(root):
     return {path.relative_to(root): path.read_bytes() for path in root.rglob("*") if path.is_file()}
 
 
+def block_cmake(work):
+    blocked = work / "bin"
+    blocked.mkdir()
+    (blocked / "cmake").write_text("#!/bin/sh\necho 'Unexpected CMake invocation' >&2\nexit 99\n")
+    (blocked / "cmake").chmod(0o755)
+    return dict(os.environ, PATH=str(blocked) + os.pathsep + os.environ["PATH"],
+               https_proxy="http://127.0.0.1:9", http_proxy="http://127.0.0.1:9",
+               all_proxy="http://127.0.0.1:9", no_proxy="")
+
+
 def verify(work):
     parent = work / "parent"
     (parent / "include").mkdir(parents=True)
@@ -123,13 +133,7 @@ int wrapper_answer(void) {
     for package, dep in ((pack, archived_source), (auto, automatic_source)):
         (package / "CMakeLists.txt").unlink()
         (dep / "CMakeLists.txt").unlink()
-    blocked = work / "bin"
-    blocked.mkdir()
-    (blocked / "cmake").write_text("#!/bin/sh\necho 'Unexpected CMake invocation' >&2\nexit 99\n")
-    (blocked / "cmake").chmod(0o755)
-    env = dict(os.environ, PATH=str(blocked) + os.pathsep + os.environ["PATH"],
-               https_proxy="http://127.0.0.1:9", http_proxy="http://127.0.0.1:9",
-               all_proxy="http://127.0.0.1:9", no_proxy="")
+    env = block_cmake(work)
     consumer = work / "consumer"
     app = consumer / "Sources" / "Smoke"
     app.mkdir(parents=True)
@@ -151,6 +155,79 @@ let package = Package(name: "Smoke",
     print("PASS: manual and automatic FetchContent cJSON source packages (debug and release)", flush=True)
 
 
+def verify_cxx(work):
+    parent = work / "parent"
+    include = parent / "include"
+    include.mkdir(parents=True)
+    (parent / "CMakeLists.txt").write_text("""cmake_minimum_required(VERSION 4.2)
+project(XmlWrapper LANGUAGES CXX)
+include(FetchContent)
+FetchContent_Declare(xml_vendor
+    URL "https://codeload.github.com/zeux/pugixml/tar.gz/refs/tags/v1.15"
+    URL_HASH SHA256=b39647064d9e28297a34278bfb897092bf33b7c487906ddfc094c9e8868bddcb)
+FetchContent_MakeAvailable(xml_vendor)
+add_library(XmlWrapper STATIC wrapper.cpp)
+target_include_directories(XmlWrapper PUBLIC include)
+target_link_libraries(XmlWrapper PRIVATE pugixml::static)
+""")
+    (include / "wrapper.hpp").write_text("int xml_value(const char *text);\n")
+    (parent / "wrapper.cpp").write_text("""#include "wrapper.hpp"
+#include "pugixml.hpp"
+int xml_value(const char *text) {
+    pugi::xml_document doc;
+    if (!doc.load_string(text)) return -1;
+    return doc.child("root").child("value").text().as_int(-1);
+}
+""")
+    fixture = snapshot(parent)
+    pack = work / "package"
+    converter = os.environ.get("CMAKE2SPM_BIN", str(Path(__file__).resolve().parent / "build" / "cmake2spm"))
+    command = [converter, str(parent), "XmlWrapper", "--headers", "include",
+               "--auto-fetchcontent", "--stage-dir", str(pack), "-DBUILD_SHARED_LIBS=OFF",
+               "-DPUGIXML_BUILD_TESTS=OFF", "-DPUGIXML_INSTALL=OFF",
+               "-DCMAKE_CXX_STANDARD=17", "-DCMAKE_CXX_EXTENSIONS=OFF", "--omit-flag=-fPIC",
+               "--link-library", "m@linux"]
+    rejected = subprocess.run([*command, "--module-name", "pugixml_static"],
+                              capture_output=True, text=True, timeout=150)
+    if (rejected.returncode == 0 or pack.exists() or
+            "Invalid or duplicate SwiftPM target name: pugixml_static" not in rejected.stderr):
+        raise RuntimeError(f"Expected normalized name collision to fail:\n{rejected.stdout}\n{rejected.stderr}")
+    subprocess.run(command, check=True, timeout=150)
+    if snapshot(parent) != fixture:
+        raise RuntimeError("FetchContent C++ conversion modified the original checkout")
+    manifest = (pack / "Package.swift").read_text()
+    expected = ('dependencies: ["pugixml_static"]', 'name: "pugixml_static"',
+                'sources: ["SwiftPMFetchContent/xml_vendor/src/pugixml.cpp"]',
+                'products: [.library(name: "XmlWrapper", targets: ["XmlWrapper"])]',
+                'cxxLanguageStandard: .cxx17')
+    if any(part not in manifest for part in expected) or str(work) in manifest or ".package(" in manifest:
+        raise RuntimeError("The staged package must preserve the private C++ source target")
+    shutil.rmtree(parent)
+    (pack / "CMakeLists.txt").unlink()
+    (pack / "SwiftPMFetchContent" / "xml_vendor" / "CMakeLists.txt").unlink()
+    env = block_cmake(work)
+    consumer = work / "consumer"
+    app = consumer / "Sources" / "Smoke"
+    app.mkdir(parents=True)
+    (consumer / "Package.swift").write_text("""// swift-tools-version: 5.9
+import PackageDescription
+let package = Package(name: "Smoke",
+    dependencies: [.package(path: "../package")],
+    targets: [.executableTarget(name: "Smoke", dependencies: [
+        .product(name: "XmlWrapper", package: "package")
+    ], swiftSettings: [.interoperabilityMode(.Cxx)])])
+""")
+    (app / "main.swift").write_text("""import XmlWrapper
+precondition(xml_value("<root><value>42</value></root>") == 42)
+precondition(xml_value("not XML") == -1)
+""")
+    for configuration in ("debug", "release"):
+        subprocess.run(["swift", "run", "--package-path", str(consumer), "-c", configuration, "Smoke"],
+                       env=env, check=True)
+    print("PASS: pinned C++ FetchContent pugixml built from source (debug and release)", flush=True)
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="cmake2spm-fetch-") as scratch:
-        verify(Path(scratch))
+        verify(Path(scratch) / "c")
+        verify_cxx(Path(scratch) / "cxx")

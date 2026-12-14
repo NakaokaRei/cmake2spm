@@ -102,15 +102,6 @@ void convert(const Options &o) {
         const auto target = read_reply(reply_file(reply, entry->second));
         Target result;
         result.name = id == selected_id ? o.module_name : target.at("name").get<std::string>();
-        if (o.executable && id != selected_id)
-            std::replace(result.name.begin(), result.name.end(), '-', '_');
-        if (!std::regex_match(result.name, std::regex("[A-Za-z][A-Za-z0-9_]*")) ||
-            !names.insert(result.name).second)
-            fail("Invalid or duplicate SwiftPM target name: " + result.name);
-        result.headers = id == selected_id
-            ? (o.auto_headers ? read_public_include(target, root, build_root) : header_root)
-            : auxiliary / result.name;
-
         const auto type = target.at("type").get<std::string>();
         bool is_fetched = false;
         if (fetched) {
@@ -130,6 +121,16 @@ void convert(const Options &o) {
                 fail("FetchContent staging only supports the declared dependency alongside the selected library.");
             }
         }
+        // Normalize only internal target names, after proving FetchContent provenance.
+        if ((o.executable && id != selected_id) || is_fetched)
+            std::replace(result.name.begin(), result.name.end(), '-', '_');
+        if (!std::regex_match(result.name, std::regex("[A-Za-z][A-Za-z0-9_]*")) ||
+            !names.insert(result.name).second)
+            fail("Invalid or duplicate SwiftPM target name: " + result.name);
+        result.headers = id == selected_id
+            ? (o.auto_headers ? read_public_include(target, root, build_root) : header_root)
+            : auxiliary / result.name;
+
         if (o.system_zlib && id == selected_id && type != "STATIC_LIBRARY")
             fail("--system-zlib requires a static library.");
         if (package_map && id == selected_id && type != "STATIC_LIBRARY")

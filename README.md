@@ -329,9 +329,12 @@ files must remain separate. No dependency `Package.swift` or second package
 repository is needed. Other FetchContent graphs and generated inputs are
 outside this mode's scope.
 
-The staged cJSON example verifies the separate targets and builds a Swift
-consumer in Debug and Release after removing both CMake entry points. As with
-other modes, only configure trusted CMake projects.
+The cJSON and pugixml fixtures verify C and C++ source dependencies,
+respectively, by running separate Swift consumers in Debug and Release after
+removing both CMake entry points. A proven private FetchContent target can
+replace hyphens with underscores (for example, `pugixml-static` becomes
+`pugixml_static`); colliding target names are rejected. The selected public
+product name is not changed.
 
 ## Link the destination toolchain's zlib
 
