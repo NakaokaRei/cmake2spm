@@ -334,7 +334,11 @@ respectively, by running separate Swift consumers in Debug and Release after
 removing both CMake entry points. A proven private FetchContent target can
 replace hyphens with underscores (for example, `pugixml-static` becomes
 `pugixml_static`); colliding target names are rejected. The selected public
-product name is not changed. The mixed C/C++ fixture stages and builds both
+product name is not changed. The pugixml fixture uses C++ interoperability
+when importing its C++ declarations. A second Swift consumer calls only the
+same package's C-compatible facade without enabling C++ interoperability.
+The converter does not generate that facade; the CMake project defines
+the public header and C linkage. The mixed C/C++ fixture stages and builds both
 cJSON and pugixml together without dependency-specific command-line inputs.
 
 ## Link the destination toolchain's zlib
