@@ -170,14 +170,26 @@ add_library(XmlWrapper STATIC wrapper.cpp)
 target_include_directories(XmlWrapper PUBLIC include)
 target_link_libraries(XmlWrapper PRIVATE pugixml::static)
 """)
-    (include / "wrapper.hpp").write_text("int xml_value(const char *text);\n")
-    (parent / "wrapper.cpp").write_text("""#include "wrapper.hpp"
+    (include / "wrapper.h").write_text("""#ifndef XML_WRAPPER_H
+#define XML_WRAPPER_H
+#ifdef __cplusplus
+int xml_value(const char *text);
+extern "C" {
+#endif
+int xml_value_c(const char *text);
+#ifdef __cplusplus
+}
+#endif
+#endif
+""")
+    (parent / "wrapper.cpp").write_text("""#include "wrapper.h"
 #include "pugixml.hpp"
 int xml_value(const char *text) {
     pugi::xml_document doc;
     if (!doc.load_string(text)) return -1;
     return doc.child("root").child("value").text().as_int(-1);
 }
+extern "C" int xml_value_c(const char *text) { return xml_value(text); }
 """)
     recipe_file = parent / "CMakeLists.txt"
     if dual:
@@ -187,8 +199,9 @@ int xml_value(const char *text) {
     URL "{URL}" URL_HASH SHA256={DIGEST})
 FetchContent_MakeAvailable(xml_vendor json_vendor)""").replace(
             "PRIVATE pugixml::static)", "PRIVATE pugixml::static cjson)"))
-        (include / "wrapper.hpp").write_text((include / "wrapper.hpp").read_text() +
-                                               "int json_value(const char *text);\n")
+        header = include / "wrapper.h"
+        header.write_text(header.read_text().replace("int xml_value(const char *text);",
+                          "int xml_value(const char *text);\nint json_value(const char *text);"))
         wrapper = parent / "wrapper.cpp"
         wrapper.write_text(wrapper.read_text() + """
 #include "cJSON.h"
@@ -269,6 +282,22 @@ precondition(xml_value("not XML") == -1)
     for configuration in ("debug", "release"):
         subprocess.run(["swift", "run", "--package-path", str(consumer), "-c", configuration, "Smoke"],
                        env=env, check=True)
+    if not dual:
+        # An independent Swift package uses the C ABI, not the C++ importer.
+        c_consumer = work / "c-consumer"
+        c_app = c_consumer / "Sources" / "Smoke"
+        c_app.mkdir(parents=True)
+        swift_manifest = (consumer / "Package.swift").read_text()
+        (c_consumer / "Package.swift").write_text(
+            swift_manifest.replace(", swiftSettings: [.interoperabilityMode(.Cxx)]", ""))
+        (c_app / "main.swift").write_text("""import XmlWrapper
+precondition(xml_value_c("<root><value>42</value></root>") == 42)
+precondition(xml_value_c("not XML") == -1)
+""")
+        for configuration in ("debug", "release"):
+            subprocess.run(["swift", "run", "--package-path", str(c_consumer), "-c", configuration, "Smoke"],
+                           env=env, check=True)
+        print("PASS: C ABI consumer of the staged pugixml package without C++ interoperability", flush=True)
     print("PASS: pinned C++ FetchContent pugixml built from source (debug and release)", flush=True)
 
 
