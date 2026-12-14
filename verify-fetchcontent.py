@@ -303,8 +303,121 @@ precondition(xml_value_c("not XML") == -1)
     print("PASS: pinned C++ FetchContent pugixml built from source (debug and release)", flush=True)
 
 
+def verify_owned_header_rejections(work):
+    parent = work / "parent"
+    dependency = parent / "vendor" / "leaf"
+    dependency.mkdir(parents=True)
+    (parent / "include").mkdir()
+    (parent / "CMakeLists.txt").write_text("""cmake_minimum_required(VERSION 4.5)
+project(Wrapper LANGUAGES C)
+include(FetchContent)
+FetchContent_Declare(leaf URL "https://example.invalid/leaf.tar.gz")
+FetchContent_MakeAvailable(leaf)
+add_library(Wrapper STATIC wrapper.c)
+target_include_directories(Wrapper PUBLIC include)
+target_link_libraries(Wrapper PRIVATE Leaf)
+""")
+    leaf_cmake = """cmake_minimum_required(VERSION 4.5)
+project(Leaf LANGUAGES C)
+set(ANSWER 21)
+configure_file(config.h.in leaf_config.h @ONLY)
+add_library(Leaf STATIC leaf.c)
+target_include_directories(Leaf PUBLIC "${CMAKE_CURRENT_BINARY_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}")
+"""
+    (dependency / "CMakeLists.txt").write_text(leaf_cmake)
+    (dependency / "config.h.in").write_text("#define LEAF_VALUE @ANSWER@\n")
+    (dependency / "leaf.c").write_text('#include "leaf_config.h"\nint leaf(void) { return LEAF_VALUE; }\n')
+    (parent / "include" / "wrapper.h").write_text("int wrapper(void);\n")
+    (parent / "wrapper.c").write_text("int leaf(void);\nint wrapper(void) { return leaf(); }\n")
+    converter = os.environ.get("CMAKE2SPM_BIN", str(Path(__file__).resolve().parent / "build" / "cmake2spm"))
+    rejected = work / "rejected"
+    command = [converter, str(parent), "Wrapper", "--headers", "include",
+               "--fetchcontent-source", "leaf=vendor/leaf", "--stage-dir", str(rejected)]
+
+    def reject(expected, *options):
+        original = snapshot(parent)
+        p = subprocess.run([*command, *options], capture_output=True, text=True)
+        if not p.returncode or expected not in p.stderr or rejected.exists() or snapshot(parent) != original:
+            raise RuntimeError(f"Expected clean rejection of {options}: {p.stderr}")
+
+    reject("Expected a generated header basename", "--fetch-generated-header", "../leaf_config.h")
+    reject("Missing or symlinked FetchContent generated header", "--fetch-generated-header", "missing.h")
+    reject("Duplicate or source-shadowed FetchContent generated header",
+           "--fetch-generated-header", "leaf_config.h", "--fetch-generated-header", "leaf_config.h")
+    (dependency / "CMakeLists.txt").write_text(leaf_cmake +
+        'file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/extra.h" "/* not requested */")\n')
+    reject("Unlisted FetchContent generated header", "--fetch-generated-header", "leaf_config.h")
+    (dependency / "CMakeLists.txt").write_text(leaf_cmake +
+        'file(RENAME "${CMAKE_CURRENT_BINARY_DIR}/leaf_config.h" "${CMAKE_CURRENT_BINARY_DIR}/real.h")\n'
+        'file(CREATE_LINK "${CMAKE_CURRENT_BINARY_DIR}/real.h" "${CMAKE_CURRENT_BINARY_DIR}/leaf_config.h" SYMBOLIC)\n')
+    reject("Missing or symlinked FetchContent generated header", "--fetch-generated-header", "leaf_config.h")
+    print("PASS: rejected unowned or incomplete FetchContent generated header inputs", flush=True)
+
+
+def verify_owned_header(work):
+    parent = work / "parent"
+    (parent / "include").mkdir(parents=True)
+    (parent / "CMakeLists.txt").write_text("""cmake_minimum_required(VERSION 4.5)
+project(DeflateWrapper LANGUAGES C)
+include(FetchContent)
+set(ZLIB_BUILD_EXAMPLES OFF CACHE BOOL "")
+FetchContent_Declare(z_vendor
+  URL https://codeload.github.com/madler/zlib/tar.gz/refs/tags/v1.3.1
+  URL_HASH SHA256=17e88863f3600672ab49182f217281b6fc4d3c762bde361935e436a95214d05c)
+FetchContent_MakeAvailable(z_vendor)
+add_library(DeflateWrapper STATIC wrapper.c)
+target_include_directories(DeflateWrapper PUBLIC include)
+target_link_libraries(DeflateWrapper PRIVATE zlibstatic)
+""")
+    (parent / "wrapper.c").write_text("""#include <string.h>
+#include <zlib.h>
+int deflate_roundtrip(void) {
+  const unsigned char input[] = {42, 9, 17};
+  unsigned char coded[64], decoded[sizeof(input)];
+  uLongf coded_size = sizeof(coded), decoded_size = sizeof(decoded);
+  if (compress(coded, &coded_size, input, sizeof(input)) != Z_OK) return -1;
+  if (uncompress(decoded, &decoded_size, coded, coded_size) != Z_OK) return -2;
+  return decoded_size == sizeof(input) && memcmp(input, decoded, sizeof(input)) == 0 ? decoded[0] : -3;
+}
+""")
+    (parent / "include" / "DeflateWrapper.h").write_text("int deflate_roundtrip(void);\n")
+    original = snapshot(parent)
+    staged = work / "staged"
+    converter = os.environ.get("CMAKE2SPM_BIN", str(Path(__file__).resolve().parent / "build" / "cmake2spm"))
+    subprocess.run([converter, str(parent), "DeflateWrapper", "--headers", "include",
+                    "--auto-fetchcontent", "--fetch-generated-header", "zconf.h",
+                    "--stage-dir", str(staged), "-DCMAKE_POLICY_VERSION_MINIMUM=3.5"], check=True)
+    dependency = staged / "SwiftPMFetchContent" / "z_vendor"
+    generated = dependency / "SwiftPMGeneratedHeaders" / "zconf.h"
+    if snapshot(parent) != original or not generated.is_file() or (dependency / "zconf.h").exists():
+        raise RuntimeError("Expected only the configure-generated header in the staged dependency")
+    manifest = (staged / "Package.swift").read_text()
+    include = '.headerSearchPath("SwiftPMFetchContent/z_vendor/SwiftPMGeneratedHeaders")'
+    if manifest.count(include) != 2 or 'dependencies: ["zlibstatic"]' not in manifest:
+        raise RuntimeError("The owner and its direct linker must share the scoped generated include")
+    (staged / "CMakeLists.txt").unlink()
+    (dependency / "CMakeLists.txt").unlink()
+    consumer = work / "consumer"
+    app = consumer / "Sources" / "Smoke"
+    app.mkdir(parents=True)
+    (consumer / "Package.swift").write_text("""// swift-tools-version: 5.9
+import PackageDescription
+let package = Package(name: "Smoke", dependencies: [.package(path: "../staged")],
+    targets: [.executableTarget(name: "Smoke",
+        dependencies: [.product(name: "DeflateWrapper", package: "staged")])])
+""")
+    (app / "main.swift").write_text("import DeflateWrapper\nprecondition(deflate_roundtrip() == 42)\n")
+    env = block_cmake(work)
+    for configuration in ("debug", "release"):
+        subprocess.run(["swift", "run", "--package-path", str(consumer), "-c", configuration, "Smoke"],
+                       env=env, check=True)
+    print("PASS: pinned zlib FetchContent configured header (debug and release)", flush=True)
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="cmake2spm-fetch-") as scratch:
         verify(Path(scratch) / "c")
         verify_cxx(Path(scratch) / "cxx")
         verify_cxx(Path(scratch) / "dual", dual=True)
+        verify_owned_header_rejections(Path(scratch) / "owned-header-rejections")
+        verify_owned_header(Path(scratch) / "owned-header")

@@ -27,6 +27,8 @@ void copy_checkout(const fs::path &source, const fs::path &staged, const Strings
 
 std::set<fs::path> stage_generated_headers(const fs::path &root, const fs::path &build_root,
                                             const Strings &requested_paths);
+fs::path stage_fetch_generated_headers(const fs::path &build_dir, const fs::path &source_dir,
+                                         const Strings &filenames);
 std::map<fs::path, fs::path> stage_generated_sources(const fs::path &root, const fs::path &build_root,
                                                    const Strings &requested_paths);
 std::map<fs::path, fs::path> select_exports(const fs::path &root, const Strings &requested_paths);

@@ -14,7 +14,7 @@ const char *usage =
     "Usage: cmake2spm PROJECT TARGET (--auto-headers | --headers DIR | --header FILE... | --export-header FILE[=DEST]... | --executable) "
     "[--system-zlib | --package-map FILE | --auto-fetchcontent | --fetchcontent-source NAME=DIR] [--cmake-source DIR] [--configuration NAME] [--module-name NAME] [--link-library NAME[@linux|@macos] ...] "
     "[--stage-dir NEW_DIR --stage-exclude DIR ... --generated-header BUILD_HEADER[=STAGED_ALIAS] ... --generated-source BUILD_C_FILE ...] "
-    "[-DNAME=VALUE ...] [--omit-flag=FLAG ...] [--print-manifest]\n"
+    "[--fetch-generated-header NAME ...] [-DNAME=VALUE ...] [--omit-flag=FLAG ...] [--print-manifest]\n"
     "       cmake2spm PROJECT --list-targets [--cmake-source DIR] [--configuration NAME] [--stage-exclude DIR ...] [-DNAME=VALUE ...]";
 
 Options parse(int argc, char **argv) {
@@ -60,6 +60,7 @@ Options parse(int argc, char **argv) {
         else if (option == "--stage-exclude") o.stage_excludes.push_back(value());
         else if (option == "--generated-header") o.generated_headers.push_back(value());
         else if (option == "--generated-source") o.generated_sources.push_back(value());
+        else if (option == "--fetch-generated-header") o.fetch_generated_headers.push_back(value());
         else if (option == "--omit-flag") o.omit.push_back(value());
         else if (arg == "-D") o.defines.push_back(value());
         else if (arg.rfind("-D", 0) == 0) o.defines.push_back(arg.substr(2));
@@ -73,7 +74,7 @@ Options parse(int argc, char **argv) {
         if (positional.size() != 1 || header_modes != 0 || o.executable || o.print_manifest || !o.module_name.empty() ||
             !o.extra_libraries.empty() || o.system_zlib || !o.package_map.empty() || !o.stage_dir.empty() ||
             o.auto_fetchcontent || !o.fetchcontent_source.empty() ||
-            !o.generated_headers.empty() || !o.generated_sources.empty() || !o.omit.empty())
+            !o.generated_headers.empty() || !o.generated_sources.empty() || !o.fetch_generated_headers.empty() || !o.omit.empty())
             fail("--list-targets accepts only PROJECT, --cmake-source, --configuration, --stage-exclude and -D options.");
         o.project = positional[0];
         return o;
@@ -85,6 +86,8 @@ Options parse(int argc, char **argv) {
         fail("--package-map requires a static library and cannot be combined with --system-zlib.");
     if (o.auto_fetchcontent && !o.fetchcontent_source.empty())
         fail("--auto-fetchcontent and --fetchcontent-source are mutually exclusive.");
+    if (!o.fetch_generated_headers.empty() && !o.auto_fetchcontent && o.fetchcontent_source.empty())
+        fail("--fetch-generated-header requires a FetchContent source mode.");
     if (o.auto_fetchcontent || !o.fetchcontent_source.empty()) {
         const std::string mode = o.auto_fetchcontent ? "--auto-fetchcontent" : "--fetchcontent-source";
         if (o.executable || o.system_zlib || !o.package_map.empty() || !o.generated_sources.empty()

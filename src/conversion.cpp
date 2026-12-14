@@ -56,6 +56,10 @@ void convert(const Options &o) {
         : o.fetchcontent_source.empty() ? Strings{} : Strings{o.fetchcontent_source};
     const auto fetched = prepare_fetchcontent(fetch_specs, root, build_root, defines);
     const bool has_fetch = !fetched.empty();
+    if (!o.fetch_generated_headers.empty() && fetched.size() != 1)
+        fail("--fetch-generated-header requires exactly one FetchContent source.");
+    fs::path fetch_generated_include;
+    bool fetch_generated_used_by_owner = false;
     configure(cmake_root, build.path, defines, o.print_manifest);
     const auto approved_headers = stage_generated_headers(root, build_root, o.generated_headers);
     const auto staged_sources = stage_generated_sources(root, build_root, o.generated_sources);
@@ -120,6 +124,9 @@ void convert(const Options &o) {
                 if (!inserted && entry->second != id)
                     fail("FetchContent staging supports exactly one linked target per declared source.");
                 origin = &snapshot;
+                if (!o.fetch_generated_headers.empty())
+                    fetch_generated_include = stage_fetch_generated_headers(snapshot.build, snapshot.source,
+                                                                             o.fetch_generated_headers);
             }
             if (!origin && id != selected_id)
                 fail("FetchContent staging only supports declared dependencies alongside the selected library.");
@@ -204,7 +211,7 @@ void convert(const Options &o) {
         for (const auto &edge : target.value("orderDependencies", Json::array()))
             if (!object_ids.count(edge.at("id").get<std::string>()))
                 fail("Unsupported non-link build dependency: " + edge.at("id").get<std::string>());
-        std::set<std::size_t> mapped_link_sites;
+        std::set<std::size_t> mapped_link_sites, fetch_link_sites;
         std::map<fs::path, bool> mapped_includes;
         for (const auto *key : {"linkLibraries", "interfaceLinkLibraries"}) {
             for (const auto &link : target.value(key, Json::array())) {
@@ -263,6 +270,8 @@ void convert(const Options &o) {
                             if (!is_direct_link(target, link))
                                 fail("FetchContent dependency must be linked directly by target_link_libraries.");
                             directly_linked_fetch.insert(dependency_id);
+                            if (!o.fetch_generated_headers.empty())
+                                fetch_link_sites.insert(link.at("backtrace").get<std::size_t>());
                         }
                     }
                     continue;
@@ -304,8 +313,12 @@ void convert(const Options &o) {
                 pending_objects.erase(file) == 1) continue;
             if (file.extension() == ".o" || file.extension() == ".obj")
                 fail("Unowned object file is not supported: " + file.string());
+            const bool owned_header = origin && !source.contains("compileGroupIndex") &&
+                !fetch_generated_include.empty() && file.parent_path() == origin->build &&
+                std::find(o.fetch_generated_headers.begin(), o.fetch_generated_headers.end(),
+                          file.filename().string()) != o.fetch_generated_headers.end();
             if ((source.value("isGenerated", false) || within(build_root, file)) &&
-                approved_headers.count(file) == 0 && staged_sources.count(file) == 0)
+                !owned_header && approved_headers.count(file) == 0 && staged_sources.count(file) == 0)
                 fail("Generated input is not an explicitly staged header or C source: " + file.string());
         }
         if (!pending_objects.empty())
@@ -439,6 +452,15 @@ void convert(const Options &o) {
             if (const auto mapped = mapped_includes.find(path); mapped != mapped_includes.end() &&
                 include.contains("backtrace") && mapped_link_sites.count(include.at("backtrace").get<std::size_t>()) &&
                 include.value("isSystem", false) == mapped->second) continue;
+            if (!fetch_generated_include.empty() && path == fetched.front().build) {
+                if (fs::path(include.at("path").get<std::string>()) != path ||
+                    include.value("isSystem", false) ||
+                    (!is_fetched && (!include.contains("backtrace") ||
+                        !fetch_link_sites.count(include.at("backtrace").get<std::size_t>()))))
+                    fail("FetchContent generated include must belong to its owner or a proven direct link.");
+                if (is_fetched) fetch_generated_used_by_owner = true;
+                path = fetch_generated_include;
+            }
             if (within(build_root, path)) {
                 const auto was_staged = std::any_of(approved_headers.begin(), approved_headers.end(),
                                                     [&](const fs::path &file) { return within(path, file); });
@@ -477,6 +499,8 @@ void convert(const Options &o) {
     };
 
     const auto &primary = analyze(selected_id, false);
+    if (!o.fetch_generated_headers.empty() && !fetch_generated_used_by_owner)
+        fail("The FetchContent target does not compile with its generated header directory.");
     if (has_fetch && (directly_linked_fetch.size() != fetched.size() || converted.size() != fetched.size() + 1))
         fail(fetched.size() == 1
             ? "Selected library must directly link one static target from the declared FetchContent source."
