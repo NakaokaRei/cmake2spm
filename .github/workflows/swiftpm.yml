@@ -43,3 +43,5 @@ jobs:
         run: python verify-oss.py
       - name: Verify a mapped SwiftPM package over HTTPS
         run: python verify-https-package.py
+      - name: Verify a staged FetchContent dependency
+        run: python verify-fetchcontent.py

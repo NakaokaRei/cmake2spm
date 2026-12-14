@@ -19,6 +19,7 @@ add_executable(cmake2spm
     src/cmake.cpp
     src/conversion.cpp
     src/discovery.cpp
+    src/fetchcontent.cpp
     src/files.cpp
     src/manifest.cpp
     src/package_map.cpp

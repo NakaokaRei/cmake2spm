@@ -280,6 +280,34 @@ target `libcmark-gfm` to product `cmark-gfm` from
 temporary CMake install, deletes that install, then checks that a separate
 Swift consumer can fetch the exact tag over HTTPS and render Markdown.
 
+## Bundle a pinned FetchContent source dependency
+
+If the dependency does not have a Swift package, the experimental
+`--fetchcontent-source NAME=DIR` mode converts one locally supplied
+FetchContent static source dependency into an internal target of the same
+SwiftPM package as its parent:
+
+```sh
+./build/cmake2spm MyProject MyLibrary --headers include --stage-dir MyPackage \
+  --fetchcontent-source my_dependency=vendor/my_dependency
+```
+
+`NAME` is the content name from `FetchContent_Declare`; `DIR` is a directory
+under the original package root. Place the pinned source snapshot there first
+and verify its version or checksum. During conversion, the tool passes the
+staged directory to CMake as its local FetchContent override and requests
+disconnected population. It does **not** download, resolve, or verify the
+snapshot against the declaration. It validates that the selected static
+library directly links one leaf static target whose source and standard
+FetchContent build directory match the override. The two targets' source
+files must remain separate. No dependency `Package.swift` or second package
+repository is needed. Other FetchContent graphs and generated inputs are
+outside this mode's scope.
+
+The staged cJSON example verifies the separate targets and builds a Swift
+consumer in Debug and Release after removing both CMake entry points. As with
+other modes, only configure trusted CMake projects.
+
 ## Link the destination toolchain's zlib
 
 If the selected static library links the imported `ZLIB::ZLIB` target supplied by

@@ -1,5 +1,6 @@
 #include "conversion.hpp"
 #include "cmake.hpp"
+#include "fetchcontent.hpp"
 #include "files.hpp"
 #include "manifest.hpp"
 
@@ -49,8 +50,10 @@ void convert(const Options &o) {
 
     const auto package_map = read_package_map(o.package_map);
     const TempDirectory build;
-    configure(cmake_root, build.path, o.defines, o.print_manifest);
     const auto build_root = fs::canonical(build.path);
+    auto defines = o.defines;
+    const auto fetched = prepare_fetchcontent(o.fetchcontent_source, root, build_root, defines);
+    configure(cmake_root, build.path, defines, o.print_manifest);
     const auto approved_headers = stage_generated_headers(root, build_root, o.generated_headers);
     const auto staged_sources = stage_generated_sources(root, build_root, o.generated_sources);
     std::set<fs::path> used_generated_sources;
@@ -75,7 +78,8 @@ void convert(const Options &o) {
         if (entries.count(id) || !abstract_entries.emplace(id, entry).second)
             fail("Duplicate CMake target ID: " + id);
     }
-    std::string system_zlib_id, mapped_package_id;
+    std::string system_zlib_id, mapped_package_id, fetched_id;
+    bool directly_linked_fetch = false;
     std::map<std::string, Target> converted;
     std::string cxx_standard;
     std::set<std::string> c_dialects;
@@ -106,6 +110,24 @@ void convert(const Options &o) {
             : auxiliary / result.name;
 
         const auto type = target.at("type").get<std::string>();
+        bool is_fetched = false;
+        if (fetched) {
+            if (type != "STATIC_LIBRARY" || object_edge || populated(target, "archive"))
+                fail("--fetchcontent-source only supports ordinary static source libraries.");
+            const auto &paths = target.at("paths");
+            const auto target_source = fs::weakly_canonical(cmake_root / paths.at("source").get<std::string>());
+            const auto target_build = fs::weakly_canonical(build_root / paths.at("build").get<std::string>());
+            if (within(fetched->source, target_source) || within(fetched->build, target_build)) {
+                if (target_source != fetched->source || target_build != fetched->build || id == selected_id)
+                    fail("FetchContent target does not match the staged source and expected build directory.");
+                if (!fetched_id.empty() && fetched_id != id)
+                    fail("--fetchcontent-source supports exactly one linked target from the declared source.");
+                fetched_id = id;
+                is_fetched = true;
+            } else if (id != selected_id) {
+                fail("--fetchcontent-source only supports the declared dependency alongside the selected library.");
+            }
+        }
         if (o.system_zlib && id == selected_id && type != "STATIC_LIBRARY")
             fail("--system-zlib requires a static library.");
         if (package_map && id == selected_id && type != "STATIC_LIBRARY")
@@ -192,15 +214,9 @@ void convert(const Options &o) {
                                 if (!mapped_package_id.empty() && mapped_package_id != dependency_id)
                                     fail("Ambiguous mapped CMake target: " + name);
                                 if (std::string_view(key) == "linkLibraries") {
-                                    if (link.contains("fromDependency") || !link.contains("backtrace"))
+                                    if (!is_direct_link(target, link))
                                         fail("Mapped dependency must be linked directly by target_link_libraries: " + name);
-                                    const auto &graph = target.at("backtraceGraph");
-                                    const auto site = link.at("backtrace").get<std::size_t>();
-                                    const auto &node = graph.at("nodes").at(site);
-                                    if (!node.contains("command") ||
-                                        graph.at("commands").at(node.at("command").get<std::size_t>()) != "target_link_libraries")
-                                        fail("Mapped dependency must be linked directly by target_link_libraries: " + name);
-                                    mapped_link_sites.insert(site);
+                                    mapped_link_sites.insert(link.at("backtrace").get<std::size_t>());
                                 }
                                 if (mapped_package_id.empty()) {
                                     for (const auto &include : imported.value("interfaceIncludes", Json::array())) {
@@ -232,8 +248,16 @@ void convert(const Options &o) {
                             continue;
                         }
                     }
-                    if (!object_ids.count(dependency_id))
+                    if (!object_ids.count(dependency_id)) {
+                        if (is_fetched) fail("FetchContent library must be a leaf source target.");
                         add_dependency(dependency_id, analyze(dependency_id, false));
+                        if (fetched && id == selected_id && dependency_id == fetched_id
+                            && std::string_view(key) == "linkLibraries") {
+                            if (!is_direct_link(target, link))
+                                fail("FetchContent dependency must be linked directly by target_link_libraries.");
+                            directly_linked_fetch = true;
+                        }
+                    }
                     continue;
                 }
                 if (o.executable) fail("Executable conversion requires an in-tree static dependency.");
@@ -250,13 +274,13 @@ void convert(const Options &o) {
         }
         if (package_map && id == selected_id && (mapped_package_id.empty() || mapped_link_sites.empty()))
             fail("Selected CMake target does not directly link the mapped import: " + package_map->cmake_target);
-        if (package_map) {
+        if (package_map || fetched) {
             for (const auto *key : {"compileDependencies", "interfaceCompileDependencies"}) {
                 for (const auto &edge : target.value(key, Json::array())) {
                     const auto dependency_id = edge.at("id").get<std::string>();
                     if (object_ids.count(dependency_id) || result.reachable.count(dependency_id)
                         || (id == selected_id && dependency_id == mapped_package_id)) continue;
-                    fail("Unsupported compile-only dependency with --package-map: " + dependency_id);
+                    fail("Unsupported compile-only dependency in explicit dependency mode: " + dependency_id);
                 }
             }
         }
@@ -390,6 +414,8 @@ void convert(const Options &o) {
                 (extension == ".cc" || extension == ".cpp" || extension == ".cxx") : extension == ".c";
             if (!within(root, path) || !valid_extension || !fs::is_regular_file(path))
                 fail("Expected a supported source file inside the project: " + path.string());
+            if (fetched && is_fetched != within(fetched->source, path))
+                fail("Parent and FetchContent library must compile only their own source files: " + path.string());
             const auto source = path.lexically_relative(root).generic_string();
             if (!converted_sources.insert(source).second)
                 fail("Overlapping source files across linked targets: " + source);
@@ -440,6 +466,8 @@ void convert(const Options &o) {
     };
 
     const auto &primary = analyze(selected_id, false);
+    if (fetched && (!directly_linked_fetch || converted.size() != 2))
+        fail("Selected library must directly link one static target from the declared FetchContent source.");
     for (const auto &[file, destination] : staged_sources)
         if (!used_generated_sources.count(file))
             fail("Generated C source is not compiled by the selected target graph: " +

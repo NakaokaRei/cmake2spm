@@ -99,6 +99,14 @@ Json read_configuration(const fs::path &reply, const std::string &requested, std
     fail("CMake configuration not found: " + requested + "." + available);
 }
 
+bool is_direct_link(const Json &target, const Json &link) {
+    if (link.contains("fromDependency") || !link.contains("backtrace")) return false;
+    const auto &graph = target.at("backtraceGraph");
+    const auto &node = graph.at("nodes").at(link.at("backtrace").get<std::size_t>());
+    return node.contains("command")
+        && graph.at("commands").at(node.at("command").get<std::size_t>()) == "target_link_libraries";
+}
+
 bool plain_imported_library(const Json &target) {
     const auto &type = target.at("type");
     if (!target.value("imported", false) ||
