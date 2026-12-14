@@ -1,0 +1,118 @@
+"""Convert a parent and pinned CMake-only dependency into one source package."""
+from hashlib import sha256
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tarfile
+import tempfile
+import urllib.request
+
+URL = "https://codeload.github.com/DaveGamble/cJSON/tar.gz/refs/tags/v1.7.19"
+DIGEST = "7fa616e3046edfa7a28a32d5f9eacfd23f92900fe1f8ccd988c1662f30454562"
+
+
+def snapshot(root):
+    return {path.relative_to(root): path.read_bytes() for path in root.rglob("*") if path.is_file()}
+
+
+def verify(work):
+    parent = work / "parent"
+    (parent / "include").mkdir(parents=True)
+    vendor = parent / "vendor"
+    vendor.mkdir()
+
+    archive = work / "cjson.tar.gz"
+    with urllib.request.urlopen(URL, timeout=60) as response:
+        archive.write_bytes(response.read(20_000_001))
+    if sha256(archive.read_bytes()).hexdigest() != DIGEST:
+        raise RuntimeError("Pinned cJSON archive checksum mismatch")
+    with tarfile.open(archive) as source:
+        source.extractall(vendor, filter="data")
+
+    (parent / "CMakeLists.txt").write_text(f"""cmake_minimum_required(VERSION 4.2)
+project(JsonWrapper LANGUAGES C)
+include(FetchContent)
+FetchContent_Declare(json_vendor URL "{URL}" URL_HASH SHA256={DIGEST})
+FetchContent_MakeAvailable(json_vendor)
+add_library(JsonWrapper STATIC wrapper.c)
+target_include_directories(JsonWrapper PUBLIC include PRIVATE "${{json_vendor_SOURCE_DIR}}")
+target_link_libraries(JsonWrapper PRIVATE cjson)
+""")
+    (parent / "include" / "wrapper.h").write_text("int wrapper_answer(void);\n")
+    (parent / "wrapper.c").write_text(r"""#include "wrapper.h"
+#include "cJSON.h"
+
+int wrapper_answer(void) {
+    cJSON *root = cJSON_Parse("{\"answer\":42}");
+    const cJSON *item = cJSON_GetObjectItemCaseSensitive(root, "answer");
+    const int answer = cJSON_IsNumber(item) ? item->valueint : -1;
+    cJSON_Delete(root);
+    return answer;
+}
+""")
+    fixture = snapshot(parent)
+    pack = work / "staged"
+    converter = os.environ.get("CMAKE2SPM_BIN", str(Path(__file__).resolve().parent / "build" / "cmake2spm"))
+    command = [converter, str(parent), "JsonWrapper", "--headers", "include",
+               "-DBUILD_SHARED_LIBS=OFF", "-DENABLE_CJSON_TEST=OFF", "-DENABLE_CUSTOM_COMPILER_FLAGS=OFF",
+               "-DCMAKE_BUILD_TYPE=SwiftPM", "-DCMAKE_POLICY_VERSION_MINIMUM=3.5", "--omit-flag=-fvisibility=hidden"]
+    spec = "json_vendor=vendor/cJSON-1.7.19"
+
+    def reject(specification, expected, *extra):
+        output = work / "rejected"
+        result = subprocess.run([*command, "--fetchcontent-source", specification, "--stage-dir", str(output), *extra],
+                                capture_output=True, text=True)
+        if result.returncode == 0 or expected not in result.stderr or output.exists():
+            raise RuntimeError(f"Expected {expected!r} without staged output:\n{result.stdout}\n{result.stderr}")
+
+    reject("json_vendor=../outside", "requires a relative, in-project source directory")
+    reject("json_vendor=vendor/missing", "requires an existing source subdirectory")
+    reject(spec, "cannot be combined with -DFETCHCONTENT_ overrides", "-DFETCHCONTENT_FULLY_DISCONNECTED=OFF")
+    recipe_path = parent / "CMakeLists.txt"
+    recipe = recipe_path.read_text()
+    recipe_path.write_text(recipe.replace("target_link_libraries(JsonWrapper PRIVATE cjson)", ""))
+    reject(spec, "must directly link one static target")
+    recipe_path.write_text(recipe.replace("URL_HASH SHA256=", 'BINARY_DIR "${CMAKE_BINARY_DIR}/decoy" URL_HASH SHA256='))
+    reject(spec, "does not match the staged source and expected build directory")
+    recipe_path.write_text(recipe)
+    subprocess.run([*command, "--fetchcontent-source", spec, "--stage-dir", str(pack)], check=True)
+    if snapshot(parent) != fixture:
+        raise RuntimeError("FetchContent conversion modified the original checkout")
+    manifest = (pack / "Package.swift").read_text()
+    if ('dependencies: ["cjson"]' not in manifest or 'sources: ["vendor/cJSON-1.7.19/cJSON.c"]' not in manifest
+            or 'products: [.library(name: "JsonWrapper", targets: ["JsonWrapper"])]' not in manifest
+            or "file://" in manifest or str(work) in manifest or ".binaryTarget(" in manifest):
+        raise RuntimeError("Generated manifest must contain a private portable cJSON source target")
+    if (pack / "vendor" / "cJSON-1.7.19" / "Package.swift").exists():
+        raise RuntimeError("The fetched library must not require its own Package.swift")
+
+    shutil.rmtree(parent)
+    (pack / "CMakeLists.txt").unlink()
+    (pack / "vendor" / "cJSON-1.7.19" / "CMakeLists.txt").unlink()
+    blocked = work / "bin"
+    blocked.mkdir()
+    (blocked / "cmake").write_text("#!/bin/sh\necho 'Unexpected CMake invocation' >&2\nexit 99\n")
+    (blocked / "cmake").chmod(0o755)
+    env = dict(os.environ, PATH=str(blocked) + os.pathsep + os.environ["PATH"])
+    consumer = work / "consumer"
+    app = consumer / "Sources" / "Smoke"
+    app.mkdir(parents=True)
+    (consumer / "Package.swift").write_text("""// swift-tools-version: 5.9
+import PackageDescription
+let package = Package(name: "Smoke",
+    dependencies: [.package(path: "../staged")],
+    targets: [.executableTarget(name: "Smoke", dependencies: [
+        .product(name: "JsonWrapper", package: "staged")
+    ])])
+""")
+    (app / "main.swift").write_text("import JsonWrapper\nprecondition(wrapper_answer() == 42)\n")
+    for configuration in ("debug", "release"):
+        subprocess.run(["swift", "run", "--package-path", str(consumer), "-c", configuration, "Smoke"],
+                       env=env, check=True)
+    print("PASS: FetchContent cJSON built from staged source in one package (debug and release)", flush=True)
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory(prefix="cmake2spm-fetch-") as scratch:
+        verify(Path(scratch))

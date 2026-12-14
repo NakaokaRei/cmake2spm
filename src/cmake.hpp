@@ -20,6 +20,7 @@ Json read_reply(const fs::path &path);
 bool populated(const Json &obj, const std::string &key);
 bool plain_imported_zlib(const Json &target);
 bool plain_imported_library(const Json &target);
+bool is_direct_link(const Json &target, const Json &link);
 Strings split_flags(const std::string &flags);
 void strip_native_arch(Strings &flags);
 void validate_shared_link(const Json &link);

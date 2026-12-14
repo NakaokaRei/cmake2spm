@@ -17,7 +17,7 @@ struct Options {
     bool auto_headers = false;
     bool system_zlib = false;
     fs::path project, stage_dir, package_map;
-    std::string target, module_name, headers, configuration, cmake_source = ".";
+    std::string target, module_name, headers, configuration, cmake_source = ".", fetchcontent_source;
     Strings header, defines, omit, extra_libraries, generated_headers, generated_sources, exported_headers, stage_excludes;
 };
 
