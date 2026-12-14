@@ -44,8 +44,8 @@ std::optional<PackageMapping> read_package_map(const fs::path &path) {
         fail("--package-map must be a JSON object mapping exactly one CMake target.");
     const auto entry = map.begin();
     const auto name = entry.key();
-    if (!std::regex_match(name, std::regex("[A-Za-z0-9_.+-]+(::[A-Za-z0-9_.+-]+)+")))
-        fail("--package-map requires a namespaced CMake imported target.");
+    if (!std::regex_match(name, std::regex("[A-Za-z0-9_.+-]+(::[A-Za-z0-9_.+-]+)*")))
+        fail("--package-map requires a valid CMake imported target name.");
     if (!entry->is_object() || entry->size() != 3 || !entry->contains("url") ||
         !entry->contains("version") || !entry->contains("product") ||
         !entry->at("url").is_string() || !entry->at("version").is_string() || !entry->at("product").is_string())
