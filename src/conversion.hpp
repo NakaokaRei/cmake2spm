@@ -20,7 +20,7 @@ struct Options {
     fs::path project, stage_dir, package_map;
     std::string target, module_name, headers, configuration, cmake_source = ".", fetchcontent_source;
     Strings header, defines, omit, extra_libraries, generated_headers, generated_sources, exported_headers, stage_excludes;
-    Strings fetch_generated_headers;
+    Strings fetch_generated_headers, prebuilt_headers;
 };
 
 void generate(Options options);
