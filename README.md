@@ -250,6 +250,27 @@ invalid Swift module names such as `pugixml-static`. `--link-library m@linux`
 records the Linux math-library requirement for pugixml explicitly; the
 converter does not infer implicit compiler link choices.
 
+## Private header-only CMake dependencies
+
+To convert a static library with an implementation-only, same-project
+header-only CMake dependency, opt in with `--private-interfaces`:
+
+```sh
+cmake2spm path/to/project Library --headers include --private-interfaces
+```
+
+The converter accepts a direct `PRIVATE` link and follows supported
+`INTERFACE_LIBRARY` edges within the project. SwiftPM builds the original
+sources with their evaluated header search paths and definitions; the
+interface-only libraries do not become additional SwiftPM targets. Keep these
+dependencies out of the library's public headers.
+
+This mode does not support `PUBLIC`/interface-only links, imported or fetched
+targets, compiled libraries behind an interface, custom interface sources or
+link options. It is not compatible with external package/binary mappings or a
+project-supplied `CMAKE_PROJECT_TOP_LEVEL_INCLUDES` override. The temporary
+inspection hook runs only during conversion.
+
 ## Map an imported CMake target to a SwiftPM product
 
 With CMake 4.5+, `--package-map FILE` can replace one directly linked

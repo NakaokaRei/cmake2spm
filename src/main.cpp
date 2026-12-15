@@ -14,7 +14,7 @@ const char *usage =
     "Usage: cmake2spm PROJECT TARGET (--auto-headers | --headers DIR | --header FILE... | --export-header FILE[=DEST]... | --executable) "
     "[--system-zlib | --package-map FILE] [--auto-fetchcontent | --fetchcontent-source NAME=DIR] [--cmake-source DIR] [--configuration NAME] [--module-name NAME] [--link-library NAME[@linux|@macos] ...] "
     "[--stage-dir NEW_DIR --stage-exclude DIR ... --generated-header BUILD_HEADER[=STAGED_ALIAS] ... --generated-source BUILD_C_FILE ...] "
-    "[--fetch-generated-header NAME ...] [--prebuilt-header UTILITY=HEADER ...] [-DNAME=VALUE ...] [--omit-flag=FLAG ...] [--print-manifest]\n"
+    "[--private-interfaces] [--fetch-generated-header NAME ...] [--prebuilt-header UTILITY=HEADER ...] [-DNAME=VALUE ...] [--omit-flag=FLAG ...] [--print-manifest]\n"
     "       cmake2spm PROJECT --list-targets [--cmake-source DIR] [--configuration NAME] [--stage-exclude DIR ...] [-DNAME=VALUE ...]\n"
     "FetchContent modes can be combined with binaryTarget mappings only; --system-zlib is incompatible.";
 
@@ -33,6 +33,7 @@ Options parse(int argc, char **argv) {
         if (arg == "--list-targets") o.list_targets = true;
         else if (arg == "--print-manifest") o.print_manifest = true;
         else if (arg == "--executable") o.executable = true;
+        else if (arg == "--private-interfaces") o.private_interfaces = true;
         else if (arg == "--auto-headers") o.auto_headers = true;
         else if (arg == "--system-zlib") o.system_zlib = true;
         else if (arg == "--auto-fetchcontent") o.auto_fetchcontent = true;
@@ -73,7 +74,7 @@ Options parse(int argc, char **argv) {
     for (const auto &d : o.defines)
         if (d.empty() || d.find('=') == std::string::npos) fail("Expected -DNAME=VALUE");
     if (o.list_targets) {
-        if (positional.size() != 1 || header_modes != 0 || o.executable || o.print_manifest || !o.module_name.empty() ||
+        if (positional.size() != 1 || header_modes != 0 || o.executable || o.private_interfaces || o.print_manifest || !o.module_name.empty() ||
             !o.extra_libraries.empty() || o.system_zlib || !o.package_map.empty() || !o.stage_dir.empty() ||
             o.auto_fetchcontent || !o.fetchcontent_source.empty() ||
             !o.generated_headers.empty() || !o.generated_sources.empty() || !o.fetch_generated_headers.empty() || !o.prebuilt_headers.empty() || !o.omit.empty())
@@ -81,6 +82,9 @@ Options parse(int argc, char **argv) {
         o.project = positional[0];
         return o;
     }
+    if (o.private_interfaces && (o.executable || o.system_zlib || !o.package_map.empty() || o.auto_fetchcontent ||
+                                 !o.fetchcontent_source.empty() || !o.extra_libraries.empty()))
+        fail("--private-interfaces requires a local static source library without external mappings.");
     if (!o.prebuilt_headers.empty() && (o.executable || (o.stage_dir.empty() && !o.print_manifest)))
         fail("--prebuilt-header requires a library and --stage-dir or --print-manifest.");
     if (o.executable && header_modes != 0)

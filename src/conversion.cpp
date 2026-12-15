@@ -85,6 +85,7 @@ void convert(const Options &o) {
         fail("--fetch-generated-header requires exactly one FetchContent source.");
     fs::path fetch_generated_include;
     bool fetch_generated_used_by_owner = false;
+    if (o.private_interfaces) add_private_interface_probe(build_root, defines);
     configure(cmake_root, build.path, defines, o.print_manifest);
     std::map<fs::path, std::string> raw_binary_paths;
     for (const auto &[key, mapping] : binaries) {
@@ -120,6 +121,45 @@ void convert(const Options &o) {
         if (entries.count(id) || !abstract_entries.emplace(id, entry).second)
             fail("Duplicate CMake target ID: " + id);
     }
+    std::set<std::string> interfaces_checked, interfaces_active;
+    std::function<void(const std::string &)> prove_private_interface;
+    prove_private_interface = [&](const std::string &id) {
+        if (interfaces_checked.count(id)) return;
+        if (!interfaces_active.insert(id).second)
+            fail("Cycle in private INTERFACE dependencies: " + id);
+        const auto entry = abstract_entries.find(id);
+        if (entry == abstract_entries.end())
+            fail("Private INTERFACE dependency must not link a compiled target: " + id);
+        const auto node = read_reply(reply_file(reply, entry->second));
+        const auto name = node.at("name").get<std::string>();
+        const auto config = configuration.at("name").get<std::string>();
+        const auto proof = build_root / "cmake2spm-interface" / config / (name + ".txt");
+        if (node.at("type") != "INTERFACE_LIBRARY" || node.value("imported", false) ||
+            node.at("id") != id || !std::regex_match(name, std::regex("[A-Za-z0-9_.+-]+")) ||
+            (!config.empty() && !std::regex_match(config, std::regex("[A-Za-z0-9_.+-]+"))) ||
+            !within(build_root, proof) || proof != fs::weakly_canonical(proof) ||
+            !fs::is_regular_file(proof) || fs::file_size(proof) != 0)
+            fail("Unsupported private INTERFACE dependency (not proven header-only): " + name);
+        for (const auto *field : {"artifacts", "archive", "link", "dependencies", "orderDependencies",
+                                  "fileDependencies", "objectDependencies", "sources", "interfaceSources",
+                                  "interfaceSourceIndexes", "compileGroups", "linkLibraries", "compileDependencies"})
+            if (populated(node, field))
+                fail("Unsupported private INTERFACE metadata " + std::string(field) + ": " + name);
+        std::set<std::string> link_ids;
+        for (const auto &edge : node.value("interfaceLinkLibraries", Json::array())) {
+            if (!edge.contains("id") || edge.contains("fragment") || !is_direct_link(node, edge))
+                fail("Unsupported private INTERFACE linker input: " + name);
+            link_ids.insert(edge.at("id").get<std::string>());
+        }
+        std::set<std::string> compile_ids;
+        for (const auto &edge : node.value("interfaceCompileDependencies", Json::array()))
+            compile_ids.insert(edge.at("id").get<std::string>());
+        if (link_ids != compile_ids)
+            fail("Private INTERFACE dependency has unmatched compile and link requirements: " + name);
+        for (const auto &child : link_ids) prove_private_interface(child);
+        interfaces_active.erase(id);
+        interfaces_checked.insert(id);
+    };
     std::string system_zlib_id, mapped_package_id;
     std::map<std::string, std::string> used_binaries;
     std::map<fs::path, std::string> fetched_ids;
@@ -283,6 +323,8 @@ void convert(const Options &o) {
         std::map<std::string, std::size_t> fetch_direct_link_sites;
         std::set<std::string> fetch_interface_links;
         std::map<fs::path, bool> mapped_includes;
+        std::set<std::string> private_interface_links;
+        const auto public_compile = target.value("interfaceCompileDependencies", Json::array());
         for (const auto *key : {"linkLibraries", "interfaceLinkLibraries"}) {
             for (const auto &link : target.value(key, Json::array())) {
                 if (link.contains("id")) {
@@ -290,6 +332,26 @@ void convert(const Options &o) {
                     const auto abstract = abstract_entries.find(dependency_id);
                     if (abstract != abstract_entries.end()) {
                         const auto imported = read_reply(reply_file(reply, abstract->second));
+                        if (o.private_interfaces && imported.at("type") == "INTERFACE_LIBRARY" &&
+                            !imported.value("imported", false)) {
+                            if (type != "STATIC_LIBRARY" || object_edge || link.contains("fragment") ||
+                                !is_direct_link(target, link) ||
+                                std::any_of(public_compile.begin(), public_compile.end(),
+                                            [&](const Json &edge) { return edge.at("id") == dependency_id; }))
+                                fail("Only PRIVATE header-only INTERFACE dependencies are supported: " + dependency_id);
+                            if (std::string_view(key) == "linkLibraries") {
+                                const auto compile = target.value("compileDependencies", Json::array());
+                                if (std::none_of(compile.begin(), compile.end(),
+                                                 [&](const Json &edge) { return edge.at("id") == dependency_id; }))
+                                    fail("Private INTERFACE link has no evaluated compile edge: " + dependency_id);
+                                prove_private_interface(dependency_id);
+                                private_interface_links.insert(dependency_id);
+                            } else if (!private_interface_links.count(dependency_id)) {
+                                fail("Private INTERFACE dependency must be directly linked: " + dependency_id);
+                            }
+                            // The evaluated compile groups already carry these usage requirements.
+                            continue;
+                        }
                         if (imported.value("imported", false)) {
                             const auto name = imported.at("name").get<std::string>();
                             if (const auto mapping = binaries.find(name); mapping != binaries.end()) {
