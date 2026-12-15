@@ -72,11 +72,16 @@ void convert(const Options &o) {
     const TempDirectory build;
     const auto build_root = fs::canonical(build.path);
     auto defines = o.defines;
-    const auto fetch_specs = o.auto_fetchcontent ? acquire_fetchcontent(root, cmake_root, defines)
+    std::vector<fs::path> explicit_archives;
+    for (const auto &[key, mapping] : binaries)
+        if (key.rfind("file:", 0) == 0)
+            explicit_archives.push_back(root / fs::path(key.substr(5)));
+    const auto fetch_specs = o.auto_fetchcontent ? acquire_fetchcontent(root, cmake_root, defines, explicit_archives)
         : o.fetchcontent_source.empty() ? Strings{} : Strings{o.fetchcontent_source};
-    const auto fetched = prepare_fetchcontent(fetch_specs, root, build_root, defines);
+    const auto fetched = prepare_fetchcontent(fetch_specs, root, build_root, defines, explicit_archives);
+    std::set<fs::path> used_payloads;
     const bool has_fetch = !fetched.empty();
-    if (!o.fetch_generated_headers.empty() && fetched.size() != 1)
+    if (!o.fetch_generated_headers.empty() && (fetched.size() != 1 || fetched.front().binary_only))
         fail("--fetch-generated-header requires exactly one FetchContent source.");
     fs::path fetch_generated_include;
     bool fetch_generated_used_by_owner = false;
@@ -149,7 +154,8 @@ void convert(const Options &o) {
             const auto target_build = fs::weakly_canonical(build_root / paths.at("build").get<std::string>());
             for (const auto &snapshot : fetched) {
                 if (!within(snapshot.source, target_source) && !within(snapshot.build, target_build)) continue;
-                if (origin || target_source != snapshot.source || target_build != snapshot.build || id == selected_id)
+                if (snapshot.binary_only || origin || target_source != snapshot.source ||
+                    target_build != snapshot.build || id == selected_id)
                     fail("FetchContent target does not match the staged source and expected build directory.");
                 const auto [entry, inserted] = fetched_ids.emplace(snapshot.source, id);
                 if (!inserted && entry->second != id)
@@ -424,6 +430,9 @@ void convert(const Options &o) {
                         fail("Ambiguous or duplicate binary module: " + binary.name);
                     if (inserted && !binary.url.empty())
                         verify_binary_zip(binary.verification_zip, bundle, binary.checksum);
+                    for (const auto &snapshot : fetched)
+                        if (snapshot.binary_only && within(snapshot.source, raw->first))
+                            used_payloads.insert(snapshot.source);
                     result.dependencies.push_back(swift(binary.name));
                     continue;
                 }
@@ -719,7 +728,10 @@ void convert(const Options &o) {
             if (const auto links = fetch_link_graph.find(next); links != fetch_link_graph.end())
                 pending.insert(pending.end(), links->second.begin(), links->second.end());
         }
-        if (fetched_ids.size() != fetched.size() || converted.size() != reached.size())
+        for (const auto &snapshot : fetched)
+            if (snapshot.binary_only && !used_payloads.count(snapshot.source))
+                fail("Selected library must reach a direct archive link for each mapped FetchContent binary payload.");
+        if (fetched_ids.size() + used_payloads.size() != fetched.size() || converted.size() != reached.size())
             fail(fetched.size() == 1
                 ? "Selected library must reach exactly one static target from the declared FetchContent source."
                 : "Selected library must reach exactly one static target per acquired FetchContent source.");
