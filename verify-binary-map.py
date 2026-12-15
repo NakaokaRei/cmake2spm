@@ -360,14 +360,15 @@ target_link_libraries(SDK PRIVATE cjson "${{number}}")
     assert "Prebuilt" not in manifest
     acquired = dest / "SwiftPMFetchContent" / "pinned"
     assert not (acquired / ".git").exists()
-    shutil.copytree(acquired, src / "vendor" / "pinned")
+    # Keep this distinct from Vendor/ on case-insensitive macOS volumes.
+    shutil.copytree(acquired, src / "manual-deps" / "pinned")
     manual = root / "manual"
     manual_cmd = [str(manual) if arg == str(dest) else arg for arg in cmd]
     mode = manual_cmd.index("--auto-fetchcontent")
-    manual_cmd[mode:mode + 1] = ["--fetchcontent-source", "pinned=vendor/pinned"]
+    manual_cmd[mode:mode + 1] = ["--fetchcontent-source", "pinned=manual-deps/pinned"]
     subprocess.run(manual_cmd, check=True, timeout=60)
     manual_manifest = (manual / "Package.swift").read_text()
-    assert manual_manifest.replace("vendor/pinned", "SwiftPMFetchContent/pinned") == manifest
+    assert manual_manifest.replace("manual-deps/pinned", "SwiftPMFetchContent/pinned") == manifest
     shutil.rmtree(dest / "Prebuilt")
     (dest / "CMakeLists.txt").unlink()
     (dest / "SwiftPMFetchContent/pinned/CMakeLists.txt").unlink()
