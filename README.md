@@ -398,8 +398,9 @@ and a separate binary target. Binary maps must still name an existing
 XCFramework whose archive matches CMake's link input. This does not support
 unmapped binaries or fetched sources that link back into project-owned libraries.
 
-For an HTTPS archive pinned by SHA256 that only ships binaries (no root
-`CMakeLists.txt`), CMake can fetch it and link the archive via `find_library`.
+For a SHA256-pinned HTTPS archive or commit-pinned HTTPS Git checkout that only
+ships binaries (no root `CMakeLists.txt`), CMake can fetch it and link the archive
+via `find_library`. The normal Git pinning and checkout verification rules still apply.
 Add a `file:SwiftPMFetchContent/<lowercase-name>/<archive-path>` entry in
 `--package-map` pointing to an existing XCFramework. The converter verifies
 the direct link and matches the linked archive byte-for-byte to the selected

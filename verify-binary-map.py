@@ -401,7 +401,7 @@ let package = Package(name: "Smoke", dependencies: [.package(path: "../staged")]
     print("PASS: in-tree SDK module retains binary and fetched Git links", flush=True)
 
 
-def verify_fetched_binary_payload(root):
+def verify_fetched_binary_payload(root, *, git_payload=False):
     """Keep CMake's archive acquisition separate from SwiftPM's binary target."""
     fixture = Path(__file__).resolve().parent / "tests" / "fixtures" / "xcframework" / "remote-number.zip"
     checksum = "1fd5dc5eb3cf077769f53435e12b4ee3faa2cabd6861c52ce2b238c98c7e3f4e"
@@ -420,10 +420,15 @@ def verify_fetched_binary_payload(root):
     (src / "asset.c").write_text(
         '#include <RemoteNumber.h>\nint asset_answer(void) { return remotenumber_value(); }\n')
     recipe = src / "CMakeLists.txt"
+    pinned = "f8806a4f612cf0a36042815dc64fe10920faa0c5"
+    declaration = (
+        f'GIT_REPOSITORY https://github.com/NakaokaRei/cmake2spm.git GIT_TAG {pinned} GIT_SUBMODULES ""'
+        if git_payload else f'URL "{url}" URL_HASH SHA256={checksum}'
+    )
     cmake = f"""cmake_minimum_required(VERSION 4.5)
 project(AssetFixture LANGUAGES C)
 include(FetchContent)
-FetchContent_Declare(asset URL "{url}" URL_HASH SHA256={checksum})
+FetchContent_Declare(asset {declaration})
 FetchContent_MakeAvailable(asset)
 FetchContent_MakeAvailable(asset)
 find_library(asset_library NAMES RemoteNumber PATHS "${{asset_SOURCE_DIR}}/{slice_path}" NO_DEFAULT_PATH REQUIRED)
@@ -457,6 +462,7 @@ target_link_libraries(AssetFixture PRIVATE "${{asset_library}}")
     run(*args, *auto, *mapped, "--stage-dir", str(staged), timeout=120)
     assert (staged / automatic_path / archive).read_bytes() == original
     assert not (staged / automatic_path / "CMakeLists.txt").exists()
+    assert not (staged / automatic_path / ".git").exists()
     manifest = (staged / "Package.swift").read_text()
     assert 'dependencies: ["RemoteNumber"]' in manifest and "SwiftPMFetchContent" not in manifest
     package = json.loads(run("swift", "package", "--package-path", str(staged), "dump-package",
@@ -472,6 +478,12 @@ target_link_libraries(AssetFixture PRIVATE "${{asset_library}}")
 
     reject("no-map", "requires an existing source subdirectory", manual)
     reject("no-auto-map", "explicitly mapped binary payload", auto)
+    if git_payload:
+        write_map(automatic_path)
+        recipe.write_text(cmake.replace(pinned, "master"))
+        reject("unfixed-ref", "requires one HTTPS Git URL and a full commit SHA", [*auto, *mapped])
+        recipe.write_text(cmake)
+        write_map(manual_path)
     recipe.write_text(cmake.replace('"${asset_library}"', "m").replace(
         f' PRIVATE "${{CMAKE_CURRENT_SOURCE_DIR}}/{bundle}/{slice_path}/Headers"', ""))
     reject("unused-map", "unused binaryTarget mapping", [*manual, *mapped])
@@ -501,7 +513,8 @@ let package = Package(name: "Smoke", dependencies: [.package(path: "../staged")]
         env["PATH"] = str(blocker) + os.pathsep + env["PATH"]
         for config in ("debug", "release"):
             run("swift", "run", "--package-path", str(consumer), "-c", config, "Smoke", env=env, timeout=120)
-    print("PASS: pinned binary payload with verified archive mapping and failure controls", flush=True)
+    kind = "Git " if git_payload else ""
+    print(f"PASS: pinned {kind}binary payload with verified archive mapping and failure controls", flush=True)
 
 
 if __name__ == "__main__":
@@ -516,3 +529,5 @@ if __name__ == "__main__":
         verify_fetched_source_and_binary(Path(scratch).resolve())
     with tempfile.TemporaryDirectory(prefix="cmake2spm-binary-payload-") as scratch:
         verify_fetched_binary_payload(Path(scratch).resolve())
+    with tempfile.TemporaryDirectory(prefix="cmake2spm-git-binary-payload-") as scratch:
+        verify_fetched_binary_payload(Path(scratch).resolve(), git_payload=True)
