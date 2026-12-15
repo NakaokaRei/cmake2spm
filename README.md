@@ -299,6 +299,11 @@ once; compile-only and build-order-only relationships cannot establish a link.
 SwiftPM then builds the staged sources without CMake, a separate dependency
 manifest, or another download. Different projects may need their own CMake options.
 
+A fetched library can use another fetched library's public source headers
+when CMake 4.5 or newer identifies the include directory as part of that direct
+link. For example, a fetched XML adapter can include `<pugixml.hpp>` from
+pugixml without any manually configured SwiftPM include paths.
+
 Use this mode only on trusted projects: CMake runs project code during configure;
 the provider is not a sandbox. Cycles, custom providers, Git downloads, custom
 download options, private cross-archive include overrides, and other unsupported

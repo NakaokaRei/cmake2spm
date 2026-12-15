@@ -527,6 +527,74 @@ precondition(String(cString: chain_version()) == "1.7.19")
             raise RuntimeError(f"Expected rejection ({name}):\n{result.stdout}\n{result.stderr}")
 
 
+def verify_nested_public_header(work):
+    parent = work / "parent"
+    (parent / "include").mkdir(parents=True)
+    (parent / "CMakeLists.txt").write_text("""cmake_minimum_required(VERSION 4.2)
+project(XmlPackage LANGUAGES C CXX)
+include(FetchContent)
+FetchContent_Declare(adapter
+  URL https://raw.githubusercontent.com/NakaokaRei/cmake2spm/e8990a05d3405e222c5888be1a24335bb51743d4/tests/fixtures/nested-fetchcontent/xml-adapter.tar.gz
+  URL_HASH SHA256=7deffca351dcce56d95818b10c43853cc4a35bdf9a67f8e2795a2cc3fea4a02a)
+FetchContent_MakeAvailable(adapter)
+add_library(XmlPackage STATIC wrapper.c)
+target_include_directories(XmlPackage PUBLIC include)
+target_link_libraries(XmlPackage PRIVATE XmlAdapter)
+""")
+    (parent / "include" / "wrapper.h").write_text("int wrapped_xml_value(const char *text);\n")
+    (parent / "wrapper.c").write_text("""#include "wrapper.h"
+extern int xml_adapter_value(const char *text);
+int wrapped_xml_value(const char *text) { return xml_adapter_value(text); }
+""")
+    staged = work / "staged"
+    before = snapshot(parent)
+    converter = os.environ.get("CMAKE2SPM_BIN", str(Path(__file__).resolve().parent / "build" / "cmake2spm"))
+    command = [converter, str(parent), "XmlPackage", "--headers", "include", "--auto-fetchcontent",
+               "--stage-dir", str(staged), "-DBUILD_SHARED_LIBS=OFF", "-DPUGIXML_BUILD_TESTS=OFF",
+               "-DPUGIXML_INSTALL=OFF", "-DCMAKE_CXX_STANDARD=17", "-DCMAKE_CXX_EXTENSIONS=OFF",
+               "--omit-flag=-fPIC", "--link-library", "m@linux"]
+    subprocess.run(command, check=True, timeout=150)
+    manifest = (staged / "Package.swift").read_text()
+    if (snapshot(parent) != before or 'dependencies: ["XmlAdapter"]' not in manifest or
+            'dependencies: ["pugixml_static"]' not in manifest or
+            manifest.count('.headerSearchPath("SwiftPMFetchContent/xml_vendor/src")') != 2):
+        raise RuntimeError("Expected the observed public include for pugixml and its directly linked adapter")
+    for recipe in (staged / "CMakeLists.txt", *[
+            staged / "SwiftPMFetchContent" / archive / "CMakeLists.txt"
+            for archive in ("adapter", "xml_vendor")]):
+        recipe.unlink()
+    consumer = work / "consumer"
+    app = consumer / "Sources" / "Smoke"
+    app.mkdir(parents=True)
+    (consumer / "Package.swift").write_text("""// swift-tools-version: 5.9
+import PackageDescription
+let package = Package(name: "Smoke", dependencies: [.package(path: "../staged")],
+    targets: [.executableTarget(name: "Smoke",
+        dependencies: [.product(name: "XmlPackage", package: "staged")])])
+""")
+    (app / "main.swift").write_text("""import XmlPackage
+precondition(wrapped_xml_value("<root><value>42</value></root>") == 42)
+precondition(wrapped_xml_value("not XML") == -1)
+""")
+    env = block_cmake(work)
+    for configuration in ("debug", "release"):
+        subprocess.run(["swift", "run", "--package-path", str(consumer), "-c", configuration, "Smoke"],
+                       env=env, check=True)
+    print("PASS: nested pinned pugixml public header (debug and release)", flush=True)
+
+    recipe = parent / "CMakeLists.txt"
+    recipe.write_text(recipe.read_text() + """
+FetchContent_GetProperties(xml_vendor SOURCE_DIR xml_source)
+target_include_directories(XmlAdapter BEFORE PRIVATE "${xml_source}/src")
+""")
+    rejected = work / "manual-cross-archive"
+    result = subprocess.run([str(rejected) if arg == str(staged) else arg for arg in command],
+                            capture_output=True, text=True, timeout=150)
+    if (result.returncode == 0 or rejected.exists() or
+            "Cross-FetchContent include requires a public source directory from a proven direct link" not in result.stderr):
+        raise RuntimeError(f"Expected manual cross-archive override to fail:\n{result.stdout}\n{result.stderr}")
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="cmake2spm-fetch-") as scratch:
         verify(Path(scratch) / "c")
@@ -536,3 +604,4 @@ if __name__ == "__main__":
         verify_owned_header(Path(scratch) / "owned-header")
         verify_nested(Path(scratch) / "nested")
         verify_nested(Path(scratch) / "shared", shared=True)
+        verify_nested_public_header(Path(scratch) / "nested-public-header")
