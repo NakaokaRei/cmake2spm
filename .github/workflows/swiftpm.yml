@@ -38,7 +38,7 @@ jobs:
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
           cmake --build build --parallel
       - name: Build and run repository examples
-        run: python tests/verify-examples.py
+        run: python tests/verify-examples.py --output "$RUNNER_TEMP/cmake2spm-example-builds"
       - name: Verify private header-only INTERFACE libraries
         run: python tests/verify-private-interfaces.py
       - name: Verify the bundled C fixture
@@ -54,3 +54,26 @@ jobs:
         run: python3 verify-binary-map.py
       - name: Verify a previously generated header
         run: python3 verify-prebuilt-header.py
+      - name: Collect tested example manifests
+        run: |
+          generated="$RUNNER_TEMP/cmake2spm-example-builds"
+          output="$RUNNER_TEMP/cmake2spm-example-manifests"
+          mkdir -p "$output/c-adder" "$output/modular-cpp"
+          cp "$generated/c-adder/CAdder/Package.swift" "$output/c-adder/Package.swift"
+          cp "$generated/modular-cpp/staged/Package.swift" "$output/modular-cpp/Package.swift"
+          if [ "$RUNNER_OS" = macOS ]; then
+            mkdir -p "$output/mixed-sdk"
+            cp "$generated/mixed-sdk/staged/Package.swift" "$output/mixed-sdk/Package.swift"
+          fi
+          {
+            printf 'Commit: %s\nRunner: %s (%s)\n' "$GITHUB_SHA" "$RUNNER_OS" "$RUNNER_ARCH"
+            swift --version
+            cmake --version
+          } > "$output/toolchains.txt"
+      - name: Upload tested example manifests
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: example-manifests-${{ matrix.os }}
+          path: ${{ runner.temp }}/cmake2spm-example-manifests
+          if-no-files-found: error
+          retention-days: 30
