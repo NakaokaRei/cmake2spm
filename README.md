@@ -624,3 +624,31 @@ reads the File API. `src/discovery.cpp` lists configured targets;
 `src/conversion.cpp` validates and translates the target
 graph. `src/manifest.cpp` renders Package.swift, and `src/files.cpp` handles
 staging, path checks and file creation.
+
+## Bundle explicitly selected runtime resources
+
+For one local static library, repeat `--resource FILE` in staged mode to
+bundle existing data files and retain their project-relative locations:
+
+```sh
+cmake2spm input Example --headers include --stage-dir /tmp/ExamplePackage \
+  --resource assets/defaults.json --resource assets/rules/table.csv
+```
+
+The generated manifest adds an `ExampleResources` Swift library product,
+separate from the original C/C++ product. Add both products to the
+consumer, import `ExampleResources`, and use
+`ExampleResources.Resources.directory` to locate the `Data` directory:
+
+```swift
+import ExampleResources
+
+let url = ExampleResources.Resources.directory?
+    .appendingPathComponent("assets/defaults.json")
+```
+
+Pass the resulting absolute path to a library API that accepts it. The
+C/C++ library's resource lookup is not rewritten. The converter copies
+only named, existing data files. Installation trees and test fixtures
+are not auto-imported, and files created by CMake are not supported. Shader compilation, Qt resource embedding,
+and build-time generated data are outside this mode.

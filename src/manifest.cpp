@@ -1,5 +1,6 @@
 #include "manifest.hpp"
 #include "files.hpp"
+#include "resources.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -17,8 +18,10 @@ std::string swift(const std::string &value) {
 std::string render_manifest(const fs::path &root, const std::string &module_name,
                             const std::map<std::string, Target> &converted, const Target &primary,
                             const std::string &c_dialect, const std::string &cxx_standard,
-                            const PackageMappings &mappings) {
+                            const PackageMappings &mappings, const Strings &resources) {
     const auto name = swift(module_name);
+    const bool has_resources = !resources.empty();
+    const auto resource_name = swift(module_name + "Resources");
     std::ostringstream output;
     output << "// swift-tools-version: 5.9\n"
            << "// Generated from CMake File API. Do not edit by hand.\n"
@@ -27,7 +30,9 @@ std::string render_manifest(const fs::path &root, const std::string &module_name
            << "    name: " << name << ",\n"
            << "    products: [." << (primary.executable ? "executable" : "library")
            << "(name: " << name << (primary.dynamic ? ", type: .dynamic" : "")
-           << ", targets: [" << name << "])],\n";
+           << ", targets: [" << name << "])";
+    if (has_resources) output << ", .library(name: " << resource_name << ", targets: [" << resource_name << "])";
+    output << "],\n";
     const auto &package_map = mappings.package;
     if (package_map)
         output << "    dependencies: [.package(url: " << nlohmann::json(package_map->url).dump()
@@ -41,14 +46,22 @@ std::string render_manifest(const fs::path &root, const std::string &module_name
                << "            name: " << swift(target.name) << ",\n";
         if (!target.dependencies.empty())
             output << "            dependencies: [" << join(target.dependencies) << "],\n";
-        output << "            path: \".\",\n"
-               << "            sources: [" << join(target.sources) << "],\n";
+        output << "            path: \".\",\n";
+        if (has_resources) {
+            Strings excluded{swift(resource_target_directory)};
+            for (const auto &file : resources) excluded.push_back(swift(file));
+            output << "            exclude: [" << join(excluded) << "],\n";
+        }
+        output << "            sources: [" << join(target.sources) << "],\n";
         if (!target.executable)
             output << "            publicHeadersPath: " << swift(target.headers.lexically_relative(root).generic_string()) << ",\n";
         output << (target.cxx ? "            cxxSettings: [" : "            cSettings: [") << join(target.settings) << "],\n"
                << "            linkerSettings: [" << join(target.libraries) << "]\n"
                << "        )";
     }
+    if (has_resources)
+        output << ",\n        .target(name: " << resource_name << ", path: " << swift(resource_target_directory)
+               << ", resources: [.copy(\"Data\")])";
     for (const auto &[target, binary] : mappings.binaries) {
         output << ",\n        .binaryTarget(name: " << swift(binary.name);
         if (binary.url.empty()) output << ", path: " << swift(binary.path.generic_string());
