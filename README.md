@@ -346,7 +346,10 @@ dependency-count limit. Each distinct FetchContent request must have an HTTPS
 archive and a SHA256 hash, or a supported commit-pinned HTTPS Git declaration.
 CMake acquires these sources during configure. The converter stages them under
 `SwiftPMFetchContent/` and verifies that exactly one ordinary static target per
-fetched dependency is reachable from the selected library through direct CMake links. A shared dependency is staged and emitted
+fetched dependency is reachable from the selected library through direct CMake
+links. The selected library may reach a fetched dependency through ordinary
+static libraries in the same project; fetched code cannot link back into the
+project. A shared dependency is staged and emitted
 once; compile-only and build-order-only relationships cannot establish a link.
 SwiftPM then builds the staged sources without CMake, a separate dependency
 manifest, or another download. Different projects may need their own CMake options.
@@ -394,7 +397,7 @@ CMake still acquires the source dependency. SwiftPM receives a source target
 and a separate binary target. Binary maps must still name an existing
 XCFramework whose archive matches CMake's link input. This does not support
 an acquired FetchContent project used only to deliver binaries, an unmapped
-binary, or arbitrary additional in-tree targets.
+binary, or fetched sources that link back into project-owned libraries.
 
 ### Use a previously generated header from the source tree
 
