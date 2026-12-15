@@ -15,7 +15,8 @@ def verify(work):
     headers = parent / "include" / "detail"
     headers.mkdir(parents=True)
     (headers / "definitions.h").write_text("#define FIXTURE_ANSWER 42\n")
-    (headers.parent / "fixture.h").write_text("int answer(void);\n")
+    # A module-named umbrella header cannot sit alongside a subdirectory on macOS.
+    (headers.parent / "sdk_api.h").write_text("int answer(void);\n")
     (parent / "fixture.c").write_text(
         '#include <detail/definitions.h>\nint answer(void) { return FIXTURE_ANSWER; }\n')
     (parent / "header-helper.cmake").write_text(
