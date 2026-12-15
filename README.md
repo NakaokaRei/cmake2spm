@@ -279,6 +279,29 @@ target `libcmark-gfm` to product `cmark-gfm` from
 temporary CMake install, deletes that install, then checks that a separate
 Swift consumer can fetch the exact tag over HTTPS and render Markdown.
 
+### Map local XCFramework binaries (Apple platforms)
+
+Use the same `--package-map FILE` option for named, directly linked CMake
+imported libraries, including links inside a converted in-tree dependency:
+
+```json
+{
+  "Example::Math": { "binaryTarget": { "path": "Vendor/Math.xcframework" } }
+}
+```
+
+The XCFramework must be inside the input package and contain the static archive
+slice CMake actually used. The bundle name must match its SwiftPM module name.
+If the import publishes headers, they must be the slice's `Headers` directory
+and provide the appropriate module map. The converter emits one local binary
+target per mapping and preserves the direct link on the consuming source target.
+No absolute library or header paths are emitted. Use `--stage-dir` to produce
+a standalone package copy. This mode does not turn a bare `.a` into an
+XCFramework or resolve remote binary archives.
+
+Internal library names normalize hyphens to underscores. Distinct CMake targets
+that normalize to the same SwiftPM name still fail.
+
 ## Bundle a pinned FetchContent source dependency
 
 For a narrow class of CMake projects, the person converting the library

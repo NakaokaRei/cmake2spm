@@ -26,8 +26,8 @@ std::string package_identity(const std::string &url) {
 
 } // namespace
 
-std::optional<PackageMapping> read_package_map(const fs::path &path) {
-    if (path.empty()) return std::nullopt;
+PackageMappings read_package_map(const fs::path &path) {
+    if (path.empty()) return {};
     if (!fs::is_regular_file(path) || fs::file_size(path) > 32 * 1024)
         fail("--package-map requires a regular JSON file of at most 32 KiB.");
     std::ifstream input(path);
@@ -40,23 +40,44 @@ std::optional<PackageMapping> read_package_map(const fs::path &path) {
             fail("Duplicate key in --package-map JSON.");
         return true;
     }, false);
-    if (!map.is_object() || map.size() != 1)
-        fail("--package-map must be a JSON object mapping exactly one CMake target.");
-    const auto entry = map.begin();
-    const auto name = entry.key();
-    if (!std::regex_match(name, std::regex("[A-Za-z0-9_.+-]+(::[A-Za-z0-9_.+-]+)*")))
-        fail("--package-map requires a valid CMake imported target name.");
-    if (!entry->is_object() || entry->size() != 3 || !entry->contains("url") ||
-        !entry->contains("version") || !entry->contains("product") ||
-        !entry->at("url").is_string() || !entry->at("version").is_string() || !entry->at("product").is_string())
-        fail("--package-map requires string fields url, version, and product.");
-    PackageMapping result{name, entry->at("url"), entry->at("version"), entry->at("product"), {}};
-    if (!std::regex_match(result.version, std::regex("(0|[1-9][0-9]{0,8})(\\.(0|[1-9][0-9]{0,8})){2}")))
-        fail("--package-map requires an exact MAJOR.MINOR.PATCH version.");
-    if (!std::regex_match(result.product, std::regex("[A-Za-z0-9][A-Za-z0-9_+.-]*")))
-        fail("--package-map requires a simple SwiftPM product name.");
-    result.identity = package_identity(result.url);
-    return result;
+    if (!map.is_object() || map.empty())
+        fail("--package-map must be a nonempty JSON object mapping CMake targets.");
+    PackageMappings mappings;
+    for (auto entry = map.begin(); entry != map.end(); ++entry) {
+        const auto name = entry.key();
+        if (!std::regex_match(name, std::regex("[A-Za-z0-9_.+-]+(::[A-Za-z0-9_.+-]+)*")))
+            fail("--package-map requires a valid CMake imported target name.");
+        if (entry->is_object() && entry->contains("binaryTarget")) {
+            const auto &binary = entry->at("binaryTarget");
+            if (entry->size() != 1 || !binary.is_object() || binary.size() != 1 ||
+                !binary.contains("path") || !binary.at("path").is_string())
+                fail("--package-map binaryTarget requires a relative XCFramework path.");
+            const fs::path bundle = binary.at("path").get<std::string>();
+            const auto module = bundle.stem().string();
+            if (bundle.is_absolute() || bundle.extension() != ".xcframework" ||
+                !std::regex_match(module, std::regex("[A-Za-z][A-Za-z0-9_]*")))
+                fail("--package-map requires a relative XCFramework with a valid module name.");
+            for (const auto &component : bundle)
+                if (component == "." || component == ".." || component.empty() ||
+                    !std::regex_match(component.string(), std::regex("[A-Za-z0-9_. -]+")))
+                    fail("--package-map binaryTarget path must stay inside the package.");
+            mappings.binaries.emplace(name, BinaryMapping{module, bundle});
+            continue;
+        }
+        if (mappings.package) fail("--package-map supports at most one Git package mapping.");
+        if (!entry->is_object() || entry->size() != 3 || !entry->contains("url") ||
+            !entry->contains("version") || !entry->contains("product") ||
+            !entry->at("url").is_string() || !entry->at("version").is_string() || !entry->at("product").is_string())
+            fail("--package-map requires string fields url, version, and product.");
+        PackageMapping result{name, entry->at("url"), entry->at("version"), entry->at("product"), {}};
+        if (!std::regex_match(result.version, std::regex("(0|[1-9][0-9]{0,8})(\\.(0|[1-9][0-9]{0,8})){2}")))
+            fail("--package-map requires an exact MAJOR.MINOR.PATCH version.");
+        if (!std::regex_match(result.product, std::regex("[A-Za-z0-9][A-Za-z0-9_+.-]*")))
+            fail("--package-map requires a simple SwiftPM product name.");
+        result.identity = package_identity(result.url);
+        mappings.package = std::move(result);
+    }
+    return mappings;
 }
 
 } // namespace cmake2spm

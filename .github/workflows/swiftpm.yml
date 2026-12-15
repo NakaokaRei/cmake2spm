@@ -45,3 +45,6 @@ jobs:
         run: python verify-https-package.py
       - name: Verify a staged FetchContent dependency
         run: python verify-fetchcontent.py
+      - name: Verify transitive XCFramework mappings
+        if: runner.os == 'macOS'
+        run: python3 verify-binary-map.py

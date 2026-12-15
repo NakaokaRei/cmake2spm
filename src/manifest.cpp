@@ -17,7 +17,7 @@ std::string swift(const std::string &value) {
 std::string render_manifest(const fs::path &root, const std::string &module_name,
                             const std::map<std::string, Target> &converted, const Target &primary,
                             const std::string &c_dialect, const std::string &cxx_standard,
-                            const std::optional<PackageMapping> &package_map) {
+                            const PackageMappings &mappings) {
     const auto name = swift(module_name);
     std::ostringstream output;
     output << "// swift-tools-version: 5.9\n"
@@ -28,6 +28,7 @@ std::string render_manifest(const fs::path &root, const std::string &module_name
            << "    products: [." << (primary.executable ? "executable" : "library")
            << "(name: " << name << (primary.dynamic ? ", type: .dynamic" : "")
            << ", targets: [" << name << "])],\n";
+    const auto &package_map = mappings.package;
     if (package_map)
         output << "    dependencies: [.package(url: " << nlohmann::json(package_map->url).dump()
                << ", exact: " << swift(package_map->version) << ")],\n";
@@ -47,6 +48,10 @@ std::string render_manifest(const fs::path &root, const std::string &module_name
         output << (target.cxx ? "            cxxSettings: [" : "            cSettings: [") << join(target.settings) << "],\n"
                << "            linkerSettings: [" << join(target.libraries) << "]\n"
                << "        )";
+    }
+    for (const auto &[target, binary] : mappings.binaries) {
+        output << ",\n        .binaryTarget(name: " << swift(binary.name)
+               << ", path: " << swift(binary.path.generic_string()) << ")";
     }
     output << "\n    ]";
     if (!c_dialect.empty()) output << ",\n    cLanguageStandard: ." << c_dialect;
