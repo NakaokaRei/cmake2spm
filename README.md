@@ -382,6 +382,20 @@ commit IDs and checks the checkout's origin, revision, and unchanged tree
 before copying sources without Git metadata. SwiftPM does not clone the
 repository or run CMake when it builds the staged package.
 
+### Combine fetched source with a mapped XCFramework
+
+A staged package can use an automatically fetched source library alongside
+an explicitly mapped XCFramework. Use `--auto-fetchcontent --package-map map.json`
+with `--stage-dir` (or `--print-manifest` to preview). The map must contain
+only `binaryTarget` entries in this mode. The equivalent manual source
+staging mode `--fetchcontent-source` also accepts binary-only mappings.
+
+CMake still acquires the source dependency. SwiftPM receives a source target
+and a separate binary target. Binary maps must still name an existing
+XCFramework whose archive matches CMake's link input. This does not support
+an acquired FetchContent project used only to deliver binaries, an unmapped
+binary, or arbitrary additional in-tree targets.
+
 ### Use a previously generated header from the source tree
 
 If a library declares `add_dependencies(MyLibrary generate-definitions)` only

@@ -302,6 +302,97 @@ let package = Package(name: "Smoke", dependencies: [.package(path: "../staged")]
     print("PASS: downloaded and linked the checksum-pinned remote XCFramework", flush=True)
 
 
+def verify_fetched_source_and_binary(root):
+    src = root / "source"
+    inc = src / "include"
+    inc.mkdir(parents=True)
+    slice_path = bundle(root, src, "Number", 42)
+    vendor = src / "Prebuilt"
+    vendor.mkdir()
+    shutil.copyfile(src / slice_path / "libNumber.a", vendor / "libNumber.a")
+    (inc / "sdk_api.h").write_text("int answer(void);\n")
+    (src / "sdk.c").write_text(
+        '#include <Number.h>\n#include <cJSON.h>\n'
+        'int answer(void) { return number_value() + (cJSON_Version()[0] == \'1\' ? 0 : 1); }\n')
+    (src/"CMakeLists.txt").write_text(f"""cmake_minimum_required(VERSION 4.5)
+project(SDK LANGUAGES C)
+include(FetchContent)
+FetchContent_Declare(pinned
+  GIT_REPOSITORY https://github.com/DaveGamble/cJSON.git
+  GIT_TAG c859b25da02955fef659d658b8f324b5cde87be3
+  GIT_SUBMODULES "")
+FetchContent_MakeAvailable(pinned)
+find_library(number NAMES Number PATHS "${{CMAKE_CURRENT_SOURCE_DIR}}/Prebuilt" NO_DEFAULT_PATH REQUIRED)
+add_library(SDK STATIC sdk.c)
+target_include_directories(SDK PUBLIC include PRIVATE "${{CMAKE_CURRENT_SOURCE_DIR}}/{slice_path}/Headers")
+target_link_libraries(SDK PRIVATE cjson "${{number}}")
+""")
+    mapping = root / "map.json"
+    mapping.write_text(json.dumps({
+        "file:Prebuilt/libNumber.a": {"binaryTarget": {"path": "Vendor/Number.xcframework"}},
+    }))
+    dest = root / "staged"
+    converter = os.environ.get("CMAKE2SPM_BIN", str(Path(__file__).resolve().parent / "build" / "cmake2spm"))
+    cmd = [converter, str(src), "SDK", "--headers", "include",
+           "--package-map", str(mapping), "--auto-fetchcontent",
+           "--stage-dir", str(dest), "-DBUILD_SHARED_LIBS=OFF", "-DENABLE_CJSON_TEST=OFF",
+           "-DENABLE_CUSTOM_COMPILER_FLAGS=OFF", "-DCMAKE_POLICY_VERSION_MINIMUM=3.5",
+           "-DCMAKE_BUILD_TYPE=SwiftPM", "--omit-flag=-fvisibility=hidden"]
+    if platform.system() != "Darwin":
+        cmd += ["-DCMAKE_OSX_ARCHITECTURES=arm64"]
+
+    invalid_map = root / "package-only.json"
+    invalid_map.write_text(json.dumps({"Example::Library": {
+        "url": "https://github.com/example/library.git", "version": "1.0.0", "product": "Library",
+    }}))
+    denied = subprocess.run([str(invalid_map) if arg == str(mapping) else arg for arg in cmd],
+                            capture_output=True, text=True, timeout=30)
+    assert denied.returncode and not dest.exists()
+    assert "FetchContent staging only supports binaryTarget package mappings." in denied.stderr, denied.stderr
+
+    subprocess.run(cmd, check=True, timeout=150)
+    manifest = (dest / "Package.swift").read_text()
+    package = json.loads(subprocess.check_output(
+        ["swift", "package", "--package-path", str(dest), "dump-package"], text=True, timeout=60))
+    assert {target["name"] for target in package["targets"]} == {"Number", "SDK", "cjson"}
+    target = next(target for target in package["targets"] if target["name"] == "SDK")
+    assert {next(iter(dep.values()))[0] for dep in target["dependencies"]} == {"Number", "cjson"}
+    assert "Prebuilt" not in manifest
+    acquired = dest / "SwiftPMFetchContent" / "pinned"
+    assert not (acquired / ".git").exists()
+    shutil.copytree(acquired, src / "vendor" / "pinned")
+    manual = root / "manual"
+    manual_cmd = [str(manual) if arg == str(dest) else arg for arg in cmd]
+    mode = manual_cmd.index("--auto-fetchcontent")
+    manual_cmd[mode:mode + 1] = ["--fetchcontent-source", "pinned=vendor/pinned"]
+    subprocess.run(manual_cmd, check=True, timeout=60)
+    manual_manifest = (manual / "Package.swift").read_text()
+    assert manual_manifest.replace("vendor/pinned", "SwiftPMFetchContent/pinned") == manifest
+    shutil.rmtree(dest / "Prebuilt")
+    (dest / "CMakeLists.txt").unlink()
+    (dest / "SwiftPMFetchContent/pinned/CMakeLists.txt").unlink()
+    if platform.system() == "Darwin":
+        consumer = root / "consumer"
+        sources = consumer / "Sources" / "Smoke"
+        sources.mkdir(parents=True)
+        (consumer / "Package.swift").write_text("""// swift-tools-version: 5.9
+import PackageDescription
+let package = Package(name: "Smoke", dependencies: [.package(path: "../staged")],
+    targets: [.executableTarget(name: "Smoke",
+        dependencies: [.product(name: "SDK", package: "staged")])])
+""")
+        (sources / "main.swift").write_text("import SDK\nprecondition(answer() == 42)\n")
+        cmake_block = root / "no-cmake"
+        cmake_block.mkdir()
+        (cmake_block / "cmake").write_text("#!/bin/sh\nexit 99\n")
+        (cmake_block / "cmake").chmod(0o755)
+        env = os.environ.copy()
+        env["PATH"] = str(cmake_block) + os.pathsep + env["PATH"]
+        for config in ("debug", "release"):
+            run("swift", "run", "--package-path", str(consumer), "-c", config, "Smoke", env=env, timeout=120)
+    print("PASS: binary mapping and automatic Git source in one SwiftPM package", flush=True)
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="cmake2spm-binary-") as scratch:
         verify(Path(scratch).resolve())
@@ -310,3 +401,5 @@ if __name__ == "__main__":
     if platform.system() == "Darwin":
         with tempfile.TemporaryDirectory(prefix="cmake2spm-remote-binary-") as scratch:
             verify_pinned_remote(Path(scratch).resolve())
+    with tempfile.TemporaryDirectory(prefix="cmake2spm-fetch-binary-") as scratch:
+        verify_fetched_source_and_binary(Path(scratch).resolve())
