@@ -324,7 +324,7 @@ FetchContent_Declare(pinned
 FetchContent_MakeAvailable(pinned)
 find_library(number NAMES Number PATHS "${{CMAKE_CURRENT_SOURCE_DIR}}/Prebuilt" NO_DEFAULT_PATH REQUIRED)
 add_library(SDK STATIC sdk.c)
-target_include_directories(SDK PUBLIC include PRIVATE "${{CMAKE_CURRENT_SOURCE_DIR}}/{slice_path}/Headers")
+target_include_directories(SDK PUBLIC include PRIVATE "${{CMAKE_CURRENT_SOURCE_DIR}}/{slice_path}/Headers" "${{pinned_SOURCE_DIR}}")
 target_link_libraries(SDK PRIVATE cjson "${{number}}")
 """)
     mapping = root / "map.json"
@@ -357,6 +357,7 @@ target_link_libraries(SDK PRIVATE cjson "${{number}}")
     assert {target["name"] for target in package["targets"]} == {"Number", "SDK", "cjson"}
     target = next(target for target in package["targets"] if target["name"] == "SDK")
     assert {next(iter(dep.values()))[0] for dep in target["dependencies"]} == {"Number", "cjson"}
+    assert '.headerSearchPath("SwiftPMFetchContent/pinned")' in manifest
     assert "Prebuilt" not in manifest
     acquired = dest / "SwiftPMFetchContent" / "pinned"
     assert not (acquired / ".git").exists()
