@@ -159,8 +159,10 @@ void convert(const Options &o) {
                     fetch_generated_include = stage_fetch_generated_headers(snapshot.build, snapshot.source,
                                                                              o.fetch_generated_headers);
             }
-            if (!origin && id != selected_id)
-                fail("FetchContent staging only supports declared dependencies alongside the selected library.");
+            if (!origin && id != selected_id &&
+                (!within(cmake_root, target_source) || !within(build_root, target_build) ||
+                 within(build_root / "_deps", target_build)))
+                fail("FetchContent staging could not identify this target as a project-owned source library.");
         }
         const bool is_fetched = origin != nullptr;
         // Normalize internal target names; keep the public module name explicit.
@@ -374,6 +376,9 @@ void convert(const Options &o) {
                         if (has_fetch && dependency_id == selected_id)
                             fail("FetchContent library may not link the selected root.");
                         const auto &source_dep = analyze(dependency_id, false);
+                        if (is_fetched && std::none_of(fetched_ids.begin(), fetched_ids.end(),
+                            [&](const auto &source) { return source.second == dependency_id; }))
+                            fail("A FetchContent library may not link back into project-owned code.");
                         add_dependency(dependency_id, source_dep);
                         if (has_fetch && std::string_view(key) == "linkLibraries") {
                             if (!is_direct_link(target, link))
@@ -714,10 +719,9 @@ void convert(const Options &o) {
             if (const auto links = fetch_link_graph.find(next); links != fetch_link_graph.end())
                 pending.insert(pending.end(), links->second.begin(), links->second.end());
         }
-        if (fetched_ids.size() != fetched.size() || converted.size() != reached.size() ||
-            reached.size() != fetched.size() + 1)
+        if (fetched_ids.size() != fetched.size() || converted.size() != reached.size())
             fail(fetched.size() == 1
-                ? "Selected library must directly link one static target from the declared FetchContent source."
+                ? "Selected library must reach exactly one static target from the declared FetchContent source."
                 : "Selected library must reach exactly one static target per acquired FetchContent source.");
     }
     for (const auto &[file, destination] : staged_sources)

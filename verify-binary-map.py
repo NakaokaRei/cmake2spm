@@ -311,9 +311,10 @@ def verify_fetched_source_and_binary(root):
     vendor.mkdir()
     shutil.copyfile(src / slice_path / "libNumber.a", vendor / "libNumber.a")
     (inc / "sdk_api.h").write_text("int answer(void);\n")
-    (src / "sdk.c").write_text(
+    (src / "core.c").write_text(
         '#include <Number.h>\n#include <cJSON.h>\n'
-        'int answer(void) { return number_value() + (cJSON_Version()[0] == \'1\' ? 0 : 1); }\n')
+        'int core_answer(void) { return number_value() + (cJSON_Version()[0] == \'1\' ? 0 : 1); }\n')
+    (src / "sdk.c").write_text("int core_answer(void);\nint answer(void) { return core_answer(); }\n")
     (src/"CMakeLists.txt").write_text(f"""cmake_minimum_required(VERSION 4.5)
 project(SDK LANGUAGES C)
 include(FetchContent)
@@ -323,9 +324,12 @@ FetchContent_Declare(pinned
   GIT_SUBMODULES "")
 FetchContent_MakeAvailable(pinned)
 find_library(number NAMES Number PATHS "${{CMAKE_CURRENT_SOURCE_DIR}}/Prebuilt" NO_DEFAULT_PATH REQUIRED)
+add_library(sdk-core STATIC core.c)
+target_include_directories(sdk-core PRIVATE "${{CMAKE_CURRENT_SOURCE_DIR}}/{slice_path}/Headers" "${{pinned_SOURCE_DIR}}")
+target_link_libraries(sdk-core PRIVATE cjson "${{number}}")
 add_library(SDK STATIC sdk.c)
-target_include_directories(SDK PUBLIC include PRIVATE "${{CMAKE_CURRENT_SOURCE_DIR}}/{slice_path}/Headers" "${{pinned_SOURCE_DIR}}")
-target_link_libraries(SDK PRIVATE cjson "${{number}}")
+target_include_directories(SDK PUBLIC include)
+target_link_libraries(SDK PRIVATE sdk-core)
 """)
     mapping = root / "map.json"
     mapping.write_text(json.dumps({
@@ -354,9 +358,11 @@ target_link_libraries(SDK PRIVATE cjson "${{number}}")
     manifest = (dest / "Package.swift").read_text()
     package = json.loads(subprocess.check_output(
         ["swift", "package", "--package-path", str(dest), "dump-package"], text=True, timeout=60))
-    assert {target["name"] for target in package["targets"]} == {"Number", "SDK", "cjson"}
+    assert {target["name"] for target in package["targets"]} == {"Number", "SDK", "sdk_core", "cjson"}
     target = next(target for target in package["targets"] if target["name"] == "SDK")
-    assert {next(iter(dep.values()))[0] for dep in target["dependencies"]} == {"Number", "cjson"}
+    assert {next(iter(dep.values()))[0] for dep in target["dependencies"]} == {"sdk_core"}
+    core = next(target for target in package["targets"] if target["name"] == "sdk_core")
+    assert {next(iter(dep.values()))[0] for dep in core["dependencies"]} == {"Number", "cjson"}
     assert '.headerSearchPath("SwiftPMFetchContent/pinned")' in manifest
     assert "Prebuilt" not in manifest
     acquired = dest / "SwiftPMFetchContent" / "pinned"
@@ -392,7 +398,7 @@ let package = Package(name: "Smoke", dependencies: [.package(path: "../staged")]
         env["PATH"] = str(cmake_block) + os.pathsep + env["PATH"]
         for config in ("debug", "release"):
             run("swift", "run", "--package-path", str(consumer), "-c", config, "Smoke", env=env, timeout=120)
-    print("PASS: binary mapping and automatic Git source in one SwiftPM package", flush=True)
+    print("PASS: in-tree SDK module retains binary and fetched Git links", flush=True)
 
 
 if __name__ == "__main__":

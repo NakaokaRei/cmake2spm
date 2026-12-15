@@ -83,7 +83,7 @@ int wrapper_answer(void) {
     recipe_path = parent / "CMakeLists.txt"
     recipe = recipe_path.read_text()
     recipe_path.write_text(recipe.replace("target_link_libraries(JsonWrapper PRIVATE cjson)", ""))
-    reject(spec, "must directly link one static target")
+    reject(spec, "must reach exactly one static target")
     recipe_path.write_text(recipe.replace("URL_HASH SHA256=", 'BINARY_DIR "${CMAKE_BINARY_DIR}/decoy" URL_HASH SHA256='))
     reject(spec, "does not match the staged source and expected build directory")
     recipe_path.write_text(recipe)
@@ -657,6 +657,65 @@ let package = Package(name: "Smoke", dependencies: [.package(path: "../staged")]
     print("PASS: commit-pinned HTTPS Git FetchContent (debug and release)", flush=True)
 
 
+def verify_project_modules(root):
+    src = root / "src"
+    leaf = src / "vendor" / "leaf"
+    leaf.mkdir(parents=True)
+    (src / "include").mkdir()
+    (src / "include" / "sdk_api.h").write_text("int sdk_answer(void);\n")
+    (src / "sdk.c").write_text("int wrap_answer(void);\nint sdk_answer(void) { return wrap_answer(); }\n")
+    (src / "wrapper.c").write_text('#include "leaf.h"\nint wrap_answer(void) { return leaf_answer() + 1; }\n')
+    (src / "extra.c").write_text("int extra(void) { return 1; }\n")
+    (leaf / "leaf.c").write_text("int leaf_answer(void) { return 41; }\n")
+    (leaf / "leaf.h").write_text("int leaf_answer(void);\n")
+    (src / "CMakeLists.txt").write_text("""cmake_minimum_required(VERSION 4.2)
+project(Multi LANGUAGES C)
+include(FetchContent)
+add_library(extra STATIC extra.c)
+FetchContent_Declare(leaf URL https://invalid.example/never-used.tar.gz)
+FetchContent_MakeAvailable(leaf)
+add_library(adapter-core STATIC wrapper.c)
+target_link_libraries(adapter-core PRIVATE leaf)
+add_library(Multi STATIC sdk.c)
+target_link_libraries(Multi PRIVATE adapter-core)
+target_include_directories(Multi PUBLIC include)
+""")
+    recipe = leaf / "CMakeLists.txt"
+    recipe.write_text('add_library(leaf STATIC leaf.c)\ntarget_include_directories(leaf PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")\n')
+    staged = root / "staged"
+    converter = os.environ.get("CMAKE2SPM_BIN", str(Path(__file__).resolve().parent / "build" / "cmake2spm"))
+    argv = [converter, str(src), "Multi", "--headers", "include",
+            "--fetchcontent-source", "leaf=vendor/leaf", "--stage-dir", str(staged),
+            "-DCMAKE_BUILD_TYPE=SwiftPM"]
+    subprocess.run(argv, check=True, timeout=80)
+    st = (staged / "Package.swift").read_text()
+    assert 'dependencies: ["adapter_core"]' in st and 'dependencies: ["leaf"]' in st
+    assert 'name: "extra"' not in st
+    (staged / "CMakeLists.txt").unlink()
+    (staged / "vendor" / "leaf" / "CMakeLists.txt").unlink()
+    consumer = root / "consumer"
+    app = consumer / "Sources" / "Smoke"
+    app.mkdir(parents=True)
+    (consumer / "Package.swift").write_text("""// swift-tools-version: 5.9
+import PackageDescription
+let package = Package(name: "Smoke", dependencies: [.package(path: "../staged")],
+    targets: [.executableTarget(name: "Smoke",
+        dependencies: [.product(name: "Multi", package: "staged")])])
+""")
+    (app / "main.swift").write_text("import Multi\nprecondition(sdk_answer() == 42)\n")
+    env = block_cmake(root)
+    for config in ("debug", "release"):
+        subprocess.run(["swift", "run", "--package-path", str(consumer), "-c", config, "Smoke"],
+                       check=True, env=env, timeout=120)
+    recipe.write_text(recipe.read_text() + "target_link_libraries(leaf PRIVATE extra)\n")
+    denied = root / "denied"
+    denied_argv = [str(denied) if arg == str(staged) else arg for arg in argv]
+    r = subprocess.run(denied_argv, capture_output=True, text=True, timeout=80)
+    assert r.returncode and not denied.exists(), r.stderr
+    assert "A FetchContent library may not link back into project-owned code." in r.stderr, r.stderr
+    print("PASS: project source graph runs Debug/Release; fetched-to-project reverse link rejected")
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="cmake2spm-fetch-") as scratch:
         verify(Path(scratch) / "c")
@@ -668,3 +727,4 @@ if __name__ == "__main__":
         verify_nested(Path(scratch) / "shared", shared=True)
         verify_nested_public_header(Path(scratch) / "nested-public-header")
         verify_pinned_git(Path(scratch) / "git")
+        verify_project_modules(Path(scratch) / "project-modules")
