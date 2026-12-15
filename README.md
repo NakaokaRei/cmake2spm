@@ -271,6 +271,31 @@ link options. It is not compatible with external package/binary mappings or a
 project-supplied `CMAKE_PROJECT_TOP_LEVEL_INCLUDES` override. The temporary
 inspection hook runs only during conversion.
 
+## Public header-only CMake dependencies
+
+Use `--public-interface-headers` (CMake 4.5+) when a local static C
+library exposes types from a single directly linked `PUBLIC` header-only
+CMake target:
+
+```sh
+cmake2spm path/to/project PublicProbe --public-interface-headers \
+  --stage-dir /tmp/PublicProbePackage \
+  --export-header include/probe.h \
+  --export-header types/vendor/types.h=vendor/types.h
+```
+
+Both CMake targets must publish one distinct in-project include root. List
+every `.h` file from both roots explicitly with its original path relative
+to its include root. For example, Swift can follow `#include <vendor/types.h>`
+from `probe.h` because the staged public include directory preserves
+`vendor/types.h`. No other target or consumer include flags are required.
+The original project is not changed.
+
+This mode rejects incomplete exports, ambiguous header paths, symlinks, public
+compiler flags and definitions, extra include roots, compiled or imported
+dependencies, and generated inputs. Use the separate `--private-interfaces` mode for implementation-only
+header dependencies.
+
 ## Map an imported CMake target to a SwiftPM product
 
 With CMake 4.5+, `--package-map FILE` can replace one directly linked

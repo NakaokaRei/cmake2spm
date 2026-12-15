@@ -16,6 +16,7 @@ struct Options {
     bool executable = false;
     bool auto_headers = false;
     bool private_interfaces = false;
+    bool public_interface_headers = false;
     bool system_zlib = false;
     bool auto_fetchcontent = false;
     fs::path project, stage_dir, package_map;
