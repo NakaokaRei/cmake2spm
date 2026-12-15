@@ -1,6 +1,7 @@
 """Validate staged, explicit runtime resources through an independent Swift consumer."""
 
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import tempfile
@@ -15,6 +16,57 @@ def write(root, relative, value):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(value, encoding="utf-8")
     return path
+
+
+def run_consumer(work, consumer, executable, env):
+    unrelated = work / "unrelated"
+    unrelated.mkdir(exist_ok=True)
+    for config in ("debug", "release"):
+        build = ["swift", "build", "--package-path", str(consumer), "-c", config]
+        subprocess.run(build, env=env, check=True)
+        binary = Path(subprocess.check_output([*build, "--show-bin-path"], env=env, text=True).strip())
+        subprocess.run([str(binary / executable)], cwd=unrelated, env=env, check=True)
+
+
+def check_modular_resource(work, env):
+    source = work / "modular-source"
+    shutil.copytree(ROOT / "examples/02-modular-cpp", source)
+    resource = "data/nested/value.txt"
+    write(source, resource, "42\n")
+    facade = source / "src/facade.cpp"
+    with facade.open("a", encoding="utf-8") as f:
+        f.write('\n#include <fstream>\nextern "C" int modular_from_file(const char *path) {\n'
+                '    int value = -1; std::ifstream input(path);\n'
+                '    return input >> value ? value : -1;\n}\n')
+    header = source / "include/modular.h"
+    with header.open("a", encoding="utf-8") as f:
+        f.write('\n#ifdef __cplusplus\nextern "C" {\n#endif\n'
+                'int modular_from_file(const char *path);\n#ifdef __cplusplus\n}\n#endif\n')
+    cmd = [str(CONVERTER), str(source), "ModularCPP", "--headers", "include", "--resource", resource]
+    staged = work / "ModularPackage"
+    subprocess.run([*cmd, "--stage-dir", str(staged)], check=True)
+    (staged / "CMakeLists.txt").unlink()
+    consumer = work / "ModularSmoke"
+    write(consumer, "Package.swift",
+          '// swift-tools-version: 6.0\nimport PackageDescription\n'
+          'let package = Package(name: "ModularSmoke", dependencies: [.package(path: "../ModularPackage")],\n'
+          '    targets: [.executableTarget(name: "Check", dependencies: [\n'
+          '      .product(name: "ModularCPP", package: "ModularPackage"),\n'
+          '      .product(name: "ModularCPPResources", package: "ModularPackage")])])\n')
+    write(consumer, "Sources/Check/main.swift",
+          'import Foundation\nimport ModularCPP\nimport ModularCPPResources\n'
+          'let file = Resources.directory!.appendingPathComponent("data/nested/value.txt")\n'
+          'precondition(file.path.withCString { modular_from_file($0) } == 42)\n'
+          'precondition(modular_answer() == 42)\n')
+    run_consumer(work, consumer, "Check", env)
+
+    cmake = source / "CMakeLists.txt"
+    cmake.write_text(cmake.read_text(encoding="utf-8").replace("math-engine", "ModularCppResources"),
+                     encoding="utf-8")
+    result = subprocess.run([*cmd, "--print-manifest"], capture_output=True, text=True)
+    if not result.returncode or result.stdout or "Resource module name collides" not in result.stderr:
+        raise RuntimeError(f"Expected case-insensitive module collision:\n{result.stdout}\n{result.stderr}")
+    print("PASS: runtime resources and a local C++ static dependency graph")
 
 
 def main():
@@ -75,13 +127,7 @@ def main():
         denied = write(work, "no-cmake/cmake", "#!/bin/sh\nexit 97\n")
         denied.chmod(0o755)
         env = dict(os.environ, PATH=f"{denied.parent}{os.pathsep}{os.environ['PATH']}")
-        unrelated = work / "unrelated"
-        unrelated.mkdir()
-        for config in ("debug", "release"):
-            build = ["swift", "build", "--package-path", str(consumer), "-c", config]
-            subprocess.run(build, env=env, check=True)
-            binary = Path(subprocess.check_output([*build, "--show-bin-path"], env=env, text=True).strip())
-            subprocess.run([str(binary / "Check")], cwd=unrelated, env=env, check=True)
+        run_consumer(work, consumer, "Check", env)
 
         def reject(args, diagnostic):
             result = subprocess.run([*command, *args], capture_output=True, text=True)
@@ -100,6 +146,7 @@ def main():
         reject(["--print-manifest", "--resource", first, "--resource", collision],
                "Case-insensitive resource path collision")
         print("PASS: explicit runtime resources through a separate Swift package in Debug and Release")
+        check_modular_resource(work, env)
 
 
 if __name__ == "__main__":

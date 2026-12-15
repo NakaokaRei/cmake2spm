@@ -923,8 +923,20 @@ void convert(const Options &o) {
         fail("--system-zlib was specified but the selected library does not link an imported ZLIB::ZLIB.");
     const bool needs_auxiliary = generate_module || export_headers || converted.size() > 1;
     if (!o.print_manifest && needs_auxiliary && exists_any(auxiliary)) fail("SwiftPMHeaders already exists; refusing to overwrite it.");
-    if (resource_plan && (converted.size() != 1 || primary.dynamic || primary.executable))
-        fail("--resource currently requires one local static library target.");
+    if (resource_plan) {
+        const auto lowercase = [](std::string name) {
+            std::transform(name.begin(), name.end(), name.begin(),
+                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            return name;
+        };
+        const auto resource_name = lowercase(o.module_name + "Resources");
+        for (const auto &[id, target] : converted) {
+            if (target.dynamic || target.executable || !target.object_artifacts.empty())
+                fail("--resource currently requires a graph of local static library targets.");
+            if (lowercase(target.name) == resource_name)
+                fail("Resource module name collides with a converted CMake target: " + target.name);
+        }
+    }
     const auto output = render_manifest(root, o.module_name, converted, primary, c_dialect, cxx_standard,
                                         mappings, o.resources);
     if (o.print_manifest) {
