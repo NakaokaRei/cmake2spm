@@ -99,7 +99,24 @@ target_link_libraries(sample-sdk PRIVATE sample-child)
     assert not package["dependencies"]
     assert str(work) not in (staged / "Package.swift").read_text()
 
+    # CMake can name an imported archive outside the mapped XCFramework while
+    # SwiftPM must still use the matching slice and its declared headers.
+    first_original = parent / slices["First"] / "libFirst.a"
+    external = parent / "Prebuilt" / "libFirst.a"
+    external.parent.mkdir()
+    shutil.copyfile(first_original, external)
+    external_recipe = recipe.replace(f"/{slices['First']}/libFirst.a", "/Prebuilt/libFirst.a", 1)
+    assert external_recipe != recipe
+    source.write_text(external_recipe)
+    external_stage = work / "external"
+    run(*command, "--stage-dir", str(external_stage))
+    assert (external_stage / "Package.swift").read_text() == (staged / "Package.swift").read_text()
+    shutil.rmtree(external_stage / "Prebuilt")
+    source.write_text(recipe)
+
     if platform.system() == "Darwin":
+        shutil.rmtree(staged)
+        external_stage.rename(staged)
         (staged / "CMakeLists.txt").unlink()
         consumer = work / "consumer"
         sources = consumer / "Sources" / "Smoke"
@@ -167,6 +184,17 @@ let package = Package(name: "Smoke", dependencies: [.package(path: "../staged")]
     shutil.copyfile(parent / slices["Second"] / "libSecond.a", unlisted)
     source.write_text(recipe.replace("/libFirst.a", "/libUnlisted.a"))
     reject("CMake archive does not match the selected XCFramework slice")
+    source.write_text(external_recipe)
+    external.write_bytes(first_original.read_bytes() + b"\n")
+    reject("CMake archive does not match the selected XCFramework slice")
+    external.unlink()
+    external.symlink_to(Path("..") / slices["First"] / "libFirst.a")
+    reject("Staged mode only copies regular files and directories")
+    external.unlink()
+    (work / "outside.a").write_bytes(first_original.read_bytes())
+    source.write_text(external_recipe.replace('"${CMAKE_CURRENT_SOURCE_DIR}/Prebuilt/libFirst.a"',
+                                             f'"{work / "outside.a"}"'))
+    reject("CMake archive must be a canonical static archive")
     source.write_text(recipe)
     plist = first_archive.parents[1] / "Info.plist"
     metadata = plistlib.loads(plist.read_bytes())
@@ -177,7 +205,7 @@ let package = Package(name: "Smoke", dependencies: [.package(path: "../staged")]
     metadata["AvailableLibraries"] = [first, {**first, "LibraryIdentifier": "other"}]
     plist.write_bytes(plistlib.dumps(metadata))
     reject("Ambiguous macOS XCFramework slice")
-    print("PASS: transitive local XCFramework mappings and rejected unsafe mappings", flush=True)
+    print("PASS: transitive XCFramework mappings from named imports inside and outside the bundle", flush=True)
 
 
 def verify_raw_archive(work):
