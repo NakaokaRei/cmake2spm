@@ -47,6 +47,35 @@ void run(Strings command, bool diagnostics_to_stderr) {
 }
 } // namespace
 
+void verify_git_snapshot(const fs::path &source, const std::string &commit, const std::string &url) {
+    const auto git = source / ".git";
+    if (git != fs::weakly_canonical(git) || !fs::is_directory(git) || exists_any(source / ".gitmodules"))
+        fail("Expected a materialized Git checkout without submodules.");
+    const TempDirectory temp;
+    const auto script = temp.path / "verify-git.cmake";
+    create_file(script, R"cmake(
+cmake_minimum_required(VERSION 4.2)
+function(run_git out)
+  execute_process(COMMAND git --no-optional-locks --no-replace-objects -c core.fsmonitor=false -C "${SOURCE}" ${ARGN}
+    OUTPUT_VARIABLE result OUTPUT_STRIP_TRAILING_WHITESPACE RESULT_VARIABLE code)
+  if(NOT code STREQUAL "0")
+    message(FATAL_ERROR "Could not verify FetchContent Git checkout")
+  endif()
+  set("${out}" "${result}" PARENT_SCOPE)
+endfunction()
+run_git(head rev-parse --verify HEAD)
+run_git(remote config --local --get remote.origin.url)
+run_git(state status --porcelain=v1 --untracked-files=all --ignored)
+run_git(index ls-files --stage)
+run_git(tracked ls-files -v)
+if(NOT head STREQUAL COMMIT OR NOT remote STREQUAL URL OR NOT state STREQUAL ""
+   OR index MATCHES "(^|\n)160000 " OR tracked MATCHES "(^|\n)[a-zS] ")
+  message(FATAL_ERROR "FetchContent Git checkout differs from the pinned, clean source tree")
+endif()
+)cmake");
+    run({"cmake", "-DSOURCE=" + source.string(), "-DCOMMIT=" + commit, "-DURL=" + url, "-P", script.string()}, true);
+}
+
 void verify_binary_zip(const fs::path &archive, const fs::path &bundle, const std::string &checksum) {
     run({"python3", "-I", "-B", "-c", binary_zip_verifier, archive.string(), bundle.string(), checksum}, true);
 }

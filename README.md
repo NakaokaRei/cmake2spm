@@ -342,11 +342,11 @@ swift build --package-path MyPackage
 ```
 
 This experimental mode follows the static-library link graph without a fixed
-dependency-count limit. Each distinct FetchContent request must have one HTTPS
-archive and a SHA256 hash. CMake resolves and verifies these archives during
-configure. The converter stages them under `SwiftPMFetchContent/` and verifies
-that exactly one ordinary static target per archive is reachable from the selected
-library through direct CMake links. A shared dependency is staged and emitted
+dependency-count limit. Each distinct FetchContent request must have an HTTPS
+archive and a SHA256 hash, or a supported commit-pinned HTTPS Git declaration.
+CMake acquires these sources during configure. The converter stages them under
+`SwiftPMFetchContent/` and verifies that exactly one ordinary static target per
+fetched dependency is reachable from the selected library through direct CMake links. A shared dependency is staged and emitted
 once; compile-only and build-order-only relationships cannot establish a link.
 SwiftPM then builds the staged sources without CMake, a separate dependency
 manifest, or another download. Different projects may need their own CMake options.
@@ -357,9 +357,30 @@ link. For example, a fetched XML adapter can include `<pugixml.hpp>` from
 pugixml without any manually configured SwiftPM include paths.
 
 Use this mode only on trusted projects: CMake runs project code during configure;
-the provider is not a sandbox. Cycles, custom providers, Git downloads, custom
+the provider is not a sandbox. Cycles, custom providers, unpinned Git downloads, custom
 download options, private cross-archive include overrides, and other unsupported
 CMake features still fail rather than being silently translated.
+
+### Fetch a Git dependency at a fixed commit
+
+Automatic staging also supports an HTTPS Git repository URL ending in `.git`,
+a full 40-digit commit ID in `GIT_TAG`, and an explicit empty `GIT_SUBMODULES`
+list. Use modern CMake policies and no custom Git/download commands, shallow
+checkout, or submodules. The Git executable must be available when converting.
+For example, a project may declare:
+
+```cmake
+FetchContent_Declare(json_vendor
+    GIT_REPOSITORY https://github.com/DaveGamble/cJSON.git
+    GIT_TAG c859b25da02955fef659d658b8f324b5cde87be3
+    GIT_SUBMODULES ""
+)
+```
+
+CMake performs acquisition. The converter rejects references that aren't
+commit IDs and checks the checkout's origin, revision, and unchanged tree
+before copying sources without Git metadata. SwiftPM does not clone the
+repository or run CMake when it builds the staged package.
 
 ### Use a previously generated header from the source tree
 

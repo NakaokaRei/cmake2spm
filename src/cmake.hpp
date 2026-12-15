@@ -12,6 +12,7 @@ using Json = nlohmann::json;
 
 void configure(const fs::path &source, const fs::path &build, const Strings &defines,
                bool diagnostics_to_stderr = false);
+void verify_git_snapshot(const fs::path &source, const std::string &commit, const std::string &url);
 void verify_binary_zip(const fs::path &archive, const fs::path &bundle, const std::string &checksum);
 Json read_plist_json(const fs::path &plist);
 Json read_configuration(const fs::path &reply, const std::string &requested,

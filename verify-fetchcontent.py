@@ -113,7 +113,7 @@ int wrapper_answer(void) {
     reject_auto(recipe, "cannot be combined with CMake acquisition", "-DCMAKE_PROJECT_TOP_LEVEL_INCLUDES=some-provider.cmake")
     reject_auto(recipe.replace(f" URL_HASH SHA256={DIGEST}", ""), "requires a single HTTPS URL and a SHA256 URL_HASH")
     reject_auto(recipe.replace(f'URL "{URL}"', 'GIT_REPOSITORY "https://github.com/DaveGamble/cJSON.git"'),
-                "requires a single HTTPS URL and a SHA256 URL_HASH")
+                "Git requires one HTTPS Git URL and a full commit SHA")
     reject_auto(recipe.replace("URL_HASH SHA256=", 'BINARY_DIR "${CMAKE_BINARY_DIR}/decoy" URL_HASH SHA256='),
                 "requires fresh default FetchContent paths")
     reject_auto(recipe.replace(f"URL_HASH SHA256={DIGEST}", f"URL_HASH SHA256={DIGEST} URL_HASH SHA256={DIGEST}"),
@@ -595,6 +595,68 @@ target_include_directories(XmlAdapter BEFORE PRIVATE "${xml_source}/src")
         raise RuntimeError(f"Expected manual cross-archive override to fail:\n{result.stdout}\n{result.stderr}")
 
 
+def verify_pinned_git(work):
+    parent = work / "parent"
+    (parent / "include").mkdir(parents=True)
+    recipe = parent / "CMakeLists.txt"
+    commit = "c859b25da02955fef659d658b8f324b5cde87be3"
+    original = f"""cmake_minimum_required(VERSION 4.2)
+project(GitWrapper LANGUAGES C)
+include(FetchContent)
+FetchContent_Declare(pinned
+  GIT_REPOSITORY https://github.com/DaveGamble/cJSON.git
+  GIT_TAG {commit}
+  GIT_SUBMODULES "" GIT_SUBMODULES_RECURSE FALSE)
+FetchContent_MakeAvailable(pinned)
+add_library(GitWrapper STATIC wrapper.c)
+target_include_directories(GitWrapper PUBLIC include)
+target_link_libraries(GitWrapper PRIVATE cjson)
+"""
+    (parent / "include" / "wrapper_api.h").write_text("const char *pinned_version(void);\n")
+    (parent / "wrapper.c").write_text(
+        "const char *cJSON_Version(void);\nconst char *pinned_version(void) { return cJSON_Version(); }\n")
+    converter = os.environ.get("CMAKE2SPM_BIN", str(Path(__file__).resolve().parent / "build" / "cmake2spm"))
+    staged = work / "staged"
+    command = [converter, str(parent), "GitWrapper", "--headers", "include",
+               "--auto-fetchcontent", "--stage-dir", str(staged),
+               "-DBUILD_SHARED_LIBS=OFF", "-DENABLE_CJSON_TEST=OFF",
+               "-DENABLE_CUSTOM_COMPILER_FLAGS=OFF", "-DCMAKE_POLICY_VERSION_MINIMUM=3.5",
+               "-DCMAKE_BUILD_TYPE=SwiftPM", "--omit-flag=-fvisibility=hidden"]
+    for modified, expected in [
+        (original.replace(commit, "v1.7.19"), "Git requires one HTTPS Git URL and a full commit SHA"),
+        (original.replace('GIT_SUBMODULES ""', "GIT_SUBMODULES deps"), "Git requires explicit GIT_SUBMODULES"),
+        (original.replace('GIT_SUBMODULES ""', ""), "Git requires explicit GIT_SUBMODULES"),
+        (original.replace("GIT_TAG ", "GIT_SHALLOW TRUE GIT_TAG "), "does not support custom download options"),
+    ]:
+        recipe.write_text(modified)
+        result = subprocess.run(command, capture_output=True, text=True, timeout=120)
+        if result.returncode == 0 or expected not in result.stderr or staged.exists():
+            raise RuntimeError(f"Expected rejected Git declaration:\n{result.stdout}\n{result.stderr}")
+    recipe.write_text(original)
+    before = snapshot(parent)
+    subprocess.run(command, check=True, timeout=150)
+    dependency = staged / "SwiftPMFetchContent" / "pinned"
+    if snapshot(parent) != before or (dependency / ".git").exists() or not (dependency / "cJSON.c").is_file():
+        raise RuntimeError("Expected a clean source snapshot without Git metadata")
+    (staged / "CMakeLists.txt").unlink()
+    (dependency / "CMakeLists.txt").unlink()
+    consumer = work / "consumer"
+    app = consumer / "Sources" / "Smoke"
+    app.mkdir(parents=True)
+    (consumer / "Package.swift").write_text("""// swift-tools-version: 5.9
+import PackageDescription
+let package = Package(name: "Smoke", dependencies: [.package(path: "../staged")],
+    targets: [.executableTarget(name: "Smoke",
+        dependencies: [.product(name: "GitWrapper", package: "staged")])])
+""")
+    (app / "main.swift").write_text('import GitWrapper\nprecondition(String(cString: pinned_version()) == "1.7.19")\n')
+    env = block_cmake(work)
+    for configuration in ("debug", "release"):
+        subprocess.run(["swift", "run", "--package-path", str(consumer), "-c", configuration, "Smoke"],
+                       env=env, check=True)
+    print("PASS: commit-pinned HTTPS Git FetchContent (debug and release)", flush=True)
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="cmake2spm-fetch-") as scratch:
         verify(Path(scratch) / "c")
@@ -605,3 +667,4 @@ if __name__ == "__main__":
         verify_nested(Path(scratch) / "nested")
         verify_nested(Path(scratch) / "shared", shared=True)
         verify_nested_public_header(Path(scratch) / "nested-public-header")
+        verify_pinned_git(Path(scratch) / "git")

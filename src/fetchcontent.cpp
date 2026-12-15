@@ -35,7 +35,7 @@ function(_cmake2spm_observe method name)
   math(EXPR last "${ARGC} - 1")
   foreach(i RANGE 2 "${last}")
     set(token "${ARGV${i}}")
-    if(token MATCHES "^(URL|URL_HASH|SOURCE_DIR|BINARY_DIR|DOWNLOAD_EXTRACT_TIMESTAMP)$")
+    if(token MATCHES "^(URL|URL_HASH|SOURCE_DIR|BINARY_DIR|DOWNLOAD_EXTRACT_TIMESTAMP|GIT_REPOSITORY|GIT_TAG|GIT_SUBMODULES|GIT_SUBMODULES_RECURSE)$")
       if(token IN_LIST keywords)
         message(FATAL_ERROR "--auto-fetchcontent cannot use duplicate declaration keys")
       endif()
@@ -45,12 +45,33 @@ function(_cmake2spm_observe method name)
   # CMake can insert this separator between default paths and declared arguments.
   cmake_parse_arguments(PARSE_ARGV 2 dep
     "EXTERNALPROJECT_INTERNAL_ARGUMENT_SEPARATOR"
-    "SOURCE_DIR;BINARY_DIR;DOWNLOAD_EXTRACT_TIMESTAMP;URL;URL_HASH" "")
-  string(LENGTH "${dep_URL_HASH}" hash_length)
-  if(dep_UNPARSED_ARGUMENTS OR dep_KEYWORDS_MISSING_VALUES
-     OR NOT dep_URL MATCHES "^https://[A-Za-z0-9.-]+/[A-Za-z0-9/_.%+~-]+$"
-     OR NOT dep_URL_HASH MATCHES "^SHA256=[0-9a-fA-F]+$" OR NOT hash_length EQUAL 71)
-    message(FATAL_ERROR "--auto-fetchcontent requires a single HTTPS URL and a SHA256 URL_HASH with no custom download options")
+    "SOURCE_DIR;BINARY_DIR;DOWNLOAD_EXTRACT_TIMESTAMP;URL;URL_HASH;GIT_REPOSITORY;GIT_TAG;GIT_SUBMODULES;GIT_SUBMODULES_RECURSE" "")
+  if(dep_UNPARSED_ARGUMENTS OR dep_KEYWORDS_MISSING_VALUES)
+    message(FATAL_ERROR "--auto-fetchcontent does not support custom download options")
+  endif()
+  set(observation "${name}")
+  if("GIT_REPOSITORY" IN_LIST keywords OR "GIT_TAG" IN_LIST keywords
+     OR "GIT_SUBMODULES" IN_LIST keywords OR "GIT_SUBMODULES_RECURSE" IN_LIST keywords)
+    string(LENGTH "${dep_GIT_TAG}" commit_length)
+    if("URL" IN_LIST keywords OR "URL_HASH" IN_LIST keywords OR "DOWNLOAD_EXTRACT_TIMESTAMP" IN_LIST keywords
+       OR NOT dep_GIT_REPOSITORY MATCHES "^https://[A-Za-z0-9.-]+/[A-Za-z0-9/_.+~-]+[.]git$"
+       OR NOT dep_GIT_TAG MATCHES "^[0-9a-fA-F]+$" OR NOT commit_length EQUAL 40)
+      message(FATAL_ERROR "--auto-fetchcontent Git requires one HTTPS Git URL and a full commit SHA")
+    endif()
+    if(NOT "GIT_SUBMODULES" IN_LIST keywords OR NOT "${dep_GIT_SUBMODULES}" STREQUAL ""
+       OR ("GIT_SUBMODULES_RECURSE" IN_LIST keywords AND NOT "${dep_GIT_SUBMODULES_RECURSE}" STREQUAL "FALSE"))
+      message(FATAL_ERROR "--auto-fetchcontent Git requires explicit GIT_SUBMODULES \"\" and no recursion")
+    endif()
+    string(TOLOWER "${dep_GIT_TAG}" git_commit)
+    set(observation "${name}|${git_commit}|${dep_GIT_REPOSITORY}")
+    string(SHA256 identity "git|${git_commit}|${dep_GIT_REPOSITORY}")
+  else()
+    string(LENGTH "${dep_URL_HASH}" hash_length)
+    if(NOT dep_URL MATCHES "^https://[A-Za-z0-9.-]+/[A-Za-z0-9/_.%+~-]+$"
+       OR NOT dep_URL_HASH MATCHES "^SHA256=[0-9a-fA-F]+$" OR NOT hash_length EQUAL 71)
+      message(FATAL_ERROR "--auto-fetchcontent requires a single HTTPS URL and a SHA256 URL_HASH with no custom download options")
+    endif()
+    string(SHA256 identity "archive|${dep_URL}|${dep_URL_HASH}|${dep_DOWNLOAD_EXTRACT_TIMESTAMP}")
   endif()
   set(base "${CMAKE_BINARY_DIR}/_deps")
   if(NOT FETCHCONTENT_BASE_DIR STREQUAL base
@@ -65,7 +86,6 @@ function(_cmake2spm_observe method name)
   include(FetchContent)
   FetchContent_GetProperties("${name}" POPULATED was_populated
     SOURCE_DIR materialized_source BINARY_DIR materialized_build)
-  string(SHA256 identity "${dep_URL}|${dep_URL_HASH}|${dep_DOWNLOAD_EXTRACT_TIMESTAMP}")
   if(lower IN_LIST names)
     get_property(previous GLOBAL PROPERTY "_cmake2spm_fetch_identity_${lower}")
     if(NOT previous STREQUAL identity OR NOT was_populated
@@ -87,7 +107,7 @@ function(_cmake2spm_observe method name)
   endif()
   set_property(GLOBAL PROPERTY "_cmake2spm_fetch_identity_${lower}" "${identity}")
   set_property(GLOBAL APPEND PROPERTY _cmake2spm_fetch_names "${lower}")
-  file(APPEND "${seen}" "${name}\n")
+  file(APPEND "${seen}" "${observation}\n")
 endfunction()
 cmake_language(SET_DEPENDENCY_PROVIDER _cmake2spm_observe
   SUPPORTED_METHODS FETCHCONTENT_MAKEAVAILABLE_SERIAL)
@@ -132,7 +152,12 @@ Strings acquire_fetchcontent(const fs::path &root, const fs::path &cmake_root, c
     Strings specs;
     std::set<std::string> names;
     if (!fs::create_directory(destination)) fail("Cannot stage the acquired FetchContent dependencies.");
-    while (std::getline(observation, name)) {
+    std::string row;
+    static const std::regex git_row(R"(^([A-Za-z][A-Za-z0-9_]*)[|]([0-9a-f]{40})[|](https://[A-Za-z0-9.-]+/[A-Za-z0-9/_.+~-]+[.]git)$)");
+    while (std::getline(observation, row)) {
+        std::smatch git_fields;
+        const bool git = std::regex_match(row, git_fields, git_row);
+        name = git ? git_fields[1].str() : row;
         if (!std::regex_match(name, std::regex("[A-Za-z][A-Za-z0-9_]*")))
             fail("Invalid FetchContent dependency observation.");
         auto lower = name;
@@ -142,6 +167,7 @@ Strings acquire_fetchcontent(const fs::path &root, const fs::path &cmake_root, c
         if (source != fs::weakly_canonical(source) || !fs::is_directory(source) ||
             !fs::is_regular_file(fs::symlink_status(source / "CMakeLists.txt")))
             fail("CMake did not materialize the declared dependency at the expected source directory.");
+        if (git) verify_git_snapshot(source, git_fields[2].str(), git_fields[3].str());
         const auto staged = destination / lower;
         if (!fs::create_directory(staged)) fail("Cannot stage the acquired FetchContent dependency.");
         copy_checkout(source, staged, {});
