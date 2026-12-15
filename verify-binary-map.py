@@ -401,6 +401,109 @@ let package = Package(name: "Smoke", dependencies: [.package(path: "../staged")]
     print("PASS: in-tree SDK module retains binary and fetched Git links", flush=True)
 
 
+def verify_fetched_binary_payload(root):
+    """Keep CMake's archive acquisition separate from SwiftPM's binary target."""
+    fixture = Path(__file__).resolve().parent / "tests" / "fixtures" / "xcframework" / "remote-number.zip"
+    checksum = "1fd5dc5eb3cf077769f53435e12b4ee3faa2cabd6861c52ce2b238c98c7e3f4e"
+    url = "https://raw.githubusercontent.com/NakaokaRei/cmake2spm/3c9e933bfbcdd073c5d89a62af138b7580360e3d/tests/fixtures/xcframework/remote-number.zip"
+    assert hashlib.sha256(fixture.read_bytes()).hexdigest() == checksum
+    arch = platform.machine() if platform.system() == "Darwin" else "arm64"
+    slice_path = f"macos-{arch}"
+    archive = f"{slice_path}/libRemoteNumber.a"
+    src = root / "source"
+    (src / "include").mkdir(parents=True)
+    with ZipFile(fixture) as payload:
+        payload.extractall(src / "Vendor")
+    bundle = "Vendor/RemoteNumber.xcframework"
+    original = (src / bundle / archive).read_bytes()
+    (src / "include" / "asset_api.h").write_text("int asset_answer(void);\n")
+    (src / "asset.c").write_text(
+        '#include <RemoteNumber.h>\nint asset_answer(void) { return remotenumber_value(); }\n')
+    recipe = src / "CMakeLists.txt"
+    cmake = f"""cmake_minimum_required(VERSION 4.5)
+project(AssetFixture LANGUAGES C)
+include(FetchContent)
+FetchContent_Declare(asset URL "{url}" URL_HASH SHA256={checksum})
+FetchContent_MakeAvailable(asset)
+FetchContent_MakeAvailable(asset)
+find_library(asset_library NAMES RemoteNumber PATHS "${{asset_SOURCE_DIR}}/{slice_path}" NO_DEFAULT_PATH REQUIRED)
+add_library(AssetFixture STATIC asset.c)
+target_include_directories(AssetFixture PUBLIC include PRIVATE "${{CMAKE_CURRENT_SOURCE_DIR}}/{bundle}/{slice_path}/Headers")
+target_link_libraries(AssetFixture PRIVATE "${{asset_library}}")
+"""
+    recipe.write_text(cmake)
+    mapping = root / "map.json"
+    converter = os.environ.get("CMAKE2SPM_BIN", str(Path(__file__).resolve().parent / "build" / "cmake2spm"))
+    args = [converter, str(src), "AssetFixture", "--headers", "include",
+            f"-DCMAKE_OSX_ARCHITECTURES={arch}", "-DCMAKE_BUILD_TYPE=SwiftPM"]
+    auto = ["--auto-fetchcontent"]
+    mapped = ["--package-map", str(mapping)]
+    automatic_path = "SwiftPMFetchContent/asset"
+    manual_path = "manual-assets/asset"
+    manual = ["--fetchcontent-source", f"asset={manual_path}"]
+
+    def write_map(path):
+        mapping.write_text(json.dumps({f"file:{path}/{archive}": {"binaryTarget": {"path": bundle}}}))
+
+    def reject(name, expected, options):
+        dest = root / name
+        result = subprocess.run([*args, *options, "--stage-dir", str(dest)],
+                                text=True, capture_output=True, timeout=120)
+        assert result.returncode and not dest.exists(), result.stderr
+        assert expected in result.stderr, result.stderr
+
+    write_map(automatic_path)
+    staged = root / "staged"
+    run(*args, *auto, *mapped, "--stage-dir", str(staged), timeout=120)
+    assert (staged / automatic_path / archive).read_bytes() == original
+    assert not (staged / automatic_path / "CMakeLists.txt").exists()
+    manifest = (staged / "Package.swift").read_text()
+    assert 'dependencies: ["RemoteNumber"]' in manifest and "SwiftPMFetchContent" not in manifest
+    package = json.loads(run("swift", "package", "--package-path", str(staged), "dump-package",
+                             stdout=subprocess.PIPE, timeout=60).stdout)
+    assert {target["name"]: target["type"] for target in package["targets"]} == {
+        "AssetFixture": "regular", "RemoteNumber": "binary"}
+
+    shutil.copytree(staged / automatic_path, src / manual_path)
+    write_map(manual_path)
+    manual_staged = root / "manual"
+    run(*args, *manual, *mapped, "--stage-dir", str(manual_staged), timeout=120)
+    assert (manual_staged / "Package.swift").read_text() == manifest
+
+    reject("no-map", "requires an existing source subdirectory", manual)
+    reject("no-auto-map", "explicitly mapped binary payload", auto)
+    recipe.write_text(cmake.replace('"${asset_library}"', "m").replace(
+        f' PRIVATE "${{CMAKE_CURRENT_SOURCE_DIR}}/{bundle}/{slice_path}/Headers"', ""))
+    reject("unused-map", "unused binaryTarget mapping", [*manual, *mapped])
+    recipe.write_text(cmake)
+    (src / manual_path / archive).write_bytes(original + b"\n")
+    reject("different-archive", "raw archive differs", [*manual, *mapped])
+
+    if platform.system() == "Darwin":
+        # Neither CMake nor the acquired payload is needed by the SwiftPM consumer.
+        shutil.rmtree(staged / automatic_path)
+        (staged / "CMakeLists.txt").unlink()
+        consumer = root / "consumer"
+        app = consumer / "Sources" / "Smoke"
+        app.mkdir(parents=True)
+        (consumer / "Package.swift").write_text("""// swift-tools-version: 5.9
+import PackageDescription
+let package = Package(name: "Smoke", dependencies: [.package(path: "../staged")],
+    targets: [.executableTarget(name: "Smoke",
+        dependencies: [.product(name: "AssetFixture", package: "staged")])])
+""")
+        (app / "main.swift").write_text("import AssetFixture\nprecondition(asset_answer() == 42)\n")
+        blocker = root / "no-cmake"
+        blocker.mkdir()
+        (blocker / "cmake").write_text("#!/bin/sh\nexit 99\n")
+        (blocker / "cmake").chmod(0o755)
+        env = os.environ.copy()
+        env["PATH"] = str(blocker) + os.pathsep + env["PATH"]
+        for config in ("debug", "release"):
+            run("swift", "run", "--package-path", str(consumer), "-c", config, "Smoke", env=env, timeout=120)
+    print("PASS: pinned binary payload with verified archive mapping and failure controls", flush=True)
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="cmake2spm-binary-") as scratch:
         verify(Path(scratch).resolve())
@@ -411,3 +514,5 @@ if __name__ == "__main__":
             verify_pinned_remote(Path(scratch).resolve())
     with tempfile.TemporaryDirectory(prefix="cmake2spm-fetch-binary-") as scratch:
         verify_fetched_source_and_binary(Path(scratch).resolve())
+    with tempfile.TemporaryDirectory(prefix="cmake2spm-binary-payload-") as scratch:
+        verify_fetched_binary_payload(Path(scratch).resolve())

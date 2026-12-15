@@ -13,6 +13,12 @@ namespace cmake2spm {
 
 namespace {
 
+bool contains_explicit_archive(const fs::path &source, const std::vector<fs::path> &archives) {
+    return std::any_of(archives.begin(), archives.end(), [&](const auto &archive) {
+        return within(source, archive);
+    });
+}
+
 // Observe the effective declaration without fulfilling it: CMake performs the
 // actual download, checksum verification, extraction, and add_subdirectory.
 constexpr const char *provider = R"cmake(
@@ -93,7 +99,6 @@ function(_cmake2spm_observe method name)
        OR NOT materialized_build STREQUAL dep_BINARY_DIR
        OR NOT IS_DIRECTORY "${dep_SOURCE_DIR}"
        OR NOT IS_DIRECTORY "${dep_BINARY_DIR}"
-       OR NOT EXISTS "${dep_SOURCE_DIR}/CMakeLists.txt"
        OR IS_SYMLINK "${dep_SOURCE_DIR}/CMakeLists.txt")
       message(FATAL_ERROR "--auto-fetchcontent repeated request does not match a verified dependency")
     endif()
@@ -115,7 +120,8 @@ cmake_language(SET_DEPENDENCY_PROVIDER _cmake2spm_observe
 
 } // namespace
 
-Strings acquire_fetchcontent(const fs::path &root, const fs::path &cmake_root, const Strings &defines) {
+Strings acquire_fetchcontent(const fs::path &root, const fs::path &cmake_root, const Strings &defines,
+                              const std::vector<fs::path> &explicit_archives) {
     if (cmake_root != root)
         fail("--auto-fetchcontent requires a root CMakeLists.txt.");
     if (const auto *toolchain = std::getenv("CMAKE_TOOLCHAIN_FILE"); toolchain && *toolchain)
@@ -164,11 +170,14 @@ Strings acquire_fetchcontent(const fs::path &root, const fs::path &cmake_root, c
         for (auto &c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
         if (!names.insert(lower).second) fail("Duplicate FetchContent dependency observation.");
         const auto source = base / (lower + "-src");
-        if (source != fs::weakly_canonical(source) || !fs::is_directory(source) ||
-            !fs::is_regular_file(fs::symlink_status(source / "CMakeLists.txt")))
-            fail("CMake did not materialize the declared dependency at the expected source directory.");
-        if (git) verify_git_snapshot(source, git_fields[2].str(), git_fields[3].str());
         const auto staged = destination / lower;
+        const auto cmake_file = fs::symlink_status(source / "CMakeLists.txt");
+        const bool binary_only = !git && cmake_file.type() == fs::file_type::not_found &&
+            contains_explicit_archive(staged, explicit_archives);
+        if (source != fs::weakly_canonical(source) || !fs::is_directory(source) ||
+            (!fs::is_regular_file(cmake_file) && !binary_only))
+            fail("CMake did not materialize a source dependency or explicitly mapped binary payload.");
+        if (git) verify_git_snapshot(source, git_fields[2].str(), git_fields[3].str());
         if (!fs::create_directory(staged)) fail("Cannot stage the acquired FetchContent dependency.");
         copy_checkout(source, staged, {});
         specs.push_back(name + "=" + staged.lexically_relative(root).generic_string());
@@ -178,7 +187,8 @@ Strings acquire_fetchcontent(const fs::path &root, const fs::path &cmake_root, c
 }
 
 std::vector<FetchContentSource> prepare_fetchcontent(const Strings &specs, const fs::path &root,
-                                                     const fs::path &build, Strings &defines) {
+                                                     const fs::path &build, Strings &defines,
+                                                     const std::vector<fs::path> &explicit_archives) {
     if (specs.empty()) return {};
     for (const auto &d : defines) {
         const auto start = d.find_first_not_of(" \t\r\n");
@@ -199,16 +209,23 @@ std::vector<FetchContentSource> prepare_fetchcontent(const Strings &specs, const
         auto candidate = (root / relative).lexically_normal();
         if (!candidate.has_filename()) candidate = candidate.parent_path();
         const auto source = fs::weakly_canonical(candidate);
+        const auto cmake_file = fs::symlink_status(source / "CMakeLists.txt");
+        const bool binary_only = cmake_file.type() == fs::file_type::not_found &&
+            contains_explicit_archive(source, explicit_archives);
         if (source == root || source != candidate || !within(root, source)
-            || !fs::is_directory(source) || !fs::is_regular_file(source / "CMakeLists.txt"))
+            || !fs::is_directory(source) || (!fs::is_regular_file(cmake_file) && !binary_only))
             fail("--fetchcontent-source requires an existing source subdirectory in the staged project.");
         if (source.string().find(';') != std::string::npos || build.string().find(';') != std::string::npos)
             fail("--fetchcontent-source cannot use semicolons in CMake paths.");
         std::string upper = name, lower = name;
         for (auto &c : upper) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
         for (auto &c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        for (const auto &other : sources)
+            if ((binary_only || other.binary_only) &&
+                (within(source, other.source) || within(other.source, source)))
+                fail("FetchContent binary payloads must use distinct, non-overlapping directories.");
         defines.push_back("FETCHCONTENT_SOURCE_DIR_" + upper + ":PATH=" + source.string());
-        sources.push_back({source, base / (lower + "-build")});
+        sources.push_back({source, base / (lower + "-build"), binary_only});
     }
     defines.push_back("FETCHCONTENT_BASE_DIR:PATH=" + base.string());
     defines.push_back("FETCHCONTENT_FULLY_DISCONNECTED:BOOL=ON");

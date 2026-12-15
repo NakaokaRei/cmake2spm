@@ -396,8 +396,17 @@ staging mode `--fetchcontent-source` also accepts binary-only mappings.
 CMake still acquires the source dependency. SwiftPM receives a source target
 and a separate binary target. Binary maps must still name an existing
 XCFramework whose archive matches CMake's link input. This does not support
-an acquired FetchContent project used only to deliver binaries, an unmapped
-binary, or fetched sources that link back into project-owned libraries.
+unmapped binaries or fetched sources that link back into project-owned libraries.
+
+For an HTTPS archive pinned by SHA256 that only ships binaries (no root
+`CMakeLists.txt`), CMake can fetch it and link the archive via `find_library`.
+Add a `file:SwiftPMFetchContent/<lowercase-name>/<archive-path>` entry in
+`--package-map` pointing to an existing XCFramework. The converter verifies
+the direct link and matches the linked archive byte-for-byte to the selected
+XCFramework slice. SwiftPM links the XCFramework as a `.binaryTarget`; the
+fetched archive does not create a source target. This does not turn an
+arbitrary archive into an XCFramework. Manually staged binary payloads can
+use their actual project-relative path as the `file:` key.
 
 ### Use a previously generated header from the source tree
 
