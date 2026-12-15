@@ -172,7 +172,7 @@ Strings acquire_fetchcontent(const fs::path &root, const fs::path &cmake_root, c
         const auto source = base / (lower + "-src");
         const auto staged = destination / lower;
         const auto cmake_file = fs::symlink_status(source / "CMakeLists.txt");
-        const bool binary_only = !git && cmake_file.type() == fs::file_type::not_found &&
+        const bool binary_only = cmake_file.type() == fs::file_type::not_found &&
             contains_explicit_archive(staged, explicit_archives);
         if (source != fs::weakly_canonical(source) || !fs::is_directory(source) ||
             (!fs::is_regular_file(cmake_file) && !binary_only))
