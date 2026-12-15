@@ -39,6 +39,8 @@ jobs:
           cmake --build build --parallel
       - name: Build and run repository examples
         run: python tests/verify-examples.py
+      - name: Verify private header-only INTERFACE libraries
+        run: python tests/verify-private-interfaces.py
       - name: Verify the bundled C fixture
         run: sh verify.sh
       - name: Test C, C++ and staged libraries with SwiftPM

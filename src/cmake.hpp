@@ -23,6 +23,7 @@ Json read_reply(const fs::path &path);
 bool populated(const Json &obj, const std::string &key);
 bool plain_imported_zlib(const Json &target);
 bool plain_imported_library(const Json &target);
+void add_private_interface_probe(const fs::path &build, Strings &defines);
 bool is_direct_link(const Json &target, const Json &link);
 Strings split_flags(const std::string &flags);
 void strip_native_arch(Strings &flags);
