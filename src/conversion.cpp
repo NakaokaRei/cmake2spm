@@ -312,14 +312,15 @@ void convert(const Options &o) {
                                     artifacts.size() != 1)
                                     fail("Expected a staged XCFramework and one CMake archive for: " + name);
                                 const fs::path archive = artifacts.front().at("path").get<std::string>();
-                                if (archive != fs::weakly_canonical(archive) || !within(bundle, archive) ||
-                                    archive.parent_path().parent_path() != bundle ||
+                                if (archive != fs::weakly_canonical(archive) || !within(root, archive) ||
                                     archive.extension() != ".a" || !fs::is_regular_file(archive))
-                                    fail("CMake archive must be a slice within the mapped XCFramework: " + name);
+                                    fail("CMake archive must be a canonical static archive inside the staged project: " + name);
                                 auto slice = binary_slices.find(bundle);
                                 if (slice == binary_slices.end())
                                     slice = binary_slices.emplace(bundle, read_macos_binary_slice(bundle, binary_arch)).first;
-                                if (slice->second.archive != archive)
+                                if (slice->second.archive.extension() != ".a" ||
+                                    (within(bundle, archive) && slice->second.archive != archive) ||
+                                    !archives_match(archive, slice->second.archive))
                                     fail("CMake archive does not match the selected XCFramework slice: " + name);
                                 for (const auto &include : imported.value("interfaceIncludes", Json::array())) {
                                     const fs::path path = include.at("path").get<std::string>();
