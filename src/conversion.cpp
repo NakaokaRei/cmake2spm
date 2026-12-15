@@ -48,6 +48,22 @@ void convert(const Options &o) {
         modulemap += "  export *\n}\n";
     }
 
+    std::map<std::string, std::set<fs::path>> supplied_headers;
+    std::set<std::string> used_header_utilities;
+    for (const auto &entry : o.prebuilt_headers) {
+        const auto equals = entry.find('=');
+        const auto utility = entry.substr(0, equals);
+        if (equals == std::string::npos ||
+            !std::regex_match(utility, std::regex("[A-Za-z0-9_.+-]+")))
+            fail("Expected --prebuilt-header UTILITY=HEADER.");
+        const fs::path relative = entry.substr(equals + 1);
+        const auto file = root / relative;
+        if (relative.is_absolute() || file != fs::weakly_canonical(file) || !within(root, file) ||
+            !header_extension(file) || !fs::is_regular_file(file))
+            fail("Prebuilt header must already exist as a regular file in the staged source tree.");
+        if (!supplied_headers[utility].insert(file).second)
+            fail("Duplicate prebuilt header for " + utility);
+    }
     const auto mappings = read_package_map(o.package_map);
     const auto &package_map = mappings.package;
     const auto &binaries = mappings.binaries;
@@ -213,9 +229,35 @@ void convert(const Options &o) {
                 if (!pending_objects.insert(path).second)
                     fail("Multiple dependencies claim the same object artifact: " + path.string());
         }
-        for (const auto &edge : target.value("orderDependencies", Json::array()))
-            if (!object_ids.count(edge.at("id").get<std::string>()))
-                fail("Unsupported non-link build dependency: " + edge.at("id").get<std::string>());
+        std::set<std::string> ignored_utilities;
+        std::set<fs::path> required_prebuilt_headers;
+        for (const auto &edge : target.value("orderDependencies", Json::array())) {
+            const auto dependency = edge.at("id").get<std::string>();
+            if (object_ids.count(dependency)) continue;
+            if (!supplied_headers.empty() && edge.contains("backtrace")) {
+                const auto utility_entry = entries.find(dependency);
+                if (utility_entry != entries.end()) {
+                    const auto &backtrace = target.at("backtraceGraph");
+                    const auto &node = backtrace.at("nodes").at(edge.at("backtrace").get<std::size_t>());
+                    const auto utility = read_reply(reply_file(reply, utility_entry->second));
+                    const auto name = utility.at("name").get<std::string>();
+                    const auto declared = supplied_headers.find(name);
+                    if (declared != supplied_headers.end() && utility.at("type") == "UTILITY" &&
+                        node.contains("command") &&
+                        backtrace.at("commands").at(node.at("command").get<std::size_t>()) == "add_dependencies" &&
+                        !populated(utility, "dependencies") && !populated(utility, "orderDependencies") &&
+                        !populated(utility, "linkLibraries") && !populated(utility, "interfaceLinkLibraries") &&
+                        !populated(utility, "compileGroups") && !populated(utility, "compileDependencies") &&
+                        !populated(utility, "fileDependencies") && !populated(utility, "artifacts")) {
+                        ignored_utilities.insert(dependency);
+                        used_header_utilities.insert(name);
+                        required_prebuilt_headers.insert(declared->second.begin(), declared->second.end());
+                        continue;
+                    }
+                }
+            }
+            fail("Unsupported non-link build dependency: " + dependency);
+        }
         std::map<std::string, std::size_t> binary_links;
         std::map<fs::path, std::pair<std::size_t, bool>> binary_includes;
         std::set<std::size_t> mapped_link_sites, fetch_link_sites;
@@ -355,6 +397,11 @@ void convert(const Options &o) {
                     fail("FetchContent interface-only dependency is not a proven direct link.");
         if (package_map && id == selected_id && (mapped_package_id.empty() || mapped_link_sites.empty()))
             fail("Selected CMake target does not directly link the mapped import: " + package_map->cmake_target);
+        if (!ignored_utilities.empty())
+            for (const auto *key : {"compileDependencies", "interfaceCompileDependencies"})
+                for (const auto &edge : target.value(key, Json::array()))
+                    if (ignored_utilities.count(edge.at("id").get<std::string>()))
+                        fail("Prebuilt header utility may not also be a compile dependency.");
         if (package_map || !binaries.empty() || has_fetch) {
             for (const auto *key : {"compileDependencies", "interfaceCompileDependencies"}) {
                 for (const auto &edge : target.value(key, Json::array())) {
@@ -367,7 +414,7 @@ void convert(const Options &o) {
         }
         for (const auto &entry : target.value("dependencies", Json::array())) {
             const auto dependency_id = entry.at("id").get<std::string>();
-            if (result.reachable.count(dependency_id) == 0)
+            if (result.reachable.count(dependency_id) == 0 && !ignored_utilities.count(dependency_id))
                 fail("Unsupported non-link build dependency: " + dependency_id);
         }
         if (result.executable)
@@ -407,6 +454,15 @@ void convert(const Options &o) {
         const auto groups = target.value("compileGroups", Json::array());
         if (groups.size() != 1) fail("Expected exactly one homogeneous C or C++ compile group.");
         const auto &group = groups.at(0);
+        for (const auto &file : required_prebuilt_headers) {
+            const auto includes = group.value("includes", Json::array());
+            const bool exposed = std::any_of(includes.begin(), includes.end(), [&](const Json &include) {
+                const auto dir = fs::weakly_canonical(include.at("path").get<std::string>());
+                return within(root, dir) && within(dir, file) && !include.value("isSystem", false);
+            });
+            if (!exposed || file != fs::weakly_canonical(file) || !fs::is_regular_file(file))
+                fail("Prebuilt header must remain in an evaluated include directory of its direct consumer.");
+        }
         const auto language = group.at("language").get<std::string>();
         if (language != "C" && language != "CXX") fail("Expected a C or C++ compile group.");
         if (result.executable && target.at("link").value("language", "") != language)
@@ -593,6 +649,8 @@ void convert(const Options &o) {
     };
 
     const auto &primary = analyze(selected_id, false);
+    if (used_header_utilities.size() != supplied_headers.size())
+        fail("An explicitly named prebuilt-header utility has no verified order-only dependency.");
     if (used_binaries.size() != binaries.size()) fail("--package-map contains an unused binaryTarget mapping.");
     if (!o.fetch_generated_headers.empty() && !fetch_generated_used_by_owner)
         fail("The FetchContent target does not compile with its generated header directory.");
