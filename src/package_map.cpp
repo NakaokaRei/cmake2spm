@@ -109,7 +109,7 @@ PackageMappings read_package_map(const fs::path &path) {
             fail("--package-map requires a valid CMake imported target name.");
         if (entry->is_object() && entry->contains("binaryTarget")) {
             const auto &binary = entry->at("binaryTarget");
-            if (entry->size() != 1 || !binary.is_object() || binary.size() != 1 ||
+            if (entry->size() != 1 || !binary.is_object() ||
                 !binary.contains("path") || !binary.at("path").is_string())
                 fail("--package-map binaryTarget requires a relative XCFramework path.");
             const fs::path bundle = binary.at("path").get<std::string>();
@@ -121,7 +121,26 @@ PackageMappings read_package_map(const fs::path &path) {
                 if (component == "." || component == ".." || component.empty() ||
                     !std::regex_match(component.string(), std::regex("[A-Za-z0-9_. -]+")))
                     fail("--package-map binaryTarget path must stay inside the package.");
-            mappings.binaries.emplace(name, BinaryMapping{module, bundle});
+            BinaryMapping mapping{module, bundle, {}, {}, {}};
+            if (binary.size() != 1) {
+                if (binary.size() != 4 || !binary.contains("url") || !binary.at("url").is_string() ||
+                    !binary.contains("checksum") || !binary.at("checksum").is_string() ||
+                    !binary.contains("verificationZip") || !binary.at("verificationZip").is_string())
+                    fail("A remote binaryTarget requires path, url, checksum and verificationZip.");
+                mapping.url = binary.at("url").get<std::string>();
+                mapping.checksum = binary.at("checksum").get<std::string>();
+                const fs::path zip = binary.at("verificationZip").get<std::string>();
+                if (!std::regex_match(mapping.url, std::regex(R"(https://[A-Za-z0-9.-]+(/[A-Za-z0-9._~-]+)*(/[A-Za-z0-9._~-]+[.]zip))")) ||
+                    !std::regex_match(mapping.checksum, std::regex("[0-9a-f]{64}")))
+                    fail("A remote binaryTarget requires a simple HTTPS ZIP URL and a lowercase SHA256 checksum.");
+                if (zip.empty() || zip.extension() != ".zip")
+                    fail("verificationZip must name a ZIP file.");
+                const auto candidate = fs::absolute(path.parent_path() / zip).lexically_normal();
+                if (candidate != fs::weakly_canonical(candidate) || !fs::is_regular_file(candidate))
+                    fail("verificationZip must be an existing regular file with no symlink components.");
+                mapping.verification_zip = candidate;
+            }
+            mappings.binaries.emplace(name, std::move(mapping));
             continue;
         }
         if (mappings.package) fail("--package-map supports at most one Git package mapping.");

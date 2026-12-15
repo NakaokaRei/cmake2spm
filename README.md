@@ -301,8 +301,16 @@ If the import publishes headers, they must be the slice's `Headers` directory
 and provide the appropriate module map. The converter emits one local binary
 target per mapping and preserves the direct link on the consuming source target.
 No absolute library or header paths are emitted. Use `--stage-dir` to produce
-a standalone package copy. This mode does not turn a bare `.a` into an
-XCFramework or resolve remote binary archives.
+a standalone package copy. This mode does not turn a bare `.a` into an XCFramework.
+
+To emit a remote binary target, add `url` (an HTTPS ZIP URL), `checksum`
+(the ZIP's SHA256), and `verificationZip` (a local copy of that ZIP, relative
+to the mapping file or absolute). Keep `path` as the local XCFramework
+CMake uses. During conversion, Python 3 checks the ZIP checksum and verifies
+that every regular file matches that local XCFramework without extracting
+the archive. Only the URL and checksum appear in the manifest. Conversion
+does not download or publish the binary, and the staging copy retains the
+original local inputs. SwiftPM downloads the ZIP when the package is built.
 
 Internal library names normalize hyphens to underscores. Distinct CMake targets
 that normalize to the same SwiftPM name still fail.

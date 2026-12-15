@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Build test XCFrameworks from public synthetic sources, never checked-in binaries."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -8,6 +9,7 @@ import plistlib
 import shutil
 import subprocess
 import tempfile
+from zipfile import ZipFile
 
 
 def run(*args, **kwargs):
@@ -112,11 +114,45 @@ let package = Package(name: "Smoke", dependencies: [.package(path: "../staged")]
         for config in ("debug", "release"):
             run("swift", "run", "--package-path", str(consumer), "-c", config, "Smoke", timeout=120)
 
+    verification_zip = work / "First.zip"
+    first_bundle = parent / "Vendor" / "First.xcframework"
+    def write_verification_zip(*, change_header=False):
+        with ZipFile(verification_zip, "w") as zip_file:
+            for file in sorted(first_bundle.rglob("*")):
+                if file.is_file():
+                    data = file.read_bytes()
+                    if change_header and file.name == "First.h":
+                        data = data.replace(b"first_value", b"other_value")
+                    zip_file.writestr(file.relative_to(first_bundle.parent).as_posix(), data)
+        return hashlib.sha256(verification_zip.read_bytes()).hexdigest()
+
+    url = "https://example.invalid/releases/First.zip"
+    checksum = write_verification_zip()
+    remote = {**entries, "First::Binary": {"binaryTarget": {
+        "path": "Vendor/First.xcframework", "url": url, "checksum": checksum,
+        "verificationZip": verification_zip.name,
+    }}}
+    mapping.write_text(json.dumps(remote))
+    remote_stage = work / "remote"
+    run(*command, "--stage-dir", str(remote_stage))
+    remote_package = json.loads(run("swift", "package", "--package-path", str(remote_stage),
+                                    "dump-package", capture_output=True).stdout)
+    first = next(target for target in remote_package["targets"] if target["name"] == "First")
+    assert first["type"] == "binary" and first["url"] == url and first["checksum"] == checksum
+    text = (remote_stage / "Package.swift").read_text()
+    assert str(work) not in text and "Vendor/First.xcframework" not in text
+
     def reject(receipt):
         rejected = work / "rejected"
         result = subprocess.run([*command, "--stage-dir", str(rejected)], capture_output=True, text=True)
         assert result.returncode and not rejected.exists() and receipt in result.stderr, result.stderr
 
+    remote["First::Binary"]["binaryTarget"]["checksum"] = "0" * 64
+    mapping.write_text(json.dumps(remote))
+    reject("SHA256 checksum mismatch")
+    remote["First::Binary"]["binaryTarget"]["checksum"] = write_verification_zip(change_header=True)
+    mapping.write_text(json.dumps(remote))
+    reject("ZIP file differs from local XCFramework")
     mapping.write_text(json.dumps({**entries, "Unused::Binary": {"binaryTarget": {"path": "Vendor/Extra.xcframework"}}}))
     reject("unused binaryTarget mapping")
     mapping.write_text(json.dumps({**entries, "First::Binary": {"binaryTarget": {"path": "../First.xcframework"}}}))
@@ -144,6 +180,62 @@ let package = Package(name: "Smoke", dependencies: [.package(path: "../staged")]
     print("PASS: transitive local XCFramework mappings and rejected unsafe mappings", flush=True)
 
 
+def verify_pinned_remote(work):
+    """Ensure SwiftPM really downloads and links the same exact archive on macOS."""
+    fixture = Path(__file__).resolve().parent / "tests" / "fixtures" / "xcframework"
+    verification_zip = fixture / "remote-number.zip"
+    checksum = "1fd5dc5eb3cf077769f53435e12b4ee3faa2cabd6861c52ce2b238c98c7e3f4e"
+    assert hashlib.sha256(verification_zip.read_bytes()).hexdigest() == checksum
+    url = "https://raw.githubusercontent.com/NakaokaRei/cmake2spm/3c9e933bfbcdd073c5d89a62af138b7580360e3d/tests/fixtures/xcframework/remote-number.zip"
+    parent = work / "source"
+    (parent / "include").mkdir(parents=True)
+    with ZipFile(verification_zip) as fixture_zip:
+        fixture_zip.extractall(parent / "Vendor")
+    (parent / "CMakeLists.txt").write_text("""cmake_minimum_required(VERSION 4.5)
+project(RemoteFixture LANGUAGES C)
+if(NOT CMAKE_OSX_ARCHITECTURES)
+  set(CMAKE_OSX_ARCHITECTURES "${CMAKE_HOST_SYSTEM_PROCESSOR}")
+endif()
+set(slice_dir "${CMAKE_CURRENT_SOURCE_DIR}/Vendor/RemoteNumber.xcframework/macos-${CMAKE_OSX_ARCHITECTURES}")
+add_library(Remote::Number STATIC IMPORTED)
+set_target_properties(Remote::Number PROPERTIES IMPORTED_LOCATION "${slice_dir}/libRemoteNumber.a"
+    INTERFACE_INCLUDE_DIRECTORIES "${slice_dir}/Headers")
+add_library(RemoteFixture STATIC fixture.c)
+target_link_libraries(RemoteFixture PRIVATE Remote::Number)
+target_include_directories(RemoteFixture PUBLIC include)
+""")
+    (parent / "fixture.c").write_text(
+        '#include <RemoteNumber.h>\nint remote_answer(void) { return remotenumber_value(); }\n')
+    (parent / "include" / "RemoteFixture.h").write_text("int remote_answer(void);\n")
+    mapping = work / "remote.json"
+    mapping.write_text(json.dumps({"Remote::Number": {"binaryTarget": {
+        "path": "Vendor/RemoteNumber.xcframework", "url": url, "checksum": checksum,
+        "verificationZip": str(verification_zip),
+    }}}))
+    converter = os.environ.get("CMAKE2SPM_BIN", str(Path(__file__).resolve().parent / "build" / "cmake2spm"))
+    staged = work / "staged"
+    run(converter, str(parent), "RemoteFixture", "--headers", "include", "--package-map",
+        str(mapping), "--stage-dir", str(staged), f"-DCMAKE_OSX_ARCHITECTURES={platform.machine()}")
+    shutil.rmtree(staged / "Vendor")
+    (staged / "CMakeLists.txt").unlink()
+    consumer = work / "consumer"
+    sources = consumer / "Sources" / "Smoke"
+    sources.mkdir(parents=True)
+    (consumer / "Package.swift").write_text("""// swift-tools-version: 5.9
+import PackageDescription
+let package = Package(name: "Smoke", dependencies: [.package(path: "../staged")],
+    targets: [.executableTarget(name: "Smoke",
+        dependencies: [.product(name: "RemoteFixture", package: "staged")])])
+""")
+    (sources / "main.swift").write_text("import RemoteFixture\nprecondition(remote_answer() == 42)\n")
+    for configuration in ("debug", "release"):
+        run("swift", "run", "--package-path", str(consumer), "-c", configuration, "Smoke", timeout=180)
+    print("PASS: downloaded and linked the checksum-pinned remote XCFramework", flush=True)
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="cmake2spm-binary-") as scratch:
         verify(Path(scratch).resolve())
+    if platform.system() == "Darwin":
+        with tempfile.TemporaryDirectory(prefix="cmake2spm-remote-binary-") as scratch:
+            verify_pinned_remote(Path(scratch).resolve())
