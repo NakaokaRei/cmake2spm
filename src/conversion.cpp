@@ -14,11 +14,12 @@
 #include <string_view>
 #include <system_error>
 #include <utility>
+#include <vector>
 
 namespace cmake2spm {
 
 namespace {
-std::set<fs::path> validate_public_interface_exports(const Json &owner, const Json &interface,
+std::set<fs::path> validate_public_interface_exports(const std::vector<Json> &nodes,
                                        const fs::path &root, const fs::path &build_root,
                                        const std::map<fs::path, fs::path> &exports) {
     const auto include_root = [&](const Json &node) {
@@ -33,14 +34,18 @@ std::set<fs::path> validate_public_interface_exports(const Json &owner, const Js
             fail("Public interface headers must come from ordinary include roots inside the staged project.");
         return path;
     };
-    const auto owner_include = include_root(owner);
-    const auto interface_include = include_root(interface);
-    if (within(owner_include, interface_include) || within(interface_include, owner_include))
-        fail("Public interface include roots must not overlap.");
+    std::set<fs::path> roots;
+    for (const auto &node : nodes) {
+        const auto include = include_root(node);
+        for (const auto &seen : roots)
+            if (within(seen, include) || within(include, seen))
+                fail("Public interface include roots must not overlap.");
+        roots.insert(include);
+    }
     const std::regex portable_path("[A-Za-z0-9_./+-]+");
     std::map<fs::path, fs::path> expected;
     std::map<std::string, fs::path> portable_names;
-    for (const auto &include : {owner_include, interface_include}) {
+    for (const auto &include : roots) {
         bool saw_header = false;
         for (const auto &entry : fs::recursive_directory_iterator(include)) {
             const auto path = entry.path();
@@ -63,8 +68,8 @@ std::set<fs::path> validate_public_interface_exports(const Json &owner, const Js
         if (!saw_header) fail("Expected at least one C header in each public include root.");
     }
     if (expected != exports)
-        fail("--public-interface-headers requires every header in both public include roots to be explicitly exported at its original relative path.");
-    return {owner_include, interface_include};
+        fail("--public-interface-headers requires every header in the public include roots to be explicitly exported at its original relative path.");
+    return roots;
 }
 
 void convert(const Options &o) {
@@ -183,38 +188,41 @@ void convert(const Options &o) {
                fs::is_regular_file(proof) && fs::file_size(proof) == 0;
     };
     std::set<std::string> interfaces_checked, interfaces_active;
-    std::function<void(const std::string &)> prove_private_interface;
-    prove_private_interface = [&](const std::string &id) {
+    std::vector<Json> public_interface_nodes;
+    const std::string interface_scope = o.public_interface_headers ? "public INTERFACE" : "private INTERFACE";
+    std::function<void(const std::string &)> prove_header_only_interface;
+    prove_header_only_interface = [&](const std::string &id) {
         if (interfaces_checked.count(id)) return;
         if (!interfaces_active.insert(id).second)
-            fail("Cycle in private INTERFACE dependencies: " + id);
+            fail("Cycle in " + interface_scope + " dependencies: " + id);
         const auto entry = abstract_entries.find(id);
         if (entry == abstract_entries.end())
-            fail("Private INTERFACE dependency must not link a compiled target: " + id);
+            fail("A " + interface_scope + " dependency must not link a compiled target: " + id);
         const auto node = read_reply(reply_file(reply, entry->second));
         const auto name = node.at("name").get<std::string>();
         if (node.at("type") != "INTERFACE_LIBRARY" || node.value("imported", false) ||
             node.at("id") != id || !has_interface_proof(name))
-            fail("Unsupported private INTERFACE dependency (not proven header-only): " + name);
+            fail("Unsupported " + interface_scope + " dependency (not proven header-only): " + name);
         for (const auto *field : {"artifacts", "archive", "link", "dependencies", "orderDependencies",
                                   "fileDependencies", "objectDependencies", "sources", "interfaceSources",
                                   "interfaceSourceIndexes", "compileGroups", "linkLibraries", "compileDependencies"})
             if (populated(node, field))
-                fail("Unsupported private INTERFACE metadata " + std::string(field) + ": " + name);
+                fail("Unsupported " + interface_scope + " metadata " + field + ": " + name);
         std::set<std::string> link_ids;
         for (const auto &edge : node.value("interfaceLinkLibraries", Json::array())) {
             if (!edge.contains("id") || edge.contains("fragment") || !is_direct_link(node, edge))
-                fail("Unsupported private INTERFACE linker input: " + name);
+                fail("Unsupported " + interface_scope + " linker input: " + name);
             link_ids.insert(edge.at("id").get<std::string>());
         }
         std::set<std::string> compile_ids;
         for (const auto &edge : node.value("interfaceCompileDependencies", Json::array()))
             compile_ids.insert(edge.at("id").get<std::string>());
         if (link_ids != compile_ids)
-            fail("Private INTERFACE dependency has unmatched compile and link requirements: " + name);
-        for (const auto &child : link_ids) prove_private_interface(child);
+            fail("A " + interface_scope + " dependency has unmatched compile and link requirements: " + name);
+        for (const auto &child : link_ids) prove_header_only_interface(child);
         interfaces_active.erase(id);
         interfaces_checked.insert(id);
+        if (o.public_interface_headers) public_interface_nodes.push_back(node);
     };
     std::string system_zlib_id, mapped_package_id;
     std::map<std::string, std::string> used_binaries;
@@ -381,40 +389,40 @@ void convert(const Options &o) {
         std::map<fs::path, bool> mapped_includes;
         std::set<std::string> private_interface_links;
         const auto public_compile = target.value("interfaceCompileDependencies", Json::array());
-        std::string public_header_dependency;
+        std::set<std::string> public_header_dependencies;
         std::set<fs::path> public_header_roots;
-        if (o.public_interface_headers &&
-            (id != selected_id || type != "STATIC_LIBRARY" || object_edge ||
-             !has_interface_proof(target.at("name").get<std::string>()) ||
-             public_compile.size() != 1 || target.value("compileDependencies", Json::array()).size() != 1 ||
-             target.value("linkLibraries", Json::array()).size() != 1 ||
-             target.value("interfaceLinkLibraries", Json::array()).size() != 1 || !object_ids.empty()))
-            fail("--public-interface-headers requires one direct PUBLIC header-only dependency of a plain static C library.");
+        if (o.public_interface_headers) {
+            if (id != selected_id || type != "STATIC_LIBRARY" || object_edge ||
+                !has_interface_proof(target.at("name").get<std::string>()) || !object_ids.empty())
+                fail("--public-interface-headers requires PUBLIC header-only dependencies of a plain static C library.");
+            const auto direct_edges = [&](const Json &edges) {
+                std::set<std::string> dependencies;
+                for (const auto &edge : edges) {
+                    if (!edge.contains("id") || edge.contains("fragment") || !is_direct_link(target, edge) ||
+                        !dependencies.insert(edge.at("id").get<std::string>()).second)
+                        fail("--public-interface-headers requires unique direct PUBLIC INTERFACE links.");
+                }
+                return dependencies;
+            };
+            public_header_dependencies = direct_edges(target.value("linkLibraries", Json::array()));
+            if (public_header_dependencies.empty() ||
+                direct_edges(target.value("interfaceLinkLibraries", Json::array())) != public_header_dependencies ||
+                direct_edges(target.value("compileDependencies", Json::array())) != public_header_dependencies ||
+                direct_edges(public_compile) != public_header_dependencies)
+                fail("--public-interface-headers requires matching direct PUBLIC compile and link dependencies.");
+            public_interface_nodes.push_back(target);
+            for (const auto &dependency : public_header_dependencies)
+                prove_header_only_interface(dependency);
+            public_header_roots = validate_public_interface_exports(public_interface_nodes, root, build_root, exports);
+        }
         for (const auto *key : {"linkLibraries", "interfaceLinkLibraries"}) {
             for (const auto &link : target.value(key, Json::array())) {
                 if (link.contains("id")) {
                     const auto dependency_id = link.at("id").get<std::string>();
                     const auto abstract = abstract_entries.find(dependency_id);
                     if (abstract != abstract_entries.end()) {
+                        if (public_header_dependencies.count(dependency_id)) continue;
                         const auto imported = read_reply(reply_file(reply, abstract->second));
-                        if (o.public_interface_headers) {
-                            const auto compile = target.value("compileDependencies", Json::array());
-                            if (imported.at("type") != "INTERFACE_LIBRARY" || imported.value("imported", false) ||
-                                link.contains("fragment") || !is_direct_link(target, link) ||
-                                public_compile.front().at("id") != dependency_id ||
-                                compile.front().at("id") != dependency_id ||
-                                populated(imported, "interfaceLinkLibraries"))
-                                fail("--public-interface-headers requires one direct PUBLIC leaf INTERFACE library.");
-                            if (std::string_view(key) == "linkLibraries") {
-                                prove_private_interface(dependency_id);
-                                public_header_roots =
-                                    validate_public_interface_exports(target, imported, root, build_root, exports);
-                                public_header_dependency = dependency_id;
-                            } else if (public_header_dependency != dependency_id) {
-                                fail("Public interface must be the same compile and link dependency.");
-                            }
-                            continue;
-                        }
                         if (o.private_interfaces && imported.at("type") == "INTERFACE_LIBRARY" &&
                             !imported.value("imported", false)) {
                             if (type != "STATIC_LIBRARY" || object_edge || link.contains("fragment") ||
@@ -427,7 +435,7 @@ void convert(const Options &o) {
                                 if (std::none_of(compile.begin(), compile.end(),
                                                  [&](const Json &edge) { return edge.at("id") == dependency_id; }))
                                     fail("Private INTERFACE link has no evaluated compile edge: " + dependency_id);
-                                prove_private_interface(dependency_id);
+                                prove_header_only_interface(dependency_id);
                                 private_interface_links.insert(dependency_id);
                             } else if (!private_interface_links.count(dependency_id)) {
                                 fail("Private INTERFACE dependency must be directly linked: " + dependency_id);
@@ -592,8 +600,6 @@ void convert(const Options &o) {
                     libraries.push_back(setting);
             }
         }
-        if (o.public_interface_headers && public_header_dependency.empty())
-            fail("--public-interface-headers could not prove the PUBLIC interface dependency.");
         if (has_fetch)
             for (const auto &dependency_id : fetch_interface_links)
                 if (fetch_link_graph[id].count(dependency_id) == 0)
@@ -783,7 +789,7 @@ void convert(const Options &o) {
                     fail("--public-interface-headers requires ordinary compile include roots.");
             }
             if (includes != public_header_roots)
-                fail("--public-interface-headers requires exactly its two public roots on the compile command.");
+                fail("--public-interface-headers requires exactly its public roots on the compile command.");
         }
         for (const auto &include : group.value("includes", Json::array())) {
             auto path = fs::weakly_canonical(include.at("path").get<std::string>());

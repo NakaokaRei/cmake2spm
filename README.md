@@ -274,8 +274,8 @@ inspection hook runs only during conversion.
 ## Public header-only CMake dependencies
 
 Use `--public-interface-headers` (CMake 4.5+) when a local static C
-library exposes types from a single directly linked `PUBLIC` header-only
-CMake target:
+library exposes types from local header-only CMake targets linked `PUBLIC`.
+Direct and transitive header-only links are supported, including shared dependencies:
 
 ```sh
 cmake2spm path/to/project PublicProbe --public-interface-headers \
@@ -284,9 +284,9 @@ cmake2spm path/to/project PublicProbe --public-interface-headers \
   --export-header types/vendor/types.h=vendor/types.h
 ```
 
-Both CMake targets must publish one distinct in-project include root. List
-every `.h` file from both roots explicitly with its original path relative
-to its include root. For example, Swift can follow `#include <vendor/types.h>`
+Each reachable CMake target must publish one distinct in-project include root.
+List every `.h` file from those roots explicitly with its original path relative
+to its include root. Export a shared dependency’s headers just once. For example, Swift can follow `#include <vendor/types.h>`
 from `probe.h` because the staged public include directory preserves
 `vendor/types.h`. No other target or consumer include flags are required.
 The original project is not changed.
