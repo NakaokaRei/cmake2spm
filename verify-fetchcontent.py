@@ -1,5 +1,6 @@
 """Convert a parent and pinned CMake-only dependency into one source package."""
 from hashlib import sha256
+import json
 import os
 from pathlib import Path
 import shutil
@@ -414,6 +415,83 @@ let package = Package(name: "Smoke", dependencies: [.package(path: "../staged")]
     print("PASS: pinned zlib FetchContent configured header (debug and release)", flush=True)
 
 
+def verify_nested(work):
+    parent = work / "parent"
+    (parent / "include").mkdir(parents=True)
+    # Pin the Mid archive to the fixture commit, not the moving PR or master.
+    (parent / "CMakeLists.txt").write_text("""cmake_minimum_required(VERSION 4.2)
+project(ChainWrapper LANGUAGES C)
+include(FetchContent)
+FetchContent_Declare(mid
+  URL https://raw.githubusercontent.com/NakaokaRei/cmake2spm/78a34812b9871d1975038b848811c007245dde96/tests/fixtures/nested-fetchcontent/mid.tar.gz
+  URL_HASH SHA256=2cbc8363d7270b001209705cbfd4c9091063689c0a924911466c559bef292eea)
+FetchContent_MakeAvailable(mid)
+add_library(ChainWrapper STATIC wrapper.c)
+target_include_directories(ChainWrapper PUBLIC include)
+target_link_libraries(ChainWrapper PRIVATE Mid)
+""")
+    (parent / "wrapper.c").write_text(
+        "extern const char *mid_version(void);\n"
+        "const char *chain_version(void) { return mid_version(); }\n")
+    (parent / "include" / "wrapper.h").write_text("const char *chain_version(void);\n")
+    original = snapshot(parent)
+    staged = work / "staged"
+    converter = os.environ.get("CMAKE2SPM_BIN", str(Path(__file__).resolve().parent / "build" / "cmake2spm"))
+    command = [converter, str(parent), "ChainWrapper", "--headers", "include", "--auto-fetchcontent",
+               "-DBUILD_SHARED_LIBS=OFF", "-DENABLE_CJSON_TEST=OFF", "-DENABLE_CUSTOM_COMPILER_FLAGS=OFF",
+               "-DCMAKE_BUILD_TYPE=SwiftPM", "-DCMAKE_POLICY_VERSION_MINIMUM=3.5",
+               "--omit-flag=-fvisibility=hidden"]
+    subprocess.run([*command, "--stage-dir", str(staged)], check=True, timeout=150)
+    sources = staged / "SwiftPMFetchContent"
+    if (snapshot(parent) != original or
+            {path.name for path in sources.iterdir()} != {"mid", "leaf"} or
+            not (sources / "leaf" / "cJSON.c").is_file()):
+        raise RuntimeError("Expected both nested dependencies, without modifying the original checkout")
+    (staged / "CMakeLists.txt").unlink()
+    for directory in ("mid", "leaf"):
+        (sources / directory / "CMakeLists.txt").unlink()
+
+    env = block_cmake(work)
+    manifest = json.loads(subprocess.check_output(
+        ["swift", "package", "--package-path", str(staged), "dump-package"], env=env, text=True))
+    graph = {target["name"]: [dep["byName"][0] for dep in target["dependencies"]]
+             for target in manifest["targets"]}
+    if (graph != {"ChainWrapper": ["Mid"], "Mid": ["cjson"], "cjson": []} or
+            [(product["name"], product["targets"]) for product in manifest["products"]] !=
+            [("ChainWrapper", ["ChainWrapper"])] or manifest["dependencies"]):
+        raise RuntimeError("Expected three source targets without flattening or a separate package")
+
+    consumer = work / "consumer"
+    app = consumer / "Sources" / "Smoke"
+    app.mkdir(parents=True)
+    (consumer / "Package.swift").write_text("""// swift-tools-version: 5.9
+import PackageDescription
+let package = Package(name: "Smoke", dependencies: [.package(path: "../staged")],
+    targets: [.executableTarget(name: "Smoke",
+        dependencies: [.product(name: "ChainWrapper", package: "staged")])])
+""")
+    (app / "main.swift").write_text("""import ChainWrapper
+precondition(String(cString: chain_version()) == "1.7.19")
+""")
+    for configuration in ("debug", "release"):
+        subprocess.run(["swift", "run", "--package-path", str(consumer), "-c", configuration, "Smoke"],
+                       env=env, check=True)
+    print("PASS: pinned nested FetchContent with cJSON (debug and release)", flush=True)
+
+    recipe = parent / "CMakeLists.txt"
+    text = recipe.read_text()
+    for name, declaration, diagnostic in (
+            ("unused", "", "must directly link one static target"),
+            ("order-only", "add_dependencies(ChainWrapper Mid)", "Unsupported non-link build dependency"),
+            ("branch", "target_link_libraries(ChainWrapper PRIVATE Mid cjson)", "verified linear chain")):
+        recipe.write_text(text.replace("target_link_libraries(ChainWrapper PRIVATE Mid)", declaration))
+        rejected = work / name
+        result = subprocess.run([*command, "--stage-dir", str(rejected)], capture_output=True,
+                                text=True, timeout=150)
+        if result.returncode == 0 or diagnostic not in result.stderr or rejected.exists():
+            raise RuntimeError(f"Expected rejection ({name}):\n{result.stdout}\n{result.stderr}")
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="cmake2spm-fetch-") as scratch:
         verify(Path(scratch) / "c")
@@ -421,3 +499,4 @@ if __name__ == "__main__":
         verify_cxx(Path(scratch) / "dual", dual=True)
         verify_owned_header_rejections(Path(scratch) / "owned-header-rejections")
         verify_owned_header(Path(scratch) / "owned-header")
+        verify_nested(Path(scratch) / "nested")
