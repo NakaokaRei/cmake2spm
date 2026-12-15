@@ -627,7 +627,8 @@ staging, path checks and file creation.
 
 ## Bundle explicitly selected runtime resources
 
-For one local static library, repeat `--resource FILE` in staged mode to
+For a local static library and its in-project static dependencies,
+repeat `--resource FILE` in staged mode to
 bundle existing data files and retain their project-relative locations:
 
 ```sh
