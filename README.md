@@ -102,7 +102,7 @@ runs the consumer with CMake disabled. It does not publish a repository.
 | [cmark](https://github.com/commonmark/cmark) | 0.31.1 | Parse Markdown from Swift with ISO C99 and exactly three public headers |
 
 Verified locally on x86_64 Linux with CMake 4.5.1 and Swift 6.2.4.
-GitHub Actions runs the compatibility suite on Ubuntu 24.04 and macOS 15.
+GitHub Actions runs the compatibility suite on Ubuntu 24.04 and macOS 26 (Apple Silicon).
 
 
 ## Build a CMake command-line executable with SwiftPM
@@ -296,8 +296,9 @@ evaluates each declaration, downloads its archive, and checks its checksum.
 This opts into source acquisition rather than FetchContent's optional
 `find_package()` fallback. The converter stages the sources under
 `SwiftPMFetchContent/`, configures again with the local sources, and verifies
-that the selected library directly links one independent static leaf per
-archive. SwiftPM then builds from source without CMake, another download, or
+one ordinary static target per archive. The selected library can link two
+independent leaves or one linear chain of two fetched static targets. Each
+edge must be an actual CMake link, not merely a build-order dependency. SwiftPM then builds from source without CMake, another download, or
 a separate dependency manifest. A different project may still need its own CMake options.
 
 Use this mode only on trusted projects: CMake runs project code during
@@ -314,7 +315,8 @@ v1.3.1 can use `--auto-fetchcontent --fetch-generated-header zconf.h`.
 Provide basenames, not paths, and list all headers in the dependency's
 build-directory root.
 The file must already exist after CMake configure; build-time generators,
-generated sources, and transitive FetchContent graphs are not supported.
+generated sources, and staging generated headers across a transitive graph
+are not supported.
 The converter preserves the header search entry on the library and any
 direct consumer where CMake attributes that include to the dependency link.
 It does not automatically export the generated header through the wrapper's
