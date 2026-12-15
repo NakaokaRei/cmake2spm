@@ -312,6 +312,22 @@ the archive. Only the URL and checksum appear in the manifest. Conversion
 does not download or publish the binary, and the staging copy retains the
 original local inputs. SwiftPM downloads the ZIP when the package is built.
 
+If CMake uses `find_library` and links the resulting static archive path
+instead of a named imported target, map that exact link input explicitly:
+
+```json
+{
+  "file:Prebuilt/libMath.a": { "binaryTarget": { "path": "Vendor/Math.xcframework" } }
+}
+```
+
+Use a project-relative or canonical absolute archive path. The converter
+compares the raw archive byte-for-byte with the selected XCFramework slice.
+It does not wrap a bare archive or silently substitute a different binary.
+If CMake explicitly adds that slice's `Headers` directory, the generated
+binary target supplies it instead. This does not map other external header
+directories. Absolute paths are only used for matching, never emitted.
+
 Internal library names normalize hyphens to underscores. Distinct CMake targets
 that normalize to the same SwiftPM name still fail.
 

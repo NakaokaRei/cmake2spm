@@ -79,6 +79,14 @@ void convert(const Options &o) {
     fs::path fetch_generated_include;
     bool fetch_generated_used_by_owner = false;
     configure(cmake_root, build.path, defines, o.print_manifest);
+    std::map<fs::path, std::string> raw_binary_paths;
+    for (const auto &[key, mapping] : binaries) {
+        if (key.rfind("file:", 0) != 0) continue;
+        const fs::path archive = root / fs::path(key.substr(5));
+        if (archive != fs::weakly_canonical(archive) || !fs::is_regular_file(archive) ||
+            !raw_binary_paths.emplace(archive, key).second)
+            fail("A file: mapping must name one existing canonical archive.");
+    }
     const auto binary_arch = binaries.empty() ? std::string{} : macos_binary_architecture(build_root);
     std::map<fs::path, BinarySlice> binary_slices;
     const auto approved_headers = stage_generated_headers(root, build_root, o.generated_headers);
@@ -258,6 +266,7 @@ void convert(const Options &o) {
             }
             fail("Unsupported non-link build dependency: " + dependency);
         }
+        std::set<fs::path> used_raw_links, raw_bundle_headers;
         std::map<std::string, std::size_t> binary_links;
         std::map<fs::path, std::pair<std::size_t, bool>> binary_includes;
         std::set<std::size_t> mapped_link_sites, fetch_link_sites;
@@ -381,6 +390,36 @@ void convert(const Options &o) {
                 }
                 if (o.executable) fail("Executable conversion requires an in-tree static dependency.");
                 const auto lib = link.value("fragment", "");
+                if (const auto raw = raw_binary_paths.find(fs::path(lib)); raw != raw_binary_paths.end()) {
+                    const auto &key_name = raw->second;
+                    if (std::string_view(key) != "linkLibraries") {
+                        if (!used_raw_links.count(raw->first)) fail("A file: binary mapping requires a direct library link.");
+                        continue;
+                    }
+                    if (!is_direct_link(target, link) || !used_raw_links.insert(raw->first).second)
+                        fail("A file: binary mapping requires a unique direct library link.");
+                    const auto &binary = binaries.at(key_name);
+                    const auto bundle = root / binary.path;
+                    if (bundle != fs::weakly_canonical(bundle) || !fs::is_directory(bundle))
+                        fail("Expected the file: mapping's XCFramework in the staged source tree.");
+                    auto slice = binary_slices.find(bundle);
+                    if (slice == binary_slices.end())
+                        slice = binary_slices.emplace(bundle, read_macos_binary_slice(bundle, binary_arch)).first;
+                    if (slice->second.archive.extension() != ".a" || !archives_match(raw->first, slice->second.archive))
+                        fail("The raw archive differs from the selected XCFramework slice.");
+                    if (!slice->second.headers.empty() &&
+                        slice->second.headers == fs::weakly_canonical(slice->second.headers) &&
+                        (slice->second.headers / "module.modulemap") == fs::weakly_canonical(slice->second.headers / "module.modulemap") &&
+                        fs::is_regular_file(slice->second.headers / "module.modulemap"))
+                        raw_bundle_headers.insert(slice->second.headers);
+                    const auto [used, inserted] = used_binaries.emplace(key_name, lib);
+                    if ((inserted && !names.insert(binary.name).second) || (!inserted && used->second != lib))
+                        fail("Ambiguous or duplicate binary module: " + binary.name);
+                    if (inserted && !binary.url.empty())
+                        verify_binary_zip(binary.verification_zip, bundle, binary.checksum);
+                    result.dependencies.push_back(swift(binary.name));
+                    continue;
+                }
                 if (lib != "m"
 #if defined(__linux__)
                     && lib != "dl"
@@ -573,6 +612,15 @@ void convert(const Options &o) {
             if (const auto mapped = binary_includes.find(path); mapped != binary_includes.end() &&
                 include.contains("backtrace") && mapped->second.first == include.at("backtrace").get<std::size_t>() &&
                 include.value("isSystem", false) == mapped->second.second) continue;
+            if (raw_bundle_headers.count(path) && !include.value("isSystem", false) &&
+                fs::path(include.at("path").get<std::string>()) == path &&
+                include.contains("backtrace")) {
+                const auto &trace = target.at("backtraceGraph");
+                const auto &node = trace.at("nodes").at(include.at("backtrace").get<std::size_t>());
+                if (node.contains("command") &&
+                    trace.at("commands").at(node.at("command").get<std::size_t>()) == "target_include_directories")
+                    continue;
+            }
             if (std::any_of(binaries.begin(), binaries.end(), [&](const auto &entry) {
                 return within(root / entry.second.path, path);
             })) fail("XCFramework headers must come from a proven direct CMake link.");
