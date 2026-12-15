@@ -48,7 +48,9 @@ void convert(const Options &o) {
         modulemap += "  export *\n}\n";
     }
 
-    const auto package_map = read_package_map(o.package_map);
+    const auto mappings = read_package_map(o.package_map);
+    const auto &package_map = mappings.package;
+    const auto &binaries = mappings.binaries;
     const TempDirectory build;
     const auto build_root = fs::canonical(build.path);
     auto defines = o.defines;
@@ -61,6 +63,8 @@ void convert(const Options &o) {
     fs::path fetch_generated_include;
     bool fetch_generated_used_by_owner = false;
     configure(cmake_root, build.path, defines, o.print_manifest);
+    const auto binary_arch = binaries.empty() ? std::string{} : macos_binary_architecture(build_root);
+    std::map<fs::path, BinarySlice> binary_slices;
     const auto approved_headers = stage_generated_headers(root, build_root, o.generated_headers);
     const auto staged_sources = stage_generated_sources(root, build_root, o.generated_sources);
     std::set<fs::path> used_generated_sources;
@@ -68,7 +72,7 @@ void convert(const Options &o) {
     const auto reply = build.path / ".cmake/api/v1/reply";
     std::string generator;
     const auto configuration = read_configuration(reply, o.configuration, o.executable ? &generator : nullptr,
-                                                  package_map ? "--package-map" : o.auto_headers ? "--auto-headers" : nullptr);
+                                                  (package_map || !binaries.empty()) ? "--package-map" : o.auto_headers ? "--auto-headers" : nullptr);
     std::map<std::string, Json> entries;
     std::string selected_id;
     for (const auto &entry : configuration.at("targets")) {
@@ -86,6 +90,7 @@ void convert(const Options &o) {
             fail("Duplicate CMake target ID: " + id);
     }
     std::string system_zlib_id, mapped_package_id;
+    std::map<std::string, std::string> used_binaries;
     std::map<fs::path, std::string> fetched_ids;
     std::map<std::string, std::set<std::string>> fetch_link_graph;
     std::map<std::string, Target> converted;
@@ -132,8 +137,8 @@ void convert(const Options &o) {
                 fail("FetchContent staging only supports declared dependencies alongside the selected library.");
         }
         const bool is_fetched = origin != nullptr;
-        // Normalize only internal target names, after proving FetchContent provenance.
-        if ((o.executable && id != selected_id) || is_fetched)
+        // Normalize internal target names; keep the public module name explicit.
+        if (id != selected_id)
             std::replace(result.name.begin(), result.name.end(), '-', '_');
         if (!std::regex_match(result.name, std::regex("[A-Za-z][A-Za-z0-9_]*")) ||
             !names.insert(result.name).second)
@@ -144,7 +149,7 @@ void convert(const Options &o) {
 
         if (o.system_zlib && id == selected_id && type != "STATIC_LIBRARY")
             fail("--system-zlib requires a static library.");
-        if (package_map && id == selected_id && type != "STATIC_LIBRARY")
+        if ((package_map || !binaries.empty()) && type != "STATIC_LIBRARY")
             fail("--package-map requires a static library.");
         result.dynamic = type == "SHARED_LIBRARY";
         result.executable = type == "EXECUTABLE" && id == selected_id && o.executable;
@@ -211,6 +216,8 @@ void convert(const Options &o) {
         for (const auto &edge : target.value("orderDependencies", Json::array()))
             if (!object_ids.count(edge.at("id").get<std::string>()))
                 fail("Unsupported non-link build dependency: " + edge.at("id").get<std::string>());
+        std::map<std::string, std::size_t> binary_links;
+        std::map<fs::path, std::pair<std::size_t, bool>> binary_includes;
         std::set<std::size_t> mapped_link_sites, fetch_link_sites;
         std::map<std::string, std::size_t> fetch_direct_link_sites;
         std::set<std::string> fetch_interface_links;
@@ -224,6 +231,50 @@ void convert(const Options &o) {
                         const auto imported = read_reply(reply_file(reply, abstract->second));
                         if (imported.value("imported", false)) {
                             const auto name = imported.at("name").get<std::string>();
+                            if (const auto mapping = binaries.find(name); mapping != binaries.end()) {
+                                if (!plain_imported_library(imported) || (imported.at("type") != "STATIC_LIBRARY" && imported.at("type") != "UNKNOWN_LIBRARY"))
+                                    fail("A binary-mapped dependency must be a leaf imported static library: " + name);
+                                if (std::string_view(key) != "linkLibraries") {
+                                    if (!binary_links.count(dependency_id))
+                                        fail("Binary mapping requires a direct library link: " + name);
+                                    continue;
+                                }
+                                if (!is_direct_link(target, link))
+                                    fail("Binary mapping requires a direct library link: " + name);
+                                const auto site = link.at("backtrace").get<std::size_t>();
+                                if (!binary_links.emplace(dependency_id, site).second)
+                                    fail("Duplicate mapped binary link: " + name);
+                                const auto &binary = mapping->second;
+                                const auto bundle = root / binary.path;
+                                const auto artifacts = imported.value("artifacts", Json::array());
+                                if (bundle != fs::weakly_canonical(bundle) || !fs::is_regular_file(bundle / "Info.plist") ||
+                                    artifacts.size() != 1)
+                                    fail("Expected a staged XCFramework and one CMake archive for: " + name);
+                                const fs::path archive = artifacts.front().at("path").get<std::string>();
+                                if (archive != fs::weakly_canonical(archive) || !within(bundle, archive) ||
+                                    archive.parent_path().parent_path() != bundle ||
+                                    archive.extension() != ".a" || !fs::is_regular_file(archive))
+                                    fail("CMake archive must be a slice within the mapped XCFramework: " + name);
+                                auto slice = binary_slices.find(bundle);
+                                if (slice == binary_slices.end())
+                                    slice = binary_slices.emplace(bundle, read_macos_binary_slice(bundle, binary_arch)).first;
+                                if (slice->second.archive != archive)
+                                    fail("CMake archive does not match the selected XCFramework slice: " + name);
+                                for (const auto &include : imported.value("interfaceIncludes", Json::array())) {
+                                    const fs::path path = include.at("path").get<std::string>();
+                                    if (path != slice->second.headers || path != fs::weakly_canonical(path) ||
+                                        !fs::is_regular_file(path / "module.modulemap") || include.contains("languages") ||
+                                        (path / "module.modulemap") != fs::weakly_canonical(path / "module.modulemap") ||
+                                        !binary_includes.emplace(path, std::make_pair(site, include.value("isSystem", false))).second)
+                                        fail("Binary mapping requires the archive slice's Headers directory: " + name);
+                                }
+                                const auto [used, inserted] = used_binaries.emplace(name, dependency_id);
+                                if ((inserted && !names.insert(binary.name).second) ||
+                                    (!inserted && used->second != dependency_id))
+                                    fail("Ambiguous or duplicate binary module: " + binary.name);
+                                result.dependencies.push_back(swift(binary.name));
+                                continue;
+                            }
                             if (package_map && id == selected_id && name == package_map->cmake_target) {
                                 if (!plain_imported_library(imported))
                                     fail("Mapped CMake target must be a leaf imported library: " + name);
@@ -302,11 +353,11 @@ void convert(const Options &o) {
                     fail("FetchContent interface-only dependency is not a proven direct link.");
         if (package_map && id == selected_id && (mapped_package_id.empty() || mapped_link_sites.empty()))
             fail("Selected CMake target does not directly link the mapped import: " + package_map->cmake_target);
-        if (package_map || has_fetch) {
+        if (package_map || !binaries.empty() || has_fetch) {
             for (const auto *key : {"compileDependencies", "interfaceCompileDependencies"}) {
                 for (const auto &edge : target.value(key, Json::array())) {
                     const auto dependency_id = edge.at("id").get<std::string>();
-                    if (object_ids.count(dependency_id) || result.reachable.count(dependency_id)
+                    if (object_ids.count(dependency_id) || result.reachable.count(dependency_id) || binary_links.count(dependency_id)
                         || (id == selected_id && dependency_id == mapped_package_id)) continue;
                     fail("Unsupported compile-only dependency in explicit dependency mode: " + dependency_id);
                 }
@@ -461,6 +512,12 @@ void convert(const Options &o) {
         std::sort(sources.begin(), sources.end());
         for (const auto &include : group.value("includes", Json::array())) {
             auto path = fs::weakly_canonical(include.at("path").get<std::string>());
+            if (const auto mapped = binary_includes.find(path); mapped != binary_includes.end() &&
+                include.contains("backtrace") && mapped->second.first == include.at("backtrace").get<std::size_t>() &&
+                include.value("isSystem", false) == mapped->second.second) continue;
+            if (std::any_of(binaries.begin(), binaries.end(), [&](const auto &entry) {
+                return within(root / entry.second.path, path);
+            })) fail("XCFramework headers must come from a proven direct CMake link.");
             if (const auto mapped = mapped_includes.find(path); mapped != mapped_includes.end() &&
                 include.contains("backtrace") && mapped_link_sites.count(include.at("backtrace").get<std::size_t>()) &&
                 include.value("isSystem", false) == mapped->second) continue;
@@ -534,6 +591,7 @@ void convert(const Options &o) {
     };
 
     const auto &primary = analyze(selected_id, false);
+    if (used_binaries.size() != binaries.size()) fail("--package-map contains an unused binaryTarget mapping.");
     if (!o.fetch_generated_headers.empty() && !fetch_generated_used_by_owner)
         fail("The FetchContent target does not compile with its generated header directory.");
     if (has_fetch) {
@@ -567,7 +625,7 @@ void convert(const Options &o) {
         fail("--system-zlib was specified but the selected library does not link an imported ZLIB::ZLIB.");
     const bool needs_auxiliary = generate_module || export_headers || converted.size() > 1;
     if (!o.print_manifest && needs_auxiliary && exists_any(auxiliary)) fail("SwiftPMHeaders already exists; refusing to overwrite it.");
-    const auto output = render_manifest(root, o.module_name, converted, primary, c_dialect, cxx_standard, package_map);
+    const auto output = render_manifest(root, o.module_name, converted, primary, c_dialect, cxx_standard, mappings);
     if (o.print_manifest) {
         std::cout << output;
         return;
