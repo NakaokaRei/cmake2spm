@@ -1,14 +1,15 @@
 #!/bin/sh
 set -eu
 demo=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+example="$demo/examples/01-c-adder"
 bin=${CMAKE2SPM_BIN:-"$demo/build/cmake2spm"}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/CAdder" "$work/Consumer" "$work/no-cmake"
 printf '#!/bin/sh\necho "SwiftPM attempted to run CMake" >&2\nexit 99\n' > "$work/no-cmake/cmake"
 chmod +x "$work/no-cmake/cmake"
-cp -R "$demo/CAdder/CMakeLists.txt" "$demo/CAdder/include" "$demo/CAdder/src" "$work/CAdder/"
-cp -R "$demo/Consumer/Package.swift" "$demo/Consumer/Sources" "$work/Consumer/"
+cp -R "$example/CAdder/CMakeLists.txt" "$example/CAdder/include" "$example/CAdder/src" "$work/CAdder/"
+cp -R "$example/Consumer/Package.swift" "$example/Consumer/Sources" "$work/Consumer/"
 printf '\ntarget_compile_options(CAdder PRIVATE -DRAW_DEFINITION=42)\n' >> "$work/CAdder/CMakeLists.txt"
 printf '\n#if !defined(RAW_DEFINITION) || RAW_DEFINITION != 42\n#error missing forwarded definition\n#endif\n' >> "$work/CAdder/src/adder.c"
 "$bin" "$work/CAdder" CAdder --headers include
@@ -22,7 +23,7 @@ if cmake --version | awk -F '[ .]+' 'NR == 1 { exit !($3 > 4 || ($3 == 4 && $4 >
     "$bin" "$work/CAdder" CAdder --auto-headers --print-manifest > "$work/auto.swift"
     cmp "$work/auto.swift" "$work/CAdder/Package.swift"
     mkdir -p "$work/AutoHeaders/include" "$work/AutoHeaders/other" "$work/outside"
-    cp "$demo/CAdder/src/adder.c" "$work/AutoHeaders/adder.c"
+    cp "$example/CAdder/src/adder.c" "$work/AutoHeaders/adder.c"
     ln -s include "$work/AutoHeaders/alias"
     cat > "$work/AutoHeaders/base.txt" <<'CMAKE'
 cmake_minimum_required(VERSION 4.2)
@@ -151,7 +152,7 @@ CMAKE
     reject_mapping 'Mapped CMake target must be a leaf imported library'
 fi
 mkdir "$work/BadTarget"
-cp -R "$demo/CAdder/CMakeLists.txt" "$demo/CAdder/include" "$demo/CAdder/src" "$work/BadTarget/"
+cp -R "$example/CAdder/CMakeLists.txt" "$example/CAdder/include" "$example/CAdder/src" "$work/BadTarget/"
 printf '\nadd_custom_target(generate_placeholder)\nadd_dependencies(CAdder generate_placeholder)\n' >> "$work/BadTarget/CMakeLists.txt"
 if "$bin" "$work/BadTarget" CAdder --headers include >"$work/bad.log" 2>&1; then
     echo 'Generator should reject a build-only dependency' >&2
@@ -160,7 +161,7 @@ fi
 grep -E 'Custom or object build inputs|Unsupported non-link build dependency' "$work/bad.log" >/dev/null
 test ! -e "$work/BadTarget/Package.swift"
 mkdir "$work/Conflict"
-cp -R "$demo/CAdder/CMakeLists.txt" "$demo/CAdder/include" "$demo/CAdder/src" "$work/Conflict/"
+cp -R "$example/CAdder/CMakeLists.txt" "$example/CAdder/include" "$example/CAdder/src" "$work/Conflict/"
 printf '\ntarget_compile_options(CAdder PRIVATE -DADDER_BIAS=2)\n' >> "$work/Conflict/CMakeLists.txt"
 if "$bin" "$work/Conflict" CAdder --headers include >"$work/conflict.log" 2>&1; then
     echo 'Generator should reject conflicting compile definitions' >&2
@@ -182,7 +183,7 @@ if "$bin" "$work/BadTarget" CAdder --headers include --stage-dir "$work/BadTarge
 fi
 test ! -e "$work/BadTarget/new"
 mkdir "$work/MixedC99"
-cp -R "$demo/CAdder/CMakeLists.txt" "$demo/CAdder/include" "$demo/CAdder/src" "$work/MixedC99/"
+cp -R "$example/CAdder/CMakeLists.txt" "$example/CAdder/include" "$example/CAdder/src" "$work/MixedC99/"
 printf 'int dependency_value(void) { return 42; }\n' > "$work/MixedC99/src/dependency.c"
 cat >> "$work/MixedC99/CMakeLists.txt" <<'CMAKE'
 add_library(Dependency STATIC src/dependency.c)

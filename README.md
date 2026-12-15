@@ -36,6 +36,16 @@ A prebuilt binary can be a better choice when compiling the library is slow,
 the source can't be distributed, or the original CMake build relies on
 settings this converter cannot reproduce.
 
+## Repository layout
+
+- [`src/`](src/) — C++ converter.
+- [`examples/`](examples/) — runnable C, modular C++, and mixed SDK examples.
+- [`tests/`](tests/) — shared test data and example checks. Existing root
+  `verify*.py` and `verify.sh` scripts run the broader compatibility checks.
+
+The [example guide](examples/README.md) shows how to generate and build each
+package. CI runs the same examples, not copies of their CMake projects.
+
 ## Quick start
 
 Build the C++17 CLI with CMake 4.2+ on Linux or macOS. CMake downloads a
@@ -47,13 +57,13 @@ and the Swift toolchain installed on each runner.
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build
-./build/cmake2spm CAdder --list-targets
-./build/cmake2spm CAdder CAdder --headers include
-swift build --package-path CAdder
-swift run --package-path Consumer Consumer
+./build/cmake2spm examples/01-c-adder/CAdder --list-targets
+./build/cmake2spm examples/01-c-adder/CAdder CAdder --headers include
+swift build --package-path examples/01-c-adder/CAdder
+swift run --package-path examples/01-c-adder/Consumer Consumer
 ```
 
-In this bundled example, the first `CAdder` is the project directory and the
+In this bundled example, the first argument is the CAdder project directory and the
 second is the CMake target; they do not need to match. For example, the
 [xxHash walkthrough](#build-a-cmake-command-line-executable-with-swiftpm)
 uses the `xxHash` directory and the `xxhsum` target.
@@ -131,7 +141,7 @@ executable, not a CMake output-name override.
 ## Find a CMake target name
 
 ```sh
-./build/cmake2spm CAdder --list-targets
+./build/cmake2spm examples/01-c-adder/CAdder --list-targets
 # CAdder    STATIC_LIBRARY
 ```
 
@@ -154,7 +164,7 @@ With CMake 4.5+ (File API codemodel v2.12), replace the explicit header options
 with `--auto-headers`:
 
 ```sh
-./build/cmake2spm CAdder CAdder --auto-headers
+./build/cmake2spm examples/01-c-adder/CAdder CAdder --auto-headers
 ```
 
 This uses the selected library's public include metadata, not its private
@@ -166,7 +176,7 @@ explicit header option instead. Explicit options still work with CMake 4.2+.
 ## Preview the manifest
 
 ```sh
-./build/cmake2spm CAdder CAdder --headers include --print-manifest
+./build/cmake2spm examples/01-c-adder/CAdder CAdder --headers include --print-manifest
 ```
 
 This runs conversion checks in a disposable copy and writes the prospective
@@ -186,8 +196,8 @@ reports multiple configurations, choose one by exact name instead of
 letting the converter guess:
 
 ```sh
-CMAKE_GENERATOR="Ninja Multi-Config" ./build/cmake2spm CAdder --list-targets --configuration Debug
-CMAKE_GENERATOR="Ninja Multi-Config" ./build/cmake2spm CAdder CAdder --headers include \
+CMAKE_GENERATOR="Ninja Multi-Config" ./build/cmake2spm examples/01-c-adder/CAdder --list-targets --configuration Debug
+CMAKE_GENERATOR="Ninja Multi-Config" ./build/cmake2spm examples/01-c-adder/CAdder CAdder --headers include \
   --configuration Debug --omit-flag=-g
 ```
 
