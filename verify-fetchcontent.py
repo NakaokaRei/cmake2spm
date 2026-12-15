@@ -232,7 +232,7 @@ int json_value(const char *text) {
         recipe_file.write_text(recipe.replace("PRIVATE pugixml::static cjson)", "PRIVATE pugixml::static)"))
         rejected = subprocess.run(command, capture_output=True, text=True, timeout=150)
         if (rejected.returncode == 0 or pack.exists() or
-                "must directly link one static target from each" not in rejected.stderr):
+                "reach exactly one static target per acquired" not in rejected.stderr):
             raise RuntimeError(f"Expected an unused archive to fail:\n{rejected.stdout}\n{rejected.stderr}")
         recipe_file.write_text(recipe)
     else:
@@ -415,7 +415,7 @@ let package = Package(name: "Smoke", dependencies: [.package(path: "../staged")]
     print("PASS: pinned zlib FetchContent configured header (debug and release)", flush=True)
 
 
-def verify_nested(work):
+def verify_nested(work, shared=False):
     parent = work / "parent"
     (parent / "include").mkdir(parents=True)
     # Pin the Mid archive to the fixture commit, not the moving PR or master.
@@ -434,6 +434,23 @@ target_link_libraries(ChainWrapper PRIVATE Mid)
         "extern const char *mid_version(void);\n"
         "const char *chain_version(void) { return mid_version(); }\n")
     (parent / "include" / "wrapper.h").write_text("const char *chain_version(void);\n")
+    if shared:
+        recipe = parent / "CMakeLists.txt"
+        recipe.write_text(recipe.read_text().replace("FetchContent_MakeAvailable(mid)", """FetchContent_Declare(twin
+  URL https://raw.githubusercontent.com/NakaokaRei/cmake2spm/8d77d578f016c544caa9cf20d6169b311dc30654/tests/fixtures/nested-fetchcontent/twin.tar.gz
+  URL_HASH SHA256=c0842118f8b0124af4f33bc87fa5d10425f6d21e248a78439b7e89a0d7260d38)
+FetchContent_Declare(brotli_vendor
+  URL https://codeload.github.com/google/brotli/tar.gz/refs/tags/v1.1.0
+  URL_HASH SHA256=e720a6ca29428b803f4ad165371771f5398faba397edf6778837a18599ea13ff)
+FetchContent_MakeAvailable(mid twin brotli_vendor)""").replace(
+            "target_link_libraries(ChainWrapper PRIVATE Mid)",
+            "target_link_libraries(ChainWrapper PRIVATE Mid Twin brotlicommon)"))
+        wrapper = parent / "wrapper.c"
+        wrapper.write_text(wrapper.read_text() +
+                           "extern const char *twin_version(void);\n"
+                           "const char *chain_twin_version(void) { return twin_version(); }\n")
+        header = parent / "include" / "wrapper.h"
+        header.write_text(header.read_text() + "const char *chain_twin_version(void);\n")
     original = snapshot(parent)
     staged = work / "staged"
     converter = os.environ.get("CMAKE2SPM_BIN", str(Path(__file__).resolve().parent / "build" / "cmake2spm"))
@@ -441,14 +458,19 @@ target_link_libraries(ChainWrapper PRIVATE Mid)
                "-DBUILD_SHARED_LIBS=OFF", "-DENABLE_CJSON_TEST=OFF", "-DENABLE_CUSTOM_COMPILER_FLAGS=OFF",
                "-DCMAKE_BUILD_TYPE=SwiftPM", "-DCMAKE_POLICY_VERSION_MINIMUM=3.5",
                "--omit-flag=-fvisibility=hidden"]
+    if shared:
+        command += ["-DBROTLI_DISABLE_TESTS=ON", "--omit-flag=-fPIC"]
+    archives = {"mid", "leaf"}
+    if shared:
+        archives.update({"twin", "brotli_vendor"})
     subprocess.run([*command, "--stage-dir", str(staged)], check=True, timeout=150)
     sources = staged / "SwiftPMFetchContent"
     if (snapshot(parent) != original or
-            {path.name for path in sources.iterdir()} != {"mid", "leaf"} or
+            {path.name for path in sources.iterdir()} != archives or
             not (sources / "leaf" / "cJSON.c").is_file()):
         raise RuntimeError("Expected both nested dependencies, without modifying the original checkout")
     (staged / "CMakeLists.txt").unlink()
-    for directory in ("mid", "leaf"):
+    for directory in archives:
         (sources / directory / "CMakeLists.txt").unlink()
 
     env = block_cmake(work)
@@ -456,7 +478,11 @@ target_link_libraries(ChainWrapper PRIVATE Mid)
         ["swift", "package", "--package-path", str(staged), "dump-package"], env=env, text=True))
     graph = {target["name"]: [dep["byName"][0] for dep in target["dependencies"]]
              for target in manifest["targets"]}
-    if (graph != {"ChainWrapper": ["Mid"], "Mid": ["cjson"], "cjson": []} or
+    expected_graph = {"ChainWrapper": ["Mid"], "Mid": ["cjson"], "cjson": []}
+    if shared:
+        expected_graph["ChainWrapper"] += ["Twin", "brotlicommon"]
+        expected_graph.update({"Twin": ["cjson"], "brotlicommon": []})
+    if (graph != expected_graph or len(manifest["targets"]) != len(expected_graph) or
             [(product["name"], product["targets"]) for product in manifest["products"]] !=
             [("ChainWrapper", ["ChainWrapper"])] or manifest["dependencies"]):
         raise RuntimeError("Expected three source targets without flattening or a separate package")
@@ -473,18 +499,27 @@ let package = Package(name: "Smoke", dependencies: [.package(path: "../staged")]
     (app / "main.swift").write_text("""import ChainWrapper
 precondition(String(cString: chain_version()) == "1.7.19")
 """)
+    if shared:
+        main = app / "main.swift"
+        main.write_text(main.read_text() +
+                        'precondition(String(cString: chain_twin_version()) == "1.7.19")\n')
     for configuration in ("debug", "release"):
         subprocess.run(["swift", "run", "--package-path", str(consumer), "-c", configuration, "Smoke"],
                        env=env, check=True)
-    print("PASS: pinned nested FetchContent with cJSON (debug and release)", flush=True)
+    print("PASS: pinned " + ("shared four-archive" if shared else "nested") +
+          " FetchContent with cJSON (debug and release)", flush=True)
 
     recipe = parent / "CMakeLists.txt"
     text = recipe.read_text()
-    for name, declaration, diagnostic in (
-            ("unused", "", "must directly link one static target"),
-            ("order-only", "add_dependencies(ChainWrapper Mid)", "Unsupported non-link build dependency"),
-            ("branch", "target_link_libraries(ChainWrapper PRIVATE Mid cjson)", "verified linear chain")):
-        recipe.write_text(text.replace("target_link_libraries(ChainWrapper PRIVATE Mid)", declaration))
+    original_link = ("target_link_libraries(ChainWrapper PRIVATE Mid Twin brotlicommon)"
+                     if shared else "target_link_libraries(ChainWrapper PRIVATE Mid)")
+    unused = "target_link_libraries(ChainWrapper PRIVATE Mid Twin)" if shared else ""
+    cases = [("unused", unused, "reach exactly one static target per acquired")]
+    if not shared:
+        cases.append(("order-only", "add_dependencies(ChainWrapper Mid)", "Unsupported non-link build dependency"))
+        cases.append(("duplicate-link", "target_link_libraries(ChainWrapper PRIVATE Mid Mid)", "Duplicate direct FetchContent link"))
+    for name, declaration, diagnostic in cases:
+        recipe.write_text(text.replace(original_link, declaration))
         rejected = work / name
         result = subprocess.run([*command, "--stage-dir", str(rejected)], capture_output=True,
                                 text=True, timeout=150)
@@ -500,3 +535,4 @@ if __name__ == "__main__":
         verify_owned_header_rejections(Path(scratch) / "owned-header-rejections")
         verify_owned_header(Path(scratch) / "owned-header")
         verify_nested(Path(scratch) / "nested")
+        verify_nested(Path(scratch) / "shared", shared=True)

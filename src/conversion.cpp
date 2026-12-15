@@ -87,9 +87,7 @@ void convert(const Options &o) {
     }
     std::string system_zlib_id, mapped_package_id;
     std::map<fs::path, std::string> fetched_ids;
-    std::set<std::string> directly_linked_fetch;
     std::map<std::string, std::set<std::string>> fetch_link_graph;
-    const bool allow_fetch_chain = fetched.size() == 2 && o.fetch_generated_headers.empty();
     std::map<std::string, Target> converted;
     std::string cxx_standard;
     std::set<std::string> c_dialects;
@@ -266,23 +264,18 @@ void convert(const Options &o) {
                         }
                     }
                     if (!object_ids.count(dependency_id)) {
-                        if (is_fetched && !allow_fetch_chain)
-                            fail("FetchContent library must be a leaf source target.");
-                        if (has_fetch && allow_fetch_chain && dependency_id == selected_id)
+                        if (has_fetch && dependency_id == selected_id)
                             fail("FetchContent library may not link the selected root.");
                         const auto &source_dep = analyze(dependency_id, false);
                         add_dependency(dependency_id, source_dep);
                         if (has_fetch && std::string_view(key) == "linkLibraries") {
                             if (!is_direct_link(target, link))
                                 fail("FetchContent dependency must be linked directly by target_link_libraries.");
-                            if (allow_fetch_chain)
-                                fetch_link_graph[id].insert(dependency_id);
-                            if (id == selected_id) {
-                                directly_linked_fetch.insert(dependency_id);
-                                if (!o.fetch_generated_headers.empty())
-                                    fetch_link_sites.insert(link.at("backtrace").get<std::size_t>());
-                            }
-                        } else if (allow_fetch_chain) {
+                            if (!fetch_link_graph[id].insert(dependency_id).second)
+                                fail("Duplicate direct FetchContent link: " + dependency_id);
+                            if (id == selected_id && !o.fetch_generated_headers.empty())
+                                fetch_link_sites.insert(link.at("backtrace").get<std::size_t>());
+                        } else if (has_fetch) {
                             fetch_interface_links.insert(dependency_id);
                         }
                     }
@@ -300,7 +293,7 @@ void convert(const Options &o) {
                     libraries.push_back(setting);
             }
         }
-        if (allow_fetch_chain)
+        if (has_fetch)
             for (const auto &dependency_id : fetch_interface_links)
                 if (fetch_link_graph[id].count(dependency_id) == 0)
                     fail("FetchContent interface-only dependency is not a proven direct link.");
@@ -518,25 +511,20 @@ void convert(const Options &o) {
     if (!o.fetch_generated_headers.empty() && !fetch_generated_used_by_owner)
         fail("The FetchContent target does not compile with its generated header directory.");
     if (has_fetch) {
-        const bool expected_targets = fetched_ids.size() == fetched.size() &&
-                                      converted.size() == fetched.size() + 1;
-        bool supported = directly_linked_fetch.size() == fetched.size();
-        if (allow_fetch_chain && expected_targets && directly_linked_fetch.size() == 1) {
-            const auto &mid = *directly_linked_fetch.begin();
-            const auto &out = fetch_link_graph[mid];
-            if (out.size() == 1) {
-                const auto &leaf = *out.begin();
-                supported = leaf != mid && fetch_link_graph[leaf].empty() &&
-                            primary.reachable.count(mid) && primary.reachable.count(leaf);
-            }
-        } else if (allow_fetch_chain && supported) {
-            for (const auto &dep : directly_linked_fetch)
-                if (!fetch_link_graph[dep].empty()) supported = false;
+        std::set<std::string> reached;
+        Strings pending{selected_id};
+        while (!pending.empty()) {
+            const auto next = std::move(pending.back());
+            pending.pop_back();
+            if (!reached.insert(next).second) continue;
+            if (const auto links = fetch_link_graph.find(next); links != fetch_link_graph.end())
+                pending.insert(pending.end(), links->second.begin(), links->second.end());
         }
-        if (!expected_targets || !supported)
+        if (fetched_ids.size() != fetched.size() || converted.size() != reached.size() ||
+            reached.size() != fetched.size() + 1)
             fail(fetched.size() == 1
                 ? "Selected library must directly link one static target from the declared FetchContent source."
-                : "Selected library must directly link one static target from each declared FetchContent source, or form one verified linear chain.");
+                : "Selected library must reach exactly one static target per acquired FetchContent source.");
     }
     for (const auto &[file, destination] : staged_sources)
         if (!used_generated_sources.count(file))

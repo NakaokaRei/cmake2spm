@@ -29,10 +29,6 @@ function(_cmake2spm_observe method name)
   string(TOLOWER "${name}" lower)
   set(seen "${CMAKE_BINARY_DIR}/cmake2spm-fetch-name")
   get_property(names GLOBAL PROPERTY _cmake2spm_fetch_names)
-  list(LENGTH names count)
-  if(lower IN_LIST names OR count GREATER_EQUAL 2)
-    message(FATAL_ERROR "--auto-fetchcontent supports at most two distinct FetchContent requests")
-  endif()
   # Reject duplicate keys before parsing; otherwise the two CMake parsers
   # might not agree about which value is effective.
   set(keywords)
@@ -60,18 +56,36 @@ function(_cmake2spm_observe method name)
   if(NOT FETCHCONTENT_BASE_DIR STREQUAL base
      OR NOT dep_SOURCE_DIR STREQUAL "${base}/${lower}-src"
      OR NOT dep_BINARY_DIR STREQUAL "${base}/${lower}-build"
-     OR EXISTS "${dep_SOURCE_DIR}" OR IS_SYMLINK "${dep_SOURCE_DIR}"
-     OR EXISTS "${dep_BINARY_DIR}" OR IS_SYMLINK "${dep_BINARY_DIR}"
+     OR IS_SYMLINK "${dep_SOURCE_DIR}" OR IS_SYMLINK "${dep_BINARY_DIR}"
      OR FETCHCONTENT_FULLY_DISCONNECTED OR FETCHCONTENT_UPDATES_DISCONNECTED
      OR NOT FETCHCONTENT_TRY_FIND_PACKAGE_MODE STREQUAL "NEVER"
      OR NOT CMAKE_TLS_VERIFY)
     message(FATAL_ERROR "--auto-fetchcontent requires fresh default FetchContent paths and acquisition settings")
   endif()
   include(FetchContent)
-  FetchContent_GetProperties("${name}" POPULATED was_populated)
+  FetchContent_GetProperties("${name}" POPULATED was_populated
+    SOURCE_DIR materialized_source BINARY_DIR materialized_build)
+  string(SHA256 identity "${dep_URL}|${dep_URL_HASH}|${dep_DOWNLOAD_EXTRACT_TIMESTAMP}")
+  if(lower IN_LIST names)
+    get_property(previous GLOBAL PROPERTY "_cmake2spm_fetch_identity_${lower}")
+    if(NOT previous STREQUAL identity OR NOT was_populated
+       OR NOT materialized_source STREQUAL dep_SOURCE_DIR
+       OR NOT materialized_build STREQUAL dep_BINARY_DIR
+       OR NOT IS_DIRECTORY "${dep_SOURCE_DIR}"
+       OR NOT IS_DIRECTORY "${dep_BINARY_DIR}"
+       OR NOT EXISTS "${dep_SOURCE_DIR}/CMakeLists.txt"
+       OR IS_SYMLINK "${dep_SOURCE_DIR}/CMakeLists.txt")
+      message(FATAL_ERROR "--auto-fetchcontent repeated request does not match a verified dependency")
+    endif()
+    return()
+  endif()
   if(was_populated)
     message(FATAL_ERROR "--auto-fetchcontent cannot use a previously populated dependency")
   endif()
+  if(EXISTS "${dep_SOURCE_DIR}" OR EXISTS "${dep_BINARY_DIR}")
+    message(FATAL_ERROR "--auto-fetchcontent requires fresh default FetchContent paths and acquisition settings")
+  endif()
+  set_property(GLOBAL PROPERTY "_cmake2spm_fetch_identity_${lower}" "${identity}")
   set_property(GLOBAL APPEND PROPERTY _cmake2spm_fetch_names "${lower}")
   file(APPEND "${seen}" "${name}\n")
 endfunction()
@@ -119,7 +133,7 @@ Strings acquire_fetchcontent(const fs::path &root, const fs::path &cmake_root, c
     std::set<std::string> names;
     if (!fs::create_directory(destination)) fail("Cannot stage the acquired FetchContent dependencies.");
     while (std::getline(observation, name)) {
-        if (!std::regex_match(name, std::regex("[A-Za-z][A-Za-z0-9_]*")) || specs.size() >= 2)
+        if (!std::regex_match(name, std::regex("[A-Za-z][A-Za-z0-9_]*")))
             fail("Invalid FetchContent dependency observation.");
         auto lower = name;
         for (auto &c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
