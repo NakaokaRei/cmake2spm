@@ -1,5 +1,0 @@
-cmake_minimum_required(VERSION 3.20)
-project(CAdder LANGUAGES C)
-add_library(CAdder STATIC src/adder.c)
-target_include_directories(CAdder PUBLIC include)
-target_compile_definitions(CAdder PRIVATE ADDER_BIAS=1)
