@@ -12,3 +12,9 @@ tar --format=ustar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -c
 the command above with `twin-src` and `twin.tar.gz` substituted to recreate it.
 The shared-dependency test calls through both wrappers and expects one cJSON
 target. Brotli's common target is a fourth independent archive in that test.
+
+
+`xml-adapter-src` contains a C++ static library linked to pugixml v1.15.
+It calls the real library through its public source header and provides one
+C ABI function to the consumer. `xml-adapter.tar.gz` uses the same deterministic
+archive format and tests an include passed through a direct link between archives.

@@ -212,6 +212,7 @@ void convert(const Options &o) {
             if (!object_ids.count(edge.at("id").get<std::string>()))
                 fail("Unsupported non-link build dependency: " + edge.at("id").get<std::string>());
         std::set<std::size_t> mapped_link_sites, fetch_link_sites;
+        std::map<std::string, std::size_t> fetch_direct_link_sites;
         std::set<std::string> fetch_interface_links;
         std::map<fs::path, bool> mapped_includes;
         for (const auto *key : {"linkLibraries", "interfaceLinkLibraries"}) {
@@ -273,8 +274,10 @@ void convert(const Options &o) {
                                 fail("FetchContent dependency must be linked directly by target_link_libraries.");
                             if (!fetch_link_graph[id].insert(dependency_id).second)
                                 fail("Duplicate direct FetchContent link: " + dependency_id);
+                            const auto site = link.at("backtrace").get<std::size_t>();
+                            fetch_direct_link_sites.emplace(dependency_id, site);
                             if (id == selected_id && !o.fetch_generated_headers.empty())
-                                fetch_link_sites.insert(link.at("backtrace").get<std::size_t>());
+                                fetch_link_sites.insert(site);
                         } else if (has_fetch) {
                             fetch_interface_links.insert(dependency_id);
                         }
@@ -479,8 +482,31 @@ void convert(const Options &o) {
                     fail("Build includes require an explicitly staged header or C source.");
                 path = (root / path.lexically_relative(build_root)).lexically_normal();
             }
-            if (origin && fetched.size() > 1 && !within(origin->source, path))
-                fail("Each FetchContent leaf must use only its own include directories: " + path.string());
+            if (origin && fetched.size() > 1 && !within(origin->source, path)) {
+                const auto proven_public_include = [&] {
+                    const fs::path raw = include.at("path").get<std::string>();
+                    if (raw != path || include.value("isSystem", false) || !include.contains("backtrace"))
+                        return false;
+                    for (const auto &snapshot : fetched) {
+                        if (!within(snapshot.source, path)) continue;
+                        const auto owner = fetched_ids.find(snapshot.source);
+                        if (owner == fetched_ids.end()) return false;
+                        const auto site = fetch_direct_link_sites.find(owner->second);
+                        if (site == fetch_direct_link_sites.end() ||
+                            site->second != include.at("backtrace").get<std::size_t>()) return false;
+                        const auto producer = read_reply(reply_file(reply, entries.at(owner->second)));
+                        for (const auto &published : producer.value("interfaceIncludes", Json::array())) {
+                            if (!published.value("isSystem", false) && !published.contains("languages") &&
+                                fs::path(published.at("path").get<std::string>()) == path) return true;
+                        }
+                        return false;
+                    }
+                    return false;
+                };
+                if (!proven_public_include())
+                    fail("Cross-FetchContent include requires a public source directory from a proven direct link: " +
+                         path.string());
+            }
             if (include.value("isSystem", false) || !within(root, path) || !fs::is_directory(path))
                 fail("External or system include directories are not supported.");
             if (result.executable || path != result.headers) {
