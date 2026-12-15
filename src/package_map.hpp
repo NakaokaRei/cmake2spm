@@ -11,7 +11,12 @@ struct PackageMapping {
     std::string cmake_target, url, version, product, identity;
 };
 
-struct BinaryMapping { std::string name; fs::path path; };
+struct BinaryMapping {
+    std::string name;
+    fs::path path;
+    std::string url, checksum;
+    fs::path verification_zip;
+};
 struct PackageMappings {
     std::optional<PackageMapping> package;
     std::map<std::string, BinaryMapping> binaries;

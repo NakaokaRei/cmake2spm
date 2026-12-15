@@ -272,6 +272,8 @@ void convert(const Options &o) {
                                 if ((inserted && !names.insert(binary.name).second) ||
                                     (!inserted && used->second != dependency_id))
                                     fail("Ambiguous or duplicate binary module: " + binary.name);
+                                if (inserted && !binary.url.empty())
+                                    verify_binary_zip(binary.verification_zip, bundle, binary.checksum);
                                 result.dependencies.push_back(swift(binary.name));
                                 continue;
                             }

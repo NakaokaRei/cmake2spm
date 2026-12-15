@@ -50,8 +50,11 @@ std::string render_manifest(const fs::path &root, const std::string &module_name
                << "        )";
     }
     for (const auto &[target, binary] : mappings.binaries) {
-        output << ",\n        .binaryTarget(name: " << swift(binary.name)
-               << ", path: " << swift(binary.path.generic_string()) << ")";
+        output << ",\n        .binaryTarget(name: " << swift(binary.name);
+        if (binary.url.empty()) output << ", path: " << swift(binary.path.generic_string());
+        else output << ", url: " << nlohmann::json(binary.url).dump()
+                    << ", checksum: " << swift(binary.checksum);
+        output << ")";
     }
     output << "\n    ]";
     if (!c_dialect.empty()) output << ",\n    cLanguageStandard: ." << c_dialect;

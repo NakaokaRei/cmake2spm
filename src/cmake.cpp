@@ -1,5 +1,6 @@
 #include "cmake.hpp"
 #include "files.hpp"
+#include "binary_zip.hpp"
 
 #include <algorithm>
 #include <cerrno>
@@ -45,6 +46,10 @@ void run(Strings command, bool diagnostics_to_stderr) {
     if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) fail(command[0] + " failed");
 }
 } // namespace
+
+void verify_binary_zip(const fs::path &archive, const fs::path &bundle, const std::string &checksum) {
+    run({"python3", "-I", "-B", "-c", binary_zip_verifier, archive.string(), bundle.string(), checksum}, true);
+}
 
 Json read_plist_json(const fs::path &plist) {
     const auto canonical = fs::weakly_canonical(plist);
