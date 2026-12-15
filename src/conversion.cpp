@@ -3,12 +3,14 @@
 #include "fetchcontent.hpp"
 #include "files.hpp"
 #include "manifest.hpp"
+#include "resources.hpp"
 
 #include <algorithm>
 #include <cctype>
 #include <functional>
 #include <iostream>
 #include <map>
+#include <optional>
 #include <regex>
 #include <set>
 #include <string_view>
@@ -74,6 +76,8 @@ std::set<fs::path> validate_public_interface_exports(const std::vector<Json> &no
 
 void convert(const Options &o) {
     const auto root = fs::weakly_canonical(o.project);
+    std::optional<ResourcePlan> resource_plan;
+    if (!o.resources.empty()) resource_plan.emplace(root, o.resources);
     const auto manifest = root / "Package.swift";
     if (!o.print_manifest && exists_any(manifest))
         fail("Package.swift already exists; refusing to overwrite it.");
@@ -919,11 +923,15 @@ void convert(const Options &o) {
         fail("--system-zlib was specified but the selected library does not link an imported ZLIB::ZLIB.");
     const bool needs_auxiliary = generate_module || export_headers || converted.size() > 1;
     if (!o.print_manifest && needs_auxiliary && exists_any(auxiliary)) fail("SwiftPMHeaders already exists; refusing to overwrite it.");
-    const auto output = render_manifest(root, o.module_name, converted, primary, c_dialect, cxx_standard, mappings);
+    if (resource_plan && (converted.size() != 1 || primary.dynamic || primary.executable))
+        fail("--resource currently requires one local static library target.");
+    const auto output = render_manifest(root, o.module_name, converted, primary, c_dialect, cxx_standard,
+                                        mappings, o.resources);
     if (o.print_manifest) {
         std::cout << output;
         return;
     }
+    if (resource_plan) resource_plan->write_target(root);
     if (!needs_auxiliary) {
         create_file(manifest, output);
         return;
