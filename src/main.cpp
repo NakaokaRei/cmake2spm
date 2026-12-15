@@ -93,9 +93,9 @@ Options parse(int argc, char **argv) {
         fail("--fetch-generated-header requires a FetchContent source mode.");
     if (o.auto_fetchcontent || !o.fetchcontent_source.empty()) {
         const std::string mode = o.auto_fetchcontent ? "--auto-fetchcontent" : "--fetchcontent-source";
-        if (o.executable || o.system_zlib || !o.package_map.empty() || !o.generated_sources.empty()
+        if (o.executable || o.system_zlib || !o.generated_sources.empty()
             || !o.generated_headers.empty())
-            fail(mode + " requires a static source library without other external or generated-input modes.");
+            fail(mode + " requires a static source library without --system-zlib or other generated-input modes.");
         if (o.stage_dir.empty() && !o.print_manifest)
             fail(mode + " requires --stage-dir or --print-manifest.");
     }

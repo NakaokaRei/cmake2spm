@@ -67,6 +67,8 @@ void convert(const Options &o) {
     const auto mappings = read_package_map(o.package_map);
     const auto &package_map = mappings.package;
     const auto &binaries = mappings.binaries;
+    if ((!o.fetchcontent_source.empty() || o.auto_fetchcontent) && package_map)
+        fail("FetchContent staging only supports binaryTarget package mappings.");
     const TempDirectory build;
     const auto build_root = fs::canonical(build.path);
     auto defines = o.defines;
