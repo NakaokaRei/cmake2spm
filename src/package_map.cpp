@@ -1,12 +1,15 @@
 #include "package_map.hpp"
 #include "files.hpp"
+#include "cmake.hpp"
 
 #include <nlohmann/json.hpp>
+#include <algorithm>
 #include <cctype>
 #include <fstream>
 #include <map>
 #include <regex>
 #include <set>
+#include <sys/utsname.h>
 
 namespace cmake2spm {
 namespace {
@@ -25,6 +28,63 @@ std::string package_identity(const std::string &url) {
 }
 
 } // namespace
+
+std::string macos_binary_architecture(const fs::path &build) {
+    std::ifstream cache(build / "CMakeCache.txt");
+    if (!cache) fail("Missing CMake cache for XCFramework destination.");
+    std::map<std::string, std::string> values;
+    std::string line;
+    while (std::getline(cache, line)) {
+        if (line.empty() || line[0] == '#' || line[0] == '/') continue;
+        const auto colon = line.find(':'), equals = line.find('=');
+        if (colon < equals && equals != std::string::npos)
+            values[line.substr(0, colon)] = line.substr(equals + 1);
+    }
+    const auto sysroot = fs::path(values["CMAKE_OSX_SYSROOT"]).filename().string();
+    if ((!sysroot.empty() && sysroot != "macosx" &&
+         !std::regex_match(sysroot, std::regex("MacOSX([0-9.]+)?[.]sdk"))) ||
+        (!values["CMAKE_SYSTEM_NAME"].empty() && values["CMAKE_SYSTEM_NAME"] != "Darwin") ||
+        !values["CMAKE_TOOLCHAIN_FILE"].empty() || !values["CMAKE_C_COMPILER_TARGET"].empty() ||
+        !values["CMAKE_CXX_COMPILER_TARGET"].empty())
+        fail("XCFramework mappings currently require the standard macOS destination.");
+    auto architecture = values["CMAKE_OSX_ARCHITECTURES"];
+#if defined(__APPLE__)
+    if (architecture.empty()) {
+        struct utsname host {};
+        if (uname(&host) != 0) os_error("uname");
+        architecture = host.machine;
+    }
+#endif
+    if (architecture != "arm64" && architecture != "x86_64")
+        fail("XCFramework mappings require one macOS architecture (arm64 or x86_64).");
+    return architecture;
+}
+
+BinarySlice read_macos_binary_slice(const fs::path &bundle, const std::string &architecture) {
+    const auto plist = read_plist_json(bundle / "Info.plist");
+    const auto &libraries = plist.at("AvailableLibraries");
+    if (!libraries.is_array()) fail("Invalid XCFramework AvailableLibraries.");
+    BinarySlice selected;
+    const auto is_basename = [](const std::string &name) {
+        return !name.empty() && name != "." && name != ".." && fs::path(name).filename() == name;
+    };
+    for (const auto &slice : libraries) {
+        if (slice.at("SupportedPlatform") != "macos" || slice.contains("SupportedPlatformVariant")) continue;
+        const auto &architectures = slice.at("SupportedArchitectures");
+        if (!architectures.is_array()) fail("Invalid XCFramework SupportedArchitectures.");
+        if (std::find(architectures.begin(), architectures.end(), architecture) == architectures.end()) continue;
+        if (!selected.archive.empty()) fail("Ambiguous macOS XCFramework slice for " + architecture);
+        const auto id = slice.at("LibraryIdentifier").get<std::string>();
+        const auto library = slice.at("LibraryPath").get<std::string>();
+        const auto headers = slice.value("HeadersPath", "");
+        if (!is_basename(id) || !is_basename(library) || (!headers.empty() && !is_basename(headers)))
+            fail("XCFramework slice paths must be basenames.");
+        selected.archive = bundle / id / library;
+        if (!headers.empty()) selected.headers = bundle / id / headers;
+    }
+    if (selected.archive.empty()) fail("Missing macOS XCFramework slice for " + architecture);
+    return selected;
+}
 
 PackageMappings read_package_map(const fs::path &path) {
     if (path.empty()) return {};

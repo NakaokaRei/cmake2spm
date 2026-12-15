@@ -46,6 +46,23 @@ void run(Strings command, bool diagnostics_to_stderr) {
 }
 } // namespace
 
+Json read_plist_json(const fs::path &plist) {
+    const auto canonical = fs::weakly_canonical(plist);
+    if (plist != canonical || !fs::is_regular_file(plist) || fs::file_size(plist) > 128 * 1024)
+        fail("Expected a regular XCFramework Info.plist of at most 128 KiB.");
+    const TempDirectory temp;
+    const auto output = temp.path / "xcframework.json";
+#if defined(__APPLE__)
+    const std::string parser = "/usr/bin/plutil";
+#else
+    const std::string parser = "plutil";
+#endif
+    run({parser, "-convert", "json", "-o", output.string(), "--", plist.string()}, true);
+    if (!fs::is_regular_file(output) || fs::file_size(output) > 128 * 1024)
+        fail("Invalid XCFramework Info.plist metadata.");
+    return read_reply(output);
+}
+
 void configure(const fs::path &source, const fs::path &build, const Strings &defines,
                bool diagnostics_to_stderr) {
     const auto query = build / ".cmake/api/v1/query/codemodel-v2";

@@ -12,6 +12,7 @@ using Json = nlohmann::json;
 
 void configure(const fs::path &source, const fs::path &build, const Strings &defines,
                bool diagnostics_to_stderr = false);
+Json read_plist_json(const fs::path &plist);
 Json read_configuration(const fs::path &reply, const std::string &requested,
                         std::string *generator = nullptr, const char *interface_option = nullptr);
 fs::path read_public_include(const Json &target, const fs::path &root, const fs::path &build_root);

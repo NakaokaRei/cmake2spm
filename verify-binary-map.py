@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import platform
 import plistlib
+import shutil
 import subprocess
 import tempfile
 
@@ -34,7 +35,6 @@ def bundle(work, parent, name, value):
         # Linking and running the generated package is verified only on macOS.
         run("clang", "-target", "arm64-apple-macos11", "-c", str(source), "-o", str(obj))
         run("llvm-ar", "rcs", str(archive), str(obj))
-        import shutil
         slice_dir = destination / "macos-arm64"
         slice_dir.mkdir(parents=True)
         shutil.copyfile(archive, slice_dir / archive.name)
@@ -83,6 +83,8 @@ target_link_libraries(sample-sdk PRIVATE sample-child)
     converter = os.environ.get("CMAKE2SPM_BIN", str(Path(__file__).resolve().parent / "build" / "cmake2spm"))
     command = [converter, str(parent), "sample-sdk", "--module-name", "SampleSDK",
                "--headers", "include", "--package-map", str(mapping)]
+    if platform.system() != "Darwin":
+        command += ["-DCMAKE_OSX_ARCHITECTURES=arm64"]
     staged = work / "staged"
     run(*command, "--stage-dir", str(staged))
     package = json.loads(run("swift", "package", "--package-path", str(staged), "dump-package",
@@ -124,6 +126,21 @@ let package = Package(name: "Smoke", dependencies: [.package(path: "../staged")]
                       "target_link_libraries(sample-sdk PRIVATE sample_child)\n")
     (parent / "other.c").write_text("int other(void) { return 0; }\n")
     reject("Invalid or duplicate SwiftPM target name: sample_child")
+    first_archive = parent / slices["First"] / "libFirst.a"
+    unlisted = first_archive.with_name("libUnlisted.a")
+    shutil.copyfile(parent / slices["Second"] / "libSecond.a", unlisted)
+    source.write_text(recipe.replace("/libFirst.a", "/libUnlisted.a"))
+    reject("CMake archive does not match the selected XCFramework slice")
+    source.write_text(recipe)
+    plist = first_archive.parents[1] / "Info.plist"
+    metadata = plistlib.loads(plist.read_bytes())
+    first = metadata["AvailableLibraries"][0]
+    metadata["AvailableLibraries"] = [{**first, "SupportedPlatformVariant": "simulator"}]
+    plist.write_bytes(plistlib.dumps(metadata))
+    reject("Missing macOS XCFramework slice")
+    metadata["AvailableLibraries"] = [first, {**first, "LibraryIdentifier": "other"}]
+    plist.write_bytes(plistlib.dumps(metadata))
+    reject("Ambiguous macOS XCFramework slice")
     print("PASS: transitive local XCFramework mappings and rejected unsafe mappings", flush=True)
 
 

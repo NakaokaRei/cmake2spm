@@ -63,6 +63,8 @@ void convert(const Options &o) {
     fs::path fetch_generated_include;
     bool fetch_generated_used_by_owner = false;
     configure(cmake_root, build.path, defines, o.print_manifest);
+    const auto binary_arch = binaries.empty() ? std::string{} : macos_binary_architecture(build_root);
+    std::map<fs::path, BinarySlice> binary_slices;
     const auto approved_headers = stage_generated_headers(root, build_root, o.generated_headers);
     const auto staged_sources = stage_generated_sources(root, build_root, o.generated_sources);
     std::set<fs::path> used_generated_sources;
@@ -253,9 +255,14 @@ void convert(const Options &o) {
                                     archive.parent_path().parent_path() != bundle ||
                                     archive.extension() != ".a" || !fs::is_regular_file(archive))
                                     fail("CMake archive must be a slice within the mapped XCFramework: " + name);
+                                auto slice = binary_slices.find(bundle);
+                                if (slice == binary_slices.end())
+                                    slice = binary_slices.emplace(bundle, read_macos_binary_slice(bundle, binary_arch)).first;
+                                if (slice->second.archive != archive)
+                                    fail("CMake archive does not match the selected XCFramework slice: " + name);
                                 for (const auto &include : imported.value("interfaceIncludes", Json::array())) {
                                     const fs::path path = include.at("path").get<std::string>();
-                                    if (path != archive.parent_path() / "Headers" || path != fs::weakly_canonical(path) ||
+                                    if (path != slice->second.headers || path != fs::weakly_canonical(path) ||
                                         !fs::is_regular_file(path / "module.modulemap") || include.contains("languages") ||
                                         (path / "module.modulemap") != fs::weakly_canonical(path / "module.modulemap") ||
                                         !binary_includes.emplace(path, std::make_pair(site, include.value("isSystem", false))).second)

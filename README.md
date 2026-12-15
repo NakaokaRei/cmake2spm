@@ -281,8 +281,9 @@ Swift consumer can fetch the exact tag over HTTPS and render Markdown.
 
 ### Map local XCFramework binaries (Apple platforms)
 
-Use the same `--package-map FILE` option for named, directly linked CMake
-imported libraries, including links inside a converted in-tree dependency:
+With CMake 4.5+ at conversion time, use `--package-map FILE` for named,
+directly linked CMake imported libraries, including links inside a converted
+in-tree dependency. SwiftPM consumers do not need CMake:
 
 ```json
 {
@@ -290,8 +291,12 @@ imported libraries, including links inside a converted in-tree dependency:
 }
 ```
 
-The XCFramework must be inside the input package and contain the static archive
-slice CMake actually used. The bundle name must match its SwiftPM module name.
+The XCFramework must be inside the input package. The converter checks that
+the static archive CMake used is the one declared by `Info.plist` for the selected
+macOS architecture. This initial mode supports a single macOS architecture,
+not iOS, simulator or custom toolchain configurations. To inspect a generated
+manifest on Linux, use a JSON-capable `plutil` and specify
+`-DCMAKE_OSX_ARCHITECTURES=arm64` or `x86_64`. The bundle name must match its SwiftPM module name.
 If the import publishes headers, they must be the slice's `Headers` directory
 and provide the appropriate module map. The converter emits one local binary
 target per mapping and preserves the direct link on the consuming source target.
