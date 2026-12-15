@@ -13,6 +13,13 @@ cmake --build build
 | [02-modular-cpp](02-modular-cpp/) | One C++ library linking an internal C++ target, exposed to Swift through a C API | Linux / macOS |
 | [03-mixed-sdk](03-mixed-sdk/) | Internal libraries, a commit-pinned cJSON source checkout, a commit-pinned prebuilt archive mapped to an XCFramework, and a pre-generated header | macOS |
 
+To inspect the exact manifests from a successful [SwiftPM compatibility run](https://github.com/NakaokaRei/cmake2spm/actions/workflows/swiftpm.yml),
+sign in to GitHub and open its **Artifacts** section. Download
+`example-manifests-ubuntu-24.04` (two examples) or `example-manifests-macos-26`
+(all three). The archives contain only the generated `Package.swift` files and
+the commit and toolchain versions, not the sources or binaries needed to build
+them. Downloads expire after 30 days; the command below regenerates them locally.
+
 Run the same examples as CI and keep the generated manifests:
 
 ```sh
