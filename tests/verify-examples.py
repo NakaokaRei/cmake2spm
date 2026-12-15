@@ -1,0 +1,135 @@
+#!/usr/bin/env python3
+"""Generate manifests from the repository examples and run a Swift consumer."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import shutil
+import subprocess
+import tempfile
+from zipfile import ZipFile
+
+ROOT = Path(__file__).resolve().parents[1]
+EXAMPLES = ROOT / "examples"
+CASES = {
+    "c-adder": ("01-c-adder/CAdder", "CAdder", None),
+    "modular-cpp": ("02-modular-cpp", "ModularCPP", "modular_answer() == 42"),
+    "mixed-sdk": ("03-mixed-sdk", "ExampleSDK", "sdk_answer() == 44"),
+}
+
+
+def run(*args, **kwargs):
+    return subprocess.run(args, check=True, text=True, timeout=180, **kwargs)
+
+
+def verify(case, work, converter, manifest_only):
+    example, target, assertion = CASES[case]
+    source = work / "input"
+    shutil.copytree(EXAMPLES / example, source)
+    staged = work / ("CAdder" if case == "c-adder" else "staged")
+    args = [converter, source, target, "--headers", "include", "--stage-dir", staged]
+    if case == "mixed-sdk":
+        arch = platform.machine() if platform.system() == "Darwin" else "arm64"
+        fixture = ROOT / "tests" / "fixtures" / "xcframework" / "remote-number.zip"
+        expected = "1fd5dc5eb3cf077769f53435e12b4ee3faa2cabd6861c52ce2b238c98c7e3f4e"
+        if hashlib.sha256(fixture.read_bytes()).hexdigest() != expected:
+            raise RuntimeError("The bundled synthetic XCFramework fixture has changed")
+        with ZipFile(fixture) as payload:
+            payload.extractall(source / "Vendor")
+        key = f"file:SwiftPMFetchContent/number_asset/macos-{arch}/libRemoteNumber.a"
+        mapping = work / "binary-map.json"
+        mapping.write_text(json.dumps({key: {
+            "binaryTarget": {"path": "Vendor/RemoteNumber.xcframework"}
+        }}))
+        args += ["--auto-fetchcontent", "--package-map", mapping,
+                 "--prebuilt-header", "generate-version=version/version.h",
+                 f"-DCMAKE_OSX_ARCHITECTURES={arch}", "-DCMAKE_BUILD_TYPE=SwiftPM",
+                 "-DCMAKE_POLICY_VERSION_MINIMUM=3.5", "-DENABLE_CUSTOM_COMPILER_FLAGS=OFF",
+                 "--omit-flag=-fvisibility=hidden"]
+    run(*args)
+    manifest = json.loads(run("swift", "package", "--package-path", staged, "dump-package",
+                              stdout=subprocess.PIPE).stdout)
+    if case == "mixed-sdk":
+        def dependencies(t):
+            return {next(iter(entry.values()))[0] for entry in t["dependencies"]}
+
+        got = {t["name"]: (t["type"], dependencies(t)) for t in manifest["targets"]}
+        expected_graph = {
+            "ExampleSDK": ("regular", {"sdk_core", "sdk_metrics"}),
+            "sdk_core": ("regular", {"sdk_json", "RemoteNumber"}),
+            "sdk_json": ("regular", {"cjson"}),
+            "sdk_metrics": ("regular", set()),
+            "cjson": ("regular", set()),
+            "RemoteNumber": ("binary", set()),
+        }
+        if got != expected_graph:
+            raise RuntimeError(f"Unexpected SDK target graph: {got}")
+    if manifest_only:
+        print(f"PASS: {case} generated a readable SwiftPM manifest at {staged / 'Package.swift'}")
+        return
+
+    # Prove that the consumer needs neither CMake nor the raw archive it linked.
+    (staged / "CMakeLists.txt").unlink()
+    if case == "mixed-sdk":
+        shutil.rmtree(staged / "SwiftPMFetchContent" / "number_asset")
+    blocker = work / "no-cmake"
+    blocker.mkdir()
+    (blocker / "cmake").write_text("#!/bin/sh\nexit 99\n")
+    (blocker / "cmake").chmod(0o755)
+    env = {**os.environ, "PATH": str(blocker) + os.pathsep + os.environ["PATH"]}
+    consumer = work / "Consumer"
+    if case == "c-adder":
+        shutil.copytree(EXAMPLES / "01-c-adder" / "Consumer", consumer)
+    else:
+        app = consumer / "Sources" / "Consumer"
+        app.mkdir(parents=True)
+        (app / "main.swift").write_text(f"import {target}\nprecondition({assertion})\n")
+        (consumer / "Package.swift").write_text(f"""// swift-tools-version: 5.9
+import PackageDescription
+let package = Package(name: "ExampleConsumer",
+    dependencies: [.package(path: "../staged")],
+    targets: [.executableTarget(name: "Consumer",
+        dependencies: [.product(name: "{target}", package: "staged")])])
+""")
+    for config in ("debug", "release"):
+        result = run("swift", "run", "--package-path", consumer, "-c", config, "Consumer",
+                     stdout=subprocess.PIPE, env=env)
+        if case == "c-adder" and result.stdout.strip() != "42":
+            raise RuntimeError(f"CAdder returned {result.stdout!r}, expected 42")
+    print(f"PASS: {case} generated, built and ran in Debug and Release without CMake")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--case", choices=CASES, action="append", help="Run only this example; repeatable.")
+    parser.add_argument("--output", type=Path, help="Save inputs and generated packages in a new directory.")
+    parser.add_argument("--manifest-only", action="store_true", help="Generate and parse without building.")
+    parser.add_argument("--converter", type=Path,
+                        default=Path(os.environ.get("CMAKE2SPM_BIN", ROOT / "build" / "cmake2spm")))
+    options = parser.parse_args()
+    if options.case and "mixed-sdk" in options.case and platform.system() != "Darwin" and not options.manifest_only:
+        parser.error("mixed-sdk execution requires macOS; use --manifest-only to inspect it on Linux")
+    converter = options.converter.resolve()
+
+    def selected(root):
+        for case in dict.fromkeys(options.case or CASES):
+            if case == "mixed-sdk" and not options.manifest_only and platform.system() != "Darwin":
+                print("SKIP: mixed-sdk runtime requires macOS")
+                continue
+            work = root / case
+            work.mkdir()
+            verify(case, work, converter, options.manifest_only)
+
+    if options.output:
+        root = options.output.resolve()
+        root.mkdir()
+        selected(root)
+    else:
+        with tempfile.TemporaryDirectory(prefix="cmake2spm-examples-") as tmp:
+            selected(Path(tmp).resolve())
+
+
+if __name__ == "__main__":
+    main()

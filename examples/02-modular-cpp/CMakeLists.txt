@@ -1,0 +1,10 @@
+cmake_minimum_required(VERSION 4.2)
+project(ModularCPP LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+add_library(math-engine STATIC src/engine.cpp)
+add_library(ModularCPP STATIC src/facade.cpp)
+target_include_directories(ModularCPP PUBLIC include)
+target_link_libraries(ModularCPP PRIVATE math-engine)
