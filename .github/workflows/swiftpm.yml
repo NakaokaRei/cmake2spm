@@ -41,6 +41,8 @@ jobs:
         run: python tests/verify-examples.py --output "$RUNNER_TEMP/cmake2spm-example-builds"
       - name: Verify private header-only INTERFACE libraries
         run: python tests/verify-private-interfaces.py
+      - name: Verify public header-only INTERFACE libraries
+        run: python tests/verify-public-interface.py
       - name: Verify the bundled C fixture
         run: sh verify.sh
       - name: Test C, C++ and staged libraries with SwiftPM

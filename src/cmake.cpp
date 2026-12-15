@@ -150,20 +150,21 @@ Json read_configuration(const fs::path &reply, const std::string &requested, std
     fail("CMake configuration not found: " + requested + "." + available);
 }
 
-void add_private_interface_probe(const fs::path &build, Strings &defines) {
+void add_interface_probe(const fs::path &build, Strings &defines, bool public_headers) {
     for (const auto &define : defines)
         if (define.find_first_of(":=") != std::string::npos &&
             define.substr(0, define.find_first_of(":=")) == "CMAKE_PROJECT_TOP_LEVEL_INCLUDES")
-            fail("--private-interfaces cannot replace CMAKE_PROJECT_TOP_LEVEL_INCLUDES.");
+            fail("INTERFACE inspection cannot replace CMAKE_PROJECT_TOP_LEVEL_INCLUDES.");
     // A static consumer's File API reply omits interface link options and directories.
     // file(GENERATE) checks the final values after deferred configuration has run.
     const auto script = build / "cmake2spm-inspect-interface.cmake";
-    create_file(script, R"cmake(
+    create_file(script, std::string(public_headers ? "set(_cmake2spm_public_headers TRUE)\n" : "") + R"cmake(
 function(_cmake2spm_probe_header_only directory)
   get_property(_targets DIRECTORY "${directory}" PROPERTY BUILDSYSTEM_TARGETS)
   foreach(_target IN LISTS _targets)
     get_property(_type TARGET "${_target}" PROPERTY TYPE)
-    if(NOT _type STREQUAL "INTERFACE_LIBRARY")
+    if(NOT _type STREQUAL "INTERFACE_LIBRARY" AND
+       NOT (_cmake2spm_public_headers AND _type STREQUAL "STATIC_LIBRARY"))
       continue()
     endif()
     if(NOT _target MATCHES "^[A-Za-z0-9_.+-]+$")
@@ -180,6 +181,12 @@ function(_cmake2spm_probe_header_only directory)
         TRANSITIVE_COMPILE_PROPERTIES TRANSITIVE_LINK_PROPERTIES)
       string(APPEND _evidence "$<TARGET_PROPERTY:${_target},${_property}>")
     endforeach()
+    if(_cmake2spm_public_headers)
+      foreach(_property IN ITEMS INTERFACE_COMPILE_DEFINITIONS INTERFACE_COMPILE_OPTIONS
+          INTERFACE_COMPILE_FEATURES INTERFACE_SYSTEM_INCLUDE_DIRECTORIES)
+        string(APPEND _evidence "$<TARGET_PROPERTY:${_target},${_property}>")
+      endforeach()
+    endif()
     file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/cmake2spm-interface/$<CONFIG>/${_target}.txt" CONTENT "${_evidence}")
   endforeach()
   get_property(_children DIRECTORY "${directory}" PROPERTY SUBDIRECTORIES)

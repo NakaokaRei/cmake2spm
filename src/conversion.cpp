@@ -5,6 +5,7 @@
 #include "manifest.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <functional>
 #include <iostream>
 #include <map>
@@ -17,6 +18,55 @@
 namespace cmake2spm {
 
 namespace {
+std::set<fs::path> validate_public_interface_exports(const Json &owner, const Json &interface,
+                                       const fs::path &root, const fs::path &build_root,
+                                       const std::map<fs::path, fs::path> &exports) {
+    const auto include_root = [&](const Json &node) {
+        const auto includes = node.value("interfaceIncludes", Json::array());
+        if (includes.size() != 1)
+            fail("Public header-only interfaces require one public include root per target.");
+        const auto &include = includes.front();
+        const fs::path path = include.at("path").get<std::string>();
+        if (!path.is_absolute() || path != fs::weakly_canonical(path) || path == root ||
+            !within(root, path) || within(build_root, path) || !fs::is_directory(path) ||
+            include.value("isSystem", false) || include.contains("languages"))
+            fail("Public interface headers must come from ordinary include roots inside the staged project.");
+        return path;
+    };
+    const auto owner_include = include_root(owner);
+    const auto interface_include = include_root(interface);
+    if (within(owner_include, interface_include) || within(interface_include, owner_include))
+        fail("Public interface include roots must not overlap.");
+    const std::regex portable_path("[A-Za-z0-9_./+-]+");
+    std::map<fs::path, fs::path> expected;
+    std::map<std::string, fs::path> portable_names;
+    for (const auto &include : {owner_include, interface_include}) {
+        bool saw_header = false;
+        for (const auto &entry : fs::recursive_directory_iterator(include)) {
+            const auto path = entry.path();
+            const auto relative = path.lexically_relative(include);
+            if (!std::regex_match(relative.generic_string(), portable_path) ||
+                path != fs::weakly_canonical(path) || entry.is_symlink())
+                fail("Unsupported path in public interface headers: " + relative.generic_string());
+            auto folded = relative.generic_string();
+            std::transform(folded.begin(), folded.end(), folded.begin(),
+                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            const auto [prior, inserted] = portable_names.emplace(folded, relative);
+            if (!inserted && prior->second != relative)
+                fail("Case-insensitive public interface header collision: " + relative.generic_string());
+            if (entry.is_directory()) continue;
+            if (!entry.is_regular_file() || path.extension() != ".h" ||
+                !expected.emplace(relative, path).second)
+                fail("Unsupported or conflicting public interface header: " + relative.generic_string());
+            saw_header = true;
+        }
+        if (!saw_header) fail("Expected at least one C header in each public include root.");
+    }
+    if (expected != exports)
+        fail("--public-interface-headers requires every header in both public include roots to be explicitly exported at its original relative path.");
+    return {owner_include, interface_include};
+}
+
 void convert(const Options &o) {
     const auto root = fs::weakly_canonical(o.project);
     const auto manifest = root / "Package.swift";
@@ -85,7 +135,8 @@ void convert(const Options &o) {
         fail("--fetch-generated-header requires exactly one FetchContent source.");
     fs::path fetch_generated_include;
     bool fetch_generated_used_by_owner = false;
-    if (o.private_interfaces) add_private_interface_probe(build_root, defines);
+    if (o.private_interfaces || o.public_interface_headers)
+        add_interface_probe(build_root, defines, o.public_interface_headers);
     configure(cmake_root, build.path, defines, o.print_manifest);
     std::map<fs::path, std::string> raw_binary_paths;
     for (const auto &[key, mapping] : binaries) {
@@ -104,7 +155,8 @@ void convert(const Options &o) {
     const auto reply = build.path / ".cmake/api/v1/reply";
     std::string generator;
     const auto configuration = read_configuration(reply, o.configuration, o.executable ? &generator : nullptr,
-                                                  (package_map || !binaries.empty()) ? "--package-map" : o.auto_headers ? "--auto-headers" : nullptr);
+                                                  (package_map || !binaries.empty()) ? "--package-map" : o.auto_headers ? "--auto-headers" :
+                                                  o.public_interface_headers ? "--public-interface-headers" : nullptr);
     std::map<std::string, Json> entries;
     std::string selected_id;
     for (const auto &entry : configuration.at("targets")) {
@@ -121,6 +173,15 @@ void convert(const Options &o) {
         if (entries.count(id) || !abstract_entries.emplace(id, entry).second)
             fail("Duplicate CMake target ID: " + id);
     }
+    const auto has_interface_proof = [&](const std::string &name) {
+        const auto config = configuration.at("name").get<std::string>();
+        if (!std::regex_match(name, std::regex("[A-Za-z0-9_.+-]+")) ||
+            (!config.empty() && !std::regex_match(config, std::regex("[A-Za-z0-9_.+-]+"))))
+            return false;
+        const auto proof = build_root / "cmake2spm-interface" / config / (name + ".txt");
+        return within(build_root, proof) && proof == fs::weakly_canonical(proof) &&
+               fs::is_regular_file(proof) && fs::file_size(proof) == 0;
+    };
     std::set<std::string> interfaces_checked, interfaces_active;
     std::function<void(const std::string &)> prove_private_interface;
     prove_private_interface = [&](const std::string &id) {
@@ -132,13 +193,8 @@ void convert(const Options &o) {
             fail("Private INTERFACE dependency must not link a compiled target: " + id);
         const auto node = read_reply(reply_file(reply, entry->second));
         const auto name = node.at("name").get<std::string>();
-        const auto config = configuration.at("name").get<std::string>();
-        const auto proof = build_root / "cmake2spm-interface" / config / (name + ".txt");
         if (node.at("type") != "INTERFACE_LIBRARY" || node.value("imported", false) ||
-            node.at("id") != id || !std::regex_match(name, std::regex("[A-Za-z0-9_.+-]+")) ||
-            (!config.empty() && !std::regex_match(config, std::regex("[A-Za-z0-9_.+-]+"))) ||
-            !within(build_root, proof) || proof != fs::weakly_canonical(proof) ||
-            !fs::is_regular_file(proof) || fs::file_size(proof) != 0)
+            node.at("id") != id || !has_interface_proof(name))
             fail("Unsupported private INTERFACE dependency (not proven header-only): " + name);
         for (const auto *field : {"artifacts", "archive", "link", "dependencies", "orderDependencies",
                                   "fileDependencies", "objectDependencies", "sources", "interfaceSources",
@@ -325,6 +381,15 @@ void convert(const Options &o) {
         std::map<fs::path, bool> mapped_includes;
         std::set<std::string> private_interface_links;
         const auto public_compile = target.value("interfaceCompileDependencies", Json::array());
+        std::string public_header_dependency;
+        std::set<fs::path> public_header_roots;
+        if (o.public_interface_headers &&
+            (id != selected_id || type != "STATIC_LIBRARY" || object_edge ||
+             !has_interface_proof(target.at("name").get<std::string>()) ||
+             public_compile.size() != 1 || target.value("compileDependencies", Json::array()).size() != 1 ||
+             target.value("linkLibraries", Json::array()).size() != 1 ||
+             target.value("interfaceLinkLibraries", Json::array()).size() != 1 || !object_ids.empty()))
+            fail("--public-interface-headers requires one direct PUBLIC header-only dependency of a plain static C library.");
         for (const auto *key : {"linkLibraries", "interfaceLinkLibraries"}) {
             for (const auto &link : target.value(key, Json::array())) {
                 if (link.contains("id")) {
@@ -332,6 +397,24 @@ void convert(const Options &o) {
                     const auto abstract = abstract_entries.find(dependency_id);
                     if (abstract != abstract_entries.end()) {
                         const auto imported = read_reply(reply_file(reply, abstract->second));
+                        if (o.public_interface_headers) {
+                            const auto compile = target.value("compileDependencies", Json::array());
+                            if (imported.at("type") != "INTERFACE_LIBRARY" || imported.value("imported", false) ||
+                                link.contains("fragment") || !is_direct_link(target, link) ||
+                                public_compile.front().at("id") != dependency_id ||
+                                compile.front().at("id") != dependency_id ||
+                                populated(imported, "interfaceLinkLibraries"))
+                                fail("--public-interface-headers requires one direct PUBLIC leaf INTERFACE library.");
+                            if (std::string_view(key) == "linkLibraries") {
+                                prove_private_interface(dependency_id);
+                                public_header_roots =
+                                    validate_public_interface_exports(target, imported, root, build_root, exports);
+                                public_header_dependency = dependency_id;
+                            } else if (public_header_dependency != dependency_id) {
+                                fail("Public interface must be the same compile and link dependency.");
+                            }
+                            continue;
+                        }
                         if (o.private_interfaces && imported.at("type") == "INTERFACE_LIBRARY" &&
                             !imported.value("imported", false)) {
                             if (type != "STATIC_LIBRARY" || object_edge || link.contains("fragment") ||
@@ -509,6 +592,8 @@ void convert(const Options &o) {
                     libraries.push_back(setting);
             }
         }
+        if (o.public_interface_headers && public_header_dependency.empty())
+            fail("--public-interface-headers could not prove the PUBLIC interface dependency.");
         if (has_fetch)
             for (const auto &dependency_id : fetch_interface_links)
                 if (fetch_link_graph[id].count(dependency_id) == 0)
@@ -582,6 +667,8 @@ void convert(const Options &o) {
                 fail("Prebuilt header must remain in an evaluated include directory of its direct consumer.");
         }
         const auto language = group.at("language").get<std::string>();
+        if (o.public_interface_headers && language != "C")
+            fail("--public-interface-headers currently requires plain C sources.");
         if (language != "C" && language != "CXX") fail("Expected a C or C++ compile group.");
         if (result.executable && target.at("link").value("language", "") != language)
             fail("Executable CMake linker language must match its compile language.");
@@ -653,6 +740,8 @@ void convert(const Options &o) {
             definitions.push_back(flag.substr(2));
             return true;
         }), flags.end());
+        if (o.public_interface_headers && !definitions.empty())
+            fail("--public-interface-headers cannot translate C compile definitions.");
         Strings unsupported;
         for (const auto &flag : flags)
             if (std::find(o.omit.begin(), o.omit.end(), flag) == o.omit.end()) unsupported.push_back(flag);
@@ -686,6 +775,16 @@ void convert(const Options &o) {
         if (object_edge && sources.size() != result.object_artifacts.size())
             fail("Object artifact count does not match its compiled source count: " + result.name);
         std::sort(sources.begin(), sources.end());
+        if (o.public_interface_headers) {
+            std::set<fs::path> includes;
+            for (const auto &include : group.value("includes", Json::array())) {
+                const fs::path path = include.at("path").get<std::string>();
+                if (include.value("isSystem", false) || !includes.insert(path).second)
+                    fail("--public-interface-headers requires ordinary compile include roots.");
+            }
+            if (includes != public_header_roots)
+                fail("--public-interface-headers requires exactly its two public roots on the compile command.");
+        }
         for (const auto &include : group.value("includes", Json::array())) {
             auto path = fs::weakly_canonical(include.at("path").get<std::string>());
             if (const auto mapped = binary_includes.find(path); mapped != binary_includes.end() &&
