@@ -33,4 +33,6 @@ std::map<fs::path, fs::path> stage_generated_sources(const fs::path &root, const
                                                    const Strings &requested_paths);
 std::map<fs::path, fs::path> select_exports(const fs::path &root, const Strings &requested_paths);
 
+bool archives_match(const fs::path &left, const fs::path &right);
+
 } // namespace cmake2spm

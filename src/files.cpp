@@ -1,8 +1,10 @@
 #include "files.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cerrno>
 #include <cstdlib>
+#include <fstream>
 #include <stdexcept>
 #include <system_error>
 
@@ -206,6 +208,22 @@ std::map<fs::path, fs::path> select_exports(const fs::path &root, const Strings 
         }
     }
     return exports;
+}
+
+bool archives_match(const fs::path &left, const fs::path &right) {
+    if (right != fs::weakly_canonical(right) || !fs::is_regular_file(right) ||
+        fs::file_size(left) != fs::file_size(right)) return false;
+    if (left == right) return true;
+    std::ifstream a(left, std::ios::binary), b(right, std::ios::binary);
+    std::array<char, 64 * 1024> left_bytes{}, right_bytes{};
+    if (!a || !b) return false;
+    do {
+        a.read(left_bytes.data(), left_bytes.size());
+        b.read(right_bytes.data(), right_bytes.size());
+        if (a.gcount() != b.gcount() || !std::equal(left_bytes.begin(),
+            left_bytes.begin() + a.gcount(), right_bytes.begin())) return false;
+    } while (a && b);
+    return a.eof() && b.eof() && !a.bad() && !b.bad();
 }
 
 } // namespace cmake2spm

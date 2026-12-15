@@ -180,6 +180,75 @@ let package = Package(name: "Smoke", dependencies: [.package(path: "../staged")]
     print("PASS: transitive local XCFramework mappings and rejected unsafe mappings", flush=True)
 
 
+def verify_raw_archive(work):
+    parent = work / "source"
+    (parent / "include").mkdir(parents=True)
+    (parent / "Prebuilt").mkdir()
+    (parent / "metadata").mkdir()
+    (parent / "metadata" / "build_info.h").write_text("#define BUILD_BONUS 0\n")
+    slice_path = bundle(work, parent, "RawNumber", 42)
+    archive = parent / "Prebuilt" / "libRawNumber.a"
+    shutil.copyfile(parent / slice_path / "libRawNumber.a", archive)
+    (parent / "CMakeLists.txt").write_text(f"""cmake_minimum_required(VERSION 4.5)
+project(RawFixture LANGUAGES C)
+find_library(raw_number NAMES RawNumber PATHS "${{CMAKE_CURRENT_SOURCE_DIR}}/Prebuilt" NO_DEFAULT_PATH REQUIRED)
+add_custom_target(generate-child-metadata
+    COMMAND "${{CMAKE_COMMAND}}" -E touch "${{CMAKE_CURRENT_SOURCE_DIR}}/utility-ran")
+add_library(raw-child STATIC child.c)
+add_dependencies(raw-child generate-child-metadata)
+target_include_directories(raw-child PRIVATE metadata)
+target_link_libraries(raw-child PRIVATE "${{raw_number}}")
+target_include_directories(raw-child PRIVATE "${{CMAKE_CURRENT_SOURCE_DIR}}/{slice_path}/Headers")
+add_library(raw-fixture STATIC fixture.c)
+target_link_libraries(raw-fixture PRIVATE raw-child)
+target_include_directories(raw-fixture PUBLIC include)
+""")
+    (parent / "child.c").write_text(
+        '#include <RawNumber.h>\n#include <build_info.h>\nint child(void) { return rawnumber_value() + BUILD_BONUS; }\n')
+    (parent / "fixture.c").write_text("int child(void);\nint raw_answer(void) { return child(); }\n")
+    (parent / "include" / "sdk_api.h").write_text("int raw_answer(void);\n")
+    mapping = work / "raw.json"
+    mapping.write_text(json.dumps({"file:Prebuilt/libRawNumber.a": {
+        "binaryTarget": {"path": "Vendor/RawNumber.xcframework"},
+    }}))
+    converter = os.environ.get("CMAKE2SPM_BIN", str(Path(__file__).resolve().parent / "build" / "cmake2spm"))
+    command = [converter, str(parent), "raw-fixture", "--module-name", "RawFixture",
+               "--headers", "include", "--package-map", str(mapping),
+               "--prebuilt-header", "generate-child-metadata=metadata/build_info.h"]
+    if platform.system() != "Darwin":
+        command += ["-DCMAKE_OSX_ARCHITECTURES=arm64"]
+    staged = work / "staged"
+    run(*command, "--stage-dir", str(staged))
+    manifest = (staged / "Package.swift").read_text()
+    assert 'dependencies: ["raw_child"]' in manifest and 'dependencies: ["RawNumber"]' in manifest
+    assert '.binaryTarget(name: "RawNumber", path: "Vendor/RawNumber.xcframework")' in manifest
+    assert "Prebuilt" not in manifest
+    assert not (staged / "utility-ran").exists() and not (parent / "utility-ran").exists()
+    shutil.rmtree(staged / "Prebuilt")
+    (staged / "CMakeLists.txt").unlink()
+    if platform.system() == "Darwin":
+        consumer = work / "consumer"
+        sources = consumer / "Sources" / "Smoke"
+        sources.mkdir(parents=True)
+        (consumer / "Package.swift").write_text("""// swift-tools-version: 5.9
+import PackageDescription
+let package = Package(name: "Smoke", dependencies: [.package(path: "../staged")],
+    targets: [.executableTarget(name: "Smoke",
+        dependencies: [.product(name: "RawFixture", package: "staged")])])
+""")
+        (sources / "main.swift").write_text("import RawFixture\nprecondition(raw_answer() == 42)\n")
+        for config in ("debug", "release"):
+            run("swift", "run", "--package-path", str(consumer), "-c", config, "Smoke", timeout=120)
+    changed = bytearray(archive.read_bytes())
+    changed[-1] ^= 1
+    archive.write_bytes(changed)
+    rejected = work / "rejected"
+    result = subprocess.run([*command, "--stage-dir", str(rejected)], capture_output=True, text=True)
+    assert result.returncode and not rejected.exists()
+    assert "The raw archive differs from the selected XCFramework slice." in result.stderr, result.stderr
+    print("PASS: mapped a bare find_library archive with a prebuilt header, and rejected different bytes", flush=True)
+
+
 def verify_pinned_remote(work):
     """Ensure SwiftPM really downloads and links the same exact archive on macOS."""
     fixture = Path(__file__).resolve().parent / "tests" / "fixtures" / "xcframework"
@@ -236,6 +305,8 @@ let package = Package(name: "Smoke", dependencies: [.package(path: "../staged")]
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="cmake2spm-binary-") as scratch:
         verify(Path(scratch).resolve())
+    with tempfile.TemporaryDirectory(prefix="cmake2spm-raw-binary-") as scratch:
+        verify_raw_archive(Path(scratch).resolve())
     if platform.system() == "Darwin":
         with tempfile.TemporaryDirectory(prefix="cmake2spm-remote-binary-") as scratch:
             verify_pinned_remote(Path(scratch).resolve())

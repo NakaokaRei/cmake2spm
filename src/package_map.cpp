@@ -105,7 +105,17 @@ PackageMappings read_package_map(const fs::path &path) {
     PackageMappings mappings;
     for (auto entry = map.begin(); entry != map.end(); ++entry) {
         const auto name = entry.key();
-        if (!std::regex_match(name, std::regex("[A-Za-z0-9_.+-]+(::[A-Za-z0-9_.+-]+)*")))
+        const bool raw_archive = name.rfind("file:", 0) == 0;
+        if (raw_archive) {
+            const fs::path archive = name.substr(5);
+            if (archive.extension() != ".a" || !entry->is_object() || !entry->contains("binaryTarget"))
+                fail("file: mapping keys require an archive path and a binaryTarget.");
+            for (const auto &part : archive.relative_path())
+                if (part.empty() || part == "." || part == ".." ||
+                    !std::regex_match(part.string(), std::regex("[A-Za-z0-9_. -]+")))
+                    fail("file: mapping keys require canonical archive paths.");
+        }
+        if (!raw_archive && !std::regex_match(name, std::regex("[A-Za-z0-9_.+-]+(::[A-Za-z0-9_.+-]+)*")))
             fail("--package-map requires a valid CMake imported target name.");
         if (entry->is_object() && entry->contains("binaryTarget")) {
             const auto &binary = entry->at("binaryTarget");
