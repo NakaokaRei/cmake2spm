@@ -155,3 +155,11 @@ and previews the manifest without leaving a staged package. Neither conversion
 nor the generated Swift package runs `cmake --build` to produce data. Files
 created only at build time, symlinks, CMake metadata, shader compilation and
 Qt resource embedding are outside this mode.
+
+The staged package contains a snapshot taken at conversion time. Both
+`swift build -c debug` and `swift build -c release` bundle the same file
+from that package. To get different data, rerun the conversion into a new
+stage directory with the CMake inputs for that asset (for example,
+`-DDEFAULT_LIMIT=64`). [Selecting a CMake configuration](conversion.md#select-a-cmake-configuration)
+with `--configuration` chooses a model from CMake's output; it doesn't change
+the cache inputs that generated the file.
