@@ -1,9 +1,9 @@
 # cmake2spm
 
-**Experimental.** Generate a source-based SwiftPM package from a supported C or
-C++ target in an existing CMake project. cmake2spm reads the build model CMake
-resolves for one configuration. SwiftPM then builds the generated package
-without invoking CMake.
+**Experimental.** Generate a Swift package from a supported C or C++ target
+in an existing CMake project. cmake2spm reads the build settings CMake resolves
+for one configuration. Swift Package Manager (SwiftPM) then compiles the C or
+C++ code without invoking CMake.
 
 ## Why build from source instead of shipping a binary?
 
@@ -14,9 +14,9 @@ the library, and they can still step through its code when they have the
 matching source and debug symbols. A binary can also be a better fit when the
 source can't be distributed or the project uses unsupported CMake features.
 
-With a source package, consumers can edit the C++ code and test the change
-with the same SwiftPM build, without rebuilding and replacing a separate
-binary artifact. cmake2spm generates a `Package.swift` for supported targets
+When SwiftPM builds the library from source, consumers can edit the C++ code
+and test the change with the same SwiftPM build, without rebuilding and
+replacing a separate binary. cmake2spm generates a `Package.swift` for supported targets
 from the build settings CMake has already resolved. Maintainers can keep the
 existing CMake build without having to rebuild and redistribute a separate
 artifact for every supported platform and architecture whenever the library
