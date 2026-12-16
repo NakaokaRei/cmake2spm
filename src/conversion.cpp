@@ -643,12 +643,18 @@ void convert(const Options &o) {
                     result.dependencies.push_back(swift(binary.name));
                     continue;
                 }
-                if (lib != "m"
+                // CMake preserves the -l spelling when given directly in target_link_libraries.
+                const auto system_library = lib == "-lm" ? "m"
 #if defined(__linux__)
-                    && lib != "dl"
+                    : lib == "-ldl" ? "dl"
+#endif
+                    : lib;
+                if (system_library != "m"
+#if defined(__linux__)
+                    && system_library != "dl"
 #endif
                 ) fail("Unsupported link relationship: " + link.dump());
-                const auto setting = ".linkedLibrary(" + swift(lib) + ")";
+                const auto setting = ".linkedLibrary(" + swift(system_library) + ")";
                 if (std::find(libraries.begin(), libraries.end(), setting) == libraries.end())
                     libraries.push_back(setting);
             }
