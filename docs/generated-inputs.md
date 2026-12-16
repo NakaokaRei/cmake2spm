@@ -103,6 +103,11 @@ public Swift module or guess which headers to select.
 
 ## Bundle explicitly selected runtime resources
 
+Resources work with local static-library graphs or one standalone shared
+library. For a shared library, SwiftPM still emits a `.dynamic` product; the
+resource bundle is exposed by a separate Swift library product. Shared-library
+link graphs remain unsupported.
+
 For a local static library and its in-project static dependencies,
 repeat `--resource FILE` in staged mode to
 bundle existing data files and retain their project-relative locations:
@@ -130,7 +135,7 @@ installation trees or test fixtures.
 
 ### Bundle data produced by CMake configure
 
-If a local static library expects an asset created by CMake's configuration
+If a supported library expects an asset created by CMake's configuration
 step, name its path relative to the **top-level CMake build directory** with
 `--configured-resource BUILD_FILE`:
 

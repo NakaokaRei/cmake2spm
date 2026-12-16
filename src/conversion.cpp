@@ -975,8 +975,9 @@ void convert(const Options &o) {
         };
         const auto resource_name = lowercase(o.module_name + "Resources");
         for (const auto &[id, target] : converted) {
-            if (target.dynamic || target.executable || !target.object_artifacts.empty())
-                fail("Runtime resources currently require a graph of local static library targets.");
+            if (target.executable || !target.object_artifacts.empty() ||
+                (target.dynamic && converted.size() != 1))
+                fail("Runtime resources require local static libraries or one standalone shared library.");
             if (lowercase(target.name) == resource_name)
                 fail("Resource module name collides with a converted CMake target: " + target.name);
         }

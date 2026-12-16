@@ -36,6 +36,7 @@ var outputSize = UInt(output.count)
 precondition(Int(mz_uncompress(&output, &outputSize, compressed, compressedSize)) == Int(MZ_OK))
 precondition(outputSize == input.count && output == input)"""
 STAGED_CASES = {
+    "md4c",
     "zlib", "jansson", "cmark", "libyaml", "miniz", "miniz-amalgamated", "json-c",
     "zlib-ng", "libcbor", "xxhash", "xxhsum", "cpu-features", "double-conversion", "md2html", "ogg", "zziplib", "zziplib-package",
 }
@@ -257,8 +258,10 @@ int main() {
         "mity/md4c", "release-0.5.2", "55d0111d48fb11883aaee91465e642b8b640775a4d6993c2d0e7a8092758ef21",
         "md4c", [".", "--header", "src/md4c.h", "-DBUILD_SHARED_LIBS=ON", "-DBUILD_MD2HTML_EXECUTABLE=OFF",
          "-DCMAKE_BUILD_TYPE=SwiftPM", "--omit-flag=-fPIC", "--omit-flag=-Wall", "--omit-flag=-Wextra",
-         "--omit-flag=-Wshadow", "--omit-flag=-Wdeclaration-after-statement"],
-        """var parser = MD_PARSER()
+         "--omit-flag=-Wshadow", "--omit-flag=-Wdeclaration-after-statement", "--resource", "test/spec.txt"],
+        """import Foundation
+import md4cResources
+var parser = MD_PARSER()
 parser.enter_block = { kind, detail, state in
     if kind == MD_BLOCK_H, let detail, let state {
         state.assumingMemoryBound(to: UInt32.self).pointee =
@@ -270,7 +273,9 @@ parser.leave_block = { _, _, _ in 0 }
 parser.enter_span = { _, _, _ in 0 }
 parser.leave_span = { _, _, _ in 0 }
 parser.text = { _, _, _, _ in 0 }
-let markdown = "## Hello"
+let file = Resources.directory!.appendingPathComponent("test/spec.txt")
+let spec = try String(contentsOf: file, encoding: .utf8)
+let markdown = String(spec.split(separator: "\\n").first { $0 == "## What is Markdown?" }!)
 var level: UInt32 = 0
 let status = markdown.withCString { md_parse($0, UInt32(markdown.utf8.count), &parser, &level) }
 precondition(status == 0 && level == 2)""",
@@ -645,6 +650,9 @@ def verify(key):
             manifest = (source / "Package.swift").read_text()
             if '.library(name: "md4c", type: .dynamic,' not in manifest:
                 raise RuntimeError("The selected CMake shared library must become a dynamic product")
+            saved_spec = source / "SwiftPMResources/Data/test/spec.txt"
+            if saved_spec.read_bytes() != (original / "test/spec.txt").read_bytes():
+                raise RuntimeError("The bundled Markdown fixture must match upstream MD4C")
         if key == "miniz-amalgamated":
             if preview != (source / "Package.swift").read_bytes():
                 raise RuntimeError("Preview must match the persistent miniz manifest byte-for-byte")
@@ -695,6 +703,9 @@ def verify(key):
         consumer = work / "consumer"
         (consumer / "Sources" / "Smoke").mkdir(parents=True)
         settings = ", swiftSettings: [.interoperabilityMode(.Cxx)]" if key == "pugixml" else ""
+        product = f'.product(name: "{module}", package: "Fixture")'
+        if key == "md4c":
+            product += ', .product(name: "md4cResources", package: "Fixture")'
         dialect = {"jsoncpp": "cxx11", "double-conversion": "cxx17", "pugixml": "cxx17", "fmt": "cxx17", "yaml-cpp": "gnucxx11"}.get(key)
         standard = f",\n    cxxLanguageStandard: .{dialect}" if dialect else ""
         (consumer / "Package.swift").write_text(f"""// swift-tools-version: 5.9
@@ -702,7 +713,7 @@ import PackageDescription
 let package = Package(
     name: "Smoke",
     dependencies: [.package(name: "Fixture", path: "../{source.name}")],
-    targets: [.executableTarget(name: "Smoke", dependencies: [.product(name: "{module}", package: "Fixture")]{settings})]{standard}
+    targets: [.executableTarget(name: "Smoke", dependencies: [{product}]{settings})]{standard}
 )
 """)
         source_dir = consumer / "Sources" / "Smoke"
