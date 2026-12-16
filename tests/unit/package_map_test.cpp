@@ -59,8 +59,10 @@ void local_binaries() {
 
 void remote_metadata() {
     const TempDirectory temp;
-    const auto file = temp.path / "map.json";
-    const auto zip = temp.path / "fixture.zip";
+    // macOS temporary directories may be reached through a system symlink.
+    const auto root = fs::canonical(temp.path);
+    const auto file = root / "map.json";
+    const auto zip = root / "fixture.zip";
     create_file(zip, "The parser only checks the path; content is verified during conversion.");
     const std::string checksum(64, 'a');
     create_file(file, R"({"Foo::Foo":{"binaryTarget":{"path":"Vendor/Foo.xcframework",
