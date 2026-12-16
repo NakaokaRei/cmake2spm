@@ -253,3 +253,7 @@ This option requires a direct, private dependency from CMake's
 and include directory. It does not replace a vendored library, custom
 SQLite build, or static SQLite archive. The generated package does not bundle
 SQLite or pin its version; test it with the SQLite version on each destination.
+
+## Direct math and dynamic-loader links
+
+Direct CMake library entries `m` and `-lm` both become `.linkedLibrary("m")`. On Linux, `dl` and `-ldl` likewise become `.linkedLibrary("dl")`. This does not enable arbitrary `-l` entries or linker options.
