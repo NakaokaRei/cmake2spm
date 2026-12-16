@@ -12,8 +12,11 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
-CTest runs the manifest renderer and validation checks directly in C++, with
-no Swift toolchain required for the unit tests. They use the converter's
+CTest runs the manifest renderer and package-map parser directly in C++, with
+no Swift toolchain or network requests during the tests. The package-map tests
+check Git package metadata, XCFramework mapping syntax, and rejection of invalid
+inputs. End-to-end tests still verify actual archive contents and linkage. These
+unit tests use the converter's
 existing nlohmann/json dependency and do not add a test framework dependency.
 Configure with `-DBUILD_TESTING=OFF` to build only the converter. The Python
 integration tests still build actual generated packages with SwiftPM and run
