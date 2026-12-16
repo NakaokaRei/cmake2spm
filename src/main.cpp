@@ -120,7 +120,7 @@ Options parse(int argc, char **argv) {
         o.private_interfaces || o.public_interface_headers || o.auto_headers ||
         !o.extra_libraries.empty() || !o.generated_headers.empty() || !o.generated_sources.empty() ||
         !o.prebuilt_headers.empty() || !o.fetch_generated_headers.empty() ||
-        !o.configured_resources.empty() || !o.resources.empty()))
+        !o.configured_resources.empty()))
         fail("--system-sqlite3 requires a standalone static C library with explicit headers.");
     if (!o.package_map.empty() && (o.executable || o.system_zlib))
         fail("--package-map requires a static library and cannot be combined with --system-zlib.");
