@@ -25,6 +25,7 @@ add_executable(cmake2spm
     src/package_map.cpp
     src/resources.cpp
 )
+target_include_directories(cmake2spm PRIVATE src/include)
 target_compile_features(cmake2spm PRIVATE cxx_std_17)
 set_target_properties(cmake2spm PROPERTIES CXX_EXTENSIONS OFF)
 target_link_libraries(cmake2spm PRIVATE nlohmann_json::nlohmann_json)

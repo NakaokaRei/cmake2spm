@@ -76,7 +76,7 @@ The tool refuses to overwrite an existing package manifest.
 
 ## Compatibility tests
 
-`sh verify.sh` exercises the bundled example. `python3 verify-oss.py`
+`sh verify.sh` exercises the bundled example. `python3 tests/verify-oss.py`
 requires Python 3.12+ and tests pinned, SHA-256-checked upstream archives.
 It creates a local Swift or C++ consumer, removes the entry-point CMakeLists.txt,
 and builds and runs the consumer with SwiftPM in Debug and Release. The fmt fixture passes `-DCMAKE_CXX_STANDARD=17` explicitly so CMake reports the requested standard instead of relying on the host compiler's default. The

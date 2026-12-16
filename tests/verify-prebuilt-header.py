@@ -31,7 +31,7 @@ add_dependencies(fixture-core generate-definitions)
 """
     build_file = parent / "CMakeLists.txt"
     build_file.write_text(recipe)
-    converter = os.environ.get("CMAKE2SPM_BIN", str(Path(__file__).resolve().parent / "build" / "cmake2spm"))
+    converter = os.environ.get("CMAKE2SPM_BIN", str(Path(__file__).resolve().parents[1] / "build" / "cmake2spm"))
     command = [converter, str(parent), "fixture-core", "--module-name", "Fixture", "--headers", "include"]
     opt_in = ["--prebuilt-header", "generate-definitions=include/detail/definitions.h"]
 

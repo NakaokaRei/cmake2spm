@@ -14,7 +14,7 @@ import tempfile
 import urllib.request
 from zipfile import ZIP_DEFLATED, ZipFile
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parents[1]
 JSON_C_HEADERS = ("json.h", "json_config.h", "arraylist.h", "debug.h", "json_c_version.h",
                   "json_inttypes.h", "json_object.h", "json_object_iterator.h", "json_tokener.h",
                   "json_types.h", "json_util.h", "json_visit.h", "linkhash.h", "printbuf.h",

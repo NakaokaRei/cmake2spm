@@ -82,7 +82,7 @@ target_link_libraries(sample-sdk PRIVATE sample-child)
     mapping = work / "mapping.json"
     entries = {f"{name}::Binary": {"binaryTarget": {"path": f"Vendor/{name}.xcframework"}} for name in slices}
     mapping.write_text(json.dumps(entries))
-    converter = os.environ.get("CMAKE2SPM_BIN", str(Path(__file__).resolve().parent / "build" / "cmake2spm"))
+    converter = os.environ.get("CMAKE2SPM_BIN", str(Path(__file__).resolve().parents[1] / "build" / "cmake2spm"))
     command = [converter, str(parent), "sample-sdk", "--module-name", "SampleSDK",
                "--headers", "include", "--package-map", str(mapping)]
     if platform.system() != "Darwin":
@@ -239,7 +239,7 @@ target_include_directories(raw-fixture PUBLIC include)
     mapping.write_text(json.dumps({"file:Prebuilt/libRawNumber.a": {
         "binaryTarget": {"path": "Vendor/RawNumber.xcframework"},
     }}))
-    converter = os.environ.get("CMAKE2SPM_BIN", str(Path(__file__).resolve().parent / "build" / "cmake2spm"))
+    converter = os.environ.get("CMAKE2SPM_BIN", str(Path(__file__).resolve().parents[1] / "build" / "cmake2spm"))
     command = [converter, str(parent), "raw-fixture", "--module-name", "RawFixture",
                "--headers", "include", "--package-map", str(mapping),
                "--prebuilt-header", "generate-child-metadata=metadata/build_info.h"]
@@ -279,7 +279,7 @@ let package = Package(name: "Smoke", dependencies: [.package(path: "../staged")]
 
 def verify_pinned_remote(work):
     """Ensure SwiftPM really downloads and links the same exact archive on macOS."""
-    fixture = Path(__file__).resolve().parent / "tests" / "fixtures" / "xcframework"
+    fixture = Path(__file__).resolve().parent / "fixtures" / "xcframework"
     verification_zip = fixture / "remote-number.zip"
     checksum = "1fd5dc5eb3cf077769f53435e12b4ee3faa2cabd6861c52ce2b238c98c7e3f4e"
     assert hashlib.sha256(verification_zip.read_bytes()).hexdigest() == checksum
@@ -309,7 +309,7 @@ target_include_directories(RemoteFixture PUBLIC include)
         "path": "Vendor/RemoteNumber.xcframework", "url": url, "checksum": checksum,
         "verificationZip": str(verification_zip),
     }}}))
-    converter = os.environ.get("CMAKE2SPM_BIN", str(Path(__file__).resolve().parent / "build" / "cmake2spm"))
+    converter = os.environ.get("CMAKE2SPM_BIN", str(Path(__file__).resolve().parents[1] / "build" / "cmake2spm"))
     staged = work / "staged"
     run(converter, str(parent), "RemoteFixture", "--headers", "include", "--package-map",
         str(mapping), "--stage-dir", str(staged), f"-DCMAKE_OSX_ARCHITECTURES={platform.machine()}")
@@ -364,7 +364,7 @@ target_link_libraries(SDK PRIVATE sdk-core)
         "file:Prebuilt/libNumber.a": {"binaryTarget": {"path": "Vendor/Number.xcframework"}},
     }))
     dest = root / "staged"
-    converter = os.environ.get("CMAKE2SPM_BIN", str(Path(__file__).resolve().parent / "build" / "cmake2spm"))
+    converter = os.environ.get("CMAKE2SPM_BIN", str(Path(__file__).resolve().parents[1] / "build" / "cmake2spm"))
     cmd = [converter, str(src), "SDK", "--headers", "include",
            "--package-map", str(mapping), "--auto-fetchcontent",
            "--stage-dir", str(dest), "-DBUILD_SHARED_LIBS=OFF", "-DENABLE_CJSON_TEST=OFF",
@@ -431,7 +431,7 @@ let package = Package(name: "Smoke", dependencies: [.package(path: "../staged")]
 
 def verify_fetched_binary_payload(root, *, git_payload=False):
     """Keep CMake's archive acquisition separate from SwiftPM's binary target."""
-    fixture = Path(__file__).resolve().parent / "tests" / "fixtures" / "xcframework" / "remote-number.zip"
+    fixture = Path(__file__).resolve().parent / "fixtures" / "xcframework" / "remote-number.zip"
     checksum = "1fd5dc5eb3cf077769f53435e12b4ee3faa2cabd6861c52ce2b238c98c7e3f4e"
     url = "https://raw.githubusercontent.com/NakaokaRei/cmake2spm/3c9e933bfbcdd073c5d89a62af138b7580360e3d/tests/fixtures/xcframework/remote-number.zip"
     assert hashlib.sha256(fixture.read_bytes()).hexdigest() == checksum
@@ -466,7 +466,7 @@ target_link_libraries(AssetFixture PRIVATE "${{asset_library}}")
 """
     recipe.write_text(cmake)
     mapping = root / "map.json"
-    converter = os.environ.get("CMAKE2SPM_BIN", str(Path(__file__).resolve().parent / "build" / "cmake2spm"))
+    converter = os.environ.get("CMAKE2SPM_BIN", str(Path(__file__).resolve().parents[1] / "build" / "cmake2spm"))
     args = [converter, str(src), "AssetFixture", "--headers", "include",
             f"-DCMAKE_OSX_ARCHITECTURES={arch}", "-DCMAKE_BUILD_TYPE=SwiftPM"]
     auto = ["--auto-fetchcontent"]

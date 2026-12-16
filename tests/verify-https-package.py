@@ -59,7 +59,7 @@ int markdown_matches(void) {
 """)
     mapping = work / "packages.json"
     mapping.write_text(json.dumps({"libcmark-gfm": {"url": REPOSITORY, "version": VERSION, "product": "cmark-gfm"}}))
-    converter = os.environ.get("CMAKE2SPM_BIN", str(Path(__file__).resolve().parent / "build" / "cmake2spm"))
+    converter = os.environ.get("CMAKE2SPM_BIN", str(Path(__file__).resolve().parents[1] / "build" / "cmake2spm"))
     subprocess.run([converter, str(wrapper), "MarkdownWrapper", "--headers", "include", "--package-map",
                     str(mapping), f"-Dcmark-gfm_DIR={vendor / 'lib' / 'cmake'}"], check=True)
     manifest = (wrapper / "Package.swift").read_text()
