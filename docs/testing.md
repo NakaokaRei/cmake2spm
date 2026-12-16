@@ -62,6 +62,11 @@ runs the consumer with CMake disabled. It does not publish a repository.
 Verified locally on x86_64 Linux with CMake 4.5.1 and Swift 6.2.4.
 GitHub Actions runs the compatibility suite on Ubuntu 24.04 and macOS 26 (Apple Silicon).
 
+`python3 tests/verify-multiple-products.py` exercises both explicit selection
+and automatic discovery. It checks that a common dependency occurs once,
+compares preview and staged manifests, and builds a separate Swift client
+plus the generated executable in Debug and Release without CMake.
+
 ## Repository layout
 
 - [`src/`](../src/) — C++ converter and its private headers in `src/include/`.

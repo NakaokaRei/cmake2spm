@@ -6,6 +6,7 @@
 cmake2spm PROJECT --list-targets [CMake options]
 cmake2spm PROJECT TARGET HEADER_MODE [conversion options]
 cmake2spm PROJECT TARGET --executable [conversion options]
+cmake2spm PROJECT [TARGET ...] [--stage-dir NEW_DIR | --print-manifest] [CMake options]
 cmake2spm --help
 ```
 
@@ -27,6 +28,12 @@ the linked guide.
 | `CMAKE_GENERATOR` | Environment variable for CMake generator selection. See [multi-configuration discovery](conversion.md#select-a-cmake-configuration). |
 
 ## Target and manifest
+
+Pass one or more target names without a single-target header or executable
+option, or omit the names to select all supported product types. See
+[Generate multiple products](conversion.md#generate-multiple-products).
+An explicit single-target header mode or `--executable` keeps the existing
+single-product behavior.
 
 | Argument | What it does |
 | --- | --- |

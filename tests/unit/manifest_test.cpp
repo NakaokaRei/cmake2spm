@@ -71,6 +71,25 @@ void executable() {
           "C++ settings should remain on the executable");
 }
 
+void multiple_products() {
+    const auto core = library();
+    auto tool = core;
+    tool.name = "Tool";
+    tool.executable = true;
+    tool.dependencies = {swift(core.name)};
+    auto shared = core;
+    shared.name = "Shared";
+    shared.dynamic = true;
+    const auto result = render_manifest(root, "Multi", {{"core", core}, {"tool", tool}, {"shared", shared}},
+                                        core, "c17", "", {}, {}, "", false, {"tool", "shared"});
+    check(result.find(R"(name: "Multi",)") != std::string::npos, "wrong package name");
+    check(result.find(R"(products: [.executable(name: "Tool", targets: ["Tool"]), .library(name: "Shared", type: .dynamic, targets: ["Shared"])])")
+          != std::string::npos, "invalid product list for library and executable");
+    check(result.find(R"(dependencies: ["Adder"])") != std::string::npos &&
+          result.find(R"(.library(name: "Adder")") == std::string::npos,
+          "a shared dependency must be a target but not an extra product");
+}
+
 void binary_resources() {
     PackageMappings mappings;
     mappings.binaries.emplace("Math::Math", BinaryMapping{"Math", "Vendor/Math.xcframework", "", "", {}});
@@ -106,6 +125,7 @@ int main(int argc, char **argv) {
         const std::string_view name = argv[1];
         if (name == "static_library") static_library();
         else if (name == "executable") executable();
+        else if (name == "multiple_products") multiple_products();
         else if (name == "binary_resources") binary_resources();
         else if (name == "invalid_string") invalid_string();
         else return 2;

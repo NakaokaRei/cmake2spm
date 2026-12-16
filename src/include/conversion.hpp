@@ -14,6 +14,8 @@ struct Options {
     bool list_targets = false;
     bool print_manifest = false;
     bool executable = false;
+    bool multiple_products = false;
+    Strings product_targets;
     bool auto_headers = false;
     bool private_interfaces = false;
     bool public_interface_headers = false;

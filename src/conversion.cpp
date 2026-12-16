@@ -172,19 +172,52 @@ void convert(const Options &o) {
     const auto exports = select_exports(root, o.exported_headers);
     const auto reply = build.path / ".cmake/api/v1/reply";
     std::string generator;
-    const auto configuration = read_configuration(reply, o.configuration, o.executable ? &generator : nullptr,
+    const auto configuration = read_configuration(reply, o.configuration, (o.executable || o.multiple_products) ? &generator : nullptr,
                                                   (package_map || !binaries.empty()) ? "--package-map" : o.auto_headers ? "--auto-headers" :
                                                   o.public_interface_headers ? "--public-interface-headers" : nullptr);
     std::map<std::string, Json> entries;
     std::string selected_id;
+    std::map<std::string, std::string> available_products;
+    std::set<std::string> selected_products;
+    std::string package_name = o.module_name;
     for (const auto &entry : configuration.at("targets")) {
         const auto id = entry.at("id").get<std::string>();
         if (!entries.emplace(id, entry).second) fail("Duplicate CMake target ID: " + id);
+        if (o.multiple_products) {
+            const auto target = read_reply(reply_file(reply, entry));
+            const auto &type = target.at("type");
+            if (type != "STATIC_LIBRARY" && type != "SHARED_LIBRARY" && type != "EXECUTABLE") continue;
+            const auto &paths = target.at("paths");
+            const auto source = fs::weakly_canonical(cmake_root / paths.at("source").get<std::string>());
+            const auto binary = fs::weakly_canonical(build_root / paths.at("build").get<std::string>());
+            if (!within(cmake_root, source) || !within(build_root, binary) || within(build_root / "_deps", binary))
+                continue;
+            const auto name = entry.at("name").get<std::string>();
+            if (!available_products.emplace(name, id).second) fail("Ambiguous CMake target: " + name);
+            continue;
+        }
         if (entry.at("name") != o.target) continue;
         if (!selected_id.empty()) fail("Ambiguous CMake target: " + o.target);
         selected_id = id;
     }
-    if (selected_id.empty()) fail("CMake target not found: " + o.target);
+    if (o.multiple_products) {
+        for (const auto &name : o.product_targets) {
+            const auto found = available_products.find(name);
+            if (found == available_products.end())
+                fail("Not a project-owned CMake library or executable: " + name);
+            if (!selected_products.insert(found->second).second) fail("Duplicate CMake target selection: " + name);
+        }
+        if (o.product_targets.empty())
+            for (const auto &[name, id] : available_products) selected_products.insert(id);
+        if (selected_products.empty()) fail("No project-owned CMake libraries or executables found.");
+        for (const auto &project : configuration.at("projects"))
+            if (!project.contains("parentIndex")) {
+                if (!package_name.empty()) fail("Expected a single top-level CMake project.");
+                package_name = project.at("name").get<std::string>();
+            }
+        if (package_name.empty()) fail("Expected a named top-level CMake project.");
+        selected_id = *selected_products.begin();
+    } else if (selected_id.empty()) fail("CMake target not found: " + o.target);
     std::map<std::string, Json> abstract_entries;
     for (const auto &entry : configuration.value("abstractTargets", Json::array())) {
         const auto id = entry.at("id").get<std::string>();
@@ -245,6 +278,8 @@ void convert(const Options &o) {
     std::string cxx_standard;
     std::set<std::string> c_dialects;
     std::set<std::string> active, names, converted_sources;
+    std::map<std::string, std::set<std::string>> direct_dependencies;
+    std::set<fs::path> product_header_roots;
     std::function<const Target &(const std::string &, bool)> analyze;
     analyze = [&](const std::string &id, bool object_edge) -> const Target & {
         if (const auto existing = converted.find(id); existing != converted.end()) {
@@ -260,7 +295,8 @@ void convert(const Options &o) {
         if (entry == entries.end()) fail("A linked target is not an in-tree build target: " + id);
         const auto target = read_reply(reply_file(reply, entry->second));
         Target result;
-        result.name = id == selected_id ? o.module_name : target.at("name").get<std::string>();
+        const bool published = o.multiple_products && selected_products.count(id);
+        result.name = !o.multiple_products && id == selected_id ? o.module_name : target.at("name").get<std::string>();
         const auto type = target.at("type").get<std::string>();
         const FetchContentSource *origin = nullptr;
         if (has_fetch) {
@@ -292,14 +328,31 @@ void convert(const Options &o) {
         }
         const bool is_fetched = origin != nullptr;
         // Normalize internal target names; keep the public module name explicit.
-        if (id != selected_id)
+        if (o.multiple_products || id != selected_id)
             std::replace(result.name.begin(), result.name.end(), '-', '_');
+        auto comparable_name = result.name;
+        if (o.multiple_products)
+            std::transform(comparable_name.begin(), comparable_name.end(), comparable_name.begin(),
+                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
         if (!std::regex_match(result.name, std::regex("[A-Za-z][A-Za-z0-9_]*")) ||
-            !names.insert(result.name).second)
+            !names.insert(comparable_name).second)
             fail("Invalid or duplicate SwiftPM target name: " + result.name);
-        result.headers = id == selected_id
-            ? (o.auto_headers ? read_public_include(target, root, build_root) : header_root)
-            : auxiliary / result.name;
+        if (o.multiple_products) {
+            if (type != "EXECUTABLE") {
+                result.headers = published && populated(target, "interfaceIncludes")
+                    ? read_public_include(target, root, build_root) : auxiliary / result.name;
+                if (result.headers.parent_path() != auxiliary) {
+                    for (const auto &other : product_header_roots)
+                        if (within(result.headers, other) || within(other, result.headers))
+                            fail("Overlapping public header directories in multiple-product conversion: " + result.name);
+                    product_header_roots.insert(result.headers);
+                }
+            }
+        } else {
+            result.headers = id == selected_id
+                ? (o.auto_headers ? read_public_include(target, root, build_root) : header_root)
+                : auxiliary / result.name;
+        }
 
         if (o.system_sqlite3 && (id != selected_id || type != "STATIC_LIBRARY"))
             fail("--system-sqlite3 requires a standalone static C library.");
@@ -308,10 +361,10 @@ void convert(const Options &o) {
         if ((package_map || !binaries.empty()) && type != "STATIC_LIBRARY")
             fail("--package-map requires a static library.");
         result.dynamic = type == "SHARED_LIBRARY";
-        result.executable = type == "EXECUTABLE" && id == selected_id && o.executable;
+        result.executable = type == "EXECUTABLE" && (published || (id == selected_id && o.executable));
         if (o.executable && id == selected_id && !result.executable)
             fail("--executable requires a CMake EXECUTABLE target.");
-        if (o.executable && (object_edge || populated(target, "objectDependencies")))
+        if ((o.executable || result.executable) && (object_edge || populated(target, "objectDependencies")))
             fail("Object dependencies are not supported for executables.");
         if (o.executable && id != selected_id) {
             if (type != "STATIC_LIBRARY" || populated(target, "archive"))
@@ -330,7 +383,7 @@ void convert(const Options &o) {
             fail("Only static and standalone shared libraries can be converted as products.");
         }
         if (result.dynamic) {
-            if (id != selected_id || populated(target, "dependencies") || !o.extra_libraries.empty() ||
+            if ((!published && id != selected_id) || populated(target, "dependencies") || !o.extra_libraries.empty() ||
                 populated(target, "linkLibraries") || populated(target, "interfaceLinkLibraries") ||
                 populated(target, "objectDependencies"))
                 fail("Shared libraries must be the sole target with no explicit link dependencies.");
@@ -344,6 +397,8 @@ void convert(const Options &o) {
         std::set<std::string> direct, object_ids;
         std::set<fs::path> pending_objects;
         const auto add_dependency = [&](const std::string &dependency_id, const Target &dependency) {
+            if (o.multiple_products && (dependency.dynamic || dependency.executable))
+                fail("A converted product cannot link another shared library or executable: " + dependency.name);
             if (!direct.insert(dependency_id).second) return;
             result.dependencies.push_back(swift(dependency.name));
             if (o.executable) {
@@ -608,7 +663,7 @@ void convert(const Options &o) {
                     }
                     continue;
                 }
-                if (o.executable) fail("Executable conversion requires an in-tree static dependency.");
+                if (o.executable || result.executable) fail("Executable conversion requires an in-tree static dependency.");
                 const auto lib = link.value("fragment", "");
                 if (const auto raw = raw_binary_paths.find(fs::path(lib)); raw != raw_binary_paths.end()) {
                     const auto &key_name = raw->second;
@@ -686,7 +741,7 @@ void convert(const Options &o) {
             if (result.reachable.count(dependency_id) == 0 && !ignored_utilities.count(dependency_id))
                 fail("Unsupported non-link build dependency: " + dependency_id);
         }
-        if (result.executable)
+        if (result.executable && !o.multiple_products)
             validate_executable_link(target, build_root, generator, result.executable_archive_chain);
         for (const auto &source : target.at("sources")) {
             const auto file = fs::weakly_canonical(cmake_root / source.at("path").get<std::string>());
@@ -974,10 +1029,44 @@ void convert(const Options &o) {
             fail("Object artifact count does not match its compiled source count: " + result.name);
         std::sort(sources.begin(), sources.end());
 
+        if (o.multiple_products) direct_dependencies.emplace(id, std::move(direct));
         active.erase(id);
         return converted.emplace(id, std::move(result)).first->second;
     };
 
+    Strings product_ids;
+    if (o.multiple_products) {
+        for (const auto &[name, id] : available_products)
+            if (selected_products.count(id)) {
+                try {
+                    analyze(id, false);
+                } catch (const std::exception &error) {
+                    fail("Cannot convert product " + name + ": " + error.what());
+                }
+                product_ids.push_back(id);
+            }
+        for (const auto &id : product_ids) {
+            if (!converted.at(id).executable) continue;
+            std::vector<fs::path> archives;
+            auto next = id;
+            while (!direct_dependencies.at(next).empty()) {
+                const auto &links = direct_dependencies.at(next);
+                if (links.size() != 1 || archives.size() == 2)
+                    fail("Executable static dependencies must form one chain of at most two libraries: " +
+                         converted.at(id).name);
+                next = *links.begin();
+                const auto dependency = read_reply(reply_file(reply, entries.at(next)));
+                if (dependency.at("type") != "STATIC_LIBRARY" || populated(dependency, "archive") ||
+                    populated(dependency, "objectDependencies"))
+                    fail("Executable dependencies must be ordinary in-tree static libraries.");
+                const auto archive = read_static_archive(dependency, build_root);
+                if (std::find(archives.begin(), archives.end(), archive) != archives.end())
+                    fail("Multiple executable dependencies claim the same archive.");
+                archives.push_back(archive);
+            }
+            validate_executable_link(read_reply(reply_file(reply, entries.at(id))), build_root, generator, archives);
+        }
+    }
     const auto &primary = analyze(selected_id, false);
     if (used_header_utilities.size() != supplied_headers.size())
         fail("An explicitly named prebuilt-header utility has no verified order-only dependency.");
@@ -1020,7 +1109,11 @@ void convert(const Options &o) {
         fail("--system-sqlite3 requires a standalone C library that links SQLite3 privately.");
     if (o.system_zlib && system_zlib_id.empty())
         fail("--system-zlib was specified but the selected library does not link an imported ZLIB::ZLIB.");
-    const bool needs_auxiliary = generate_module || export_headers || converted.size() > 1;
+    const bool needs_auxiliary = o.multiple_products
+        ? std::any_of(converted.begin(), converted.end(), [&](const auto &entry) {
+              return !entry.second.executable && entry.second.headers.parent_path() == auxiliary;
+          })
+        : generate_module || export_headers || converted.size() > 1;
     if (!o.print_manifest && needs_auxiliary && exists_any(auxiliary)) fail("SwiftPMHeaders already exists; refusing to overwrite it.");
     if (resource_plan) {
         const auto lowercase = [](std::string name) {
@@ -1037,8 +1130,9 @@ void convert(const Options &o) {
                 fail("Resource module name collides with a converted CMake target: " + target.name);
         }
     }
-    const auto output = render_manifest(root, o.module_name, converted, primary, c_dialect, cxx_standard,
-                                        mappings, o.resources, o.macos_minimum, !o.configured_resources.empty());
+    const auto output = render_manifest(root, package_name, converted, primary, c_dialect, cxx_standard,
+                                        mappings, o.resources, o.macos_minimum, !o.configured_resources.empty(),
+                                        product_ids);
     if (o.print_manifest) {
         std::cout << output;
         return;
@@ -1060,7 +1154,8 @@ void convert(const Options &o) {
             }
         }
         for (const auto &[id, target] : converted) {
-            if (id != selected_id) {
+            if (o.multiple_products ? !target.executable && target.headers.parent_path() == auxiliary
+                                    : id != selected_id) {
                 fs::create_directory(target.headers);
                 create_file(target.headers / "module.modulemap", "module " + target.name + " {}\n");
             }

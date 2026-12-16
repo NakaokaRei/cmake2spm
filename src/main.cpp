@@ -15,6 +15,7 @@ const char *usage =
     "[--system-zlib | --system-sqlite3 | --package-map FILE] [--auto-fetchcontent | --fetchcontent-source NAME=DIR] [--cmake-source DIR] [--configuration NAME] [--module-name NAME] [--macos-minimum VERSION] [--link-library NAME[@linux|@macos] ...] "
     "[--stage-dir NEW_DIR --stage-exclude DIR ... --generated-header BUILD_HEADER[=STAGED_ALIAS] ... --generated-source BUILD_C_FILE ...] "
     "[--private-interfaces | --public-interface-headers] [--fetch-generated-header NAME ...] [--prebuilt-header UTILITY=HEADER ...] [--resource FILE ...] [--configured-resource BUILD_FILE ...] [-DNAME=VALUE ...] [--omit-flag=FLAG ...] [--print-manifest]\n"
+    "       cmake2spm PROJECT [TARGET ...] [--stage-dir NEW_DIR | --print-manifest] [CMake options]\n"
     "       cmake2spm PROJECT --list-targets [--cmake-source DIR] [--configuration NAME] [--stage-exclude DIR ...] [-DNAME=VALUE ...]\n"
     "FetchContent modes can be combined with binaryTarget mappings only; --system-zlib is incompatible.";
 
@@ -90,6 +91,24 @@ Options parse(int argc, char **argv) {
             !o.generated_headers.empty() || !o.generated_sources.empty() || !o.fetch_generated_headers.empty() || !o.prebuilt_headers.empty() || !o.resources.empty() || !o.configured_resources.empty() || !o.omit.empty())
             fail("--list-targets accepts only PROJECT, --cmake-source, --configuration, --stage-exclude and -D options.");
         o.project = positional[0];
+        return o;
+    }
+    if (!positional.empty() && (positional.size() != 2 || (!o.executable && header_modes == 0))) {
+        if ((header_modes && !o.auto_headers) || o.executable || !o.module_name.empty() ||
+            o.private_interfaces || o.public_interface_headers || o.system_zlib || o.system_sqlite3 ||
+            !o.package_map.empty() || !o.extra_libraries.empty() || o.auto_fetchcontent ||
+            !o.fetchcontent_source.empty() || !o.fetch_generated_headers.empty() ||
+            !o.generated_headers.empty() || !o.generated_sources.empty() || !o.prebuilt_headers.empty() ||
+            !o.resources.empty() || !o.configured_resources.empty())
+            fail("Multiple-product conversion infers each library's headers. Use single-target mode for target-specific options.");
+        if (o.print_manifest && !o.stage_dir.empty())
+            fail("--print-manifest uses a disposable copy; do not combine it with --stage-dir.");
+        if (!o.stage_excludes.empty() && o.stage_dir.empty() && !o.print_manifest)
+            fail("--stage-exclude requires --stage-dir, --print-manifest or --list-targets.");
+        o.project = positional.front();
+        o.product_targets.assign(positional.begin() + 1, positional.end());
+        o.multiple_products = true;
+        o.auto_headers = true;
         return o;
     }
     const bool fetch_header_executable =

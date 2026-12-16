@@ -19,7 +19,8 @@ std::string render_manifest(const fs::path &root, const std::string &module_name
                             const std::map<std::string, Target> &converted, const Target &primary,
                             const std::string &c_dialect, const std::string &cxx_standard,
                             const PackageMappings &mappings, const Strings &resources,
-                            const std::string &macos_minimum, bool has_configured_resources) {
+                            const std::string &macos_minimum, bool has_configured_resources,
+                            const Strings &product_ids) {
     const bool has_resources = has_configured_resources || !resources.empty();
     const auto name = swift(module_name);
     const auto resource_name = swift(module_name + "Resources");
@@ -31,9 +32,18 @@ std::string render_manifest(const fs::path &root, const std::string &module_name
            << "    name: " << name << ",\n";
     if (!macos_minimum.empty())
         output << "    platforms: [.macOS(" << swift(macos_minimum) << ")],\n";
-    output << "    products: [." << (primary.executable ? "executable" : "library")
-           << "(name: " << name << (primary.dynamic ? ", type: .dynamic" : "")
-           << ", targets: [" << name << "])";
+    output << "    products: [";
+    const auto emit_product = [&](const Target &target) {
+        const auto product = swift(target.name);
+        output << "." << (target.executable ? "executable" : "library")
+               << "(name: " << product << (target.dynamic ? ", type: .dynamic" : "")
+               << ", targets: [" << product << "])";
+    };
+    if (product_ids.empty()) emit_product(primary);
+    else for (std::size_t i = 0; i < product_ids.size(); ++i) {
+        if (i != 0) output << ", ";
+        emit_product(converted.at(product_ids[i]));
+    }
     if (has_resources) output << ", .library(name: " << resource_name << ", targets: [" << resource_name << "])";
     output << "],\n";
     const auto &package_map = mappings.package;
