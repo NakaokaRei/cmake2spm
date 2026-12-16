@@ -153,6 +153,7 @@ void convert(const Options &o) {
     bool fetch_generated_used_by_owner = false;
     if (o.private_interfaces || o.public_interface_headers)
         add_interface_probe(build_root, defines, o.public_interface_headers);
+    if (o.system_sqlite3) add_sqlite_probe(build_root, defines);
     configure(cmake_root, build.path, defines, o.print_manifest);
     if (resource_plan) resource_plan->add_configured(build_root, o.configured_resources);
     std::map<fs::path, std::string> raw_binary_paths;
@@ -236,7 +237,7 @@ void convert(const Options &o) {
         interfaces_checked.insert(id);
         if (o.public_interface_headers) public_interface_nodes.push_back(node);
     };
-    std::string system_zlib_id, mapped_package_id;
+    std::string system_zlib_id, system_sqlite3_id, mapped_package_id;
     std::map<std::string, std::string> used_binaries;
     std::map<fs::path, std::string> fetched_ids;
     std::map<std::string, std::set<std::string>> fetch_link_graph;
@@ -300,6 +301,8 @@ void convert(const Options &o) {
             ? (o.auto_headers ? read_public_include(target, root, build_root) : header_root)
             : auxiliary / result.name;
 
+        if (o.system_sqlite3 && (id != selected_id || type != "STATIC_LIBRARY"))
+            fail("--system-sqlite3 requires a standalone static C library.");
         if (o.system_zlib && id == selected_id && type != "STATIC_LIBRARY")
             fail("--system-zlib requires a static library.");
         if ((package_map || !binaries.empty()) && type != "STATIC_LIBRARY")
@@ -402,6 +405,7 @@ void convert(const Options &o) {
         std::map<std::string, std::size_t> fetch_direct_link_sites;
         std::set<std::string> fetch_interface_links;
         std::map<fs::path, bool> mapped_includes;
+        fs::path system_sqlite_include;
         std::set<std::string> private_interface_links;
         const auto public_compile = target.value("interfaceCompileDependencies", Json::array());
         std::set<std::string> public_header_dependencies;
@@ -549,6 +553,22 @@ void convert(const Options &o) {
                                                                   ", package: " + swift(package_map->identity) + ")");
                                 }
                                 mapped_package_id = dependency_id;
+                                continue;
+                            }
+                            if (sqlite_import_name(name) && o.system_sqlite3) {
+                                if (object_edge || id != selected_id ||
+                                    !is_direct_link(target, link) ||
+                                    std::any_of(public_compile.begin(), public_compile.end(),
+                                        [&](const Json &edge) { return edge.at("id") == dependency_id; }))
+                                    fail("--system-sqlite3 requires a direct PRIVATE SQLite3 dependency.");
+                                if (system_sqlite3_id.empty()) {
+                                    system_sqlite_include = verify_system_sqlite(
+                                        imported, build_root, configuration.at("name").get<std::string>());
+                                    libraries.push_back(".linkedLibrary(\"sqlite3\")");
+                                    system_sqlite3_id = dependency_id;
+                                } else if (system_sqlite3_id != dependency_id) {
+                                    fail("--system-sqlite3 found multiple distinct SQLite3 targets.");
+                                }
                                 continue;
                             }
                             if (name != "ZLIB::ZLIB" || !o.system_zlib || id != selected_id ||
@@ -844,6 +864,8 @@ void convert(const Options &o) {
             }
             for (const auto &include : group.value("includes", Json::array())) {
                 auto path = fs::weakly_canonical(include.at("path").get<std::string>());
+                if (!system_sqlite_include.empty() && path == system_sqlite_include &&
+                    include.value("isSystem", false) && !include.contains("languages")) continue;
                 if (const auto mapped = binary_includes.find(path); mapped != binary_includes.end() &&
                     include.contains("backtrace") && mapped->second.first == include.at("backtrace").get<std::size_t>() &&
                     include.value("isSystem", false) == mapped->second.second) continue;
@@ -988,6 +1010,8 @@ void convert(const Options &o) {
     }
     const auto c_dialect = c_dialects.empty() ? std::string{} : *c_dialects.begin();
     if (generate_module && primary.cxx) modulemap.insert(modulemap.find('\n') + 1, "  requires cplusplus\n");
+    if (o.system_sqlite3 && (system_sqlite3_id.empty() || primary.cxx))
+        fail("--system-sqlite3 requires a standalone C library that links SQLite3 privately.");
     if (o.system_zlib && system_zlib_id.empty())
         fail("--system-zlib was specified but the selected library does not link an imported ZLIB::ZLIB.");
     const bool needs_auxiliary = generate_module || export_headers || converted.size() > 1;

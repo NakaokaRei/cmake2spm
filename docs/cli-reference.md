@@ -51,6 +51,7 @@ the linked guide.
 | `--auto-fetchcontent` | Use CMake to acquire supported [pinned FetchContent payloads](dependencies.md#bundle-a-pinned-fetchcontent-source-dependency) and stage them for SwiftPM. |
 | `--fetchcontent-source NAME=DIR` | Point CMake at a [locally supplied dependency snapshot](dependencies.md#use-an-existing-snapshot-instead). Mutually exclusive with automatic fetching. |
 | `--system-zlib` | Link the destination toolchain's [system zlib](dependencies.md#link-the-destination-toolchains-zlib) instead of translating an external package. |
+| `--system-sqlite3` | Link [system SQLite3](dependencies.md#link-system-sqlite3) for a standalone static C library with a private SQLite3 dependency. |
 
 ## Staging, generated files, and resources
 

@@ -18,6 +18,7 @@ struct Options {
     bool private_interfaces = false;
     bool public_interface_headers = false;
     bool system_zlib = false;
+    bool system_sqlite3 = false;
     bool auto_fetchcontent = false;
     fs::path project, stage_dir, package_map;
     std::string target, module_name, headers, configuration, cmake_source = ".", fetchcontent_source;
