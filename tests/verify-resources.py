@@ -77,6 +77,10 @@ def main():
               'cmake_minimum_required(VERSION 4.2)\nproject(CReader LANGUAGES C)\n'
               'add_library(CReader STATIC src/reader.c)\n'
               'target_include_directories(CReader PUBLIC include)\n'
+              'configure_file(answer.in "${CMAKE_CURRENT_BINARY_DIR}/configured/nested/value.txt" @ONLY)\n'
+              'file(CREATE_LINK "${CMAKE_CURRENT_BINARY_DIR}/configured/nested/value.txt"\n'
+              '  "${CMAKE_CURRENT_BINARY_DIR}/linked.txt" SYMBOLIC)\n'
+              'add_custom_target(later ALL COMMAND ${CMAKE_COMMAND} -E touch "${CMAKE_CURRENT_BINARY_DIR}/build-only.txt")\n'
               'install(FILES tests/fixture.txt DESTINATION share/test COMPONENT tests)\n'
               'configure_file(tests/fixture.txt "${CMAKE_CURRENT_SOURCE_DIR}/generated-only.txt" COPYONLY)\n')
         write(source, "include/reader.h", "int read_answer(const char *path);\n")
@@ -88,11 +92,14 @@ def main():
               '    fclose(f); return result;\n}\n')
         first = "assets/nested/answer.txt"
         second = "data/nested/answer.txt"
+        generated = "configured/nested/value.txt"
+        write(source, "answer.in", "@ANSWER@\n")
         write(source, first, "42\n")
         write(source, second, "24\n")
         write(source, "tests/fixture.txt", "nobody reads this\n")
         command = [str(CONVERTER), str(source), "CReader", "--headers", "include"]
-        resources = ["--resource", first, "--resource", second]
+        configured = ["--configured-resource", generated, "-DANSWER=73"]
+        resources = ["--resource", first, "--resource", second, *configured]
         staged = work / "ReaderPackage"
         preview = subprocess.run([*command, *resources, "--print-manifest"],
                                  check=True, capture_output=True, text=True).stdout
@@ -102,8 +109,10 @@ def main():
         if (source / "Package.swift").exists() or (source / "SwiftPMResources").exists():
             raise RuntimeError("Original checkout was modified.")
         data = staged / "SwiftPMResources/Data"
-        if sorted(path.relative_to(data).as_posix() for path in data.rglob("*.txt")) != [first, second]:
+        if sorted(path.relative_to(data).as_posix() for path in data.rglob("*.txt")) != [first, generated, second]:
             raise RuntimeError("Only the named resources should be bundled, preserving their paths.")
+        if (data / generated).read_bytes() != b"73\n":
+            raise RuntimeError("Configure output bytes did not make it into the staged package.")
         for path in (first, second):
             if (data / path).read_bytes() != (source / path).read_bytes():
                 raise RuntimeError(f"Bundled data differs: {path}")
@@ -123,7 +132,8 @@ def main():
               '    data.appendingPathComponent(name).path.withCString { read_answer($0) }\n}\n'
               'precondition(answer("assets/nested/answer.txt") == 42)\n'
               'precondition(answer("data/nested/answer.txt") == 24)\n'
-              'precondition(answer("tests/fixture.txt") == -1)\n')
+              'precondition(answer("tests/fixture.txt") == -1)\n'
+              'precondition(answer("configured/nested/value.txt") == 73)\n')
         denied = write(work, "no-cmake/cmake", "#!/bin/sh\nexit 97\n")
         denied.chmod(0o755)
         env = dict(os.environ, PATH=f"{denied.parent}{os.pathsep}{os.environ['PATH']}")
@@ -134,6 +144,18 @@ def main():
             if not result.returncode or result.stdout or diagnostic not in result.stderr:
                 raise RuntimeError(f"Expected rejection: {diagnostic}\n{result.stdout}\n{result.stderr}")
 
+        configured_only = subprocess.check_output([*command, *configured, "--print-manifest"], text=True)
+        if 'resources: [.copy("Data")]' not in configured_only:
+            raise RuntimeError("A configured-only package must contain the resource target.")
+        reject(["--configured-resource", generated], "requires a staged local source library")
+        reject(["--print-manifest", "--configured-resource", "build-only.txt"], "was not produced")
+        reject(["--print-manifest", "--configured-resource", "CMakeCache.txt"], "CMake metadata")
+        reject(["--print-manifest", "--configured-resource", "linked.txt"], "was not produced")
+        reject(["--print-manifest", "--configured-resource", "../answer.in"], "relative project file")
+        reject(["--print-manifest", "--configured-resource", "generated-only.txt"], "was not produced")
+        write(source, generated, "91\n")
+        reject(["--print-manifest", "--resource", generated, *configured], "Duplicate runtime resource")
+        print("PASS: configure-generated runtime resource and build-only rejection")
         reject(["--resource", first], "requires a staged local source library")
         reject(["--print-manifest", "--resource", "generated-only.txt"], "before CMake runs")
         reject(["--print-manifest", "--resource", "../answer.txt"], "relative project file")

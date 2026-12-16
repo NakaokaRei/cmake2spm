@@ -125,7 +125,28 @@ let url = ExampleResources.Resources.directory?
 ```
 
 Pass the resulting absolute path to a library API that accepts it. The
-C/C++ library's resource lookup is not rewritten. The converter copies
-only named, existing data files. Installation trees and test fixtures
-are not auto-imported, and files created by CMake are not supported. Shader compilation, Qt resource embedding,
-and build-time generated data are outside this mode.
+converter does not rewrite C/C++ resource lookup or automatically import
+installation trees or test fixtures.
+
+### Bundle data produced by CMake configure
+
+If a local static library expects an asset created by CMake's configuration
+step, name its path relative to the **top-level CMake build directory** with
+`--configured-resource BUILD_FILE`:
+
+```cmake
+configure_file(defaults.json.in "${CMAKE_CURRENT_BINARY_DIR}/assets/defaults.json" @ONLY)
+```
+
+```sh
+cmake2spm input Example --headers include --stage-dir /tmp/ExamplePackage \
+  --configured-resource assets/defaults.json -DDEFAULT_LIMIT=42
+```
+
+This snapshots the resulting file into the same `Data` directory, preserving
+its relative path. It can be combined with `--resource` for checked-in assets,
+as long as the paths do not collide. `--print-manifest` validates the named input
+and previews the manifest without leaving a staged package. Neither conversion
+nor the generated Swift package runs `cmake --build` to produce data. Files
+created only at build time, symlinks, CMake metadata, shader compilation and
+Qt resource embedding are outside this mode.
