@@ -11,7 +11,7 @@ let package = Package(
             name: "cmake2spm",
             path: ".",
             sources: ["src/cmake.cpp", "src/conversion.cpp", "src/discovery.cpp", "src/fetchcontent.cpp", "src/files.cpp", "src/main.cpp", "src/manifest.cpp", "src/package_map.cpp", "src/resources.cpp"],
-            cxxSettings: [.headerSearchPath("src/include"), .headerSearchPath("vendor/nlohmann-json/include")],
+            cxxSettings: [.headerSearchPath("src/include"), .headerSearchPath("SwiftPMFetchContent/nlohmann_json/single_include")],
             linkerSettings: []
         )
     ],

@@ -127,7 +127,8 @@ maintained by hand. To regenerate it with an already built executable:
 ```sh
 out=$(mktemp)
 ./build/cmake2spm . cmake2spm --executable --print-manifest \
-  --stage-exclude build --macos-minimum 10.15 -DCMAKE2SPM_BOOTSTRAP_VENDORED_JSON=ON > "$out" &&
+  --private-interfaces --auto-fetchcontent --stage-exclude build \
+  --stage-exclude SwiftPMFetchContent --macos-minimum 10.15 > "$out" &&
   mv "$out" Package.swift
 ```
 
@@ -135,9 +136,10 @@ out=$(mktemp)
 `std::filesystem` in the SwiftPM manifest. The flag only changes the manifest;
 it does not change the SDK or configure flags CMake uses.
 
-The CMake option uses the checked-in, pinned nlohmann/json single header for
-the SwiftPM build. The default CMake build still uses its existing pinned
-FetchContent dependency.
+CMake declares the pinned nlohmann/json dependency through FetchContent.
+Regeneration resolves a fresh snapshot and translates its header-only include
+requirement. The checked-in copy of the same single header lets SwiftPM
+build without a download.
 
 ## Build a CMake command-line executable with SwiftPM
 
@@ -444,6 +446,13 @@ project. A shared dependency is staged and emitted
 once; compile-only and build-order-only relationships cannot establish a link.
 SwiftPM then builds the staged sources without CMake, a separate dependency
 manifest, or another download. Different projects may need their own CMake options.
+
+An executable can also use this mode with `--executable --private-interfaces`
+when it directly links exactly one proven header-only INTERFACE target from
+one fetched source. The include directory becomes a compiler search path,
+not a separately compiled SwiftPM target. Compiled link dependencies in this
+executable mode are rejected. See [cmake2spm's own manifest
+regeneration](#build-cmake2spm-itself-with-swiftpm) for a working example.
 
 A fetched library can use another fetched library's public source headers
 when CMake 4.5 or newer identifies the include directory as part of that direct
