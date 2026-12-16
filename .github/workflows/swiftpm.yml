@@ -37,6 +37,8 @@ jobs:
         run: |
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
           cmake --build build --parallel
+      - name: Verify cmake2spm can build itself with SwiftPM
+        run: python tests/verify-self-host.py
       - name: Build and run repository examples
         run: python tests/verify-examples.py --output "$RUNNER_TEMP/cmake2spm-example-builds"
       - name: Verify private header-only INTERFACE libraries
