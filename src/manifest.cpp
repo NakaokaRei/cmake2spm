@@ -19,9 +19,9 @@ std::string render_manifest(const fs::path &root, const std::string &module_name
                             const std::map<std::string, Target> &converted, const Target &primary,
                             const std::string &c_dialect, const std::string &cxx_standard,
                             const PackageMappings &mappings, const Strings &resources,
-                            const std::string &macos_minimum) {
+                            const std::string &macos_minimum, bool has_configured_resources) {
+    const bool has_resources = has_configured_resources || !resources.empty();
     const auto name = swift(module_name);
-    const bool has_resources = !resources.empty();
     const auto resource_name = swift(module_name + "Resources");
     std::ostringstream output;
     output << "// swift-tools-version: 5.9\n"

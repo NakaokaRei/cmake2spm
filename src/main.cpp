@@ -14,7 +14,7 @@ const char *usage =
     "Usage: cmake2spm PROJECT TARGET (--auto-headers | --headers DIR | --header FILE... | --export-header FILE[=DEST]... | --executable) "
     "[--system-zlib | --package-map FILE] [--auto-fetchcontent | --fetchcontent-source NAME=DIR] [--cmake-source DIR] [--configuration NAME] [--module-name NAME] [--macos-minimum VERSION] [--link-library NAME[@linux|@macos] ...] "
     "[--stage-dir NEW_DIR --stage-exclude DIR ... --generated-header BUILD_HEADER[=STAGED_ALIAS] ... --generated-source BUILD_C_FILE ...] "
-    "[--private-interfaces | --public-interface-headers] [--fetch-generated-header NAME ...] [--prebuilt-header UTILITY=HEADER ...] [--resource FILE ...] [-DNAME=VALUE ...] [--omit-flag=FLAG ...] [--print-manifest]\n"
+    "[--private-interfaces | --public-interface-headers] [--fetch-generated-header NAME ...] [--prebuilt-header UTILITY=HEADER ...] [--resource FILE ...] [--configured-resource BUILD_FILE ...] [-DNAME=VALUE ...] [--omit-flag=FLAG ...] [--print-manifest]\n"
     "       cmake2spm PROJECT --list-targets [--cmake-source DIR] [--configuration NAME] [--stage-exclude DIR ...] [-DNAME=VALUE ...]\n"
     "FetchContent modes can be combined with binaryTarget mappings only; --system-zlib is incompatible.";
 
@@ -52,6 +52,7 @@ Options parse(int argc, char **argv) {
         else if (option == "--header") o.header.push_back(value());
         else if (option == "--export-header") o.exported_headers.push_back(value());
         else if (option == "--resource") o.resources.push_back(value());
+        else if (option == "--configured-resource") o.configured_resources.push_back(value());
         else if (option == "--cmake-source") o.cmake_source = value();
         else if (option == "--configuration") {
             if (!o.configuration.empty()) fail("Specify --configuration only once.");
@@ -85,7 +86,7 @@ Options parse(int argc, char **argv) {
         if (positional.size() != 1 || header_modes != 0 || o.executable || o.private_interfaces || o.public_interface_headers || o.print_manifest || !o.module_name.empty() || !o.macos_minimum.empty() ||
             !o.extra_libraries.empty() || o.system_zlib || !o.package_map.empty() || !o.stage_dir.empty() ||
             o.auto_fetchcontent || !o.fetchcontent_source.empty() ||
-            !o.generated_headers.empty() || !o.generated_sources.empty() || !o.fetch_generated_headers.empty() || !o.prebuilt_headers.empty() || !o.resources.empty() || !o.omit.empty())
+            !o.generated_headers.empty() || !o.generated_sources.empty() || !o.fetch_generated_headers.empty() || !o.prebuilt_headers.empty() || !o.resources.empty() || !o.configured_resources.empty() || !o.omit.empty())
             fail("--list-targets accepts only PROJECT, --cmake-source, --configuration, --stage-exclude and -D options.");
         o.project = positional[0];
         return o;
@@ -104,11 +105,12 @@ Options parse(int argc, char **argv) {
         fail("--public-interface-headers requires explicit --export-header entries for a staged local C or C++ library.");
     if (!o.prebuilt_headers.empty() && (o.executable || (o.stage_dir.empty() && !o.print_manifest)))
         fail("--prebuilt-header requires a library and --stage-dir or --print-manifest.");
-    if (!o.resources.empty() &&
+    if ((!o.resources.empty() || !o.configured_resources.empty()) &&
         (o.executable || (o.stage_dir.empty() && !o.print_manifest) ||
          o.system_zlib || !o.package_map.empty() || o.auto_fetchcontent || !o.fetchcontent_source.empty() ||
          !o.generated_headers.empty() || !o.generated_sources.empty() || !o.prebuilt_headers.empty()))
-        fail("--resource requires a staged local source library without external or generated inputs.");
+        fail(std::string(o.resources.empty() ? "--configured-resource" : "--resource") +
+             " requires a staged local source library without external or generated C sources and headers.");
     if (o.executable && header_modes != 0)
         fail("--executable does not accept public header options.");
     if (o.executable && o.system_zlib) fail("--system-zlib requires a static library.");

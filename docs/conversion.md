@@ -77,9 +77,13 @@ standalone shared library on macOS and Linux. SwiftPM builds the latter as
 a `.dynamic` product, with SwiftPM's naming and install metadata (not CMake's
 `OUTPUT_NAME` or versioned soname). Custom link flags and explicit dependencies
 of shared libraries are rejected. Each target
-must have one homogeneous C or C++ compile group, checked-in sources (or
+normally has one homogeneous C or C++ compile group, checked-in sources (or
 explicitly staged configure-generated C sources), in-tree includes and simple
-definitions. Static libraries may embed leaf CMake object libraries through
+definitions. A standalone local static library with `--headers` can also
+contain one C and one C++ compile group with matching definitions and include
+paths. SwiftPM keeps the two language standards but applies target settings
+to both source languages, so different per-language settings are rejected.
+Static libraries may embed leaf CMake object libraries through
 `$<TARGET_OBJECTS:...>`. Only object files matching the exact declared
 CMake artifacts are translated, as internal SwiftPM targets rebuilt from source.
 Direct object-library products and prebuilt object files are not supported.

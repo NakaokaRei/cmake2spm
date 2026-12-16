@@ -2,6 +2,7 @@
 
 import os
 import shutil
+import sys
 from pathlib import Path
 import subprocess
 import tempfile
@@ -18,13 +19,17 @@ def write(root, relative, value):
     return path
 
 
-def run_consumer(work, consumer, executable, env):
+def run_consumer(work, consumer, executable, env, dynamic_product=None):
     unrelated = work / "unrelated"
     unrelated.mkdir(exist_ok=True)
     for config in ("debug", "release"):
         build = ["swift", "build", "--package-path", str(consumer), "-c", config]
         subprocess.run(build, env=env, check=True)
         binary = Path(subprocess.check_output([*build, "--show-bin-path"], env=env, text=True).strip())
+        if dynamic_product:
+            suffix = ".dylib" if sys.platform == "darwin" else ".so"
+            if not (binary / f"lib{dynamic_product}{suffix}").is_file():
+                raise RuntimeError(f"Expected the built shared library in {config}.")
         subprocess.run([str(binary / executable)], cwd=unrelated, env=env, check=True)
 
 
@@ -77,6 +82,10 @@ def main():
               'cmake_minimum_required(VERSION 4.2)\nproject(CReader LANGUAGES C)\n'
               'add_library(CReader STATIC src/reader.c)\n'
               'target_include_directories(CReader PUBLIC include)\n'
+              'configure_file(answer.in "${CMAKE_CURRENT_BINARY_DIR}/configured/nested/value.txt" @ONLY)\n'
+              'file(CREATE_LINK "${CMAKE_CURRENT_BINARY_DIR}/configured/nested/value.txt"\n'
+              '  "${CMAKE_CURRENT_BINARY_DIR}/linked.txt" SYMBOLIC)\n'
+              'add_custom_target(later ALL COMMAND ${CMAKE_COMMAND} -E touch "${CMAKE_CURRENT_BINARY_DIR}/build-only.txt")\n'
               'install(FILES tests/fixture.txt DESTINATION share/test COMPONENT tests)\n'
               'configure_file(tests/fixture.txt "${CMAKE_CURRENT_SOURCE_DIR}/generated-only.txt" COPYONLY)\n')
         write(source, "include/reader.h", "int read_answer(const char *path);\n")
@@ -88,11 +97,14 @@ def main():
               '    fclose(f); return result;\n}\n')
         first = "assets/nested/answer.txt"
         second = "data/nested/answer.txt"
+        generated = "configured/nested/value.txt"
+        write(source, "answer.in", "@ANSWER@\n")
         write(source, first, "42\n")
         write(source, second, "24\n")
         write(source, "tests/fixture.txt", "nobody reads this\n")
         command = [str(CONVERTER), str(source), "CReader", "--headers", "include"]
-        resources = ["--resource", first, "--resource", second]
+        configured = ["--configured-resource", generated, "-DANSWER=73"]
+        resources = ["--resource", first, "--resource", second, *configured]
         staged = work / "ReaderPackage"
         preview = subprocess.run([*command, *resources, "--print-manifest"],
                                  check=True, capture_output=True, text=True).stdout
@@ -102,8 +114,10 @@ def main():
         if (source / "Package.swift").exists() or (source / "SwiftPMResources").exists():
             raise RuntimeError("Original checkout was modified.")
         data = staged / "SwiftPMResources/Data"
-        if sorted(path.relative_to(data).as_posix() for path in data.rglob("*.txt")) != [first, second]:
+        if sorted(path.relative_to(data).as_posix() for path in data.rglob("*.txt")) != [first, generated, second]:
             raise RuntimeError("Only the named resources should be bundled, preserving their paths.")
+        if (data / generated).read_bytes() != b"73\n":
+            raise RuntimeError("Configure output bytes did not make it into the staged package.")
         for path in (first, second):
             if (data / path).read_bytes() != (source / path).read_bytes():
                 raise RuntimeError(f"Bundled data differs: {path}")
@@ -123,17 +137,58 @@ def main():
               '    data.appendingPathComponent(name).path.withCString { read_answer($0) }\n}\n'
               'precondition(answer("assets/nested/answer.txt") == 42)\n'
               'precondition(answer("data/nested/answer.txt") == 24)\n'
-              'precondition(answer("tests/fixture.txt") == -1)\n')
+              'precondition(answer("tests/fixture.txt") == -1)\n'
+              'precondition(answer("configured/nested/value.txt") == 73)\n')
         denied = write(work, "no-cmake/cmake", "#!/bin/sh\nexit 97\n")
         denied.chmod(0o755)
         env = dict(os.environ, PATH=f"{denied.parent}{os.pathsep}{os.environ['PATH']}")
         run_consumer(work, consumer, "Check", env)
+
+        dynamic_source = work / "shared-source"
+        shutil.copytree(source, dynamic_source)
+        cmake_file = dynamic_source / "CMakeLists.txt"
+        cmake_file.write_text(cmake_file.read_text().replace("CReader STATIC", "CReader SHARED"))
+        dynamic_stage = work / "SharedPackage"
+        dynamic_command = [str(CONVERTER), str(dynamic_source), "CReader", "--headers", "include", "--omit-flag=-fPIC"]
+        subprocess.run([*dynamic_command, *resources, "--stage-dir", str(dynamic_stage)], check=True)
+        manifest = (dynamic_stage / "Package.swift").read_text()
+        if '.library(name: "CReader", type: .dynamic' not in manifest or '.copy("Data")' not in manifest:
+            raise RuntimeError("Expected independent dynamic library and resource products.")
+        if (dynamic_stage / "SwiftPMResources/Data" / generated).read_bytes() != b"73\n":
+            raise RuntimeError("Configured runtime data missing from the shared library package.")
+        (dynamic_stage / "CMakeLists.txt").unlink()
+        dynamic_consumer = work / "SharedSmoke"
+        shutil.copytree(consumer, dynamic_consumer, ignore=shutil.ignore_patterns(".build"))
+        dynamic_manifest = dynamic_consumer / "Package.swift"
+        dynamic_manifest.write_text(dynamic_manifest.read_text().replace("ReaderPackage", "SharedPackage"))
+        run_consumer(work, dynamic_consumer, "Check", env, dynamic_product="CReader")
+
+        write(dynamic_source, "src/helper.c", "int helper(void) { return 1; }\n")
+        with cmake_file.open("a") as cmake:
+            cmake.write("\nadd_library(Helper STATIC src/helper.c)\n"
+                        "target_link_libraries(CReader PRIVATE Helper)\n")
+        linked = subprocess.run([*dynamic_command, *resources, "--print-manifest"], capture_output=True, text=True)
+        if not linked.returncode or linked.stdout or "no explicit link dependencies" not in linked.stderr:
+            raise RuntimeError(f"Expected shared library link-graph rejection: {linked.stderr}")
+        print("PASS: standalone shared library with runtime resources, Debug/Release and rejection control")
 
         def reject(args, diagnostic):
             result = subprocess.run([*command, *args], capture_output=True, text=True)
             if not result.returncode or result.stdout or diagnostic not in result.stderr:
                 raise RuntimeError(f"Expected rejection: {diagnostic}\n{result.stdout}\n{result.stderr}")
 
+        configured_only = subprocess.check_output([*command, *configured, "--print-manifest"], text=True)
+        if 'resources: [.copy("Data")]' not in configured_only:
+            raise RuntimeError("A configured-only package must contain the resource target.")
+        reject(["--configured-resource", generated], "requires a staged local source library")
+        reject(["--print-manifest", "--configured-resource", "build-only.txt"], "was not produced")
+        reject(["--print-manifest", "--configured-resource", "CMakeCache.txt"], "CMake metadata")
+        reject(["--print-manifest", "--configured-resource", "linked.txt"], "was not produced")
+        reject(["--print-manifest", "--configured-resource", "../answer.in"], "relative project file")
+        reject(["--print-manifest", "--configured-resource", "generated-only.txt"], "was not produced")
+        write(source, generated, "91\n")
+        reject(["--print-manifest", "--resource", generated, *configured], "Duplicate runtime resource")
+        print("PASS: configure-generated runtime resource and build-only rejection")
         reject(["--resource", first], "requires a staged local source library")
         reject(["--print-manifest", "--resource", "generated-only.txt"], "before CMake runs")
         reject(["--print-manifest", "--resource", "../answer.txt"], "relative project file")

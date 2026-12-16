@@ -63,3 +63,4 @@ the linked guide.
 | `--fetch-generated-header NAME` | Include a [configure-generated header from one staged FetchContent dependency](generated-inputs.md#include-a-header-generated-by-one-dependency). Repeat per file. |
 | `--prebuilt-header UTILITY=HEADER` | Use a [previously generated source-tree header](generated-inputs.md#use-a-previously-generated-header-from-the-source-tree) in place of a validated build-order utility. |
 | `--resource FILE` | Explicitly [bundle an existing runtime data file](generated-inputs.md#bundle-explicitly-selected-runtime-resources); repeat per file. |
+| `--configured-resource BUILD_FILE` | [Bundle an explicit configure-time output](generated-inputs.md#bundle-data-produced-by-cmake-configure), relative to the top-level CMake build directory; repeat per file. |
