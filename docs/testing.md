@@ -2,6 +2,23 @@
 
 [Documentation index](README.md)
 
+## Run the C++ unit tests
+
+From the repository root:
+
+```sh
+cmake -S . -B build
+cmake --build build
+ctest --test-dir build --output-on-failure
+```
+
+CTest runs the manifest renderer and validation checks directly in C++, with
+no Swift toolchain required for the unit tests. They use the converter's
+existing nlohmann/json dependency and do not add a test framework dependency.
+Configure with `-DBUILD_TESTING=OFF` to build only the converter. The Python
+integration tests still build actual generated packages with SwiftPM and run
+separate consumers.
+
 ## Compatibility tests
 
 `sh verify.sh` exercises the bundled example. `python3 tests/verify-oss.py`

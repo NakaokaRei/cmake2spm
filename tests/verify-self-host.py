@@ -35,7 +35,8 @@ def main():
         subprocess.run(swift, env=env, check=True, timeout=360)
         bin_path = Path(subprocess.check_output([*swift, "--show-bin-path"], env=env, text=True).strip())
         command = [bin_path / "cmake2spm", source, "cmake2spm", "--executable", "--private-interfaces",
-                   "--auto-fetchcontent", "--stage-exclude", "SwiftPMFetchContent", "--macos-minimum", "10.15"]
+                   "--auto-fetchcontent", "--stage-exclude", "SwiftPMFetchContent",
+                   "-DBUILD_TESTING=OFF", "--macos-minimum", "10.15"]
         expected = {path: (source / path).read_bytes() for path in ("Package.swift", HEADER, LICENSE)}
         (source / "Package.swift").unlink()  # Only the temporary copy, never the checked-in manifest.
         regenerated = work / "generated"
@@ -53,7 +54,8 @@ def main():
                        "target_link_libraries(nlohmann_json INTERFACE unexpected)\n")
         negative = subprocess.run([bin_path / "cmake2spm", regenerated, "cmake2spm", "--executable",
                                    "--private-interfaces", "--fetchcontent-source",
-                                   "nlohmann_json=SwiftPMFetchContent/nlohmann_json", "--print-manifest"],
+                                   "nlohmann_json=SwiftPMFetchContent/nlohmann_json",
+                                   "-DBUILD_TESTING=OFF", "--print-manifest"],
                                   capture_output=True, check=False, timeout=120)
         if negative.returncode == 0 or negative.stdout or b"must not link a compiled target" not in negative.stderr:
             raise RuntimeError(f"Expected compiled dependency rejection: {negative.stderr.decode()}")

@@ -30,3 +30,8 @@ target_include_directories(cmake2spm PRIVATE src/include)
 set_target_properties(cmake2spm PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
 target_link_libraries(cmake2spm PRIVATE nlohmann_json::nlohmann_json)
 install(TARGETS cmake2spm RUNTIME DESTINATION bin)
+
+include(CTest)
+if(BUILD_TESTING)
+    add_subdirectory(tests)
+endif()

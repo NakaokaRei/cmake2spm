@@ -37,6 +37,8 @@ jobs:
         run: |
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
           cmake --build build --parallel
+      - name: Run C++ unit tests
+        run: ctest --test-dir build --output-on-failure
       - name: Verify cmake2spm can build itself with SwiftPM
         run: python tests/verify-self-host.py
       - name: Build and run repository examples
