@@ -30,6 +30,15 @@ package root and rejects system, language-specific, build-tree, external,
 and symlinked paths. If there is no unique supported directory, use an
 explicit header option instead. Explicit options still work with CMake 4.2+.
 
+## Export a C interface from a mixed C/C++ library
+
+For a supported standalone static library with both C and C++ sources,
+use `--export-header src/api.h=api.h` to expose only the C interface instead
+of the entire source include directory. This does not rewrite C++ headers or
+generate C wrappers. Select an existing C-compatible header and export any
+headers it includes, preserving their relative paths. Use `extern "C"` in
+the header when its functions are implemented in C++.
+
 ## Private header-only CMake dependencies
 
 To convert a static library with an implementation-only, same-project

@@ -16,7 +16,7 @@ def write(root, relative, text):
     return path
 
 
-def verify(work):
+def verify(work, exported=False):
     source = work / "source"
     write(source, "CMakeLists.txt", """cmake_minimum_required(VERSION 4.2)
 project(Mixed LANGUAGES C CXX)
@@ -48,8 +48,13 @@ extern "C" int core(void);
 static_assert(__cplusplus == 201703L && SHARED_VALUE == 41, "C++17 and shared macro required");
 extern "C" int answer(void) { return core() + 1; }
 """)
+    if exported:
+        write(source, "include/internal.hpp", "#include <type_traits>\nstruct CxxOnly {};\n")
+        facade = source / "facade.cpp"
+        facade.write_text('#include "internal.hpp"\n' + facade.read_text(encoding="utf-8"), encoding="utf-8")
     staged = work / "MixedPackage"
-    command = [CONVERTER, source, "Mixed", "--headers", "include"]
+    header_flags = ["--export-header", "include/Mixed.h=Mixed.h"] if exported else ["--headers", "include"]
+    command = [CONVERTER, source, "Mixed", *header_flags]
     subprocess.run([*command, "--stage-dir", staged], check=True)
     (staged / "CMakeLists.txt").unlink()
     manifest = (staged / "Package.swift").read_text(encoding="utf-8")
@@ -57,6 +62,11 @@ extern "C" int answer(void) { return core() + 1; }
                 'cxxLanguageStandard: .cxx17', '.define("SHARED_VALUE", to: "41")')
     if any(fragment not in manifest for fragment in required):
         raise RuntimeError("Missing mixed-language settings in the generated manifest")
+
+    if exported:
+        public = staged / "SwiftPMHeaders/Mixed"
+        if [path.name for path in public.iterdir()] != ["Mixed.h"]:
+            raise RuntimeError("Only the requested C facade may be exported")
 
     consumer = work / "consumer"
     write(consumer, "Package.swift", """// swift-tools-version: 5.9
@@ -77,9 +87,13 @@ let package = Package(name: "Smoke", dependencies: [.package(path: "../MixedPack
         if (not rejected.returncode or rejected.stdout or
                 "SwiftPM cannot preserve different compile definitions or include paths" not in rejected.stderr):
             raise RuntimeError(f"Expected rejection of {flag}: {rejected.stderr}")
-    print("PASS: one C11/C++17 static target in Debug and Release; rejects per-language settings")
+    if exported:
+        print("PASS: C facade exported from a mixed C/C++ target without exposing private C++ headers")
+    else:
+        print("PASS: one C11/C++17 static target in Debug and Release; rejects per-language settings")
 
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="cmake2spm-mixed-language-") as tmp:
-        verify(Path(tmp))
+        verify(Path(tmp) / "directory")
+        verify(Path(tmp) / "exported", exported=True)
