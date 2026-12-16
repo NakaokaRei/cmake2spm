@@ -620,6 +620,7 @@ void convert(const Options &o) {
                 for (const auto &edge : target.value(key, Json::array())) {
                     const auto dependency_id = edge.at("id").get<std::string>();
                     if (object_ids.count(dependency_id) || result.reachable.count(dependency_id) || binary_links.count(dependency_id)
+                        || (std::string_view(key) == "compileDependencies" && private_interface_links.count(dependency_id))
                         || (id == selected_id && dependency_id == mapped_package_id)) continue;
                     fail("Unsupported compile-only dependency in explicit dependency mode: " + dependency_id);
                 }

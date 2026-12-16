@@ -44,3 +44,9 @@ dependencies, and a compatible `plutil`. Its XCFramework comes from a checked-in
 synthetic fixture, not from a third-party SDK. Conversion leaves the original
 examples untouched. Ubuntu CI skips mixed runtime; a Linux machine with
 JSON-capable `plutil` can inspect its manifest with the command above.
+
+Use `--case mixed-sdk-private-cpp` for the same fixture with a C++17 core
+and a private header-only CMake target. It retains the pinned cJSON source,
+mapped XCFramework, and prebuilt header from the ordinary C example. The
+private header directory and macro are compiler settings on `sdk_core`, not
+another SwiftPM target. macOS CI runs both versions.

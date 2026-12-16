@@ -17,8 +17,11 @@ CASES = {
     "c-adder": ("01-c-adder/CAdder", "CAdder", None),
     "modular-cpp": ("02-modular-cpp", "ModularCPP", "modular_answer() == 42"),
     "mixed-sdk": ("03-mixed-sdk", "ExampleSDK", "sdk_answer() == 44"),
+    "mixed-sdk-private-cpp": ("03-mixed-sdk", "ExampleSDK", "sdk_answer() == 47"),
     "runtime-data": ("04-runtime-data/RuntimeData", "RuntimeData", None),
 }
+
+MIXED_CASES = {"mixed-sdk", "mixed-sdk-private-cpp"}
 
 
 def run(*args, **kwargs):
@@ -33,7 +36,7 @@ def verify(case, work, converter, manifest_only):
     args = [converter, source, target, "--headers", "include", "--stage-dir", staged]
     if case == "runtime-data":
         args += ["--resource", "data/presets/default.txt"]
-    if case == "mixed-sdk":
+    if case in MIXED_CASES:
         arch = platform.machine() if platform.system() == "Darwin" else "arm64"
         fixture = ROOT / "tests" / "fixtures" / "xcframework" / "remote-number.zip"
         expected = "1fd5dc5eb3cf077769f53435e12b4ee3faa2cabd6861c52ce2b238c98c7e3f4e"
@@ -51,10 +54,15 @@ def verify(case, work, converter, manifest_only):
                  f"-DCMAKE_OSX_ARCHITECTURES={arch}", "-DCMAKE_BUILD_TYPE=SwiftPM",
                  "-DCMAKE_POLICY_VERSION_MINIMUM=3.5", "-DENABLE_CUSTOM_COMPILER_FLAGS=OFF",
                  "--omit-flag=-fvisibility=hidden"]
+    if case == "mixed-sdk-private-cpp":
+        args += ["--private-interfaces", "-DEXAMPLE_SDK_PRIVATE_CPP=ON"]
     run(*args)
     manifest = json.loads(run("swift", "package", "--package-path", staged, "dump-package",
                               stdout=subprocess.PIPE).stdout)
-    if case == "mixed-sdk":
+    if case in MIXED_CASES:
+        if any((tree / "version/generator-ran.txt").exists() for tree in (source, staged)):
+            raise RuntimeError("CMake version generator unexpectedly ran")
+
         def dependencies(t):
             return {next(iter(entry.values()))[0] for entry in t["dependencies"]}
 
@@ -69,13 +77,18 @@ def verify(case, work, converter, manifest_only):
         }
         if got != expected_graph:
             raise RuntimeError(f"Unexpected SDK target graph: {got}")
+    if case == "mixed-sdk-private-cpp":
+        text = (staged / "Package.swift").read_text()
+        for setting in ('.headerSearchPath("config/include")', '.define("SDK_PRIVATE_OFFSET", to: "3")'):
+            if text.count(setting) != 1:
+                raise RuntimeError(f"Missing or repeated private C++ setting: {setting}")
     if manifest_only:
         print(f"PASS: {case} generated a readable SwiftPM manifest at {staged / 'Package.swift'}")
         return
 
     # Prove that the consumer needs neither CMake nor the raw archive it linked.
     (staged / "CMakeLists.txt").unlink()
-    if case == "mixed-sdk":
+    if case in MIXED_CASES:
         shutil.rmtree(staged / "SwiftPMFetchContent" / "number_asset")
     blocker = work / "no-cmake"
     blocker.mkdir()
@@ -118,14 +131,14 @@ def main():
     parser.add_argument("--converter", type=Path,
                         default=Path(os.environ.get("CMAKE2SPM_BIN", ROOT / "build" / "cmake2spm")))
     options = parser.parse_args()
-    if options.case and "mixed-sdk" in options.case and platform.system() != "Darwin" and not options.manifest_only:
+    if options.case and MIXED_CASES.intersection(options.case) and platform.system() != "Darwin" and not options.manifest_only:
         parser.error("mixed-sdk execution requires macOS; use --manifest-only to inspect it on Linux")
     converter = options.converter.resolve()
 
     def selected(root):
         for case in dict.fromkeys(options.case or CASES):
-            if case == "mixed-sdk" and not options.manifest_only and platform.system() != "Darwin":
-                print("SKIP: mixed-sdk runtime requires macOS")
+            if case in MIXED_CASES and not options.manifest_only and platform.system() != "Darwin":
+                print(f"SKIP: {case} runtime requires macOS")
                 continue
             work = root / case
             work.mkdir()
