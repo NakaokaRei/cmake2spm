@@ -12,13 +12,14 @@ cmake --build build
 | [01-c-adder](01-c-adder/) | One C library with a public header and a Swift consumer | Linux / macOS |
 | [02-modular-cpp](02-modular-cpp/) | One C++ library linking an internal C++ target, exposed to Swift through a C API | Linux / macOS |
 | [03-mixed-sdk](03-mixed-sdk/) | Internal libraries, a commit-pinned cJSON source checkout, a commit-pinned prebuilt archive mapped to an XCFramework, and a pre-generated header | macOS |
+| [04-runtime-data](04-runtime-data/) | A C library reading a file packaged in a Swift resource bundle | Linux / macOS |
 
 To inspect the exact manifests from a successful [SwiftPM compatibility run](https://github.com/NakaokaRei/cmake2spm/actions/workflows/swiftpm.yml),
 sign in to GitHub and open its **Artifacts** section. Download
-`example-manifests-ubuntu-24.04` (two examples) or `example-manifests-macos-26`
-(all three). The archives contain only the generated `Package.swift` files and
-the commit and toolchain versions, not the sources or binaries needed to build
-them. Downloads expire after 30 days; the command below regenerates them locally.
+`example-manifests-ubuntu-24.04` (three examples) or `example-manifests-macos-26`
+(all four). The archives contain the generated `Package.swift` files, the
+runtime-data example’s generated `Resources.swift`, and the commit and
+toolchain versions. They do not contain the full buildable examples. Downloads expire after 30 days; the command below regenerates them locally.
 
 Run the same examples as CI and keep the generated manifests:
 
@@ -26,7 +27,7 @@ Run the same examples as CI and keep the generated manifests:
 python3 tests/verify-examples.py --output /tmp/cmake2spm-demo
 ```
 
-Use `--case c-adder`, `--case modular-cpp`, or `--case mixed-sdk` to select
+Use `--case c-adder`, `--case modular-cpp`, `--case mixed-sdk`, or `--case runtime-data` to select
 an example. Output directories must be new; omit `--output` to use a temporary
 directory. The runner generates the manifest in a copy, then builds and executes
 a Swift consumer in Debug and Release with CMake blocked from the build.
