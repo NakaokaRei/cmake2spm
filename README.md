@@ -317,6 +317,14 @@ from `probe.h` because the staged public include directory preserves
 `vendor/types.h`. No other target or consumer include flags are required.
 The original project is not changed.
 
+The same staging mode also supports a single ISO C++17 static library with
+explicit `.h` and `.hpp` exports. For example, export both `include/sdk.hpp`
+and `types/vendor/types.hpp=vendor/types.hpp` when `sdk.hpp` includes
+`<vendor/types.hpp>`. A separate Swift consumer enables
+`.interoperabilityMode(.Cxx)` and selects C++17 for the imported headers.
+This does not translate public compile definitions or arbitrary C++ APIs
+that the Swift compiler cannot import.
+
 This mode rejects incomplete exports, ambiguous header paths, symlinks, public
 compiler flags and definitions, extra include roots, compiled or imported
 dependencies, and generated inputs. Use the separate `--private-interfaces` mode for implementation-only
