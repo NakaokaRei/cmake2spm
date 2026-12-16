@@ -1,0 +1,5 @@
+cmake_minimum_required(VERSION 4.2)
+project(RuntimeData LANGUAGES C)
+add_library(RuntimeData STATIC src/preset.c)
+target_include_directories(RuntimeData PUBLIC include)
+install(FILES data/presets/default.txt DESTINATION share/runtime-data/presets)

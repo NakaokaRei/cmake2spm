@@ -17,6 +17,7 @@ CASES = {
     "c-adder": ("01-c-adder/CAdder", "CAdder", None),
     "modular-cpp": ("02-modular-cpp", "ModularCPP", "modular_answer() == 42"),
     "mixed-sdk": ("03-mixed-sdk", "ExampleSDK", "sdk_answer() == 44"),
+    "runtime-data": ("04-runtime-data/RuntimeData", "RuntimeData", None),
 }
 
 
@@ -30,6 +31,8 @@ def verify(case, work, converter, manifest_only):
     shutil.copytree(EXAMPLES / example, source)
     staged = work / ("CAdder" if case == "c-adder" else "staged")
     args = [converter, source, target, "--headers", "include", "--stage-dir", staged]
+    if case == "runtime-data":
+        args += ["--resource", "data/presets/default.txt"]
     if case == "mixed-sdk":
         arch = platform.machine() if platform.system() == "Darwin" else "arm64"
         fixture = ROOT / "tests" / "fixtures" / "xcframework" / "remote-number.zip"
@@ -82,6 +85,8 @@ def verify(case, work, converter, manifest_only):
     consumer = work / "Consumer"
     if case == "c-adder":
         shutil.copytree(EXAMPLES / "01-c-adder" / "Consumer", consumer)
+    elif case == "runtime-data":
+        shutil.copytree(EXAMPLES / "04-runtime-data" / "Consumer", consumer)
     else:
         app = consumer / "Sources" / "Consumer"
         app.mkdir(parents=True)
@@ -93,11 +98,15 @@ let package = Package(name: "ExampleConsumer",
     targets: [.executableTarget(name: "Consumer",
         dependencies: [.product(name: "{target}", package: "staged")])])
 """)
+    cwd = None
+    if case == "runtime-data":
+        cwd = work / "unrelated-directory"
+        cwd.mkdir()
     for config in ("debug", "release"):
         result = run("swift", "run", "--package-path", consumer, "-c", config, "Consumer",
-                     stdout=subprocess.PIPE, env=env)
-        if case == "c-adder" and result.stdout.strip() != "42":
-            raise RuntimeError(f"CAdder returned {result.stdout!r}, expected 42")
+                     stdout=subprocess.PIPE, env=env, cwd=cwd)
+        if case in {"c-adder", "runtime-data"} and result.stdout.strip() != "42":
+            raise RuntimeError(f"{target} returned {result.stdout!r}, expected 42")
     print(f"PASS: {case} generated, built and ran in Debug and Release without CMake")
 
 
