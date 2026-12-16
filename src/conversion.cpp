@@ -77,7 +77,8 @@ std::set<fs::path> validate_public_interface_exports(const std::vector<Json> &no
 void convert(const Options &o) {
     const auto root = fs::weakly_canonical(o.project);
     std::optional<ResourcePlan> resource_plan;
-    if (!o.resources.empty()) resource_plan.emplace(root, o.resources);
+    if (!o.resources.empty() || !o.configured_resources.empty())
+        resource_plan.emplace(root, o.resources);
     const auto manifest = root / "Package.swift";
     if (!o.print_manifest && exists_any(manifest))
         fail("Package.swift already exists; refusing to overwrite it.");
@@ -153,6 +154,7 @@ void convert(const Options &o) {
     if (o.private_interfaces || o.public_interface_headers)
         add_interface_probe(build_root, defines, o.public_interface_headers);
     configure(cmake_root, build.path, defines, o.print_manifest);
+    if (resource_plan) resource_plan->add_configured(build_root, o.configured_resources);
     std::map<fs::path, std::string> raw_binary_paths;
     for (const auto &[key, mapping] : binaries) {
         if (key.rfind("file:", 0) != 0) continue;
@@ -974,13 +976,13 @@ void convert(const Options &o) {
         const auto resource_name = lowercase(o.module_name + "Resources");
         for (const auto &[id, target] : converted) {
             if (target.dynamic || target.executable || !target.object_artifacts.empty())
-                fail("--resource currently requires a graph of local static library targets.");
+                fail("Runtime resources currently require a graph of local static library targets.");
             if (lowercase(target.name) == resource_name)
                 fail("Resource module name collides with a converted CMake target: " + target.name);
         }
     }
     const auto output = render_manifest(root, o.module_name, converted, primary, c_dialect, cxx_standard,
-                                        mappings, o.resources, o.macos_minimum);
+                                        mappings, o.resources, o.macos_minimum, !o.configured_resources.empty());
     if (o.print_manifest) {
         std::cout << output;
         return;
