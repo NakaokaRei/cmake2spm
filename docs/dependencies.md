@@ -1,0 +1,233 @@
+# External dependencies
+
+[Documentation index](README.md)
+
+## Map an imported CMake target to a SwiftPM product
+
+With CMake 4.5+, `--package-map FILE` can replace one directly linked
+imported library of the selected static target with a SwiftPM
+product. For example, save this as `packages.json`:
+
+```json
+{
+  "Foo::Foo": {
+    "url": "https://example.com/acme/foo-source.git",
+    "version": "1.2.3",
+    "product": "CFoo"
+  }
+}
+```
+
+```sh
+./build/cmake2spm MyProject MyLibrary --headers include --package-map packages.json
+```
+
+The URL is the Git repository, the version is an exact release tag, and the
+product is the library product that repository exports. The converter emits
+both the package dependency and the target's product dependency. CMake still
+needs to find the original dependency while configuring; after conversion,
+SwiftPM resolves the mapped package instead. The mapped product must expose
+compatible headers and symbols. The converter replaces only include paths
+attributed to that exact import and rejects unsupported transitive links or
+unrelated external paths.
+
+Use a simple HTTPS URL for distributable manifests. Absolute `file://` Git URLs
+can be used for local tests, but are not portable. The converter does not fetch
+or verify the SwiftPM repository during generation, or infer SwiftPM names or versions from CMake imports.
+
+For a real example, the Swift cmark 0.7.1 fixture maps the CMake imported
+target `libcmark-gfm` to product `cmark-gfm` from
+`https://github.com/swiftlang/swift-cmark.git`. The test configures against a
+temporary CMake install, deletes that install, then checks that a separate
+Swift consumer can fetch the exact tag over HTTPS and render Markdown.
+
+### Map local XCFramework binaries (Apple platforms)
+
+With CMake 4.5+ at conversion time, use `--package-map FILE` for named,
+directly linked CMake imported libraries, including links inside a converted
+in-tree dependency. SwiftPM consumers do not need CMake:
+
+```json
+{
+  "Example::Math": { "binaryTarget": { "path": "Vendor/Math.xcframework" } }
+}
+```
+
+The XCFramework and the archive used by CMake must be inside the input package.
+CMake can link the slice declared by `Info.plist` directly, or link a separate
+`.a` file whose contents match that slice byte-for-byte. The converter checks the
+slice for the selected macOS architecture. This mode supports a single macOS architecture,
+not iOS, simulator or custom toolchain configurations. To inspect a generated
+manifest on Linux, use a JSON-capable `plutil` and specify
+`-DCMAKE_OSX_ARCHITECTURES=arm64` or `x86_64`. The bundle name must match its SwiftPM module name.
+If the import publishes headers, they must be the slice's `Headers` directory
+and provide the appropriate module map. The converter emits one local binary
+target per mapping and preserves the direct link on the consuming source target.
+No absolute library or header paths are emitted. Use `--stage-dir` to produce
+a standalone package copy. This mode does not turn a bare `.a` into an XCFramework.
+
+To emit a remote binary target, add `url` (an HTTPS ZIP URL), `checksum`
+(the ZIP's SHA256), and `verificationZip` (a local copy of that ZIP, relative
+to the mapping file or absolute). Keep `path` as the local XCFramework
+used to verify the archive CMake links. During conversion, Python 3 checks the ZIP checksum and verifies
+that every regular file matches that local XCFramework without extracting
+the archive. Only the URL and checksum appear in the manifest. Conversion
+does not download or publish the binary, and the staging copy retains the
+original local inputs. SwiftPM downloads the ZIP when the package is built.
+
+If CMake uses `find_library` and links the resulting static archive path
+instead of a named imported target, map that exact link input explicitly:
+
+```json
+{
+  "file:Prebuilt/libMath.a": { "binaryTarget": { "path": "Vendor/Math.xcframework" } }
+}
+```
+
+Use a project-relative or canonical absolute archive path. The converter
+compares the raw archive byte-for-byte with the selected XCFramework slice.
+It does not wrap a bare archive or silently substitute a different binary.
+If CMake explicitly adds that slice's `Headers` directory, the generated
+binary target supplies it instead. This does not map other external header
+directories. Absolute paths are only used for matching, never emitted.
+
+Internal library names normalize hyphens to underscores. Distinct CMake targets
+that normalize to the same SwiftPM name still fail.
+
+## Bundle a pinned FetchContent source dependency
+
+For a narrow class of CMake projects, the person converting the library
+does not need to know the FetchContent name or prepare a source directory:
+
+```sh
+./build/cmake2spm MyProject MyLibrary --headers include --stage-dir MyPackage --auto-fetchcontent
+swift build --package-path MyPackage
+```
+
+This experimental mode follows the static-library link graph without a fixed
+dependency-count limit. Each distinct FetchContent request must have an HTTPS
+archive and a SHA256 hash, or a supported commit-pinned HTTPS Git declaration.
+CMake acquires these sources during configure. The converter stages them under
+`SwiftPMFetchContent/` and verifies that exactly one ordinary static target per
+fetched dependency is reachable from the selected library through direct CMake
+links. The selected library may reach a fetched dependency through ordinary
+static libraries in the same project; fetched code cannot link back into the
+project. A shared dependency is staged and emitted
+once; compile-only and build-order-only relationships cannot establish a link.
+SwiftPM then builds the staged sources without CMake, a separate dependency
+manifest, or another download. Different projects may need their own CMake options.
+
+An executable can use the same acquisition mode with
+`--executable --private-interfaces` when it directly links exactly one proven
+header-only INTERFACE target from one fetched source. The include directory
+becomes a compiler search path, not a separately compiled SwiftPM target.
+Compiled link dependencies in this particular mode are rejected. See
+[cmake2spm's own manifest regeneration](getting-started.md#build-cmake2spm-itself-with-swiftpm)
+for a complete example.
+
+A fetched library can use another fetched library's public source headers
+when CMake 4.5 or newer identifies the include directory as part of that direct
+link. For example, a fetched XML adapter can include `<pugixml.hpp>` from
+pugixml without any manually configured SwiftPM include paths.
+
+Use this mode only on trusted projects: CMake runs project code during configure;
+the provider is not a sandbox. Cycles, custom providers, unpinned Git downloads, custom
+download options, private cross-archive include overrides, and other unsupported
+CMake features still fail rather than being silently translated.
+
+### Fetch a Git dependency at a fixed commit
+
+Automatic staging also supports an HTTPS Git repository URL ending in `.git`,
+a full 40-digit commit ID in `GIT_TAG`, and an explicit empty `GIT_SUBMODULES`
+list. Use modern CMake policies and no custom Git/download commands, shallow
+checkout, or submodules. The Git executable must be available when converting.
+For example, a project may declare:
+
+```cmake
+FetchContent_Declare(json_vendor
+    GIT_REPOSITORY https://github.com/DaveGamble/cJSON.git
+    GIT_TAG c859b25da02955fef659d658b8f324b5cde87be3
+    GIT_SUBMODULES ""
+)
+```
+
+CMake performs acquisition. The converter rejects references that aren't
+commit IDs and checks the checkout's origin, revision, and unchanged tree
+before copying sources without Git metadata. SwiftPM does not clone the
+repository or run CMake when it builds the staged package.
+
+### Combine fetched source with a mapped XCFramework
+
+A staged package can use an automatically fetched source library alongside
+an explicitly mapped XCFramework. Use `--auto-fetchcontent --package-map map.json`
+with `--stage-dir` (or `--print-manifest` to preview). The map must contain
+only `binaryTarget` entries in this mode. The equivalent manual source
+staging mode `--fetchcontent-source` also accepts binary-only mappings.
+
+CMake still acquires the source dependency. SwiftPM receives a source target
+and a separate binary target. Binary maps must still name an existing
+XCFramework whose archive matches CMake's link input. This does not support
+unmapped binaries or fetched sources that link back into project-owned libraries.
+
+For a SHA256-pinned HTTPS archive or commit-pinned HTTPS Git checkout that only
+ships binaries (no root `CMakeLists.txt`), CMake can fetch it and link the archive
+via `find_library`. The normal Git pinning and checkout verification rules still apply.
+Add a `file:SwiftPMFetchContent/<lowercase-name>/<archive-path>` entry in
+`--package-map` pointing to an existing XCFramework. The converter verifies
+the direct link and matches the linked archive byte-for-byte to the selected
+XCFramework slice. SwiftPM links the XCFramework as a `.binaryTarget`; the
+fetched archive does not create a source target. This does not turn an
+arbitrary archive into an XCFramework. Manually staged binary payloads can
+use their actual project-relative path as the `file:` key.
+
+### Use an existing snapshot instead
+
+If the dependency does not have a Swift package, the experimental
+`--fetchcontent-source NAME=DIR` mode converts one locally supplied
+FetchContent static source dependency into an internal target of the same
+SwiftPM package as its parent:
+
+```sh
+./build/cmake2spm MyProject MyLibrary --headers include --stage-dir MyPackage \
+  --fetchcontent-source my_dependency=vendor/my_dependency
+```
+
+`NAME` is the content name from `FetchContent_Declare`; `DIR` is a directory
+under the original package root. Place the pinned source snapshot there first
+and verify its version or checksum. During conversion, the tool passes the
+staged directory to CMake as its local FetchContent override and requests
+disconnected population. It does **not** download, resolve, or verify the
+snapshot against the declaration. It validates that the selected static
+library directly links one leaf static target whose source and standard
+FetchContent build directory match the override. The two targets' source
+files must remain separate. No dependency `Package.swift` or second package
+repository is needed. Other FetchContent graphs are outside this mode's scope.
+
+The cJSON and pugixml fixtures verify C and C++ source dependencies,
+respectively, by running separate Swift consumers in Debug and Release after
+removing both CMake entry points. A proven private FetchContent target can
+replace hyphens with underscores (for example, `pugixml-static` becomes
+`pugixml_static`); colliding target names are rejected. The selected public
+product name is not changed. The pugixml fixture uses C++ interoperability
+when importing its C++ declarations. A second Swift consumer calls only the
+same package's C-compatible facade without enabling C++ interoperability.
+The converter does not generate that facade; the CMake project defines
+the public header and C linkage. The mixed C/C++ fixture stages and builds both
+cJSON and pugixml together without dependency-specific command-line inputs.
+
+## Link the destination toolchain's zlib
+
+If the selected static library links the imported `ZLIB::ZLIB` target supplied by
+CMake's `FindZLIB` module, explicitly opt in with `--system-zlib`:
+
+```sh
+./build/cmake2spm MyProject MyLibrary --headers include --system-zlib
+```
+
+The generated manifest links `z` and expects `zlib.h` and the library in the
+destination compiler's ordinary search paths (for example, the macOS SDK or
+the Linux zlib development package). SwiftPM builds the converted target from
+source, not zlib. It does not copy the library chosen by CMake or turn custom
+zlib locations into portable paths. This is not a general importer: other
+external targets, transitive imported libraries and external include paths
+remain unsupported.

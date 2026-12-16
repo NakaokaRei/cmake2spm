@@ -1,0 +1,136 @@
+# Convert CMake targets
+
+[Documentation index](README.md)
+
+## Find a CMake target name
+
+```sh
+./build/cmake2spm examples/01-c-adder/CAdder --list-targets
+# CAdder    STATIC_LIBRARY
+```
+
+Discovery lists the targets returned by the configured CMake File API as
+tab-separated name and type, sorted by name. Use a `STATIC_LIBRARY` name, a standalone `SHARED_LIBRARY` name, or an `EXECUTABLE` name with `--executable` as the second
+argument of the conversion command. Listing a target does not
+guarantee its flags or dependencies can be translated. CMake aliases and
+imported names are not necessarily present in the listing.
+
+Use `--cmake-source DIR` and the same `-DNAME=VALUE` options as for conversion
+to select the intended configuration. Discovery does not need public-header
+options or create a `Package.swift`. It configures a disposable copy using
+the staged-mode regular-files-only rules, so ordinary configure writes
+do not alter your checkout. **This is not a sandbox:** use only trusted
+CMake projects.
+
+## Preview the manifest
+
+```sh
+./build/cmake2spm examples/01-c-adder/CAdder CAdder --headers include --print-manifest
+```
+
+This runs conversion checks in a disposable copy and writes the prospective
+`Package.swift` to stdout, leaving an existing manifest and source checkout
+alone. CMake diagnostics go to stderr. It does not build the package or persist
+the generated headers and sources, so use normal conversion to produce a
+buildable package. Options such as `--generated-header` and `--generated-source`
+also work for previews because the copy is already staged. Do not pass
+`--stage-dir` with preview, and run it only on trusted CMake projects. If you
+redirect stdout, choose a separate file: the shell truncates the destination
+before the tool starts.
+
+## Select a CMake configuration
+
+Single-configuration generators work as before. If the CMake File API
+reports multiple configurations, choose one by exact name instead of
+letting the converter guess:
+
+```sh
+CMAKE_GENERATOR="Ninja Multi-Config" ./build/cmake2spm examples/01-c-adder/CAdder --list-targets --configuration Debug
+CMAKE_GENERATOR="Ninja Multi-Config" ./build/cmake2spm examples/01-c-adder/CAdder CAdder --headers include \
+  --configuration Debug --omit-flag=-g
+```
+
+This selects one CMake snapshot for both the target inventory and the
+generated package. It does not generate separate SwiftPM Debug and Release
+settings. The example explicitly leaves debug-symbol flags to SwiftPM;
+other unsupported flags still need review. The multi-config tests use
+Ninja, which must be installed for these commands.
+
+## How source files and language modes are selected
+
+The converter reads CMake's evaluated compile groups for the selected target,
+rather than scanning all files in a directory. For example, both
+`target_sources(sdk PRIVATE src/decoder.cpp)` and a CMake glob can add a
+source to a target. The generated SwiftPM `sources:` list names each
+resolved source explicitly so unrelated files are not picked up.
+
+CMake's `CXX_STANDARD 17` with `CXX_EXTENSIONS OFF` becomes SwiftPM
+`cxxLanguageStandard: .cxx17`. This is a language standard, not a compiler
+version or a Debug/Release setting. When CMake selects the GNU C++17 dialect
+(`-std=gnu++17`), the corresponding SwiftPM mode is `.gnucxx17`.
+
+## Supported subset
+
+The converter uses one evaluated CMake configuration and supports a single
+static library product with its in-tree static link dependencies, or a
+standalone shared library on macOS and Linux. SwiftPM builds the latter as
+a `.dynamic` product, with SwiftPM's naming and install metadata (not CMake's
+`OUTPUT_NAME` or versioned soname). Custom link flags and explicit dependencies
+of shared libraries are rejected. Each target
+must have one homogeneous C or C++ compile group, checked-in sources (or
+explicitly staged configure-generated C sources), in-tree includes and simple
+definitions. Static libraries may embed leaf CMake object libraries through
+`$<TARGET_OBJECTS:...>`. Only object files matching the exact declared
+CMake artifacts are translated, as internal SwiftPM targets rebuilt from source.
+Direct object-library products and prebuilt object files are not supported.
+Simple attached compiler options such as `-DNAME=VALUE` are kept
+as SwiftPM definitions too; conflicting macro definitions are rejected. System library links for `m` and, on Linux, `dl` are supported. Build-time
+generated sources, build-only dependencies, and overlapping source files are not supported.
+External targets require an [explicit package mapping](dependencies.md#map-an-imported-cmake-target-to-a-swiftpm-product) or the [system zlib opt-in](dependencies.md#link-the-destination-toolchains-zlib). Opt-in staged packages can include selected
+configure-time generated headers. Dependent targets are internal to the package: only the selected
+product is exported, and public headers must not require separate dependency
+module imports. It is not
+a translation of arbitrary CMake semantics. Unmapped flags and dependencies
+fail closed where reported by the File API. Fixture-level exceptions explicitly
+acknowledge omitted flags: cJSON's `-fvisibility=hidden` and LZ4's and Brotli's `-fPIC`.
+xxHash and Brotli configure a custom `SwiftPM` configuration to avoid importing CMake's
+Release-only optimization flags. Passing tests does not prove ABI or build-flag
+parity with the original CMake build. Run it only on CMake projects you trust,
+because configure executes project code.
+
+For C targets, ISO C90, C99, C11 and C17 map to `.c90`, `.c99`, `.c11` and `.c17`;
+explicit GNU modes map to `.gnu90`, `.gnu99`, `.gnu11` and `.gnu17`. Equivalent C90 spellings such as
+`-std=gnu89` are normalized. SwiftPM uses one C mode for the entire package:
+mixing dialects, standards, or explicit and implicit modes is rejected.
+
+For C++ targets, the CMake File API must report a supported standard (11,
+14, 17 or 20); explicit GNU dialect flags map to SwiftPM's matching mode (for
+example, `-std=gnu++11` maps to `.gnucxx11`). All C++ targets must agree on
+both the standard and dialect. A Swift client importing a C++ API
+must enable `.interoperabilityMode(.Cxx)` itself. `--module-name` overrides
+invalid Swift module names such as `pugixml-static`. `--link-library m@linux`
+records the Linux math-library requirement for pugixml explicitly; the
+converter does not infer implicit compiler link choices.
+
+## Build a CMake command-line executable with SwiftPM
+
+For an xxHash v0.8.3 checkout named `xxHash`:
+
+```sh
+./build/cmake2spm xxHash xxhsum --executable --cmake-source cmake_unofficial \
+  --stage-dir xxhash-swiftpm -DBUILD_SHARED_LIBS=OFF -DXXHASH_BUILD_XXHSUM=ON \
+  -DCMAKE_BUILD_TYPE=SwiftPM
+printf '' | swift run --package-path xxhash-swiftpm -c release xxhsum -H0 -
+# 02cc5d05  stdin
+```
+
+`--executable` replaces the public header options. It supports a selected
+standalone C/C++ executable or a linear chain of up to two in-tree static
+libraries. The ordered archive paths must match the configured link command.
+The tool and its libraries are built from sources. Use Unix Makefiles or
+Ninja; the linker language must match the executable source language.
+Internal dependency names may use hyphens, mapped to underscores unless
+the result collides. Extra CMake linker flags, system or external link inputs,
+branching graphs, and install layouts are not converted.
+SwiftPM uses the selected target name (or explicit `--module-name`) for its
+executable, not a CMake output-name override.

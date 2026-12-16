@@ -1,0 +1,60 @@
+# Compatibility tests and repository layout
+
+[Documentation index](README.md)
+
+## Compatibility tests
+
+`sh verify.sh` exercises the bundled example. `python3 tests/verify-oss.py`
+requires Python 3.12+ and tests pinned, SHA-256-checked upstream archives.
+It creates a local Swift or C++ consumer, removes the entry-point CMakeLists.txt,
+and builds and runs the consumer with SwiftPM in Debug and Release. The fmt fixture passes `-DCMAKE_CXX_STANDARD=17` explicitly so CMake reports the requested standard instead of relying on the host compiler's default. The
+fixtures are downloaded to temporary directories, not vendored.
+The zlib fixture also commits the generated source package to a disposable
+local Git repository and checks a clean consumer using a Git URL and exact
+version. It verifies the resolved tag, manifest, module map, and headers, then
+runs the consumer with CMake disabled. It does not publish a repository.
+
+| Library | Version | Runtime check |
+| --- | --- | --- |
+| [cJSON](https://github.com/DaveGamble/cJSON) | 1.7.19 | Parse a JSON array |
+| [Google cpu_features](https://github.com/google/cpu_features) | 0.10.1 | Read host CPU info from Swift, rebuilding CMake object dependencies |
+| [Google double-conversion](https://github.com/google/double-conversion) | 3.4.0 | Parse a decimal from C++ with upstream nested header paths and explicit Linux libm |
+| [utf8proc](https://github.com/JuliaStrings/utf8proc) | 2.12.0 | Normalize decomposed Unicode to exact NFC UTF-8 bytes from Swift |
+| [xxHash](https://github.com/Cyan4973/xxHash) | 0.8.3 | Verify the XXH32 empty-input hash from Swift and from the separately converted xxhsum executable |
+| [LZ4](https://github.com/lz4/lz4) | 1.10.0 | Compress and decompress a byte array |
+| [Brotli](https://github.com/google/brotli) | 1.1.0 | Decode a byte array using the generated decoder and its common library |
+| [pugixml](https://github.com/zeux/pugixml) | 1.15 | Parse XML from Swift using C++ interoperability |
+| [zlib-ng](https://github.com/zlib-ng/zlib-ng) | 2.3.3 | Compress and decompress from Swift in ISO C11 using portable fallbacks |
+| [zlib](https://github.com/madler/zlib) | 1.3.1 | Compress and decompress from a staged package using generated zconf.h |
+| [fmt](https://github.com/fmtlib/fmt) | 11.2.0 | Format values from a native C++ SwiftPM executable |
+| [MD4C](https://github.com/mity/md4c) | 0.5.2 | Parse Markdown from Swift using a shared library, and run md2html with two static dependencies |
+| [miniz](https://github.com/richgel999/miniz) | 3.1.2 | Compress and decompress from Swift in normal and configure-generated amalgamated modes |
+| [LibYAML](https://github.com/yaml/libyaml) | 0.2.5 | Parse YAML from Swift with GNU C99 and a private generated config header |
+| [yaml-cpp](https://github.com/jbeder/yaml-cpp) | 0.9.0 | Parse YAML from C++ while preserving GNU C++11 |
+| [libcbor](https://github.com/PJK/libcbor) | 0.14.0 | Read a CBOR integer from Swift with C17 and nested public headers |
+| [json-c](https://github.com/json-c/json-c) | 0.19 | Resolve a JSON Pointer from Swift, with test-only files excluded and compiler macro preserved |
+| [ZZIPlib](https://github.com/gdraheim/zziplib) | 0.13.80 | Read a deflated ZIP member from Swift using either system zlib or a tagged zlib source package |
+| [libogg](https://github.com/xiph/ogg) | 1.3.6 | Round-trip bit fields from Swift with the configure-generated public header |
+| [JsonCpp](https://github.com/open-source-parsers/jsoncpp) | 1.9.6 | Round-trip JSON from a C++ consumer while preserving ISO C++11 |
+| [Jansson](https://github.com/akheron/jansson) | 2.14.1 | Read JSON from Swift using both private and public generated headers |
+| [cmark](https://github.com/commonmark/cmark) | 0.31.1 | Parse Markdown from Swift with ISO C99 and exactly three public headers |
+
+Verified locally on x86_64 Linux with CMake 4.5.1 and Swift 6.2.4.
+GitHub Actions runs the compatibility suite on Ubuntu 24.04 and macOS 26 (Apple Silicon).
+
+## Repository layout
+
+- [`src/`](../src/) — C++ converter and its private headers in `src/include/`.
+- [`examples/`](../examples/) — runnable C, modular C++, and mixed SDK examples.
+- [`tests/`](../tests/) — Python compatibility scripts and test fixtures. Root `verify.sh` remains the shell smoke-test entry point.
+
+The [example guide](../examples/README.md) shows how to generate and build each
+package. CI runs the same examples, not copies of their CMake projects.
+
+## Source layout
+
+`src/main.cpp` handles CLI arguments. `src/cmake.cpp` runs configure and
+reads the File API. `src/discovery.cpp` lists configured targets;
+`src/conversion.cpp` validates and translates the target
+graph. `src/manifest.cpp` renders Package.swift, and `src/files.cpp` handles
+staging, path checks and file creation.
