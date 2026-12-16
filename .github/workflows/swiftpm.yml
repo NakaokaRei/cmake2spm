@@ -56,6 +56,8 @@ jobs:
           python tests/verify-public-cxx-interface.py
       - name: Verify a static target with C and C++ sources
         run: python tests/verify-mixed-language.py
+      - name: Verify explicit CMake system library links
+        run: python tests/verify-system-links.py
       - name: Verify a static library with system SQLite3
         run: python tests/verify-system-sqlite3.py
       - name: Verify explicitly bundled runtime resources
