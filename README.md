@@ -5,9 +5,18 @@ C++ target in an existing CMake project. cmake2spm reads the build model CMake
 resolves for one configuration. SwiftPM then builds the generated package
 without invoking CMake.
 
+## Why cmake2spm?
+
+Use a C or C++ library from Swift when the upstream project ships CMake files
+but no `Package.swift`. Keep CMake for existing users and generate a SwiftPM
+package that builds the original sources instead of distributing a prebuilt
+binary for each supported platform and architecture. Consumers can debug or
+patch the library source directly. [When to use it](docs/getting-started.md#when-is-it-useful)
+covers when a prebuilt binary may be a better fit.
+
 ## Quick start
 
-From the repository root, build the tool with SwiftPM:
+On macOS or Linux, build the tool from the repository root with SwiftPM:
 
 ```sh
 swift build
