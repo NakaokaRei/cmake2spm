@@ -5,22 +5,43 @@ C++ target in an existing CMake project. cmake2spm reads the build model CMake
 resolves for one configuration. SwiftPM then builds the generated package
 without invoking CMake.
 
+## Why cmake2spm?
+
+Use a C or C++ library from Swift when the upstream project ships CMake files
+but no `Package.swift`. Keep CMake for existing users and generate a SwiftPM
+package that builds the original sources instead of distributing a prebuilt
+binary for each supported platform and architecture. Consumers can debug or
+patch the library source directly. [When to use it](docs/getting-started.md#when-is-it-useful)
+covers when a prebuilt binary may be a better fit.
+
 ## Quick start
 
-From the repository root, build the tool with SwiftPM:
+From the repository root on macOS or Linux, build the converter with either
+SwiftPM or CMake.
+
+**Option A: SwiftPM**
 
 ```sh
 swift build
+tool=./.build/debug/cmake2spm
 ```
 
-With CMake 4.2+ installed, list the bundled example's targets, generate a
-package in a **new** directory, and build it:
+**Option B: CMake 4.2+ (default single-configuration build)**
 
 ```sh
-.build/debug/cmake2spm examples/01-c-adder/CAdder --list-targets
-.build/debug/cmake2spm examples/01-c-adder/CAdder CAdder \
-  --headers include --stage-dir /tmp/cmake2spm-cadder
-swift build --package-path /tmp/cmake2spm-cadder
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --target cmake2spm
+tool=./build/cmake2spm
+```
+
+With either binary, use CMake 4.2+ to convert the bundled CAdder example.
+Then build the generated package with SwiftPM:
+
+```sh
+out="$(mktemp -d)/CAdder"
+"$tool" examples/01-c-adder/CAdder --list-targets
+"$tool" examples/01-c-adder/CAdder CAdder --headers include --stage-dir "$out"
+swift build --package-path "$out"
 ```
 
 Only convert CMake projects you trust: CMake runs project code during
