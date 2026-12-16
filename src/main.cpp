@@ -12,7 +12,7 @@ using cmake2spm::Strings;
 
 const char *usage =
     "Usage: cmake2spm PROJECT TARGET (--auto-headers | --headers DIR | --header FILE... | --export-header FILE[=DEST]... | --executable) "
-    "[--system-zlib | --package-map FILE] [--auto-fetchcontent | --fetchcontent-source NAME=DIR] [--cmake-source DIR] [--configuration NAME] [--module-name NAME] [--macos-minimum VERSION] [--link-library NAME[@linux|@macos] ...] "
+    "[--system-zlib | --system-sqlite3 | --package-map FILE] [--auto-fetchcontent | --fetchcontent-source NAME=DIR] [--cmake-source DIR] [--configuration NAME] [--module-name NAME] [--macos-minimum VERSION] [--link-library NAME[@linux|@macos] ...] "
     "[--stage-dir NEW_DIR --stage-exclude DIR ... --generated-header BUILD_HEADER[=STAGED_ALIAS] ... --generated-source BUILD_C_FILE ...] "
     "[--private-interfaces | --public-interface-headers] [--fetch-generated-header NAME ...] [--prebuilt-header UTILITY=HEADER ...] [--resource FILE ...] [--configured-resource BUILD_FILE ...] [-DNAME=VALUE ...] [--omit-flag=FLAG ...] [--print-manifest]\n"
     "       cmake2spm PROJECT --list-targets [--cmake-source DIR] [--configuration NAME] [--stage-exclude DIR ...] [-DNAME=VALUE ...]\n"
@@ -37,6 +37,7 @@ Options parse(int argc, char **argv) {
         else if (arg == "--public-interface-headers") o.public_interface_headers = true;
         else if (arg == "--auto-headers") o.auto_headers = true;
         else if (arg == "--system-zlib") o.system_zlib = true;
+        else if (arg == "--system-sqlite3") o.system_sqlite3 = true;
         else if (arg == "--auto-fetchcontent") o.auto_fetchcontent = true;
         else if (option == "--fetchcontent-source") {
             if (!o.fetchcontent_source.empty()) fail("Specify --fetchcontent-source only once.");
@@ -84,7 +85,7 @@ Options parse(int argc, char **argv) {
         if (d.empty() || d.find('=') == std::string::npos) fail("Expected -DNAME=VALUE");
     if (o.list_targets) {
         if (positional.size() != 1 || header_modes != 0 || o.executable || o.private_interfaces || o.public_interface_headers || o.print_manifest || !o.module_name.empty() || !o.macos_minimum.empty() ||
-            !o.extra_libraries.empty() || o.system_zlib || !o.package_map.empty() || !o.stage_dir.empty() ||
+            !o.extra_libraries.empty() || o.system_zlib || o.system_sqlite3 || !o.package_map.empty() || !o.stage_dir.empty() ||
             o.auto_fetchcontent || !o.fetchcontent_source.empty() ||
             !o.generated_headers.empty() || !o.generated_sources.empty() || !o.fetch_generated_headers.empty() || !o.prebuilt_headers.empty() || !o.resources.empty() || !o.configured_resources.empty() || !o.omit.empty())
             fail("--list-targets accepts only PROJECT, --cmake-source, --configuration, --stage-exclude and -D options.");
@@ -114,6 +115,13 @@ Options parse(int argc, char **argv) {
     if (o.executable && header_modes != 0)
         fail("--executable does not accept public header options.");
     if (o.executable && o.system_zlib) fail("--system-zlib requires a static library.");
+    if (o.system_sqlite3 && (o.list_targets || o.executable || o.system_zlib ||
+        !o.package_map.empty() || o.auto_fetchcontent || !o.fetchcontent_source.empty() ||
+        o.private_interfaces || o.public_interface_headers || o.auto_headers ||
+        !o.extra_libraries.empty() || !o.generated_headers.empty() || !o.generated_sources.empty() ||
+        !o.prebuilt_headers.empty() || !o.fetch_generated_headers.empty() ||
+        !o.configured_resources.empty() || !o.resources.empty()))
+        fail("--system-sqlite3 requires a standalone static C library with explicit headers.");
     if (!o.package_map.empty() && (o.executable || o.system_zlib))
         fail("--package-map requires a static library and cannot be combined with --system-zlib.");
     if (o.auto_fetchcontent && !o.fetchcontent_source.empty())

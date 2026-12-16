@@ -231,3 +231,25 @@ source, not zlib. It does not copy the library chosen by CMake or turn custom
 zlib locations into portable paths. This is not a general importer: other
 external targets, transitive imported libraries and external include paths
 remain unsupported.
+
+## Link system SQLite3
+
+For a standalone static C library that uses `find_package(SQLite3)` and
+links the imported target privately, opt in to the destination's system
+SQLite3 library:
+
+```sh
+./build/cmake2spm MyProject MyLibrary --headers include --system-sqlite3
+```
+
+The generated target links `sqlite3` using the destination toolchain. Install
+the SQLite3 development files (for example, `libsqlite3-dev` on Ubuntu), or
+use the selected macOS SDK. If CMake prefers a separate SQLite installation
+on macOS, select the SDK header directory and library with
+`SQLite3_INCLUDE_DIR` and `SQLite3_LIBRARY` when converting.
+
+This option requires a direct, private dependency from CMake's
+`FindSQLite3` module. The converter checks CMake's evaluated library location
+and include directory. It does not replace a vendored library, custom
+SQLite build, or static SQLite archive. The generated package does not bundle
+SQLite or pin its version; test it with the SQLite version on each destination.

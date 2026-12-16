@@ -230,6 +230,109 @@ bool plain_imported_zlib(const Json &target) {
     return file.filename() == "FindZLIB.cmake" && file.parent_path().filename() == "Modules";
 }
 
+bool sqlite_import_name(const std::string &name) {
+    return name == "SQLite3::SQLite3" || name == "SQLite::SQLite3";
+}
+
+void add_sqlite_probe(const fs::path &build, Strings &defines) {
+    for (const auto &define : defines)
+        if (define.substr(0, define.find_first_of(":=")) == "CMAKE_PROJECT_TOP_LEVEL_INCLUDES")
+            fail("--system-sqlite3 cannot replace CMAKE_PROJECT_TOP_LEVEL_INCLUDES.");
+    const auto script = build / "cmake2spm-inspect-sqlite.cmake";
+    create_file(script, R"cmake(
+function(_cmake2spm_probe_sqlite_imports)
+  if(CMAKE_CROSSCOMPILING)
+    return()
+  endif()
+  set(_sdk "")
+  if(APPLE)
+    execute_process(COMMAND /usr/bin/xcrun --sdk macosx --show-sdk-path
+      OUTPUT_VARIABLE _sdk OUTPUT_STRIP_TRAILING_WHITESPACE RESULT_VARIABLE _sdk_status
+      ERROR_QUIET)
+    if(NOT _sdk_status EQUAL 0 OR NOT IS_ABSOLUTE "${_sdk}")
+      return()
+    endif()
+  endif()
+  foreach(_name IN ITEMS SQLite3::SQLite3 SQLite::SQLite3)
+    if(NOT TARGET "${_name}")
+      continue()
+    endif()
+    get_property(_imported TARGET "${_name}" PROPERTY IMPORTED)
+    get_property(_type TARGET "${_name}" PROPERTY TYPE)
+    if(NOT _imported OR NOT _type STREQUAL "UNKNOWN_LIBRARY")
+      continue()
+    endif()
+    string(REPLACE "::" "-" _id "${_name}")
+    set(_unsupported "")
+    foreach(_property IN ITEMS INTERFACE_COMPILE_DEFINITIONS INTERFACE_COMPILE_OPTIONS
+      INTERFACE_COMPILE_FEATURES INTERFACE_LINK_LIBRARIES INTERFACE_LINK_OPTIONS
+      INTERFACE_LINK_DIRECTORIES INTERFACE_LINK_DEPENDS INTERFACE_SOURCES
+      INTERFACE_PRECOMPILE_HEADERS INTERFACE_POSITION_INDEPENDENT_CODE
+      INTERFACE_SYSTEM_INCLUDE_DIRECTORIES INTERFACE_HEADER_SETS
+      INTERFACE_LINK_LIBRARIES_DIRECT INTERFACE_LINK_LIBRARIES_DIRECT_EXCLUDE
+      COMPATIBLE_INTERFACE_BOOL COMPATIBLE_INTERFACE_STRING
+      COMPATIBLE_INTERFACE_NUMBER_MIN COMPATIBLE_INTERFACE_NUMBER_MAX
+      TRANSITIVE_COMPILE_PROPERTIES TRANSITIVE_LINK_PROPERTIES)
+      string(APPEND _unsupported "$<TARGET_PROPERTY:${_name},${_property}>")
+    endforeach()
+    file(GENERATE
+      OUTPUT "${CMAKE_BINARY_DIR}/cmake2spm-sqlite/$<CONFIG>/${_id}.txt"
+      CONTENT "$<TARGET_FILE:${_name}>\n$<TARGET_PROPERTY:${_name},INTERFACE_INCLUDE_DIRECTORIES>\n${CMAKE_ROOT}\n${CMAKE_LIBRARY_ARCHITECTURE}\n${_sdk}\n${_unsupported}")
+  endforeach()
+endfunction()
+cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL _cmake2spm_probe_sqlite_imports)
+)cmake");
+    defines.push_back("CMAKE_PROJECT_TOP_LEVEL_INCLUDES:FILEPATH=" + script.string());
+}
+
+fs::path verify_system_sqlite(const Json &target, const fs::path &build, const std::string &configuration) {
+    const auto name = target.at("name").get<std::string>();
+    if (!sqlite_import_name(name) || !plain_imported_library(target) ||
+        target.at("type") != "UNKNOWN_LIBRARY")
+        fail("--system-sqlite3 requires the imported target from FindSQLite3.");
+    const auto &graph = target.at("backtraceGraph");
+    const auto &node = graph.at("nodes").at(target.at("backtrace").get<std::size_t>());
+    const fs::path file = graph.at("files").at(node.at("file").get<std::size_t>()).get<std::string>();
+    const fs::path component(configuration);
+    if (component.has_parent_path() || component == "." || component == "..")
+        fail("Unsupported configuration name for SQLite3 inspection.");
+    const auto id = name == "SQLite::SQLite3" ? "SQLite-SQLite3.txt" : "SQLite3-SQLite3.txt";
+    const auto evidence = build / "cmake2spm-sqlite" / component / id;
+    if (!fs::is_regular_file(evidence) || fs::weakly_canonical(evidence) != evidence)
+        fail("--system-sqlite3 needs an evaluated SQLite3 import visible from the CMake root.");
+    std::ifstream stream(evidence);
+    std::string library, includes, cmake_root, arch, sdk;
+    if (!std::getline(stream, library) || !std::getline(stream, includes) ||
+        !std::getline(stream, cmake_root) || !std::getline(stream, arch) || !std::getline(stream, sdk) ||
+        stream.peek() != std::char_traits<char>::eof() || stream.bad() ||
+        cmake_root.empty() || !fs::path(cmake_root).is_absolute() ||
+        fs::weakly_canonical(file) != fs::weakly_canonical(fs::path(cmake_root) / "Modules/FindSQLite3.cmake"))
+        fail("--system-sqlite3 requires the unmodified usage requirements from FindSQLite3.");
+    const fs::path path(library), headers(includes);
+    if (!path.is_absolute() || !headers.is_absolute() || includes.find(';') != std::string::npos ||
+        !fs::is_regular_file(path) || !fs::is_regular_file(headers / "sqlite3.h"))
+        fail("--system-sqlite3 requires one installed SQLite3 library and include directory.");
+#if defined(__linux__)
+    const auto actual = fs::canonical(path);
+    const auto lib = fs::canonical("/usr/lib");
+    const bool valid_arch = !arch.empty() && fs::path(arch).filename() == arch &&
+        arch != "." && arch != "..";
+    if (fs::canonical(headers) == fs::canonical("/usr/include") &&
+        path.filename() == "libsqlite3.so" &&
+        (actual.parent_path() == lib ||
+         (valid_arch && actual.parent_path() == lib / arch)) &&
+        actual.filename().string().rfind("libsqlite3.so", 0) == 0)
+        return fs::canonical(headers);
+#elif defined(__APPLE__)
+    const fs::path sdk_path(sdk);
+    if (sdk_path.is_absolute() && fs::is_regular_file(sdk_path / "usr/lib/libsqlite3.tbd") &&
+        fs::canonical(path) == fs::canonical(sdk_path / "usr/lib/libsqlite3.tbd") &&
+        fs::canonical(headers) == fs::canonical(sdk_path / "usr/include"))
+        return fs::canonical(headers);
+#endif
+    fail("--system-sqlite3 does not replace a custom SQLite3 installation or static archive.");
+}
+
 fs::path read_public_include(const Json &target, const fs::path &root, const fs::path &build_root) {
     const auto type = target.at("type").get<std::string>();
     if (type != "STATIC_LIBRARY" && type != "SHARED_LIBRARY")
