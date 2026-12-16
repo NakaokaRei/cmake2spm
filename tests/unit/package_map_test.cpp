@@ -1,0 +1,106 @@
+#include "files.hpp"
+#include "package_map.hpp"
+
+#include <iostream>
+#include <stdexcept>
+#include <string_view>
+
+using namespace cmake2spm;
+
+namespace {
+
+void check(bool condition, const char *reason) {
+    if (!condition) throw std::runtime_error(reason);
+}
+
+PackageMappings parse(const std::string &json) {
+    const TempDirectory temp;
+    const auto file = temp.path / "map.json";
+    create_file(file, json);
+    return read_package_map(file);
+}
+
+void rejects(const std::string &json, std::string_view diagnostic) {
+    try {
+        parse(json);
+    } catch (const std::runtime_error &error) {
+        check(std::string_view(error.what()).find(diagnostic) != std::string_view::npos, error.what());
+        return;
+    }
+    throw std::runtime_error("an invalid package map was accepted");
+}
+
+void git_package() {
+    const auto empty = read_package_map({});
+    check(!empty.package && empty.binaries.empty(), "an omitted map must be empty");
+    const auto mappings = parse(R"({
+        "ZLIB::ZLIB": {"url":"https://example.test/Libs/SourceZlib.git","version":"1.2.13","product":"Zip"}
+    })");
+    check(mappings.package.has_value() && mappings.binaries.empty(), "expected one Git package");
+    const auto &git = *mappings.package;
+    check(git.cmake_target == "ZLIB::ZLIB" && git.version == "1.2.13" &&
+          git.product == "Zip" && git.identity == "sourcezlib" &&
+          git.url == "https://example.test/Libs/SourceZlib.git", "incorrect Git package metadata");
+}
+
+void local_binaries() {
+    const auto mappings = parse(R"({
+        "Foo::Foo": {"binaryTarget": {"path":"Vendor/Foo.xcframework"}},
+        "file:prebuilt/libbar.a": {"binaryTarget": {"path":"Vendor/Bar.xcframework"}}
+    })");
+    check(!mappings.package && mappings.binaries.size() == 2, "expected only binary mappings");
+    const auto &foo = mappings.binaries.at("Foo::Foo");
+    const auto &bar = mappings.binaries.at("file:prebuilt/libbar.a");
+    check(foo.name == "Foo" && foo.path == "Vendor/Foo.xcframework" && foo.url.empty(),
+          "incorrect named XCFramework mapping");
+    check(bar.name == "Bar" && bar.path == "Vendor/Bar.xcframework" &&
+          bar.verification_zip.empty(), "incorrect archive XCFramework mapping");
+}
+
+void remote_metadata() {
+    const TempDirectory temp;
+    const auto file = temp.path / "map.json";
+    const auto zip = temp.path / "fixture.zip";
+    create_file(zip, "The parser only checks the path; content is verified during conversion.");
+    const std::string checksum(64, 'a');
+    create_file(file, R"({"Foo::Foo":{"binaryTarget":{"path":"Vendor/Foo.xcframework",
+        "url":"https://example.test/Foo.zip","checksum":")" + checksum +
+        R"(","verificationZip":"fixture.zip"}}})");
+    const auto mappings = read_package_map(file);
+    const auto &foo = mappings.binaries.at("Foo::Foo");
+    check(foo.url == "https://example.test/Foo.zip" && foo.checksum == checksum &&
+          foo.verification_zip == fs::canonical(zip), "incorrect remote metadata resolution");
+}
+
+void invalid_maps() {
+    rejects("[]", "must be a nonempty JSON object");
+    rejects(R"({"Foo":{"binaryTarget":{"path":"Vendor/Foo.xcframework","path":"Vendor/Other.xcframework"}}})",
+            "Duplicate key");
+    rejects(R"({"Lib::Lib":{"url":"https://example.test/Lib.git","version":"1.02.3","product":"Lib"}})",
+            "exact MAJOR.MINOR.PATCH");
+    rejects(R"({"Lib::Lib":{"url":"http://example.test/Lib.git","version":"1.2.3","product":"Lib"}})",
+            "simple HTTPS Git URL");
+    rejects(R"({"Foo":{"binaryTarget":{"path":"../Vendor/Foo.xcframework"}}})",
+            "path must stay inside the package");
+    rejects(R"({"file:prebuilt/libfoo.so":{"binaryTarget":{"path":"Vendor/Foo.xcframework"}}})",
+            "require an archive path");
+    rejects(std::string(32 * 1024 + 1, ' '), "at most 32 KiB");
+}
+
+} // namespace
+
+int main(int argc, char **argv) {
+    if (argc != 2) return 2;
+    try {
+        const std::string_view name = argv[1];
+        if (name == "git_package") git_package();
+        else if (name == "local_binaries") local_binaries();
+        else if (name == "remote_metadata") remote_metadata();
+        else if (name == "invalid_maps") invalid_maps();
+        else return 2;
+    } catch (const std::exception &error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+    return 0;
+}
