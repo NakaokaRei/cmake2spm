@@ -16,20 +16,32 @@ covers when a prebuilt binary may be a better fit.
 
 ## Quick start
 
-On macOS or Linux, build the tool from the repository root with SwiftPM:
+From the repository root on macOS or Linux, build the converter with either
+SwiftPM or CMake.
+
+**Option A: SwiftPM**
 
 ```sh
 swift build
+tool=./.build/debug/cmake2spm
 ```
 
-With CMake 4.2+ installed, list the bundled example's targets, generate a
-package in a **new** directory, and build it:
+**Option B: CMake 4.2+ (default single-configuration build)**
 
 ```sh
-.build/debug/cmake2spm examples/01-c-adder/CAdder --list-targets
-.build/debug/cmake2spm examples/01-c-adder/CAdder CAdder \
-  --headers include --stage-dir /tmp/cmake2spm-cadder
-swift build --package-path /tmp/cmake2spm-cadder
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --target cmake2spm
+tool=./build/cmake2spm
+```
+
+With either binary, use CMake 4.2+ to convert the bundled CAdder example.
+Then build the generated package with SwiftPM:
+
+```sh
+out="$(mktemp -d)/CAdder"
+"$tool" examples/01-c-adder/CAdder --list-targets
+"$tool" examples/01-c-adder/CAdder CAdder --headers include --stage-dir "$out"
+swift build --package-path "$out"
 ```
 
 Only convert CMake projects you trust: CMake runs project code during
