@@ -90,9 +90,9 @@ Options parse(int argc, char **argv) {
         o.project = positional[0];
         return o;
     }
-    if (o.private_interfaces && (o.executable || o.system_zlib || !o.package_map.empty() || o.auto_fetchcontent ||
-                                 !o.fetchcontent_source.empty() || !o.extra_libraries.empty()))
-        fail("--private-interfaces requires a local static source library without external mappings.");
+    if (o.private_interfaces && (o.executable || o.system_zlib || !o.extra_libraries.empty() ||
+                                 (!o.package_map.empty() && !o.auto_fetchcontent)))
+        fail("--private-interfaces requires a static source library; package mappings require --auto-fetchcontent.");
     if (o.public_interface_headers &&
         (o.private_interfaces || o.executable || o.system_zlib || !o.package_map.empty() ||
          o.auto_fetchcontent || !o.fetchcontent_source.empty() || !o.extra_libraries.empty() ||

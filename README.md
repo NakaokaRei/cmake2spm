@@ -289,9 +289,11 @@ sources with their evaluated header search paths and definitions; the
 interface-only libraries do not become additional SwiftPM targets. Keep these
 dependencies out of the library's public headers.
 
-This mode does not support `PUBLIC`/interface-only links, imported or fetched
-targets, compiled libraries behind an interface, custom interface sources or
-link options. It is not compatible with external package/binary mappings or a
+A private header-only link can coexist with separately validated FetchContent
+dependencies, including an XCFramework mapping in automatic FetchContent mode.
+The INTERFACE target itself must still be proven header-only: it cannot forward
+a compiled library, custom interface sources or linker options. This mode does
+not handle PUBLIC header dependencies, regular SwiftPM product mappings, or a
 project-supplied `CMAKE_PROJECT_TOP_LEVEL_INCLUDES` override. The temporary
 inspection hook runs only during conversion.
 

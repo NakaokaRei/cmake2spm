@@ -70,8 +70,9 @@ jobs:
           cp "$generated/runtime-data/staged/Package.swift" "$output/runtime-data/Package.swift"
           cp "$generated/runtime-data/staged/SwiftPMResources/Resources.swift" "$output/runtime-data/Resources.swift"
           if [ "$RUNNER_OS" = macOS ]; then
-            mkdir -p "$output/mixed-sdk"
+            mkdir -p "$output/mixed-sdk" "$output/mixed-sdk-private-cpp"
             cp "$generated/mixed-sdk/staged/Package.swift" "$output/mixed-sdk/Package.swift"
+            cp "$generated/mixed-sdk-private-cpp/staged/Package.swift" "$output/mixed-sdk-private-cpp/Package.swift"
           fi
           {
             printf 'Commit: %s\nRunner: %s (%s)\n' "$GITHUB_SHA" "$RUNNER_OS" "$RUNNER_ARCH"
