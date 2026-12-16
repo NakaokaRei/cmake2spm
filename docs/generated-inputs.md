@@ -133,6 +133,13 @@ Pass the resulting absolute path to a library API that accepts it. The
 converter does not rewrite C/C++ resource lookup or automatically import
 installation trees or test fixtures.
 
+For a standalone static C library with a private `--system-sqlite3`
+dependency, an already-created database can be selected with
+`--resource path/to/data.db`. Open the resolved resource path in the
+library, typically read-only. The SwiftPM resource bundle includes the
+database, not SQLite itself. This option does not run a CMake build-time
+database generator.
+
 ### Bundle data produced by CMake configure
 
 If a supported library expects an asset created by CMake's configuration
