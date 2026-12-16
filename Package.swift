@@ -4,6 +4,7 @@ import PackageDescription
 
 let package = Package(
     name: "cmake2spm",
+    platforms: [.macOS("10.15")],
     products: [.executable(name: "cmake2spm", targets: ["cmake2spm"])],
     targets: [
         .executableTarget(

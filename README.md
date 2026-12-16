@@ -127,11 +127,15 @@ maintained by hand. To regenerate it with an already built executable:
 ```sh
 out=$(mktemp)
 ./build/cmake2spm . cmake2spm --executable --print-manifest \
-  --stage-exclude build -DCMAKE2SPM_BOOTSTRAP_VENDORED_JSON=ON > "$out" &&
+  --stage-exclude build --macos-minimum 10.15 -DCMAKE2SPM_BOOTSTRAP_VENDORED_JSON=ON > "$out" &&
   mv "$out" Package.swift
 ```
 
-That CMake option uses the checked-in, pinned nlohmann/json single header for
+`--macos-minimum 10.15` records the macOS deployment minimum required by
+`std::filesystem` in the SwiftPM manifest. The flag only changes the manifest;
+it does not change the SDK or configure flags CMake uses.
+
+The CMake option uses the checked-in, pinned nlohmann/json single header for
 the SwiftPM build. The default CMake build still uses its existing pinned
 FetchContent dependency.
 

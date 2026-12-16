@@ -35,7 +35,14 @@ def main():
         bin_path = Path(subprocess.check_output([*swift, "--show-bin-path"], env=env, text=True).strip())
         command = [bin_path / "cmake2spm", source, "cmake2spm", "--executable",
                    "--print-manifest", "-DCMAKE2SPM_BOOTSTRAP_VENDORED_JSON=ON"]
-        generated = subprocess.check_output(command, timeout=120)
+        generated = subprocess.check_output([*command, "--macos-minimum", "10.15"], timeout=120)
+        without_platform = subprocess.check_output(command, timeout=120)
+        if generated.replace(b'    platforms: [.macOS("10.15")],\n', b'', 1) != without_platform:
+            raise RuntimeError("--macos-minimum should only set the SwiftPM platform")
+        rejected = subprocess.run([*command, "--macos-minimum", "bad"], capture_output=True,
+                                  check=False, timeout=15)
+        if rejected.returncode == 0 or rejected.stdout or b"Expected --macos-minimum" not in rejected.stderr:
+            raise RuntimeError("An invalid --macos-minimum must fail before generation")
         if generated != (source / "Package.swift").read_bytes():
             raise RuntimeError("Package.swift is out of date; regenerate it from CMake")
         print(f"PASS: cmake2spm built without CMake and regenerated its own manifest ({config})")
