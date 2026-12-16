@@ -3,6 +3,7 @@ import argparse
 import os
 from pathlib import Path
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -47,23 +48,40 @@ else()
   target_link_libraries(SQLiteQuery PRIVATE ${sqlite_target})
 endif()
 """)
-    write(source, "include/SQLiteQuery.h", "#pragma once\nint query_answer(void);\n")
+    write(source, "include/SQLiteQuery.h", "#pragma once\nint query_answer(void);\n"
+          "int query_answer_from_file(const char *path);\n")
     write(source, "query.c", """#include "SQLiteQuery.h"
 #include <sqlite3.h>
 
-int query_answer(void) {
+static int query(const char *path, int flags, const char *sql) {
     sqlite3 *db = 0;
     sqlite3_stmt *stmt = 0;
     int result = -1;
-    if (sqlite3_open(":memory:", &db) == SQLITE_OK &&
-        sqlite3_prepare_v2(db, "SELECT 6 * 7", -1, &stmt, 0) == SQLITE_OK &&
+    if (sqlite3_open_v2(path, &db, flags, 0) == SQLITE_OK &&
+        sqlite3_prepare_v2(db, sql, -1, &stmt, 0) == SQLITE_OK &&
         sqlite3_step(stmt) == SQLITE_ROW)
         result = sqlite3_column_int(stmt, 0);
     sqlite3_finalize(stmt);
     sqlite3_close(db);
     return result;
 }
+
+int query_answer(void) {
+    return query(":memory:", SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, "SELECT 6 * 7");
+}
+
+int query_answer_from_file(const char *path) {
+    return query(path, SQLITE_OPEN_READONLY, "SELECT value FROM answer");
+}
 """)
+    resource = "data/nested/answer.db"
+    database = source / resource
+    database.parent.mkdir(parents=True)
+    db = sqlite3.connect(database)
+    try:
+        db.executescript("CREATE TABLE answer(value INTEGER NOT NULL); INSERT INTO answer VALUES (73);")
+    finally:
+        db.close()
     command = [converter, source, "SQLiteQuery", "--headers", "include"]
     local = source / "custom"
     header = write(local, "include/sqlite3.h", '#define SQLITE_VERSION "3.40.1"\n')
@@ -72,6 +90,8 @@ int query_answer(void) {
     impostor = [f"-DSQLite3_INCLUDE_DIR={header.parent}", f"-DSQLite3_LIBRARY={archive}"]
     expect_rejection([*command, "--print-manifest", *impostor], "Unsupported imported CMake dependency")
     expect_rejection([*command, "--system-sqlite3", "--print-manifest", *impostor],
+                     "does not replace a custom SQLite3 installation or static archive")
+    expect_rejection([*command, "--system-sqlite3", "--resource", resource, "--print-manifest", *impostor],
                      "does not replace a custom SQLite3 installation or static archive")
     expect_rejection([*command, "--system-sqlite3", "--print-manifest", "-DPUBLIC_SQLITE=ON", *impostor],
                      "requires a direct PRIVATE SQLite3 dependency")
@@ -93,18 +113,41 @@ int query_answer(void) {
                       "-DSQLITE_CUSTOM_DEFINITION=ON"],
                      "requires the unmodified usage requirements from FindSQLite3")
     staged = work / "SQLitePackage"
-    subprocess.run([*command, "--system-sqlite3", "--stage-dir", staged, *defines], check=True)
-    if '.linkedLibrary("sqlite3")' not in (staged / "Package.swift").read_text(encoding="utf-8"):
-        raise RuntimeError("Missing SQLite3 system link in Package.swift")
+    bundle_command = [*command, "--system-sqlite3", "--resource", resource, *defines]
+    preview = subprocess.check_output([*bundle_command, "--print-manifest"], text=True)
+    subprocess.run([*bundle_command, "--stage-dir", staged], check=True)
+    manifest = (staged / "Package.swift").read_text(encoding="utf-8")
+    if preview != manifest or '.linkedLibrary("sqlite3")' not in manifest:
+        raise RuntimeError("Expected matching manifests that link system SQLite3")
+    if ".copy(" not in manifest or '"SQLiteQueryResources"' not in manifest:
+        raise RuntimeError("Missing SQLite3 resource module in Package.swift")
+    if (staged / "SwiftPMResources/Data" / resource).read_bytes() != database.read_bytes():
+        raise RuntimeError("Staged database differs from the selected file")
+    database.unlink()
+    (staged / resource).unlink(missing_ok=True)  # The SwiftPM resource copy must be sufficient.
     (staged / "CMakeLists.txt").unlink()
     consumer = work / "consumer"
     write(consumer, "Package.swift", """// swift-tools-version: 5.9
 import PackageDescription
 let package = Package(name: "CheckSQLite", dependencies: [.package(path: "../SQLitePackage")], targets: [
-    .executableTarget(name: "Check", dependencies: [.product(name: "SQLiteQuery", package: "SQLitePackage")])
+    .executableTarget(name: "Check", dependencies: [
+        .product(name: "SQLiteQuery", package: "SQLitePackage"),
+        .product(name: "SQLiteQueryResources", package: "SQLitePackage")
+    ])
 ])
 """)
-    write(consumer, "Sources/Check/main.swift", "import SQLiteQuery\nprecondition(query_answer() == 42)\n")
+    write(consumer, "Sources/Check/main.swift", """import Foundation
+import SQLiteQuery
+import SQLiteQueryResources
+
+precondition(query_answer() == 42)
+let directory = Resources.directory!.appendingPathComponent("data/nested")
+let file = directory.appendingPathComponent("answer.db")
+precondition(file.path.withCString { query_answer_from_file($0) } == 73)
+let missing = directory.appendingPathComponent("absent.db")
+precondition(missing.path.withCString { query_answer_from_file($0) } == -1)
+precondition(!FileManager.default.fileExists(atPath: missing.path))
+""")
     blocker = write(work, "no-cmake/cmake", "#!/bin/sh\nexit 97\n")
     blocker.chmod(0o755)
     env = dict(os.environ, PATH=f"{blocker.parent}{os.pathsep}{os.environ['PATH']}")
@@ -112,6 +155,7 @@ let package = Package(name: "CheckSQLite", dependencies: [.package(path: "../SQL
         subprocess.run(["swift", "run", "--package-path", consumer, "-c", mode, "Check"],
                        env=env, cwd=work, check=True)
     print("PASS: independent Swift consumer queries system SQLite3 in Debug and Release")
+    print("PASS: SwiftPM resource contains the staged database and SQLite queries it read-only")
 
 
 if __name__ == "__main__":
