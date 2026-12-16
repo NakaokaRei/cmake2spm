@@ -64,7 +64,7 @@ int wrapper_answer(void) {
 """)
     fixture = snapshot(parent)
     pack = work / "staged"
-    converter = os.environ.get("CMAKE2SPM_BIN", str(Path(__file__).resolve().parent / "build" / "cmake2spm"))
+    converter = os.environ.get("CMAKE2SPM_BIN", str(Path(__file__).resolve().parents[1] / "build" / "cmake2spm"))
     command = [converter, str(parent), "JsonWrapper", "--headers", "include",
                "-DBUILD_SHARED_LIBS=OFF", "-DENABLE_CJSON_TEST=OFF", "-DENABLE_CUSTOM_COMPILER_FLAGS=OFF",
                "-DCMAKE_BUILD_TYPE=SwiftPM", "-DCMAKE_POLICY_VERSION_MINIMUM=3.5", "--omit-flag=-fvisibility=hidden"]
@@ -218,7 +218,7 @@ int json_value(const char *text) {
             'target_include_directories(XmlWrapper PRIVATE "${json_vendor_SOURCE_DIR}")\n')
     fixture = snapshot(parent)
     pack = work / "package"
-    converter = os.environ.get("CMAKE2SPM_BIN", str(Path(__file__).resolve().parent / "build" / "cmake2spm"))
+    converter = os.environ.get("CMAKE2SPM_BIN", str(Path(__file__).resolve().parents[1] / "build" / "cmake2spm"))
     command = [converter, str(parent), "XmlWrapper", "--headers", "include",
                "--auto-fetchcontent", "--stage-dir", str(pack), "-DBUILD_SHARED_LIBS=OFF",
                "-DPUGIXML_BUILD_TESTS=OFF", "-DPUGIXML_INSTALL=OFF",
@@ -330,7 +330,7 @@ target_include_directories(Leaf PUBLIC "${CMAKE_CURRENT_BINARY_DIR}" "${CMAKE_CU
     (dependency / "leaf.c").write_text('#include "leaf_config.h"\nint leaf(void) { return LEAF_VALUE; }\n')
     (parent / "include" / "wrapper.h").write_text("int wrapper(void);\n")
     (parent / "wrapper.c").write_text("int leaf(void);\nint wrapper(void) { return leaf(); }\n")
-    converter = os.environ.get("CMAKE2SPM_BIN", str(Path(__file__).resolve().parent / "build" / "cmake2spm"))
+    converter = os.environ.get("CMAKE2SPM_BIN", str(Path(__file__).resolve().parents[1] / "build" / "cmake2spm"))
     rejected = work / "rejected"
     command = [converter, str(parent), "Wrapper", "--headers", "include",
                "--fetchcontent-source", "leaf=vendor/leaf", "--stage-dir", str(rejected)]
@@ -384,7 +384,7 @@ int deflate_roundtrip(void) {
     (parent / "include" / "DeflateWrapper.h").write_text("int deflate_roundtrip(void);\n")
     original = snapshot(parent)
     staged = work / "staged"
-    converter = os.environ.get("CMAKE2SPM_BIN", str(Path(__file__).resolve().parent / "build" / "cmake2spm"))
+    converter = os.environ.get("CMAKE2SPM_BIN", str(Path(__file__).resolve().parents[1] / "build" / "cmake2spm"))
     subprocess.run([converter, str(parent), "DeflateWrapper", "--headers", "include",
                     "--auto-fetchcontent", "--fetch-generated-header", "zconf.h",
                     "--stage-dir", str(staged), "-DCMAKE_POLICY_VERSION_MINIMUM=3.5"], check=True)
@@ -453,7 +453,7 @@ FetchContent_MakeAvailable(mid twin brotli_vendor)""").replace(
         header.write_text(header.read_text() + "const char *chain_twin_version(void);\n")
     original = snapshot(parent)
     staged = work / "staged"
-    converter = os.environ.get("CMAKE2SPM_BIN", str(Path(__file__).resolve().parent / "build" / "cmake2spm"))
+    converter = os.environ.get("CMAKE2SPM_BIN", str(Path(__file__).resolve().parents[1] / "build" / "cmake2spm"))
     command = [converter, str(parent), "ChainWrapper", "--headers", "include", "--auto-fetchcontent",
                "-DBUILD_SHARED_LIBS=OFF", "-DENABLE_CJSON_TEST=OFF", "-DENABLE_CUSTOM_COMPILER_FLAGS=OFF",
                "-DCMAKE_BUILD_TYPE=SwiftPM", "-DCMAKE_POLICY_VERSION_MINIMUM=3.5",
@@ -548,7 +548,7 @@ int wrapped_xml_value(const char *text) { return xml_adapter_value(text); }
 """)
     staged = work / "staged"
     before = snapshot(parent)
-    converter = os.environ.get("CMAKE2SPM_BIN", str(Path(__file__).resolve().parent / "build" / "cmake2spm"))
+    converter = os.environ.get("CMAKE2SPM_BIN", str(Path(__file__).resolve().parents[1] / "build" / "cmake2spm"))
     command = [converter, str(parent), "XmlPackage", "--headers", "include", "--auto-fetchcontent",
                "--stage-dir", str(staged), "-DBUILD_SHARED_LIBS=OFF", "-DPUGIXML_BUILD_TESTS=OFF",
                "-DPUGIXML_INSTALL=OFF", "-DCMAKE_CXX_STANDARD=17", "-DCMAKE_CXX_EXTENSIONS=OFF",
@@ -615,7 +615,7 @@ target_link_libraries(GitWrapper PRIVATE cjson)
     (parent / "include" / "wrapper_api.h").write_text("const char *pinned_version(void);\n")
     (parent / "wrapper.c").write_text(
         "const char *cJSON_Version(void);\nconst char *pinned_version(void) { return cJSON_Version(); }\n")
-    converter = os.environ.get("CMAKE2SPM_BIN", str(Path(__file__).resolve().parent / "build" / "cmake2spm"))
+    converter = os.environ.get("CMAKE2SPM_BIN", str(Path(__file__).resolve().parents[1] / "build" / "cmake2spm"))
     staged = work / "staged"
     command = [converter, str(parent), "GitWrapper", "--headers", "include",
                "--auto-fetchcontent", "--stage-dir", str(staged),
@@ -683,7 +683,7 @@ target_include_directories(Multi PUBLIC include)
     recipe = leaf / "CMakeLists.txt"
     recipe.write_text('add_library(leaf STATIC leaf.c)\ntarget_include_directories(leaf PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")\n')
     staged = root / "staged"
-    converter = os.environ.get("CMAKE2SPM_BIN", str(Path(__file__).resolve().parent / "build" / "cmake2spm"))
+    converter = os.environ.get("CMAKE2SPM_BIN", str(Path(__file__).resolve().parents[1] / "build" / "cmake2spm"))
     argv = [converter, str(src), "Multi", "--headers", "include",
             "--fetchcontent-source", "leaf=vendor/leaf", "--stage-dir", str(staged),
             "-DCMAKE_BUILD_TYPE=SwiftPM"]

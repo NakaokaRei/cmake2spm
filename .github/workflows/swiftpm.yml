@@ -48,16 +48,16 @@ jobs:
       - name: Verify the bundled C fixture
         run: sh verify.sh
       - name: Test C, C++ and staged libraries with SwiftPM
-        run: python verify-oss.py
+        run: python tests/verify-oss.py
       - name: Verify a mapped SwiftPM package over HTTPS
-        run: python verify-https-package.py
+        run: python tests/verify-https-package.py
       - name: Verify a staged FetchContent dependency
-        run: python verify-fetchcontent.py
+        run: python tests/verify-fetchcontent.py
       - name: Verify transitive XCFramework mappings
         if: runner.os == 'macOS'
-        run: python3 verify-binary-map.py
+        run: python3 tests/verify-binary-map.py
       - name: Verify a previously generated header
-        run: python3 verify-prebuilt-header.py
+        run: python3 tests/verify-prebuilt-header.py
       - name: Collect tested example manifests
         run: |
           generated="$RUNNER_TEMP/cmake2spm-example-builds"
