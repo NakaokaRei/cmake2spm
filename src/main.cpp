@@ -90,7 +90,9 @@ Options parse(int argc, char **argv) {
         o.project = positional[0];
         return o;
     }
-    if (o.private_interfaces && (o.executable || o.system_zlib || !o.extra_libraries.empty() ||
+    const bool fetch_header_executable =
+        o.executable && o.private_interfaces && (o.auto_fetchcontent || !o.fetchcontent_source.empty());
+    if (o.private_interfaces && ((o.executable && !fetch_header_executable) || o.system_zlib || !o.extra_libraries.empty() ||
                                  (!o.package_map.empty() && !o.auto_fetchcontent)))
         fail("--private-interfaces requires a static source library; package mappings require --auto-fetchcontent.");
     if (o.public_interface_headers &&
@@ -118,8 +120,8 @@ Options parse(int argc, char **argv) {
         fail("--fetch-generated-header requires a FetchContent source mode.");
     if (o.auto_fetchcontent || !o.fetchcontent_source.empty()) {
         const std::string mode = o.auto_fetchcontent ? "--auto-fetchcontent" : "--fetchcontent-source";
-        if (o.executable || o.system_zlib || !o.generated_sources.empty()
-            || !o.generated_headers.empty())
+        if ((o.executable && !fetch_header_executable) || o.system_zlib || !o.generated_sources.empty() ||
+            !o.generated_headers.empty() || (fetch_header_executable && !o.fetch_generated_headers.empty()))
             fail(mode + " requires a static source library without --system-zlib or other generated-input modes.");
         if (o.stage_dir.empty() && !o.print_manifest)
             fail(mode + " requires --stage-dir or --print-manifest.");

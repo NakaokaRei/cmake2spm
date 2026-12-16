@@ -140,6 +140,12 @@ void convert(const Options &o) {
     const auto fetched = prepare_fetchcontent(fetch_specs, root, build_root, defines, explicit_archives);
     std::set<fs::path> used_payloads;
     const bool has_fetch = !fetched.empty();
+    const bool fetch_header_executable = has_fetch && o.executable;
+    if (fetch_header_executable && (fetched.size() != 1 || fetched.front().binary_only))
+        fail("An executable requires one fetched header-only source dependency.");
+    fs::path executable_header_root;
+    std::optional<std::size_t> executable_header_link_site;
+    bool executable_header_used = false;
     if (!o.fetch_generated_headers.empty() && (fetched.size() != 1 || fetched.front().binary_only))
         fail("--fetch-generated-header requires exactly one FetchContent source.");
     fs::path fetch_generated_include;
@@ -255,7 +261,10 @@ void convert(const Options &o) {
         const auto type = target.at("type").get<std::string>();
         const FetchContentSource *origin = nullptr;
         if (has_fetch) {
-            if (type != "STATIC_LIBRARY" || object_edge || populated(target, "archive"))
+            if (fetch_header_executable && (id != selected_id || type != "EXECUTABLE" ||
+                                           object_edge || populated(target, "objectDependencies")))
+                fail("FetchContent executable mode requires a standalone executable and a header-only dependency.");
+            if ((!fetch_header_executable && type != "STATIC_LIBRARY") || object_edge || populated(target, "archive"))
                 fail("FetchContent staging only supports ordinary static source libraries.");
             const auto &paths = target.at("paths");
             const auto target_source = fs::weakly_canonical(cmake_root / paths.at("source").get<std::string>());
@@ -428,7 +437,8 @@ void convert(const Options &o) {
                         const auto imported = read_reply(reply_file(reply, abstract->second));
                         if (o.private_interfaces && imported.at("type") == "INTERFACE_LIBRARY" &&
                             !imported.value("imported", false)) {
-                            if (type != "STATIC_LIBRARY" || object_edge || link.contains("fragment") ||
+                            if ((type != "STATIC_LIBRARY" && !fetch_header_executable) ||
+                                object_edge || link.contains("fragment") ||
                                 !is_direct_link(target, link) ||
                                 std::any_of(public_compile.begin(), public_compile.end(),
                                             [&](const Json &edge) { return edge.at("id") == dependency_id; }))
@@ -439,6 +449,24 @@ void convert(const Options &o) {
                                                  [&](const Json &edge) { return edge.at("id") == dependency_id; }))
                                     fail("Private INTERFACE link has no evaluated compile edge: " + dependency_id);
                                 prove_header_only_interface(dependency_id);
+                                if (fetch_header_executable) {
+                                    const auto &snapshot = fetched.front();
+                                    const auto &paths = imported.at("paths");
+                                    const auto source = fs::weakly_canonical(cmake_root / paths.at("source").get<std::string>());
+                                    const auto build = fs::weakly_canonical(build_root / paths.at("build").get<std::string>());
+                                    const auto includes = imported.value("interfaceIncludes", Json::array());
+                                    if (executable_header_link_site || source != snapshot.source || build != snapshot.build ||
+                                        includes.size() != 1 || populated(imported, "interfaceLinkLibraries") ||
+                                        populated(imported, "interfaceCompileDependencies"))
+                                        fail("Expected exactly one direct leaf header-only INTERFACE dependency from FetchContent.");
+                                    const auto &include = includes.front();
+                                    const fs::path path = include.at("path").get<std::string>();
+                                    if (path == source || !within(source, path) || path != fs::weakly_canonical(path) ||
+                                        !fs::is_directory(path) || include.value("isSystem", false) || include.contains("languages"))
+                                        fail("Fetched executable headers must use one ordinary include subdirectory of their source.");
+                                    executable_header_root = path;
+                                    executable_header_link_site = link.at("backtrace").get<std::size_t>();
+                                }
                                 private_interface_links.insert(dependency_id);
                             } else if (!private_interface_links.count(dependency_id)) {
                                 fail("Private INTERFACE dependency must be directly linked: " + dependency_id);
@@ -836,6 +864,14 @@ void convert(const Options &o) {
                     fail("Build includes require an explicitly staged header or C source.");
                 path = (root / path.lexically_relative(build_root)).lexically_normal();
             }
+            if (fetch_header_executable && (within(fetched.front().source, path) || within(path, fetched.front().source))) {
+                if (executable_header_used || path != executable_header_root || !executable_header_link_site ||
+                    fs::path(include.at("path").get<std::string>()) != path ||
+                    !include.contains("backtrace") || include.at("backtrace") != *executable_header_link_site ||
+                    include.value("isSystem", false) || include.contains("languages"))
+                    fail("Fetched executable includes must come from the proven direct header-only dependency.");
+                executable_header_used = true;
+            }
             if (origin && fetched.size() > 1 && !within(origin->source, path)) {
                 const auto proven_public_include = [&] {
                     const fs::path raw = include.at("path").get<std::string>();
@@ -893,7 +929,10 @@ void convert(const Options &o) {
     if (used_binaries.size() != binaries.size()) fail("--package-map contains an unused binaryTarget mapping.");
     if (!o.fetch_generated_headers.empty() && !fetch_generated_used_by_owner)
         fail("The FetchContent target does not compile with its generated header directory.");
-    if (has_fetch) {
+    if (fetch_header_executable) {
+        if (!executable_header_used || converted.size() != 1)
+            fail("The executable must use one proven header-only FetchContent include directory.");
+    } else if (has_fetch) {
         std::set<std::string> reached;
         Strings pending{selected_id};
         while (!pending.empty()) {
