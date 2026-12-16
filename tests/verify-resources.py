@@ -2,6 +2,7 @@
 
 import os
 import shutil
+import sys
 from pathlib import Path
 import subprocess
 import tempfile
@@ -18,13 +19,17 @@ def write(root, relative, value):
     return path
 
 
-def run_consumer(work, consumer, executable, env):
+def run_consumer(work, consumer, executable, env, dynamic_product=None):
     unrelated = work / "unrelated"
     unrelated.mkdir(exist_ok=True)
     for config in ("debug", "release"):
         build = ["swift", "build", "--package-path", str(consumer), "-c", config]
         subprocess.run(build, env=env, check=True)
         binary = Path(subprocess.check_output([*build, "--show-bin-path"], env=env, text=True).strip())
+        if dynamic_product:
+            suffix = ".dylib" if sys.platform == "darwin" else ".so"
+            if not (binary / f"lib{dynamic_product}{suffix}").is_file():
+                raise RuntimeError(f"Expected the built shared library in {config}.")
         subprocess.run([str(binary / executable)], cwd=unrelated, env=env, check=True)
 
 
@@ -138,6 +143,34 @@ def main():
         denied.chmod(0o755)
         env = dict(os.environ, PATH=f"{denied.parent}{os.pathsep}{os.environ['PATH']}")
         run_consumer(work, consumer, "Check", env)
+
+        dynamic_source = work / "shared-source"
+        shutil.copytree(source, dynamic_source)
+        cmake_file = dynamic_source / "CMakeLists.txt"
+        cmake_file.write_text(cmake_file.read_text().replace("CReader STATIC", "CReader SHARED"))
+        dynamic_stage = work / "SharedPackage"
+        dynamic_command = [str(CONVERTER), str(dynamic_source), "CReader", "--headers", "include", "--omit-flag=-fPIC"]
+        subprocess.run([*dynamic_command, *resources, "--stage-dir", str(dynamic_stage)], check=True)
+        manifest = (dynamic_stage / "Package.swift").read_text()
+        if '.library(name: "CReader", type: .dynamic' not in manifest or '.copy("Data")' not in manifest:
+            raise RuntimeError("Expected independent dynamic library and resource products.")
+        if (dynamic_stage / "SwiftPMResources/Data" / generated).read_bytes() != b"73\n":
+            raise RuntimeError("Configured runtime data missing from the shared library package.")
+        (dynamic_stage / "CMakeLists.txt").unlink()
+        dynamic_consumer = work / "SharedSmoke"
+        shutil.copytree(consumer, dynamic_consumer, ignore=shutil.ignore_patterns(".build"))
+        dynamic_manifest = dynamic_consumer / "Package.swift"
+        dynamic_manifest.write_text(dynamic_manifest.read_text().replace("ReaderPackage", "SharedPackage"))
+        run_consumer(work, dynamic_consumer, "Check", env, dynamic_product="CReader")
+
+        write(dynamic_source, "src/helper.c", "int helper(void) { return 1; }\n")
+        with cmake_file.open("a") as cmake:
+            cmake.write("\nadd_library(Helper STATIC src/helper.c)\n"
+                        "target_link_libraries(CReader PRIVATE Helper)\n")
+        linked = subprocess.run([*dynamic_command, *resources, "--print-manifest"], capture_output=True, text=True)
+        if not linked.returncode or linked.stdout or "no explicit link dependencies" not in linked.stderr:
+            raise RuntimeError(f"Expected shared library link-graph rejection: {linked.stderr}")
+        print("PASS: standalone shared library with runtime resources, Debug/Release and rejection control")
 
         def reject(args, diagnostic):
             result = subprocess.run([*command, *args], capture_output=True, text=True)
