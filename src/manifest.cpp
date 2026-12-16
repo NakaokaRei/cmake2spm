@@ -18,7 +18,8 @@ std::string swift(const std::string &value) {
 std::string render_manifest(const fs::path &root, const std::string &module_name,
                             const std::map<std::string, Target> &converted, const Target &primary,
                             const std::string &c_dialect, const std::string &cxx_standard,
-                            const PackageMappings &mappings, const Strings &resources) {
+                            const PackageMappings &mappings, const Strings &resources,
+                            const std::string &macos_minimum) {
     const auto name = swift(module_name);
     const bool has_resources = !resources.empty();
     const auto resource_name = swift(module_name + "Resources");
@@ -27,8 +28,10 @@ std::string render_manifest(const fs::path &root, const std::string &module_name
            << "// Generated from CMake File API. Do not edit by hand.\n"
            << "import PackageDescription\n\n"
            << "let package = Package(\n"
-           << "    name: " << name << ",\n"
-           << "    products: [." << (primary.executable ? "executable" : "library")
+           << "    name: " << name << ",\n";
+    if (!macos_minimum.empty())
+        output << "    platforms: [.macOS(" << swift(macos_minimum) << ")],\n";
+    output << "    products: [." << (primary.executable ? "executable" : "library")
            << "(name: " << name << (primary.dynamic ? ", type: .dynamic" : "")
            << ", targets: [" << name << "])";
     if (has_resources) output << ", .library(name: " << resource_name << ", targets: [" << resource_name << "])";

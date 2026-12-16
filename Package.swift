@@ -1,0 +1,19 @@
+// swift-tools-version: 5.9
+// Generated from CMake File API. Do not edit by hand.
+import PackageDescription
+
+let package = Package(
+    name: "cmake2spm",
+    platforms: [.macOS("10.15")],
+    products: [.executable(name: "cmake2spm", targets: ["cmake2spm"])],
+    targets: [
+        .executableTarget(
+            name: "cmake2spm",
+            path: ".",
+            sources: ["src/cmake.cpp", "src/conversion.cpp", "src/discovery.cpp", "src/fetchcontent.cpp", "src/files.cpp", "src/main.cpp", "src/manifest.cpp", "src/package_map.cpp", "src/resources.cpp"],
+            cxxSettings: [.headerSearchPath("src/include"), .headerSearchPath("vendor/nlohmann-json/include")],
+            linkerSettings: []
+        )
+    ],
+    cxxLanguageStandard: .cxx17
+)

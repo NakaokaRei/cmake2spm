@@ -938,7 +938,7 @@ void convert(const Options &o) {
         }
     }
     const auto output = render_manifest(root, o.module_name, converted, primary, c_dialect, cxx_standard,
-                                        mappings, o.resources);
+                                        mappings, o.resources, o.macos_minimum);
     if (o.print_manifest) {
         std::cout << output;
         return;

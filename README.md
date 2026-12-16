@@ -115,6 +115,30 @@ Verified locally on x86_64 Linux with CMake 4.5.1 and Swift 6.2.4.
 GitHub Actions runs the compatibility suite on Ubuntu 24.04 and macOS 26 (Apple Silicon).
 
 
+## Build cmake2spm itself with SwiftPM
+
+Run `swift build` or `swift run cmake2spm --help` from the repository root.
+SwiftPM builds the C++ tool without invoking CMake or downloading dependencies.
+Using the compiled tool to **convert** a project still requires CMake.
+
+The root `Package.swift` is generated from this project's CMake target, not
+maintained by hand. To regenerate it with an already built executable:
+
+```sh
+out=$(mktemp)
+./build/cmake2spm . cmake2spm --executable --print-manifest \
+  --stage-exclude build --macos-minimum 10.15 -DCMAKE2SPM_BOOTSTRAP_VENDORED_JSON=ON > "$out" &&
+  mv "$out" Package.swift
+```
+
+`--macos-minimum 10.15` records the macOS deployment minimum required by
+`std::filesystem` in the SwiftPM manifest. The flag only changes the manifest;
+it does not change the SDK or configure flags CMake uses.
+
+The CMake option uses the checked-in, pinned nlohmann/json single header for
+the SwiftPM build. The default CMake build still uses its existing pinned
+FetchContent dependency.
+
 ## Build a CMake command-line executable with SwiftPM
 
 For an xxHash v0.8.3 checkout named `xxHash`:
