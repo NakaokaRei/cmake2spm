@@ -1,0 +1,87 @@
+# Public headers and header-only dependencies
+
+[Documentation index](README.md)
+
+## Detect a public include directory
+
+Choose a header layout before converting a library:
+
+- `--headers DIR`: expose a conventional public include directory. SwiftPM can
+  generate a module map if the directory does not have one.
+- `--header FILE`: repeat for an explicit module map over selected headers.
+- `--export-header FILE[=DEST]`: repeat to copy selected headers into a staged
+  public directory; preserve the include path using `DEST` when needed.
+- `--auto-headers`: infer the directory in the supported case below.
+
+Paths are relative to the input package root. Executable mode does not accept
+public-header options.
+
+
+With CMake 4.5+ (File API codemodel v2.12), replace the explicit header options
+with `--auto-headers`:
+
+```sh
+./build/cmake2spm examples/01-c-adder/CAdder CAdder --auto-headers
+```
+
+This uses the selected library's public include metadata, not its private
+compiler search paths. It requires exactly one existing directory below the
+package root and rejects system, language-specific, build-tree, external,
+and symlinked paths. If there is no unique supported directory, use an
+explicit header option instead. Explicit options still work with CMake 4.2+.
+
+## Private header-only CMake dependencies
+
+To convert a static library with an implementation-only, same-project
+header-only CMake dependency, opt in with `--private-interfaces`:
+
+```sh
+cmake2spm path/to/project Library --headers include --private-interfaces
+```
+
+The converter accepts a direct `PRIVATE` link and follows supported
+`INTERFACE_LIBRARY` edges within the project. SwiftPM builds the original
+sources with their evaluated header search paths and definitions; the
+interface-only libraries do not become additional SwiftPM targets. Keep these
+dependencies out of the library's public headers.
+
+A private header-only link can coexist with separately validated FetchContent
+dependencies, including an XCFramework mapping in automatic FetchContent mode.
+The INTERFACE target itself must still be proven header-only: it cannot forward
+a compiled library, custom interface sources or linker options. This mode does
+not handle PUBLIC header dependencies, regular SwiftPM product mappings, or a
+project-supplied `CMAKE_PROJECT_TOP_LEVEL_INCLUDES` override. The temporary
+inspection hook runs only during conversion.
+
+## Public header-only CMake dependencies
+
+Use `--public-interface-headers` (CMake 4.5+) when a local static C
+library exposes types from local header-only CMake targets linked `PUBLIC`.
+Direct and transitive header-only links are supported, including shared dependencies:
+
+```sh
+cmake2spm path/to/project PublicProbe --public-interface-headers \
+  --stage-dir /tmp/PublicProbePackage \
+  --export-header include/probe.h \
+  --export-header types/vendor/types.h=vendor/types.h
+```
+
+Each reachable CMake target must publish one distinct in-project include root.
+List every `.h` file from those roots explicitly with its original path relative
+to its include root. Export a shared dependency’s headers just once. For example, Swift can follow `#include <vendor/types.h>`
+from `probe.h` because the staged public include directory preserves
+`vendor/types.h`. No other target or consumer include flags are required.
+The original project is not changed.
+
+The same staging mode also supports a single ISO C++17 static library with
+explicit `.h` and `.hpp` exports. For example, export both `include/sdk.hpp`
+and `types/vendor/types.hpp=vendor/types.hpp` when `sdk.hpp` includes
+`<vendor/types.hpp>`. A separate Swift consumer enables
+`.interoperabilityMode(.Cxx)` and selects C++17 for the imported headers.
+This does not translate public compile definitions or arbitrary C++ APIs
+that the Swift compiler cannot import.
+
+This mode rejects incomplete exports, ambiguous header paths, symlinks, public
+compiler flags and definitions, extra include roots, compiled or imported
+dependencies, and generated inputs. Use the separate `--private-interfaces` mode for implementation-only
+header dependencies.

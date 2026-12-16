@@ -1,0 +1,65 @@
+# CLI reference
+
+[Documentation index](README.md)
+
+```text
+cmake2spm PROJECT --list-targets [CMake options]
+cmake2spm PROJECT TARGET HEADER_MODE [conversion options]
+cmake2spm PROJECT TARGET --executable [conversion options]
+cmake2spm --help
+```
+
+`PROJECT` is the package root. `TARGET` is the configured CMake target name,
+not necessarily the name of the project directory. These are command-line
+paths and names; use quotes for shell arguments with spaces. Paths supplied
+inside a project are relative to the package root unless otherwise stated in
+the linked guide.
+
+## Discovery and CMake configuration
+
+| Argument | What it does |
+| --- | --- |
+| `--help`, `-h` | Print CLI usage. |
+| `--list-targets` | [List CMake targets](conversion.md#find-a-cmake-target-name) without generating a manifest. Accepts the relevant CMake configuration and staging-exclusion options, not conversion modes. |
+| `--cmake-source DIR` | Select a CMake source directory inside the package root. |
+| `--configuration NAME` | [Select one evaluated configuration](conversion.md#select-a-cmake-configuration), such as Debug. It does not generate a multi-configuration SwiftPM manifest. |
+| `-DNAME=VALUE` or `-D NAME=VALUE` | Pass a cache definition to CMake. Repeat as needed. |
+| `CMAKE_GENERATOR` | Environment variable for CMake generator selection. See [multi-configuration discovery](conversion.md#select-a-cmake-configuration). |
+
+## Target and manifest
+
+| Argument | What it does |
+| --- | --- |
+| `--headers DIR` | Expose a conventional public header directory. |
+| `--header FILE` | Generate an explicit Clang module map over named headers. Repeat to list additional files. |
+| `--export-header FILE[=DEST]` | Copy named headers into a staged public include directory. Repeat and preserve required relative paths. |
+| `--auto-headers` | [Infer one public include directory](headers.md#detect-a-public-include-directory) in the supported case. |
+| `--private-interfaces` | Accept [proven private header-only INTERFACE dependencies](headers.md#private-header-only-cmake-dependencies), including the narrow [FetchContent executable mode](dependencies.md#bundle-a-pinned-fetchcontent-source-dependency). |
+| `--public-interface-headers` | Accept [supported public header-only INTERFACE graphs](headers.md#public-header-only-cmake-dependencies) with explicit exports. |
+| `--executable` | Convert a supported [command-line executable](conversion.md#build-a-cmake-command-line-executable-with-swiftpm); do not pass a header mode. |
+| `--module-name NAME` | Override the generated SwiftPM module and product name without renaming the CMake target. |
+| `--macos-minimum MAJOR.MINOR[.PATCH]` | Write a macOS deployment version into the SwiftPM manifest. This does not change CMake's selected SDK or configuration. See [the self-build example](getting-started.md#build-cmake2spm-itself-with-swiftpm). |
+| `--link-library NAME[@linux\|@macos]` | Add an explicit system library link, optionally restricted to Linux or macOS. Repeat as needed. |
+| `--omit-flag=FLAG` | Explicitly omit a compiler flag the converter does not translate. Review the impact first; see the [supported subset](conversion.md#supported-subset). |
+| `--print-manifest` | [Print the generated manifest](conversion.md#preview-the-manifest) from a disposable copy without persisting a buildable stage. Cannot be combined with `--stage-dir`. |
+
+## External dependencies
+
+| Argument | What it does |
+| --- | --- |
+| `--package-map FILE` | Map supported CMake imports to [SwiftPM products or XCFrameworks](dependencies.md#map-an-imported-cmake-target-to-a-swiftpm-product), including the documented binary payload cases. |
+| `--auto-fetchcontent` | Use CMake to acquire supported [pinned FetchContent payloads](dependencies.md#bundle-a-pinned-fetchcontent-source-dependency) and stage them for SwiftPM. |
+| `--fetchcontent-source NAME=DIR` | Point CMake at a [locally supplied dependency snapshot](dependencies.md#use-an-existing-snapshot-instead). Mutually exclusive with automatic fetching. |
+| `--system-zlib` | Link the destination toolchain's [system zlib](dependencies.md#link-the-destination-toolchains-zlib) instead of translating an external package. |
+
+## Staging, generated files, and resources
+
+| Argument | What it does |
+| --- | --- |
+| `--stage-dir NEW_DIR` | Generate a standalone staging copy in a directory that does not already exist. |
+| `--stage-exclude DIR` | Exclude an existing directory inside the source root from the copy; repeat as needed. Useful for local CMake build directories. |
+| `--generated-header BUILD_HEADER[=STAGED_ALIAS]` | [Stage a configure-generated header](generated-inputs.md#staged-packages-with-generated-headers). |
+| `--generated-source BUILD_C_FILE[=STAGED_ALIAS]` | Stage a supported configure-generated C source. |
+| `--fetch-generated-header NAME` | Include a [configure-generated header from one staged FetchContent dependency](generated-inputs.md#include-a-header-generated-by-one-dependency). Repeat per file. |
+| `--prebuilt-header UTILITY=HEADER` | Use a [previously generated source-tree header](generated-inputs.md#use-a-previously-generated-header-from-the-source-tree) in place of a validated build-order utility. |
+| `--resource FILE` | Explicitly [bundle an existing runtime data file](generated-inputs.md#bundle-explicitly-selected-runtime-resources); repeat per file. |
