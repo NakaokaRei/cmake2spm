@@ -99,7 +99,7 @@ Options parse(int argc, char **argv) {
          o.exported_headers.empty() || (!o.print_manifest && o.stage_dir.empty()) ||
          !o.generated_headers.empty() || !o.generated_sources.empty() || !o.prebuilt_headers.empty() ||
          !o.omit.empty()))
-        fail("--public-interface-headers requires explicit --export-header entries for a staged local C library.");
+        fail("--public-interface-headers requires explicit --export-header entries for a staged local C or C++ library.");
     if (!o.prebuilt_headers.empty() && (o.executable || (o.stage_dir.empty() && !o.print_manifest)))
         fail("--prebuilt-header requires a library and --stage-dir or --print-manifest.");
     if (!o.resources.empty() &&

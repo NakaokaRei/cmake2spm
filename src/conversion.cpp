@@ -23,7 +23,7 @@ namespace cmake2spm {
 namespace {
 std::set<fs::path> validate_public_interface_exports(const std::vector<Json> &nodes,
                                        const fs::path &root, const fs::path &build_root,
-                                       const std::map<fs::path, fs::path> &exports) {
+                                       const std::map<fs::path, fs::path> &exports, bool cxx) {
     const auto include_root = [&](const Json &node) {
         const auto includes = node.value("interfaceIncludes", Json::array());
         if (includes.size() != 1)
@@ -62,12 +62,12 @@ std::set<fs::path> validate_public_interface_exports(const std::vector<Json> &no
             if (!inserted && prior->second != relative)
                 fail("Case-insensitive public interface header collision: " + relative.generic_string());
             if (entry.is_directory()) continue;
-            if (!entry.is_regular_file() || path.extension() != ".h" ||
+            if (!entry.is_regular_file() || (path.extension() != ".h" && (!cxx || path.extension() != ".hpp")) ||
                 !expected.emplace(relative, path).second)
                 fail("Unsupported or conflicting public interface header: " + relative.generic_string());
             saw_header = true;
         }
-        if (!saw_header) fail("Expected at least one C header in each public include root.");
+        if (!saw_header) fail("Expected at least one supported header in each public include root.");
     }
     if (expected != exports)
         fail("--public-interface-headers requires every header in the public include roots to be explicitly exported at its original relative path.");
@@ -398,7 +398,7 @@ void convert(const Options &o) {
         if (o.public_interface_headers) {
             if (id != selected_id || type != "STATIC_LIBRARY" || object_edge ||
                 !has_interface_proof(target.at("name").get<std::string>()) || !object_ids.empty())
-                fail("--public-interface-headers requires PUBLIC header-only dependencies of a plain static C library.");
+                fail("--public-interface-headers requires PUBLIC header-only dependencies of a plain static C library or ISO C++17 library.");
             const auto direct_edges = [&](const Json &edges) {
                 std::set<std::string> dependencies;
                 for (const auto &edge : edges) {
@@ -417,7 +417,6 @@ void convert(const Options &o) {
             public_interface_nodes.push_back(target);
             for (const auto &dependency : public_header_dependencies)
                 prove_header_only_interface(dependency);
-            public_header_roots = validate_public_interface_exports(public_interface_nodes, root, build_root, exports);
         }
         for (const auto *key : {"linkLibraries", "interfaceLinkLibraries"}) {
             for (const auto &link : target.value(key, Json::array())) {
@@ -678,8 +677,9 @@ void convert(const Options &o) {
                 fail("Prebuilt header must remain in an evaluated include directory of its direct consumer.");
         }
         const auto language = group.at("language").get<std::string>();
-        if (o.public_interface_headers && language != "C")
-            fail("--public-interface-headers currently requires plain C sources.");
+        if (o.public_interface_headers)
+            public_header_roots = validate_public_interface_exports(public_interface_nodes, root, build_root, exports,
+                                                                     language == "CXX");
         if (language != "C" && language != "CXX") fail("Expected a C or C++ compile group.");
         if (result.executable && target.at("link").value("language", "") != language)
             fail("Executable CMake linker language must match its compile language.");
@@ -714,6 +714,8 @@ void convert(const Options &o) {
             }
             if (iso && gnu) fail("C++ target selects conflicting ISO and GNU dialects: " + result.name);
             const auto dialect = (gnu ? "gnucxx" : "cxx") + standard;
+            if (o.public_interface_headers && dialect != "cxx17")
+                fail("--public-interface-headers currently requires ISO C++17 for C++ sources.");
             if (!cxx_standard.empty() && cxx_standard != dialect)
                 fail("SwiftPM requires a single C++ standard and dialect across this package.");
             cxx_standard = dialect;
@@ -752,7 +754,7 @@ void convert(const Options &o) {
             return true;
         }), flags.end());
         if (o.public_interface_headers && !definitions.empty())
-            fail("--public-interface-headers cannot translate C compile definitions.");
+            fail("--public-interface-headers cannot translate compile definitions.");
         Strings unsupported;
         for (const auto &flag : flags)
             if (std::find(o.omit.begin(), o.omit.end(), flag) == o.omit.end()) unsupported.push_back(flag);
