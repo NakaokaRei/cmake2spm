@@ -1,5 +1,7 @@
 """Validate staged, explicit runtime resources through an independent Swift consumer."""
 
+import base64
+import gzip
 import os
 import shutil
 import sys
@@ -104,7 +106,15 @@ def main():
         write(source, "tests/fixture.txt", "nobody reads this\n")
         command = [str(CONVERTER), str(source), "CReader", "--headers", "include"]
         configured = ["--configured-resource", generated, "-DANSWER=73"]
-        resources = ["--resource", first, "--resource", second, *configured]
+        model = "assets/models/model.onnx"
+        packed = "assets/models/weights.yml.gz"
+        model_bytes = bytes([3, 0, 255, 9])
+        packed_bytes = gzip.compress(b"weights: [1, 2, 3]\n", mtime=0)
+        write(source, model, "").write_bytes(model_bytes)
+        write(source, packed, "").write_bytes(packed_bytes)
+        extra = ["--resource", model, "--resource", packed,
+                 "--resource-extension", ".onnx", "--resource-extension", ".gz"]
+        resources = ["--resource", first, "--resource", second, *configured, *extra]
         staged = work / "ReaderPackage"
         preview = subprocess.run([*command, *resources, "--print-manifest"],
                                  check=True, capture_output=True, text=True).stdout
@@ -138,7 +148,11 @@ def main():
               'precondition(answer("assets/nested/answer.txt") == 42)\n'
               'precondition(answer("data/nested/answer.txt") == 24)\n'
               'precondition(answer("tests/fixture.txt") == -1)\n'
-              'precondition(answer("configured/nested/value.txt") == 73)\n')
+              'precondition(answer("configured/nested/value.txt") == 73)\n'
+              f'let model = try Data(contentsOf: data.appendingPathComponent("{model}"))\n'
+              f'let packed = try Data(contentsOf: data.appendingPathComponent("{packed}"))\n'
+              f'precondition(model.base64EncodedString() == "{base64.b64encode(model_bytes).decode()}")\n'
+              f'precondition(packed.base64EncodedString() == "{base64.b64encode(packed_bytes).decode()}")\n')
         denied = write(work, "no-cmake/cmake", "#!/bin/sh\nexit 97\n")
         denied.chmod(0o755)
         env = dict(os.environ, PATH=f"{denied.parent}{os.pathsep}{os.environ['PATH']}")
@@ -193,6 +207,20 @@ def main():
         reject(["--print-manifest", "--resource", "generated-only.txt"], "before CMake runs")
         reject(["--print-manifest", "--resource", "../answer.txt"], "relative project file")
         reject(["--print-manifest", "--resource", "src/reader.c"], "Unsupported runtime resource type")
+        reject(["--print-manifest", "--resource", model], "Unsupported runtime resource type")
+        reject(["--print-manifest", "--resource", packed, "--resource-extension", ".yml.gz"],
+               "expects a single extension")
+        reject(["--print-manifest", "--resource-extension", ".onnx"], "requires --resource")
+        reject(["--print-manifest", "--resource", "CMakeLists.txt"], "CMake metadata")
+        reject(["--print-manifest", "--resource", "src/reader.c", "--resource-extension", ".c"],
+               "overlaps a compiled source")
+        reject(["--print-manifest", "--resource", "include/reader.h", "--resource-extension", ".h"],
+               "must not be a header or module map")
+        link = source / "assets/models/alias.onnx"
+        link.symlink_to("model.onnx")
+        reject(["--print-manifest", "--resource", "assets/models/alias.onnx",
+                "--resource-extension", ".onnx"], "only copies regular files")
+        link.unlink()
         reject(["--print-manifest", "--resource", first, "--resource", first], "Duplicate runtime resource")
         reject(["--print-manifest", "--stage-exclude", "assets", "--resource", first], "before CMake runs")
         # Distinct files whose directory spelling collides after case folding, even on APFS.

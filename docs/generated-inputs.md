@@ -117,6 +117,8 @@ cmake2spm input Example --headers include --stage-dir /tmp/ExamplePackage \
   --resource assets/defaults.json --resource assets/rules/table.csv
 ```
 
+For an explicitly named runtime data file with another suffix, repeat `--resource-extension .onnx` or `--resource-extension .gz` as needed. This adds accepted suffixes without discovering files automatically. Compound names such as `model.yml.gz` use their last suffix (`.gz`). Files are copied byte for byte, not opened or decompressed. Symlinks, paths outside the selected root, CMake metadata, and files used as compile sources, headers, or module maps remain unsupported.
+
 The generated manifest adds an `ExampleResources` Swift library product,
 separate from the original C/C++ product. Add both products to the
 consumer, import `ExampleResources`, and use

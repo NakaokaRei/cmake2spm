@@ -6,7 +6,13 @@
 
 namespace cmake2spm {
 
-ResourcePlan::ResourcePlan(const fs::path &root, const Strings &paths) {
+ResourcePlan::ResourcePlan(const fs::path &root, const Strings &paths, const Strings &extensions) {
+    static const std::regex syntax("[.][A-Za-z0-9]{1,12}");
+    for (const auto &ext : extensions) {
+        if (!std::regex_match(ext, syntax))
+            fail("--resource-extension expects a single extension such as .onnx or .gz: " + ext);
+        extra_extensions.insert(ext);
+    }
     const auto target = root / resource_target_directory;
     if (exists_any(target)) fail("SwiftPMResources already exists; refusing to overwrite it.");
     add(root, paths, false);
@@ -36,19 +42,20 @@ void ResourcePlan::add(const fs::path &root, const Strings &paths, bool configur
         for (const auto &component : relative) {
             if (!std::regex_match(component.string(), safe_component))
                 fail("Invalid or non-portable resource path: " + requested);
-            if (configured) {
-                const auto name = lower(component.generic_string());
-                if (name == "cmakefiles" || name == "_deps" || name == "cmakecache.txt" ||
-                    name == "installscripts.json" || name == "cmake2spm-interface")
-                    fail("Configured resource cannot be CMake metadata or fetched content: " + requested);
-            }
+            const auto name = lower(component.generic_string());
+            if (name == "cmakefiles" || name == "_deps" || name == "cmakecache.txt" ||
+                name == "cmakelists.txt" || name == "installscripts.json" || name == "cmake2spm-interface")
+                fail("Resource cannot be CMake metadata or fetched content: " + requested);
             prefix /= component;
             const auto [previous, inserted] = folded_paths.emplace(lower(prefix.generic_string()), prefix);
             if (!inserted && previous->second != prefix)
                 fail("Case-insensitive resource path collision: " + requested);
         }
-        if (!supported.count(relative.extension().string()))
+        if (!supported.count(relative.extension().string()) && !extra_extensions.count(relative.extension().string()))
             fail("Unsupported runtime resource type: " + requested);
+        const fs::path lower_file = lower(relative.filename().generic_string());
+        if (header_extension(lower_file) || lower_file.extension() == ".inc" || lower_file.extension() == ".modulemap")
+            fail("Runtime resource must not be a header or module map: " + requested);
         if (!requested_files.insert(relative).second)
             fail("Duplicate runtime resource: " + requested);
         if (path != fs::weakly_canonical(path) || !fs::is_regular_file(path))
