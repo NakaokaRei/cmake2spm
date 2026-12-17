@@ -147,9 +147,9 @@ Options parse(int argc, char **argv) {
     if ((!o.resources.empty() || !o.configured_resources.empty()) &&
         (o.executable || (o.stage_dir.empty() && !o.print_manifest) ||
          o.system_zlib || !o.package_map.empty() || o.auto_fetchcontent || !o.fetchcontent_source.empty() ||
-         !o.generated_headers.empty() || !o.generated_sources.empty() || !o.prebuilt_headers.empty()))
+         !o.generated_sources.empty()))
         fail(std::string(o.resources.empty() ? "--configured-resource" : "--resource") +
-             " requires a staged local source library without external or generated C sources and headers.");
+             " requires a staged local source library without external dependencies or generated C sources.");
     if (o.executable && header_modes != 0)
         fail("--executable does not accept public header options.");
     if (o.executable && o.system_zlib) fail("--system-zlib requires a static library.");
