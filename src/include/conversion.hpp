@@ -18,7 +18,9 @@ struct Options {
     Strings product_targets;
     bool auto_headers = false;
     bool private_interfaces = false;
+    bool forward_private_interfaces = false;
     bool public_interface_headers = false;
+    bool export_dependency_headers = false;
     bool system_zlib = false;
     bool system_sqlite3 = false;
     bool auto_fetchcontent = false;

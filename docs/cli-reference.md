@@ -42,6 +42,8 @@ single-product behavior.
 | `--export-header FILE[=DEST]` | Copy named headers into a staged public include directory. Repeat and preserve required relative paths. |
 | `--auto-headers` | [Infer one public include directory](headers.md#detect-a-public-include-directory) in the supported case. |
 | `--private-interfaces` | Accept [proven private header-only INTERFACE dependencies](headers.md#private-header-only-cmake-dependencies), including the narrow [FetchContent executable mode](dependencies.md#bundle-a-pinned-fetchcontent-source-dependency). |
+| `--forward-private-interfaces` | Follow a [proven private INTERFACE link](headers.md#combine-public-source-headers-and-private-interface-links) to a local static library or mapped static archive. |
+| `--export-dependency-headers` | Stage [proven public headers of local static dependencies](headers.md#combine-public-source-headers-and-private-interface-links). |
 | `--public-interface-headers` | Accept [supported public header-only INTERFACE graphs](headers.md#public-header-only-cmake-dependencies) with explicit exports. |
 | `--executable` | Convert a supported [command-line executable](conversion.md#build-a-cmake-command-line-executable-with-swiftpm); do not pass a header mode. |
 | `--module-name NAME` | Override the generated SwiftPM module and product name without renaming the CMake target. |

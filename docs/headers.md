@@ -94,3 +94,30 @@ This mode rejects incomplete exports, ambiguous header paths, symlinks, public
 compiler flags and definitions, extra include roots, compiled or imported
 dependencies, and generated inputs. Use the separate `--private-interfaces` mode for implementation-only
 header dependencies.
+
+## Combine public source headers and private INTERFACE links
+
+For a staged, single-product static library, opt in to exporting public
+headers from local static dependencies with `--export-dependency-headers`.
+The converter stages those dependencies' headers under `SwiftPMHeaders/`.
+It also accepts headers from a verified mapped static XCFramework along
+a proven CMake public link path. A private link or an include directory
+added by hand does not establish that path.
+
+A non-imported CMake `INTERFACE` library can forward a private link to a
+local static library or to a static archive matched by a `binaryTarget`
+mapping. Use `--forward-private-interfaces` for that case. The wrapper
+does not become a SwiftPM target. Add `--private-interfaces` separately
+for implementation-only header-only dependencies. These options can
+work together with local static XCFramework mappings:
+
+```sh
+cmake2spm ./sdk Top --headers top/include --export-dependency-headers \
+  --private-interfaces --forward-private-interfaces \
+  --package-map ./package-map.json --stage-dir ./SDKPackage
+```
+
+This does not infer support for arbitrary INTERFACE usage requirements,
+external Swift package products, dynamic binary mappings, generated inputs,
+or FetchContent graphs. A mapped archive must still match the compatible
+XCFramework slice.
