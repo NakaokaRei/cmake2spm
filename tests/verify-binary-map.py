@@ -208,25 +208,35 @@ let package = Package(name: "Smoke", dependencies: [.package(path: "../staged")]
     print("PASS: transitive XCFramework mappings from named imports inside and outside the bundle", flush=True)
 
 
-def verify_raw_archive(work):
+def verify_raw_archive(work, pack=False):
     parent = work / "source"
     (parent / "include").mkdir(parents=True)
     (parent / "Prebuilt").mkdir()
     (parent / "metadata").mkdir()
     (parent / "metadata" / "build_info.h").write_text("#define BUILD_BONUS 0\n")
     slice_path = bundle(work, parent, "RawNumber", 42)
-    archive = parent / "Prebuilt" / "libRawNumber.a"
+    archive_dir = Path("Prebuilt/Release") if pack else Path("Prebuilt")
+    (parent / archive_dir).mkdir(exist_ok=True)
+    archive_relative = archive_dir / "libRawNumber.a"
+    archive = parent / archive_relative
     shutil.copyfile(parent / slice_path / "libRawNumber.a", archive)
+    input_headers = slice_path / "Headers"
+    if pack:
+        shutil.copytree(parent / input_headers, parent / "archive-headers")
+        shutil.rmtree(parent / "Vendor")
+        input_headers = Path("archive-headers")
+    lookup = "Prebuilt/${ARCHIVE_VARIANT}" if pack else "Prebuilt"
     (parent / "CMakeLists.txt").write_text(f"""cmake_minimum_required(VERSION 4.5)
 project(RawFixture LANGUAGES C)
-find_library(raw_number NAMES RawNumber PATHS "${{CMAKE_CURRENT_SOURCE_DIR}}/Prebuilt" NO_DEFAULT_PATH REQUIRED)
+set(ARCHIVE_VARIANT "Release" CACHE STRING "Bundled static archive variant")
+find_library(raw_number NAMES RawNumber PATHS "${{CMAKE_CURRENT_SOURCE_DIR}}/{lookup}" NO_DEFAULT_PATH REQUIRED)
 add_custom_target(generate-child-metadata
     COMMAND "${{CMAKE_COMMAND}}" -E touch "${{CMAKE_CURRENT_SOURCE_DIR}}/utility-ran")
 add_library(raw-child STATIC child.c)
 add_dependencies(raw-child generate-child-metadata)
 target_include_directories(raw-child PRIVATE metadata)
 target_link_libraries(raw-child PRIVATE "${{raw_number}}")
-target_include_directories(raw-child PRIVATE "${{CMAKE_CURRENT_SOURCE_DIR}}/{slice_path}/Headers")
+target_include_directories(raw-child PRIVATE "${{CMAKE_CURRENT_SOURCE_DIR}}/{input_headers.as_posix()}")
 add_library(raw-fixture STATIC fixture.c)
 target_link_libraries(raw-fixture PRIVATE raw-child)
 target_include_directories(raw-fixture PUBLIC include)
@@ -236,8 +246,9 @@ target_include_directories(raw-fixture PUBLIC include)
     (parent / "fixture.c").write_text("int child(void);\nint raw_answer(void) { return child(); }\n")
     (parent / "include" / "sdk_api.h").write_text("int raw_answer(void);\n")
     mapping = work / "raw.json"
-    mapping.write_text(json.dumps({"file:Prebuilt/libRawNumber.a": {
-        "binaryTarget": {"path": "Vendor/RawNumber.xcframework"},
+    mapping.write_text(json.dumps({f"file:{archive_relative.as_posix()}": {
+        "binaryTarget": {"path": "Vendor/RawNumber.xcframework",
+                         **({"archiveHeaders": "archive-headers"} if pack else {})},
     }}))
     converter = os.environ.get("CMAKE2SPM_BIN", str(Path(__file__).resolve().parents[1] / "build" / "cmake2spm"))
     command = [converter, str(parent), "raw-fixture", "--module-name", "RawFixture",
@@ -246,6 +257,59 @@ target_include_directories(raw-fixture PUBLIC include)
     if platform.system() != "Darwin":
         command += ["-DCMAKE_OSX_ARCHITECTURES=arm64"]
     staged = work / "staged"
+    if pack:
+        original = archive.read_bytes()
+        wrong_obj = work / "wrong.o"
+        wrong_src = work / "wrong.c"
+        wrong_src.write_text("int rawnumber_value(void) { return 42; }\n")
+        run("clang", "-target", "arm64-apple-ios16", "-c", wrong_src, "-o", wrong_obj)
+        archive.unlink()
+        run("ar" if platform.system() == "Darwin" else "llvm-ar", "rcs", archive, wrong_obj)
+        result = subprocess.run([*command, "--stage-dir", str(staged)], capture_output=True, text=True)
+        assert result.returncode and not staged.exists()
+        assert "Mach-O platform does not match the CMake macOS destination." in result.stderr, result.stderr
+        archive.write_bytes(original)
+        decoy = parent / "Prebuilt/Debug/libRawNumber.a"
+        decoy.parent.mkdir()
+        decoy_obj = work / "decoy.o"
+        wrong_src.write_text("int rawnumber_value(void) { return 17; }\n")
+        run("clang", "-target", "arm64-apple-macos11", "-c", wrong_src, "-o", decoy_obj)
+        run("ar" if platform.system() == "Darwin" else "llvm-ar", "rcs", decoy, decoy_obj)
+        assert decoy.read_bytes() != original
+        result = subprocess.run([*command, "-DARCHIVE_VARIANT=Debug", "--stage-dir", str(staged)],
+                                capture_output=True, text=True)
+        assert result.returncode and not staged.exists()
+        assert "Unsupported link relationship" in result.stderr and "Prebuilt/Debug/libRawNumber.a" in result.stderr, result.stderr
+        print("PASS: same-named archive from another CMake configuration cannot match the mapping", flush=True)
+        bundle_path = parent / "Vendor/RawNumber.xcframework"
+        bundle_path.mkdir(parents=True)
+        marker = bundle_path / "keep.txt"
+        marker.write_text("keep")
+        result = subprocess.run([*command, "--stage-dir", str(staged)], capture_output=True, text=True)
+        assert result.returncode and not staged.exists()
+        assert "will not overwrite an existing XCFramework" in result.stderr, result.stderr
+        assert marker.read_text() == "keep"
+        shutil.rmtree(parent / "Vendor")
+        cmake_file = parent / "CMakeLists.txt"
+        recipe = cmake_file.read_text()
+        private_line = 'target_include_directories(raw-child PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/archive-headers")'
+        assert private_line in recipe
+        for replacement, diagnostic in [
+            (private_line.replace("PRIVATE", "PUBLIC"), "private CMake include directories only"),
+            ("", "must match a direct private CMake include directory"),
+        ]:
+            cmake_file.write_text(recipe.replace(private_line, replacement))
+            result = subprocess.run([*command, "--stage-dir", str(staged)], capture_output=True, text=True)
+            assert result.returncode and not staged.exists()
+            assert diagnostic in result.stderr, result.stderr
+        cmake_file.write_text(recipe)
+        print("PASS: rejected public or unproven archive headers before attempting Xcode packaging", flush=True)
+    if pack and platform.system() != "Darwin":
+        result = subprocess.run([*command, "--stage-dir", str(staged)], capture_output=True, text=True)
+        assert result.returncode and not staged.exists()
+        assert "requires macOS with Xcode" in result.stderr, result.stderr
+        print("PASS: integrated archive mapping requires Xcode and cleans up staged output on Linux", flush=True)
+        return
     run(*command, "--stage-dir", str(staged))
     manifest = (staged / "Package.swift").read_text()
     assert 'dependencies: ["raw_child"]' in manifest and 'dependencies: ["RawNumber"]' in manifest
@@ -253,6 +317,17 @@ target_include_directories(raw-fixture PUBLIC include)
     assert "Prebuilt" not in manifest
     assert not (staged / "utility-ran").exists() and not (parent / "utility-ran").exists()
     shutil.rmtree(staged / "Prebuilt")
+    if pack:
+        preview = run(*command, "--print-manifest", capture_output=True)
+        assert preview.stdout == manifest, "Preview stdout must contain only the staged manifest."
+        assert not (parent / "Vendor").exists(), "Preview must not write to the source tree."
+        packed = staged / "Vendor/RawNumber.xcframework"
+        info = plistlib.loads((packed / "Info.plist").read_bytes())["AvailableLibraries"]
+        assert len(info) == 1 and info[0]["SupportedPlatform"] == "macos", info
+        actual = packed / info[0]["LibraryIdentifier"] / info[0]["LibraryPath"]
+        assert actual.read_bytes() == archive.read_bytes()
+        shutil.rmtree(staged / input_headers)
+        assert not (parent / "Vendor").exists() and "archive-headers" not in manifest
     (staged / "CMakeLists.txt").unlink()
     if platform.system() == "Darwin":
         consumer = work / "consumer"
@@ -265,8 +340,16 @@ let package = Package(name: "Smoke", dependencies: [.package(path: "../staged")]
         dependencies: [.product(name: "RawFixture", package: "staged")])])
 """)
         (sources / "main.swift").write_text("import RawFixture\nprecondition(raw_answer() == 42)\n")
+        blocker = work / "blocker"
+        blocker.mkdir()
+        (blocker / "cmake").write_text("#!/bin/sh\nexit 99\n")
+        (blocker / "cmake").chmod(0o755)
+        env = dict(os.environ, PATH=str(blocker) + os.pathsep + os.environ["PATH"])
         for config in ("debug", "release"):
-            run("swift", "run", "--package-path", str(consumer), "-c", config, "Smoke", timeout=120)
+            run("swift", "run", "--package-path", str(consumer), "-c", config, "Smoke", timeout=120, env=env)
+    if pack:
+        print("PASS: direct .a packed during conversion and used by an independent SwiftPM consumer", flush=True)
+        return
     changed = bytearray(archive.read_bytes())
     changed[-1] ^= 1
     archive.write_bytes(changed)
@@ -550,6 +633,8 @@ if __name__ == "__main__":
         verify(Path(scratch).resolve())
     with tempfile.TemporaryDirectory(prefix="cmake2spm-raw-binary-") as scratch:
         verify_raw_archive(Path(scratch).resolve())
+    with tempfile.TemporaryDirectory(prefix="cmake2spm-pack-mapping-") as scratch:
+        verify_raw_archive(Path(scratch).resolve(), pack=True)
     if platform.system() == "Darwin":
         with tempfile.TemporaryDirectory(prefix="cmake2spm-remote-binary-") as scratch:
             verify_pinned_remote(Path(scratch).resolve())
