@@ -27,7 +27,7 @@ struct Options {
     fs::path project, stage_dir, package_map;
     std::string target, module_name, headers, configuration, cmake_source = ".", fetchcontent_source;
     std::string macos_minimum;
-    Strings header, defines, omit, extra_libraries, generated_headers, generated_sources, exported_headers, stage_excludes;
+    Strings header, defines, omit, extra_libraries, generated_headers, generated_sources, exported_headers, stage_excludes, target_excludes;
     Strings fetch_generated_headers, prebuilt_headers, resources, configured_resources, resource_extensions;
 };
 

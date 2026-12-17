@@ -76,6 +76,35 @@ std::set<fs::path> validate_public_interface_exports(const std::vector<Json> &no
 
 void convert(const Options &o) {
     const auto root = fs::weakly_canonical(o.project);
+    Strings target_excludes;
+    std::vector<fs::path> folded_target_excludes;
+    const auto portable_key = [](const fs::path &path) {
+        auto key = path.lexically_normal().generic_string();
+        std::transform(key.begin(), key.end(), key.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        return fs::path(key);
+    };
+    const auto reject_exclusion = [&](const fs::path &path, const char *kind) {
+        if (folded_target_excludes.empty() || path.empty() || !within(root, path)) return;
+        const auto relative = portable_key(path.lexically_relative(root));
+        for (std::size_t i = 0; i < folded_target_excludes.size(); ++i) {
+            const auto &excluded = folded_target_excludes[i];
+            if (within(excluded, relative) || (std::string_view(kind) != "compiled source" && within(relative, excluded)))
+                fail("--target-exclude overlaps a " + std::string(kind) + ": " + target_excludes[i]);
+        }
+    };
+    for (const auto &entry : o.target_excludes) {
+        const fs::path path(entry);
+        const auto full = root / path;
+        if (path.empty() || path.is_absolute() || path.has_root_path() || path != path.lexically_normal() ||
+            path == "." || path.filename().empty() || !within(root, full) ||
+            full != fs::weakly_canonical(full) || !fs::is_directory(full))
+            fail("--target-exclude requires an existing project-relative directory: " + entry);
+        (void)swift(path.generic_string());
+        reject_exclusion(full, "target exclusion");
+        target_excludes.push_back(path.generic_string());
+        folded_target_excludes.push_back(portable_key(path));
+    }
     std::optional<ResourcePlan> resource_plan;
     if (!o.resources.empty() || !o.configured_resources.empty())
         resource_plan.emplace(root, o.resources, o.resource_extensions);
@@ -127,6 +156,9 @@ void convert(const Options &o) {
     const auto mappings = read_package_map(o.package_map);
     const auto &package_map = mappings.package;
     const auto &binaries = mappings.binaries;
+    for (const auto &[key, binary] : binaries)
+        reject_exclusion(root / binary.path, "mapped XCFramework");
+    for (const auto &file : o.resources) reject_exclusion(root / fs::path(file), "runtime resource");
     const auto resource_path_key = [](const fs::path &path) {
         auto name = path.lexically_normal().generic_string();
         std::transform(name.begin(), name.end(), name.begin(),
@@ -170,6 +202,7 @@ void convert(const Options &o) {
         : o.fetchcontent_source.empty() ? Strings{} : Strings{o.fetchcontent_source};
     const auto fetched = prepare_fetchcontent(fetch_specs, root, build_root, defines, explicit_archives);
     std::set<fs::path> used_payloads;
+    for (const auto &snapshot : fetched) reject_exclusion(snapshot.source, "FetchContent source tree");
     const bool has_fetch = !fetched.empty();
     const bool fetch_header_executable = has_fetch && o.executable;
     if (fetch_header_executable && (fetched.size() != 1 || fetched.front().binary_only))
@@ -1071,6 +1104,7 @@ void convert(const Options &o) {
                     if ((origin == &snapshot) != within(snapshot.source, path))
                         fail("Parent and FetchContent libraries must compile only their own source files: " + path.string());
                 }
+                reject_exclusion(path, "compiled source");
                 const auto source = path.lexically_relative(root).generic_string();
                 if (!converted_sources.insert(source).second)
                     fail("Overlapping source files across linked targets: " + source);
@@ -1088,6 +1122,7 @@ void convert(const Options &o) {
             }
             for (const auto &include : group.value("includes", Json::array())) {
                 auto path = fs::weakly_canonical(include.at("path").get<std::string>());
+                reject_exclusion(path, "header search directory");
                 if (!system_sqlite_include.empty() && path == system_sqlite_include &&
                     include.value("isSystem", false) && !include.contains("languages")) continue;
                 const auto match_binary_include = [&](const auto &includes) {
@@ -1411,9 +1446,11 @@ void convert(const Options &o) {
                 fail("Resource module name collides with a converted CMake target: " + target.name);
         }
     }
+    for (const auto &[id, target] : converted)
+        reject_exclusion(target.headers, "public header directory");
     const auto output = render_manifest(root, package_name, converted, primary, c_dialect, cxx_standard,
                                         mappings, o.resources, o.macos_minimum, !o.configured_resources.empty(),
-                                        product_ids);
+                                        product_ids, target_excludes);
     if (o.print_manifest) {
         std::cout << output;
         return;
