@@ -16,6 +16,7 @@ struct BinaryMapping {
     fs::path path;
     std::string url, checksum;
     fs::path verification_zip, archive_headers;
+    bool linux_artifact = false;
 };
 struct PackageMappings {
     std::optional<PackageMapping> package;

@@ -4,6 +4,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <regex>
 #include <sstream>
 
@@ -25,7 +26,9 @@ std::string render_manifest(const fs::path &root, const std::string &module_name
     const auto name = swift(module_name);
     const auto resource_name = swift(module_name + "Resources");
     std::ostringstream output;
-    output << "// swift-tools-version: 5.9\n"
+    const bool linux_artifact = std::any_of(mappings.binaries.begin(), mappings.binaries.end(),
+                                           [](const auto &entry) { return entry.second.linux_artifact; });
+    output << "// swift-tools-version: " << (linux_artifact ? "6.2" : "5.9") << '\n'
            << "// Generated from CMake File API. Do not edit by hand.\n"
            << "import PackageDescription\n\n"
            << "let package = Package(\n"

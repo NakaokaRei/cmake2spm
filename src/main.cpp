@@ -15,7 +15,7 @@ using cmake2spm::Strings;
 
 const char *usage =
     "Usage: cmake2spm PROJECT TARGET (--auto-headers | --headers DIR | --header FILE... | --export-header FILE[=DEST]... | --executable) "
-    "[--system-zlib | --system-sqlite3 | --package-map FILE | --auto-xcframework] [--auto-fetchcontent | --fetchcontent-source NAME=DIR] [--cmake-source DIR] [--configuration NAME] [--module-name NAME] [--macos-minimum VERSION] [--link-library NAME[@linux|@macos] ...] "
+    "[--system-zlib | --system-sqlite3 | --package-map FILE | --auto-xcframework | --auto-artifactbundle TRIPLE --artifact-version VERSION] [--auto-fetchcontent | --fetchcontent-source NAME=DIR] [--cmake-source DIR] [--configuration NAME] [--module-name NAME] [--macos-minimum VERSION] [--link-library NAME[@linux|@macos] ...] "
     "[--stage-dir NEW_DIR --stage-exclude DIR ... --target-exclude DIR ... --generated-header BUILD_HEADER[=STAGED_ALIAS] ... --generated-source BUILD_C_FILE ...] "
     "[--private-interfaces | --public-interface-headers] [--forward-private-interfaces] [--export-dependency-headers] [--fetch-generated-header NAME ...] [--prebuilt-header UTILITY=HEADER ...] [--resource FILE ...] [--resource-extension EXT ...] [--configured-resource BUILD_FILE ...] [-DNAME=VALUE ...] [--omit-flag=FLAG ...] [--print-manifest]\n"
     "       cmake2spm PROJECT [TARGET ...] [--stage-dir NEW_DIR | --print-manifest] [CMake options]\n"
@@ -78,6 +78,18 @@ Options parse(int argc, char **argv) {
         }
         else if (option == "--link-library") o.extra_libraries.push_back(value());
         else if (arg == "--auto-xcframework") o.auto_xcframework = true;
+        else if (option == "--auto-artifactbundle") {
+            if (!o.artifact_triple.empty()) fail("Specify --auto-artifactbundle only once.");
+            o.artifact_triple = value();
+            if (o.artifact_triple != "x86_64-unknown-linux-gnu" && o.artifact_triple != "aarch64-unknown-linux-gnu")
+                fail("Expected a supported GNU/Linux triple for --auto-artifactbundle.");
+        }
+        else if (option == "--artifact-version") {
+            if (!o.artifact_version.empty()) fail("Specify --artifact-version only once.");
+            o.artifact_version = value();
+            if (!std::regex_match(o.artifact_version, std::regex(R"((0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*))")))
+                fail("Expected --artifact-version MAJOR.MINOR.PATCH.");
+        }
         else if (option == "--stage-dir") o.stage_dir = value();
         else if (option == "--stage-exclude") o.stage_excludes.push_back(value());
         else if (option == "--target-exclude") o.target_excludes.push_back(value());
@@ -98,7 +110,15 @@ Options parse(int argc, char **argv) {
         fail("--resource-extension requires --resource or --configured-resource.");
     if (!o.target_excludes.empty() && (o.list_targets || (o.stage_dir.empty() && !o.print_manifest)))
         fail("--target-exclude requires staged conversion or --print-manifest.");
-    if (o.auto_xcframework &&
+    const bool auto_artifact = !o.artifact_triple.empty();
+    if (auto_artifact != !o.artifact_version.empty())
+        fail("--auto-artifactbundle and --artifact-version must be specified together.");
+    if (auto_artifact && (o.auto_xcframework || !o.macos_minimum.empty()))
+        fail("--auto-artifactbundle cannot be combined with Apple packaging options.");
+#if !defined(__linux__)
+    if (auto_artifact) fail("--auto-artifactbundle requires Linux.");
+#endif
+    if ((o.auto_xcframework || auto_artifact) &&
         (positional.size() != 2 || o.list_targets || o.executable || header_modes != 1 ||
          (o.stage_dir.empty() && !o.print_manifest) || !o.package_map.empty() ||
          o.auto_fetchcontent || !o.fetchcontent_source.empty() || o.private_interfaces ||
@@ -106,7 +126,8 @@ Options parse(int argc, char **argv) {
          o.system_zlib || o.system_sqlite3 || !o.extra_libraries.empty() ||
          !o.generated_sources.empty() || !o.generated_headers.empty() ||
          !o.prebuilt_headers.empty() || !o.resources.empty() || !o.configured_resources.empty()))
-        fail("--auto-xcframework requires one staged local static library without other mapping modes.");
+        fail(std::string(auto_artifact ? "--auto-artifactbundle" : "--auto-xcframework") +
+             " requires one staged local static library without other mapping modes.");
     if (o.list_targets) {
         if (positional.size() != 1 || header_modes != 0 || o.executable || o.private_interfaces || o.public_interface_headers || o.export_dependency_headers || o.forward_private_interfaces || o.print_manifest || !o.module_name.empty() || !o.macos_minimum.empty() ||
             !o.extra_libraries.empty() || o.system_zlib || o.system_sqlite3 || !o.package_map.empty() || !o.stage_dir.empty() ||

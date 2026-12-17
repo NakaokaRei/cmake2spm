@@ -230,6 +230,17 @@ void pack(const fs::path &output, const std::string &triple, const fs::path &arc
 
 #endif
 
+void cmake2spm::pack_static_artifactbundle(const fs::path &output, const std::string &triple,
+                                           const fs::path &archive, const fs::path &headers,
+                                           const std::string &version, const fs::path &license) {
+#if defined(__linux__)
+    pack(output, triple, archive, headers, version, license);
+#else
+    (void)output; (void)triple; (void)archive; (void)headers; (void)version; (void)license;
+    fail("Artifact bundle creation currently requires Linux.");
+#endif
+}
+
 int cmake2spm::run_artifactbundle_command(int argc, char **argv) {
     constexpr std::string_view usage =
         "Usage: cmake2spm artifactbundle --create OUTPUT.artifactbundle TRIPLE ARCHIVE.a HEADERS VERSION [LICENSE]";
@@ -239,13 +250,9 @@ int cmake2spm::run_artifactbundle_command(int argc, char **argv) {
     }
     if ((argc != 7 && argc != 8) || std::string_view(argv[1]) != "--create")
         fail(std::string(usage));
-#if defined(__linux__)
     const auto path = [&](int i) { return fs::absolute(argv[i]).lexically_normal(); };
     // The target triple is a declaration: the ELF headers cannot identify libc compatibility.
-    pack(path(2), argv[3], path(4), path(5), argv[6], argc == 8 ? path(7) : fs::path());
+    pack_static_artifactbundle(path(2), argv[3], path(4), path(5), argv[6], argc == 8 ? path(7) : fs::path());
     std::cout << path(2).generic_string() << '\n';
     return 0;
-#else
-    fail("Artifact bundle creation currently requires Linux.");
-#endif
 }

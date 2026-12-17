@@ -347,3 +347,31 @@ generate or modify `Package.swift`. The supplied triple is a declaration:
 the converter verifies the object architecture, not libc versions, linking
 requirements, or the runtime compatibility of a library. It does not make
 a library built for one platform usable on another.
+
+
+### Infer a local Linux artifact bundle
+
+For one staged native GNU/Linux static CMake library, you can generate the
+bundle and its `binaryTarget` together without a package map:
+
+```sh
+cmake2spm . Wrapper --headers include \
+  --auto-artifactbundle x86_64-unknown-linux-gnu --artifact-version 1.2.3 \
+  --stage-dir ../Wrapper-SwiftPM
+```
+
+Use CMake 4.5 or newer. The converter uses the archive CMake selected for the
+configured build type. This first mode accepts one project-local
+`IMPORTED STATIC` library linked directly as `PRIVATE`, with a public
+`HEADERS` file set and an explicit matching `module.modulemap`. It stages
+only the declared public headers for the artifact and preserves the archive's
+bytes. `--print-manifest` checks in a disposable copy and writes only the
+manifest to stdout.
+
+Supply the archive version and the native GNU/Linux triple explicitly
+(`x86_64-unknown-linux-gnu` or `aarch64-unknown-linux-gnu`). The generated
+manifest requires Swift 6.2 or newer. ELF architecture does not establish
+libc version, C++ runtime dependencies, or ABI compatibility; the publisher
+must verify those against the intended destination. Cross-compilation,
+musl, dynamic libraries, and combining Apple and Linux binaries are outside
+this mode. Other package types retain their existing Swift tools version.
