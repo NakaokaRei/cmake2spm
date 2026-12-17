@@ -77,8 +77,16 @@ void run_xcodebuild(Strings args) {
     for (auto &arg : args) argv.push_back(arg.data());
     argv.push_back(nullptr);
     pid_t pid = 0;
-    if (const int status = posix_spawn(&pid, argv[0], nullptr, nullptr, argv.data(), environ); status)
-        fail("Cannot start xcodebuild: " + std::to_string(status));
+    // Manifest previews reserve stdout for Package.swift.
+    posix_spawn_file_actions_t actions;
+    const int setup = posix_spawn_file_actions_init(&actions);
+    if (setup) fail("Cannot initialize xcodebuild output redirection: " + std::to_string(setup));
+    const int redirect = posix_spawn_file_actions_adddup2(&actions, STDERR_FILENO, STDOUT_FILENO);
+    const int result = redirect == 0
+        ? posix_spawn(&pid, argv[0], &actions, nullptr, argv.data(), environ)
+        : redirect;
+    posix_spawn_file_actions_destroy(&actions);
+    if (result) fail("Cannot start xcodebuild: " + std::to_string(result));
     int status = 0;
     while (waitpid(pid, &status, 0) < 0) {
         if (errno != EINTR) os_error("wait for xcodebuild");
@@ -86,43 +94,7 @@ void run_xcodebuild(Strings args) {
     if (!WIFEXITED(status) || WEXITSTATUS(status)) fail("xcodebuild -create-xcframework failed.");
 }
 #endif
-}
-
-int cmake2spm::run_xcframework_command(int argc, char **argv) {
-    const std::string usage = "Usage: cmake2spm xcframework --check|--create OUTPUT.xcframework "
-                              "SDK ARCHIVE.a HEADERS [SDK ARCHIVE.a HEADERS ...]";
-    if (argc == 2 && std::string(argv[1]) == "--help") {
-        std::cout << usage << '\n';
-        return 0;
-    }
-    if (argc < 6 || (argc - 3) % 3) fail(usage);
-    const std::string mode = argv[1];
-    if (mode != "--check" && mode != "--create") fail("Expected --check or --create.");
-    const fs::path named = fs::absolute(argv[2]);
-    const auto requested = canonical_input(named.parent_path()) / named.filename();
-    if (requested.extension() != ".xcframework" || !fs::is_directory(requested.parent_path()))
-        fail("Expected a new .xcframework path in an existing canonical directory.");
-    if (exists_any(requested)) fail("Will not overwrite an existing output.");
-    std::vector<Slice> slices;
-    std::set<AppleBinaryPlatform> platforms;
-    for (int i = 3; i < argc; i += 3) {
-        const auto archive = canonical_input(argv[i+1]);
-        const bool detect = std::string_view(argv[i]) == "auto";
-        Slice row{detect ? detect_thin_apple_archive_platform(archive) : parse_destination(argv[i]),
-                  archive, canonical_input(argv[i+2])};
-        if (!platforms.insert(row.platform).second) fail("Duplicate platform slice.");
-        if (!detect) verify_thin_apple_archive(row.archive, row.platform);
-        header_files(row.headers);
-        if (requested.parent_path() == row.headers || within(row.headers, requested.parent_path()))
-            fail("Output must not be inside an input header directory.");
-        if (!slices.empty() && row.archive.filename() != slices.front().archive.filename())
-            fail("All archives must use the same library filename.");
-        slices.push_back(row);
-    }
-    if (mode == "--check") {
-        std::cout << "Validated " << slices.size() << " input slices\n";
-        return 0;
-    }
+void pack_slices(const fs::path &requested, std::vector<Slice> slices) {
 #ifndef __APPLE__
     fail("XCFramework creation requires macOS with Xcode.");
 #else
@@ -162,7 +134,61 @@ int cmake2spm::run_xcframework_command(int argc, char **argv) {
     }
     if (renamex_np(output.c_str(), requested.c_str(), RENAME_EXCL))
         os_error("publish XCFramework without replacing an existing destination");
+#endif
+}
+
+}
+
+int cmake2spm::run_xcframework_command(int argc, char **argv) {
+    const std::string usage = "Usage: cmake2spm xcframework --check|--create OUTPUT.xcframework "
+                              "SDK ARCHIVE.a HEADERS [SDK ARCHIVE.a HEADERS ...]";
+    if (argc == 2 && std::string(argv[1]) == "--help") {
+        std::cout << usage << '\n';
+        return 0;
+    }
+    if (argc < 6 || (argc - 3) % 3) fail(usage);
+    const std::string mode = argv[1];
+    if (mode != "--check" && mode != "--create") fail("Expected --check or --create.");
+    const fs::path named = fs::absolute(argv[2]);
+    const auto requested = canonical_input(named.parent_path()) / named.filename();
+    if (requested.extension() != ".xcframework" || !fs::is_directory(requested.parent_path()))
+        fail("Expected a new .xcframework path in an existing canonical directory.");
+    if (exists_any(requested)) fail("Will not overwrite an existing output.");
+    std::vector<Slice> slices;
+    std::set<AppleBinaryPlatform> platforms;
+    for (int i = 3; i < argc; i += 3) {
+        const auto archive = canonical_input(argv[i+1]);
+        const bool detect = std::string_view(argv[i]) == "auto";
+        Slice row{detect ? detect_thin_apple_archive_platform(archive) : parse_destination(argv[i]),
+                  archive, canonical_input(argv[i+2])};
+        if (!platforms.insert(row.platform).second) fail("Duplicate platform slice.");
+        if (!detect) verify_thin_apple_archive(row.archive, row.platform);
+        header_files(row.headers);
+        if (requested.parent_path() == row.headers || within(row.headers, requested.parent_path()))
+            fail("Output must not be inside an input header directory.");
+        if (!slices.empty() && row.archive.filename() != slices.front().archive.filename())
+            fail("All archives must use the same library filename.");
+        slices.push_back(row);
+    }
+    if (mode == "--check") {
+        std::cout << "Validated " << slices.size() << " input slices\n";
+        return 0;
+    }
+    pack_slices(requested, std::move(slices));
     std::cout << requested.string() << '\n';
     return 0;
-#endif
+}
+
+void cmake2spm::pack_static_xcframework(const fs::path &output, const fs::path &archive,
+                                        const fs::path &headers, AppleBinaryPlatform platform) {
+    const auto requested = canonical_input(output.parent_path()) / output.filename();
+    if (requested.extension() != ".xcframework" || !fs::is_directory(requested.parent_path()) ||
+        exists_any(requested))
+        fail("Expected a new .xcframework path in an existing canonical directory.");
+    Slice slice{platform, canonical_input(archive), canonical_input(headers)};
+    verify_thin_apple_archive(slice.archive, slice.platform);
+    header_files(slice.headers);
+    if (within(slice.headers, requested.parent_path()))
+        fail("Output must not be inside an input header directory.");
+    pack_slices(requested, {std::move(slice)});
 }

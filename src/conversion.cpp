@@ -4,6 +4,7 @@
 #include "files.hpp"
 #include "manifest.hpp"
 #include "resources.hpp"
+#include "xcframework.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -157,8 +158,18 @@ void convert(const Options &o) {
     const auto mappings = read_package_map(o.package_map);
     const auto &package_map = mappings.package;
     const auto &binaries = mappings.binaries;
-    for (const auto &[key, binary] : binaries)
+    for (const auto &[key, binary] : binaries) {
         reject_exclusion(root / binary.path, "mapped XCFramework");
+        if (binary.archive_headers.empty()) continue;
+        if (o.stage_dir.empty() || o.forward_private_interfaces || o.export_dependency_headers ||
+            o.auto_fetchcontent || !o.fetchcontent_source.empty())
+            fail("archiveHeaders requires a staged local library with a direct archive link.");
+        reject_exclusion(root / binary.archive_headers, "static archive header directory");
+        if (std::count_if(binaries.begin(), binaries.end(), [&](const auto &entry) {
+                return portable_key(entry.second.path) == portable_key(binary.path);
+            }) != 1)
+            fail("archiveHeaders requires a unique XCFramework output.");
+    }
     for (const auto &file : o.resources) reject_exclusion(root / fs::path(file), "runtime resource");
     const auto resource_path_key = [](const fs::path &path) {
         auto name = path.lexically_normal().generic_string();
@@ -230,6 +241,8 @@ void convert(const Options &o) {
     }
     const auto binary_arch = binaries.empty() ? std::string{} : macos_binary_architecture(build_root);
     std::map<fs::path, BinarySlice> binary_slices;
+    struct ArchivePackInput { fs::path archive, headers; };
+    std::map<fs::path, ArchivePackInput> archives_to_pack;
     const auto approved_headers = stage_generated_headers(root, build_root, o.generated_headers);
     const auto staged_sources = stage_generated_sources(root, build_root, o.generated_sources);
     std::set<fs::path> used_generated_sources;
@@ -523,7 +536,7 @@ void convert(const Options &o) {
             }
             fail("Unsupported non-link build dependency: " + dependency);
         }
-        std::set<fs::path> used_raw_links, raw_bundle_headers;
+        std::set<fs::path> used_raw_links, raw_bundle_headers, required_archive_headers;
         std::map<fs::path, std::size_t> forwarded_raw_headers;
         std::set<fs::path> used_forwarded_raw_headers;
         const auto add_raw_binary_link = [&](const fs::path &archive, const std::string &key_name) {
@@ -532,17 +545,46 @@ void convert(const Options &o) {
             reject_resource_archive(archive);
             const auto &binary = binaries.at(key_name);
             const auto bundle = root / binary.path;
-            if (bundle != fs::weakly_canonical(bundle) || !fs::is_directory(bundle))
-                fail("Expected the file: mapping's XCFramework in the staged source tree.");
-            auto slice = binary_slices.find(bundle);
-            if (slice == binary_slices.end())
-                slice = binary_slices.emplace(bundle, read_macos_binary_slice(bundle, binary_arch)).first;
-            if (slice->second.archive.extension() != ".a" || !archives_match(archive, slice->second.archive))
-                fail("The raw archive differs from the selected XCFramework slice.");
+            if (bundle != fs::weakly_canonical(bundle))
+                fail("Expected a canonical file: mapping's XCFramework path.");
             const auto [used, inserted] = used_binaries.emplace(key_name, archive.string());
             if ((inserted && !names.insert(binary.name).second) ||
                 (!inserted && used->second != archive.string()))
                 fail("Ambiguous or duplicate binary module: " + binary.name);
+            if (!binary.archive_headers.empty()) {
+                if (type != "STATIC_LIBRARY" || object_edge || binary_arch != "arm64")
+                    fail("archiveHeaders requires a standard macOS arm64 static library.");
+                const auto header_path = root / binary.archive_headers;
+                if (!within(root, archive) || header_path != fs::weakly_canonical(header_path) ||
+                    !fs::is_directory(header_path) || within(header_path, result.headers) ||
+                    within(result.headers, header_path))
+                    fail("archiveHeaders requires a distinct canonical project header directory.");
+                const auto interfaces = target.value("interfaceIncludes", Json::array());
+                for (const auto &include : interfaces) {
+                    const auto path = fs::weakly_canonical(include.at("path").get<std::string>());
+                    if (within(path, header_path) || within(header_path, path))
+                        fail("archiveHeaders currently supports private CMake include directories only.");
+                }
+                if (!required_archive_headers.insert(header_path).second)
+                    fail("archiveHeaders may not share a CMake include directory in one target.");
+                if (const auto [pack, added] = archives_to_pack.emplace(bundle, ArchivePackInput{archive, header_path});
+                    !added && (pack->second.archive != archive || pack->second.headers != header_path))
+                    fail("Conflicting inputs for a generated XCFramework.");
+                else if (added) {
+                    if (exists_any(bundle)) fail("archiveHeaders will not overwrite an existing XCFramework.");
+                    if (detect_thin_apple_archive_platform(archive) != AppleBinaryPlatform::macos)
+                        fail("Mach-O platform does not match the CMake macOS destination.");
+                }
+                result.dependencies.push_back(swift(binary.name));
+                return header_path;
+            }
+            auto slice = binary_slices.find(bundle);
+            if (!fs::is_directory(bundle))
+                fail("Expected the file: mapping's XCFramework in the staged source tree.");
+            if (slice == binary_slices.end())
+                slice = binary_slices.emplace(bundle, read_macos_binary_slice(bundle, binary_arch)).first;
+            if (slice->second.archive.extension() != ".a" || !archives_match(archive, slice->second.archive))
+                fail("The raw archive differs from the selected XCFramework slice.");
             if (inserted && !binary.url.empty())
                 verify_binary_zip(binary.verification_zip, bundle, binary.checksum);
             for (const auto &snapshot : fetched)
@@ -992,6 +1034,7 @@ void convert(const Options &o) {
         std::optional<Strings> first_group_settings;
         for (const auto &group : groups) {
             if (mixed) result.settings.clear();
+            std::set<fs::path> used_archive_headers;
             for (const auto &file : required_prebuilt_headers) {
                 const auto includes = group.value("includes", Json::array());
                 const bool exposed = std::any_of(includes.begin(), includes.end(), [&](const Json &include) {
@@ -1158,8 +1201,10 @@ void convert(const Options &o) {
                     const auto &trace = target.at("backtraceGraph");
                     const auto &node = trace.at("nodes").at(include.at("backtrace").get<std::size_t>());
                     if (node.contains("command") &&
-                        trace.at("commands").at(node.at("command").get<std::size_t>()) == "target_include_directories")
+                        trace.at("commands").at(node.at("command").get<std::size_t>()) == "target_include_directories") {
+                        if (required_archive_headers.count(path)) used_archive_headers.insert(path);
                         continue;
+                    }
                 }
                 if (std::any_of(binaries.begin(), binaries.end(), [&](const auto &entry) {
                     return within(root / entry.second.path, path);
@@ -1231,6 +1276,8 @@ void convert(const Options &o) {
                         settings.push_back(setting);
                 }
             }
+            if (used_archive_headers != required_archive_headers)
+                fail("archiveHeaders must match a direct private CMake include directory.");
             std::map<std::string, std::string> unique_macros;
             for (const auto &value : definitions) {
                 const auto equals = value.find('=');
@@ -1464,6 +1511,10 @@ void convert(const Options &o) {
     const auto output = render_manifest(root, package_name, converted, primary, c_dialect, cxx_standard,
                                         mappings, o.resources, o.macos_minimum, !o.configured_resources.empty(),
                                         product_ids, target_excludes);
+    for (const auto &[bundle, inputs] : archives_to_pack) {
+        fs::create_directories(bundle.parent_path());
+        pack_static_xcframework(bundle, inputs.archive, inputs.headers, AppleBinaryPlatform::macos);
+    }
     if (o.print_manifest) {
         std::cout << output;
         return;
