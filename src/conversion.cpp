@@ -786,11 +786,11 @@ void convert(const Options &o) {
              !result.dependencies.empty() || !result.libraries.empty() ||
              populated(target, "compileDependencies") || populated(target, "interfaceCompileDependencies") ||
              populated(target, "orderDependencies") ||
-             o.headers.empty() || o.private_interfaces || o.public_interface_headers ||
+             (o.headers.empty() && !export_headers) || o.private_interfaces || o.public_interface_headers ||
              o.system_zlib || !o.package_map.empty() || has_fetch ||
              !o.resources.empty() || !o.configured_resources.empty() ||
              !o.generated_headers.empty() || !o.generated_sources.empty() || !o.prebuilt_headers.empty()))
-            fail("Mixed C/C++ currently requires a standalone static library with --headers.");
+            fail("Mixed C/C++ currently requires a standalone static library with --headers or --export-header.");
 
         std::optional<Strings> first_group_settings;
         for (const auto &group : groups) {
