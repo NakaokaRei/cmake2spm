@@ -97,6 +97,9 @@ jobs:
       - name: Pack and consume a Linux static library artifact bundle
         if: runner.os == 'Linux'
         run: python3 tests/verify-linux-artifactbundle.py
+      - name: Verify a CMake-inferred Linux artifact bundle
+        if: runner.os == 'Linux'
+        run: python3 tests/verify-inferred-linux-artifact.py
       - name: Pack and consume a generated static XCFramework
         if: runner.os == 'macOS'
         run: python tests/verify-xcframework-pack.py

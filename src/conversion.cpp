@@ -1,4 +1,5 @@
 #include "conversion.hpp"
+#include "artifactbundle.hpp"
 #include "cmake.hpp"
 #include "fetchcontent.hpp"
 #include "files.hpp"
@@ -10,6 +11,7 @@
 #include <algorithm>
 #include <cctype>
 #include <functional>
+#include <fstream>
 #include <iostream>
 #include <map>
 #include <optional>
@@ -24,6 +26,43 @@
 namespace cmake2spm {
 
 namespace {
+void require_native_linux_destination(const fs::path &build, const std::string &triple) {
+    const std::string expected = triple.substr(0, triple.find('-'));
+#if defined(__linux__) && defined(__x86_64__)
+    const std::string arch = "x86_64";
+#elif defined(__linux__) && defined(__aarch64__)
+    const std::string arch = "aarch64";
+#else
+    const std::string arch;
+#endif
+    if (expected != arch)
+        fail("--auto-artifactbundle requires a triple matching this Linux host architecture.");
+    std::ifstream cache(build / "CMakeCache.txt");
+    if (!cache) fail("Missing CMake cache for Linux archive destination.");
+    for (std::string line; std::getline(cache, line);) {
+        const auto colon = line.find(':'), equals = line.find('=');
+        if (colon >= equals || equals == std::string::npos || equals + 1 == line.size()) continue;
+        const auto key = line.substr(0, colon);
+        if (key == "CMAKE_TOOLCHAIN_FILE" || key == "CMAKE_SYSROOT" ||
+            key == "CMAKE_SYSROOT_COMPILE" || key == "CMAKE_SYSROOT_LINK" ||
+            key == "CMAKE_C_COMPILER_TARGET" || key == "CMAKE_CXX_COMPILER_TARGET")
+            fail("--auto-artifactbundle does not support alternate compiler targets or sysroots.");
+    }
+    unsigned matches = 0;
+    for (const auto &entry : fs::directory_iterator(build / "CMakeFiles")) {
+        std::ifstream system(entry.path() / "CMakeSystem.cmake");
+        if (!system) continue;
+        std::set<std::string> settings;
+        for (std::string line; std::getline(system, line);) settings.insert(line);
+        if (!settings.count("set(CMAKE_SYSTEM_NAME \"Linux\")") ||
+            !settings.count("set(CMAKE_SYSTEM_PROCESSOR \"" + arch + "\")") ||
+            !settings.count("set(CMAKE_CROSSCOMPILING \"FALSE\")"))
+            fail("--auto-artifactbundle requires a native Linux CMake destination.");
+        ++matches;
+    }
+    if (matches != 1) fail("Expected one evaluated CMake Linux system file.");
+}
+
 std::set<fs::path> validate_public_interface_exports(const std::vector<Json> &nodes,
                                        const fs::path &root, const fs::path &build_root,
                                        const std::map<fs::path, fs::path> &exports, bool cxx) {
@@ -240,6 +279,7 @@ void convert(const Options &o) {
             !raw_binary_paths.emplace(archive, key).second)
             fail("A file: mapping must name one existing canonical archive.");
     }
+    const bool auto_artifact = !o.artifact_triple.empty();
     const auto binary_arch = binaries.empty() && !o.auto_xcframework ? std::string{} : macos_binary_architecture(build_root);
     std::map<fs::path, BinarySlice> binary_slices;
     struct ArchivePackInput { fs::path archive, headers; };
@@ -251,7 +291,7 @@ void convert(const Options &o) {
     const auto reply = build.path / ".cmake/api/v1/reply";
     std::string generator;
     const auto configuration = read_configuration(reply, o.configuration, (o.executable || o.multiple_products) ? &generator : nullptr,
-                                                  o.auto_xcframework ? "--auto-xcframework" : (package_map || !binaries.empty()) ? "--package-map" : o.auto_headers ? "--auto-headers" :
+                                                  auto_artifact ? "--auto-artifactbundle" : o.auto_xcframework ? "--auto-xcframework" : (package_map || !binaries.empty()) ? "--package-map" : o.auto_headers ? "--auto-headers" :
                                                   o.public_interface_headers ? "--public-interface-headers" :
                                                   o.export_dependency_headers ? "--export-dependency-headers" :
                                                   o.forward_private_interfaces ? "--forward-private-interfaces" : nullptr);
@@ -306,9 +346,11 @@ void convert(const Options &o) {
     }
     std::optional<InferredArchive> inferred_archive;
     std::string inferred_id, inferred_key;
-    if (o.auto_xcframework) {
-        if (binary_arch != "arm64" || cmake_root != root)
-            fail("--auto-xcframework requires a standard macOS arm64 top-level CMake project.");
+    if (o.auto_xcframework || auto_artifact) {
+        const std::string opt = auto_artifact ? "--auto-artifactbundle" : "--auto-xcframework";
+        if (cmake_root != root) fail(opt + " requires a top-level CMake project.");
+        if (auto_artifact) require_native_linux_destination(build_root, o.artifact_triple);
+        else if (binary_arch != "arm64") fail(opt + " requires a standard macOS arm64 top-level CMake project.");
         const auto owner = read_reply(reply_file(reply, entries.at(selected_id)));
         const auto selected_links = owner.value("linkLibraries", Json::array());
         for (const auto &edge : selected_links) {
@@ -317,21 +359,23 @@ void convert(const Options &o) {
             const auto candidate = read_reply(reply_file(reply, found->second));
             if (!candidate.value("imported", false) || candidate.value("type", "") != "STATIC_LIBRARY")
                 continue;
-            if (inferred_archive) fail("--auto-xcframework currently requires one directly linked imported static archive.");
+            if (inferred_archive) fail(opt + " currently requires one directly linked imported static archive.");
             inferred_archive = infer_private_archive(root, owner, candidate);
             inferred_id = found->first;
         }
         if (!inferred_archive)
-            fail("--auto-xcframework found no directly linked imported static archive with declared public headers.");
+            fail(opt + " found no directly linked imported static archive with declared public headers.");
         reject_exclusion(inferred_archive->archive, "inferred static archive");
         reject_exclusion(inferred_archive->headers_root, "inferred archive header directory");
         if (exists_any(root / "SwiftPMBinaryArtifacts"))
-            fail("--auto-xcframework will not overwrite SwiftPMBinaryArtifacts.");
-        const auto destination = fs::path("SwiftPMBinaryArtifacts") / (inferred_archive->module + ".xcframework");
+            fail(opt + " will not overwrite SwiftPMBinaryArtifacts.");
+        const auto destination = fs::path("SwiftPMBinaryArtifacts") /
+            (inferred_archive->module + (auto_artifact ? ".artifactbundle" : ".xcframework"));
         inferred_key = "file:" + inferred_archive->archive.lexically_relative(root).generic_string();
         BinaryMapping binary;
         binary.name = inferred_archive->module;
         binary.path = destination;
+        binary.linux_artifact = auto_artifact;
         binary.archive_headers = inferred_archive->headers_root.lexically_relative(root);
         binaries.emplace(inferred_key, std::move(binary));
     }
@@ -584,8 +628,8 @@ void convert(const Options &o) {
                 (!inserted && used->second != archive.string()))
                 fail("Ambiguous or duplicate binary module: " + binary.name);
             if (!binary.archive_headers.empty()) {
-                if (type != "STATIC_LIBRARY" || object_edge || binary_arch != "arm64")
-                    fail("archiveHeaders requires a standard macOS arm64 static library.");
+                if (type != "STATIC_LIBRARY" || object_edge || (!binary.linux_artifact && binary_arch != "arm64"))
+                    fail("Generated binary artifacts require a supported static library.");
                 const auto header_path = root / binary.archive_headers;
                 if (!within(root, archive) || header_path != fs::weakly_canonical(header_path) ||
                     !fs::is_directory(header_path) || within(header_path, result.headers) ||
@@ -604,7 +648,7 @@ void convert(const Options &o) {
                     fail("Conflicting inputs for a generated XCFramework.");
                 else if (added) {
                     if (exists_any(bundle)) fail("archiveHeaders will not overwrite an existing XCFramework.");
-                    if (detect_thin_apple_archive_platform(archive) != AppleBinaryPlatform::macos)
+                    if (!binary.linux_artifact && detect_thin_apple_archive_platform(archive) != AppleBinaryPlatform::macos)
                         fail("Mach-O platform does not match the CMake macOS destination.");
                 }
                 result.dependencies.push_back(swift(binary.name));
@@ -1568,7 +1612,10 @@ void convert(const Options &o) {
                 fs::copy_file(inputs.headers / file, selected_headers.path / file);
             }
             fs::copy_file(inputs.headers / "module.modulemap", selected_headers.path / "module.modulemap");
-            pack_static_xcframework(bundle, inputs.archive, fs::canonical(selected_headers.path), AppleBinaryPlatform::macos);
+            if (auto_artifact)
+                pack_static_artifactbundle(bundle, o.artifact_triple, inputs.archive,
+                                           fs::canonical(selected_headers.path), o.artifact_version);
+            else pack_static_xcframework(bundle, inputs.archive, fs::canonical(selected_headers.path), AppleBinaryPlatform::macos);
         } else pack_static_xcframework(bundle, inputs.archive, inputs.headers, AppleBinaryPlatform::macos);
     }
     if (o.print_manifest) {

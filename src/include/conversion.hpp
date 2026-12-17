@@ -18,6 +18,7 @@ struct Options {
     Strings product_targets;
     bool auto_headers = false;
     bool auto_xcframework = false;
+    std::string artifact_triple, artifact_version;
     bool private_interfaces = false;
     bool forward_private_interfaces = false;
     bool public_interface_headers = false;
