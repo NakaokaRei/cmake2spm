@@ -66,6 +66,8 @@ jobs:
         run: python tests/verify-resources.py
       - name: Verify SwiftPM target-only exclusions
         run: python tests/verify-target-exclude.py
+      - name: Verify compile input diagnostics
+        run: python tests/verify-compile-diagnostics.py
       - name: Verify runtime resources with local generated and prebuilt headers
         run: python tests/verify-resource-headers.py
       - name: Verify runtime resources with a mapped static XCFramework

@@ -14,6 +14,7 @@
 #include <optional>
 #include <regex>
 #include <set>
+#include <stdexcept>
 #include <string_view>
 #include <system_error>
 #include <utility>
@@ -1262,10 +1263,15 @@ void convert(const Options &o) {
                         fail("Cross-FetchContent include requires a public source directory from a proven direct link: " +
                              path.string());
                 }
-                if (include.value("isSystem", false) || !within(root, path) || !fs::is_directory(path))
+                if (include.value("isSystem", false) || !within(root, path))
                     fail("External or system include directories are not supported.");
+                const auto relative_include = path.lexically_relative(root).generic_string();
+                if (!fs::exists(path))
+                    fail("Include directory does not exist for " + result.name + ": " + relative_include);
+                if (!fs::is_directory(path))
+                    fail("Include path is not a directory for " + result.name + ": " + relative_include);
                 if (result.executable || path != result.headers) {
-                    const auto setting = ".headerSearchPath(" + swift(path.lexically_relative(root).generic_string()) + ")";
+                    const auto setting = ".headerSearchPath(" + swift(relative_include) + ")";
                     if (std::find(settings.begin(), settings.end(), setting) == settings.end())
                         settings.push_back(setting);
                 }
@@ -1282,8 +1288,15 @@ void convert(const Options &o) {
                     if (existing->second != value) fail("Conflicting definitions for macro: " + key);
                     continue;
                 }
-                settings.push_back(".define(" + swift(key) +
-                                   (equals == std::string::npos ? "" : ", to: " + swift(value.substr(equals + 1))) + ")");
+                auto define = ".define(" + swift(key);
+                if (equals != std::string::npos) {
+                    try {
+                        define += ", to: " + swift(value.substr(equals + 1));
+                    } catch (const std::runtime_error &) {
+                        fail("Unsupported value for compile definition " + key + " in target " + result.name + ".");
+                    }
+                }
+                settings.push_back(define + ")");
             }
             if (mixed) {
                 if (!first_group_settings) first_group_settings = result.settings;
