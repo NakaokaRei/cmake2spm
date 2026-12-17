@@ -27,6 +27,7 @@ std::string macos_binary_architecture(const fs::path &build);
 BinarySlice read_macos_binary_slice(const fs::path &bundle, const std::string &architecture);
 BinarySlice read_apple_binary_slice(const fs::path &bundle, AppleBinaryPlatform platform,
                                     const std::string &architecture);
+AppleBinaryPlatform detect_thin_apple_archive_platform(const fs::path &archive);
 void verify_thin_apple_archive(const fs::path &archive, AppleBinaryPlatform platform);
 PackageMappings read_package_map(const fs::path &path);
 

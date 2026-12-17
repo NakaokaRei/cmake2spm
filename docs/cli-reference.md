@@ -20,6 +20,10 @@ the linked guide.
 
 `cmake2spm xcframework --check|--create OUTPUT.xcframework SDK ARCHIVE.a HEADERS [SDK ARCHIVE.a HEADERS ...]`
 
+Use `auto` as the SDK to detect macOS, iOS device, or iOS Simulator from every
+member of each thin arm64 archive. Mixed-platform archives and archives without
+an unambiguous modern Mach-O deployment record are rejected.
+
 See [pack static archives](dependencies.md#pack-static-archives-into-an-xcframework)
 for supported inputs, platforms, and limitations.
 

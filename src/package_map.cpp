@@ -59,8 +59,7 @@ std::uint32_t field32(const std::string& s, std::size_t at) {
     return r;
 }
 
-void require_object(std::ifstream& stream, Offset at, Offset size,
-                    std::uint32_t platform, const std::string& member) {
+std::uint32_t object_platform(std::ifstream& stream, Offset at, Offset size, const std::string& member) {
     const auto reject = [&](const char* why) { fail(member + ": " + why); };
     if (size < 32) reject("truncated Mach-O header");
     auto h = read_at(stream, at, 32);
@@ -73,6 +72,7 @@ void require_object(std::ifstream& stream, Offset at, Offset size,
     if (end > size - 32 || count > end / 8) reject("invalid load command table");
     Offset cursor = 0;
     unsigned modern = 0;
+    std::uint32_t platform = 0;
     for (std::uint32_t i = 0; i < count; ++i) {
         if (end - cursor < 8) reject("truncated load command");
         const auto header = read_at(stream, at + 32 + cursor, 8);
@@ -83,16 +83,20 @@ void require_object(std::ifstream& stream, Offset at, Offset size,
             if (++modern != 1 || bytes < 24) reject("ambiguous LC_BUILD_VERSION");
             const auto version = read_at(stream, at + 32 + cursor, 24);
             if (Offset(field32(version, 20)) * 8 + 24 != bytes) reject("invalid LC_BUILD_VERSION tool table");
-            if (field32(version, 8) != platform) reject("Mach-O platform does not match the requested destination");
+            platform = field32(version, 8);
         }
         if (kind == 0x24 || kind == 0x25 || kind == 0x2f || kind == 0x30)
             reject("legacy deployment record is not supported");
         cursor += bytes;
     }
     if (cursor != end || modern != 1) reject("missing or incomplete LC_BUILD_VERSION");
+    if (platform != 1 && platform != 2 && platform != 7) reject("unsupported Mach-O platform");
+    return platform;
 }
 
-void require_archive(const std::filesystem::path& path, std::uint32_t platform) {
+std::uint32_t archive_platform(const fs::path& path, std::optional<std::uint32_t> expected = {}) {
+    if (path.extension() != ".a" || !fs::is_regular_file(path) || path != fs::weakly_canonical(path))
+        fail("Expected a canonical thin static archive.");
     const Offset size = std::filesystem::file_size(path);
     if (size > static_cast<Offset>(std::numeric_limits<std::streamoff>::max()))
         fail("archive is too large");
@@ -100,6 +104,7 @@ void require_archive(const std::filesystem::path& path, std::uint32_t platform) 
     if (size < 8 || read_at(stream, 0, 8) != "!<arch>\n")
         fail("expected a regular, single-architecture Darwin archive");
     std::size_t objects = 0;
+    std::uint32_t platform = 0;
     for (Offset pos = 8; pos < size;) {
         if (size - pos < 60) fail("truncated archive member header");
         const auto header = read_at(stream, pos, 60);
@@ -129,7 +134,12 @@ void require_archive(const std::filesystem::path& path, std::uint32_t platform) 
                            name == "__.SYMDEF_64" || name == "__.SYMDEF_64 SORTED";
         if (index && objects) fail("Darwin symbol index must precede objects");
         if (!index) {
-            require_object(stream, pos + skip, member_size - skip, platform, name);
+            const auto current = object_platform(stream, pos + skip, member_size - skip, name);
+            if (expected && current != *expected)
+                fail(name + ": Mach-O platform does not match the requested destination");
+            if (objects && current != platform)
+                fail(name + ": archive contains mixed Mach-O platforms");
+            platform = current;
             ++objects;
         }
         pos += member_size;
@@ -139,16 +149,23 @@ void require_archive(const std::filesystem::path& path, std::uint32_t platform) 
         }
     }
     if (!objects) fail("archive has no Mach-O objects");
-
+    return platform;
 }
 } // namespace
 
+AppleBinaryPlatform detect_thin_apple_archive_platform(const fs::path &archive) {
+    switch (archive_platform(archive)) {
+    case 1: return AppleBinaryPlatform::macos;
+    case 2: return AppleBinaryPlatform::ios_device;
+    case 7: return AppleBinaryPlatform::ios_simulator;
+    }
+    fail("Unsupported Mach-O platform.");
+}
+
 void verify_thin_apple_archive(const fs::path &archive, AppleBinaryPlatform platform) {
-    if (archive.extension() != ".a" || !fs::is_regular_file(archive) || archive != fs::weakly_canonical(archive))
-        fail("Expected a canonical thin static archive.");
     const auto id = platform == AppleBinaryPlatform::macos ? 1u :
                     platform == AppleBinaryPlatform::ios_device ? 2u : 7u;
-    require_archive(archive, id);
+    (void)archive_platform(archive, id);
 }
 
 std::string macos_binary_architecture(const fs::path &build) {
@@ -225,7 +242,7 @@ BinarySlice read_apple_binary_slice(const fs::path &bundle, AppleBinaryPlatform 
         if (selected.archive.extension() != ".a" || !fs::is_regular_file(selected.archive) ||
             selected.archive != fs::weakly_canonical(selected.archive))
             fail("Expected a canonical static archive in the selected iOS XCFramework slice.");
-        require_archive(selected.archive, simulator ? 7 : 2);
+        (void)archive_platform(selected.archive, simulator ? 7 : 2);
     }
     return selected;
 }

@@ -9,6 +9,7 @@
 #include <iostream>
 #include <set>
 #include <string>
+#include <string_view>
 #include <vector>
 #ifdef __APPLE__
 #include <stdio.h>
@@ -27,7 +28,7 @@ AppleBinaryPlatform parse_destination(const std::string &name) {
     if (name == "macos") return AppleBinaryPlatform::macos;
     if (name == "ios") return AppleBinaryPlatform::ios_device;
     if (name == "ios-simulator") return AppleBinaryPlatform::ios_simulator;
-    fail("Expected macos, ios, or ios-simulator.");
+    fail("Expected auto, macos, ios, or ios-simulator.");
 }
 
 fs::path canonical_input(const fs::path &path) {
@@ -105,9 +106,12 @@ int cmake2spm::run_xcframework_command(int argc, char **argv) {
     std::vector<Slice> slices;
     std::set<AppleBinaryPlatform> platforms;
     for (int i = 3; i < argc; i += 3) {
-        Slice row{parse_destination(argv[i]), canonical_input(argv[i+1]), canonical_input(argv[i+2])};
+        const auto archive = canonical_input(argv[i+1]);
+        const bool detect = std::string_view(argv[i]) == "auto";
+        Slice row{detect ? detect_thin_apple_archive_platform(archive) : parse_destination(argv[i]),
+                  archive, canonical_input(argv[i+2])};
         if (!platforms.insert(row.platform).second) fail("Duplicate platform slice.");
-        verify_thin_apple_archive(row.archive, row.platform);
+        if (!detect) verify_thin_apple_archive(row.archive, row.platform);
         header_files(row.headers);
         if (requested.parent_path() == row.headers || within(row.headers, requested.parent_path()))
             fail("Output must not be inside an input header directory.");
