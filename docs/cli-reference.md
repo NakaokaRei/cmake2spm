@@ -88,3 +88,10 @@ single-product behavior.
 | `--resource FILE` | Explicitly [bundle an existing runtime data file](generated-inputs.md#bundle-explicitly-selected-runtime-resources); repeat per file. |
 | `--configured-resource BUILD_FILE` | [Bundle an explicit configure-time output](generated-inputs.md#bundle-data-produced-by-cmake-configure), relative to the top-level CMake build directory; repeat per file. |
 | `--resource-extension EXT` | Allows an extra final extension for explicitly named `--resource` or `--configured-resource` files. Use a leading dot, for example `.onnx` or `.gz`. Repeat to add more extensions. |
+
+
+### Linux static library artifact bundles
+
+`cmake2spm artifactbundle --create OUTPUT.artifactbundle TRIPLE ARCHIVE.a HEADERS VERSION [LICENSE]`
+packages an existing GNU/Linux archive for use as a [SwiftPM binary target](dependencies.md#package-a-prebuilt-linux-archive-as-an-artifact-bundle).
+The command writes a local artifact bundle only, not a package manifest.

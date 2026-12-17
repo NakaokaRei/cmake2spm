@@ -323,3 +323,27 @@ SQLite or pin its version; test it with the SQLite version on each destination.
 ## Direct math and dynamic-loader links
 
 Direct CMake library entries `m` and `-lm` both become `.linkedLibrary("m")`. On Linux, `dl` and `-ldl` likewise become `.linkedLibrary("dl")`. This does not enable arbitrary `-l` entries or linker options.
+
+## Package a prebuilt Linux archive as an artifact bundle
+
+With SwiftPM 6.2+, a C ABI static library may be distributed as a local
+`staticLibrary` artifact bundle. On Linux, package an already-built archive:
+
+```sh
+cmake2spm artifactbundle --create Math.artifactbundle x86_64-unknown-linux-gnu \
+  libmath.a include 1.0.0 LICENSE
+```
+
+The headers must include an explicit `module.modulemap` declaring the same
+module as the output (here `Math`) and listing the supplied headers. The
+optional last argument copies the library's license into the bundle. The
+command never overwrites an existing bundle or modifies the archive. It
+currently accepts indexed GNU archives containing ordinary ELF64 relocatable
+objects for `x86_64-unknown-linux-gnu` or `aarch64-unknown-linux-gnu`.
+
+Add `.binaryTarget(name: "Math", path: "Math.artifactbundle")` to the package
+manifest and depend on that target where it is needed. This command does not
+generate or modify `Package.swift`. The supplied triple is a declaration:
+the converter verifies the object architecture, not libc versions, linking
+requirements, or the runtime compatibility of a library. It does not make
+a library built for one platform usable on another.

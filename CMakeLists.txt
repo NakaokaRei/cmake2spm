@@ -16,6 +16,7 @@ FetchContent_Declare(nlohmann_json
 FetchContent_MakeAvailable(nlohmann_json)
 
 add_executable(cmake2spm
+    src/artifactbundle.cpp
     src/main.cpp
     src/cmake.cpp
     src/conversion.cpp
