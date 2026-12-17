@@ -17,6 +17,7 @@ struct Options {
     bool multiple_products = false;
     Strings product_targets;
     bool auto_headers = false;
+    bool auto_xcframework = false;
     bool private_interfaces = false;
     bool forward_private_interfaces = false;
     bool public_interface_headers = false;

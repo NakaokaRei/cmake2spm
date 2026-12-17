@@ -17,7 +17,7 @@
 - **C or C++ source built by CMake:** start with [target discovery](conversion.md#find-a-cmake-target-name), then choose the [header layout](headers.md#detect-a-public-include-directory).
 - **A library from `find_package()`:** configure CMake successfully first, then [map the imported target explicitly](dependencies.md#map-an-imported-cmake-target-to-a-swiftpm-product). The package URL and product name are not inferred.
 - **A CMake dependency fetched from source:** use the [pinned FetchContent mode](dependencies.md#bundle-a-pinned-fetchcontent-source-dependency), or the [local snapshot mode](dependencies.md#use-an-existing-snapshot-instead).
-- **An existing Apple binary:** use [XCFramework mapping](dependencies.md#map-local-xcframework-binaries-apple-platforms). For a directly linked macOS arm64 archive, explicitly declare its headers to pack an XCFramework during staging.
+- **An existing Apple binary:** use [XCFramework mapping](dependencies.md#map-local-xcframework-binaries-apple-platforms). For a directly linked macOS arm64 archive, explicitly declare its headers to pack an XCFramework during staging. For a supported imported archive, [infer the mapping](dependencies.md#infer-a-local-xcframework-without-a-package-map) without JSON.
 - **Files generated during configuration or data paths needed at runtime:** use the explicit [staging and resource options](generated-inputs.md). Arbitrary build-time generators are not run.
 
 Check the [supported subset](conversion.md#supported-subset) before converting

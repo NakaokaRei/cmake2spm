@@ -2,6 +2,7 @@
 #include "cmake.hpp"
 #include "fetchcontent.hpp"
 #include "files.hpp"
+#include "inferred_archive.hpp"
 #include "manifest.hpp"
 #include "resources.hpp"
 #include "xcframework.hpp"
@@ -155,9 +156,9 @@ void convert(const Options &o) {
         if (!supplied_headers[utility].insert(file).second)
             fail("Duplicate prebuilt header for " + utility);
     }
-    const auto mappings = read_package_map(o.package_map);
+    auto mappings = read_package_map(o.package_map);
     const auto &package_map = mappings.package;
-    const auto &binaries = mappings.binaries;
+    auto &binaries = mappings.binaries;
     for (const auto &[key, binary] : binaries) {
         reject_exclusion(root / binary.path, "mapped XCFramework");
         if (binary.archive_headers.empty()) continue;
@@ -239,7 +240,7 @@ void convert(const Options &o) {
             !raw_binary_paths.emplace(archive, key).second)
             fail("A file: mapping must name one existing canonical archive.");
     }
-    const auto binary_arch = binaries.empty() ? std::string{} : macos_binary_architecture(build_root);
+    const auto binary_arch = binaries.empty() && !o.auto_xcframework ? std::string{} : macos_binary_architecture(build_root);
     std::map<fs::path, BinarySlice> binary_slices;
     struct ArchivePackInput { fs::path archive, headers; };
     std::map<fs::path, ArchivePackInput> archives_to_pack;
@@ -250,7 +251,7 @@ void convert(const Options &o) {
     const auto reply = build.path / ".cmake/api/v1/reply";
     std::string generator;
     const auto configuration = read_configuration(reply, o.configuration, (o.executable || o.multiple_products) ? &generator : nullptr,
-                                                  (package_map || !binaries.empty()) ? "--package-map" : o.auto_headers ? "--auto-headers" :
+                                                  o.auto_xcframework ? "--auto-xcframework" : (package_map || !binaries.empty()) ? "--package-map" : o.auto_headers ? "--auto-headers" :
                                                   o.public_interface_headers ? "--public-interface-headers" :
                                                   o.export_dependency_headers ? "--export-dependency-headers" :
                                                   o.forward_private_interfaces ? "--forward-private-interfaces" : nullptr);
@@ -302,6 +303,37 @@ void convert(const Options &o) {
         const auto id = entry.at("id").get<std::string>();
         if (entries.count(id) || !abstract_entries.emplace(id, entry).second)
             fail("Duplicate CMake target ID: " + id);
+    }
+    std::optional<InferredArchive> inferred_archive;
+    std::string inferred_id, inferred_key;
+    if (o.auto_xcframework) {
+        if (binary_arch != "arm64" || cmake_root != root)
+            fail("--auto-xcframework requires a standard macOS arm64 top-level CMake project.");
+        const auto owner = read_reply(reply_file(reply, entries.at(selected_id)));
+        const auto selected_links = owner.value("linkLibraries", Json::array());
+        for (const auto &edge : selected_links) {
+            const auto found = abstract_entries.find(edge.value("id", ""));
+            if (found == abstract_entries.end()) continue;
+            const auto candidate = read_reply(reply_file(reply, found->second));
+            if (!candidate.value("imported", false) || candidate.value("type", "") != "STATIC_LIBRARY")
+                continue;
+            if (inferred_archive) fail("--auto-xcframework currently requires one directly linked imported static archive.");
+            inferred_archive = infer_private_archive(root, owner, candidate);
+            inferred_id = found->first;
+        }
+        if (!inferred_archive)
+            fail("--auto-xcframework found no directly linked imported static archive with declared public headers.");
+        reject_exclusion(inferred_archive->archive, "inferred static archive");
+        reject_exclusion(inferred_archive->headers_root, "inferred archive header directory");
+        if (exists_any(root / "SwiftPMBinaryArtifacts"))
+            fail("--auto-xcframework will not overwrite SwiftPMBinaryArtifacts.");
+        const auto destination = fs::path("SwiftPMBinaryArtifacts") / (inferred_archive->module + ".xcframework");
+        inferred_key = "file:" + inferred_archive->archive.lexically_relative(root).generic_string();
+        BinaryMapping binary;
+        binary.name = inferred_archive->module;
+        binary.path = destination;
+        binary.archive_headers = inferred_archive->headers_root.lexically_relative(root);
+        binaries.emplace(inferred_key, std::move(binary));
     }
     const auto has_interface_proof = [&](const std::string &name) {
         const auto config = configuration.at("name").get<std::string>();
@@ -654,6 +686,17 @@ void convert(const Options &o) {
                     const auto abstract = abstract_entries.find(dependency_id);
                     if (abstract != abstract_entries.end()) {
                         if (public_header_dependencies.count(dependency_id)) continue;
+                        if (inferred_archive && id == selected_id && dependency_id == inferred_id) {
+                            if (std::string_view(key) != "linkLibraries") {
+                                if (!used_raw_links.count(inferred_archive->archive))
+                                    fail("Expected the direct link before its inferred archive interface.");
+                                continue;
+                            }
+                            const auto headers = add_raw_binary_link(inferred_archive->archive, inferred_key);
+                            if (!forwarded_raw_headers.emplace(headers, link.at("backtrace").get<std::size_t>()).second)
+                                fail("Ambiguous inferred archive header root.");
+                            continue;
+                        }
                         const auto imported = read_reply(reply_file(reply, abstract->second));
                         const auto interface_links = imported.value("interfaceLinkLibraries", Json::array());
                         const bool forwards_compiled_link = std::any_of(interface_links.begin(), interface_links.end(),
@@ -967,6 +1010,9 @@ void convert(const Options &o) {
             for (const auto *key : {"compileDependencies", "interfaceCompileDependencies"}) {
                 for (const auto &edge : target.value(key, Json::array())) {
                     const auto dependency_id = edge.at("id").get<std::string>();
+                    if (inferred_archive && id == selected_id && dependency_id == inferred_id &&
+                        std::string_view(key) == "compileDependencies" && used_raw_links.count(inferred_archive->archive))
+                        continue;
                     if (object_ids.count(dependency_id) || result.reachable.count(dependency_id) || binary_links.count(dependency_id)
                         || (std::string_view(key) == "compileDependencies" && private_interface_links.count(dependency_id))
                         || (id == selected_id && dependency_id == mapped_package_id)) continue;
@@ -1193,6 +1239,7 @@ void convert(const Options &o) {
                         raw_bundle_headers.count(path) || binary_includes.count(path) || inherited_binary_includes.count(path))
                         fail("Forwarded XCFramework headers must come from the proven PRIVATE INTERFACE link.");
                     used_forwarded_raw_headers.insert(path);
+                    if (inferred_archive && path == inferred_archive->headers_root) used_archive_headers.insert(path);
                     continue;
                 }
                 if (raw_bundle_headers.count(path) && !include.value("isSystem", false) &&
@@ -1513,7 +1560,16 @@ void convert(const Options &o) {
                                         product_ids, target_excludes);
     for (const auto &[bundle, inputs] : archives_to_pack) {
         fs::create_directories(bundle.parent_path());
-        pack_static_xcframework(bundle, inputs.archive, inputs.headers, AppleBinaryPlatform::macos);
+        if (inferred_archive && inputs.archive == inferred_archive->archive) {
+            // Copy the declared headers only, not the whole source include directory.
+            const TempDirectory selected_headers;
+            for (const auto &file : inferred_archive->exported_headers) {
+                fs::create_directories((selected_headers.path / file).parent_path());
+                fs::copy_file(inputs.headers / file, selected_headers.path / file);
+            }
+            fs::copy_file(inputs.headers / "module.modulemap", selected_headers.path / "module.modulemap");
+            pack_static_xcframework(bundle, inputs.archive, fs::canonical(selected_headers.path), AppleBinaryPlatform::macos);
+        } else pack_static_xcframework(bundle, inputs.archive, inputs.headers, AppleBinaryPlatform::macos);
     }
     if (o.print_manifest) {
         std::cout << output;

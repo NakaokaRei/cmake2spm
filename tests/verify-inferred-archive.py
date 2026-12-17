@@ -1,0 +1,146 @@
+"""Check evaluated IMPORTED archive and FILE_SET conversion without a mapping file."""
+from pathlib import Path
+import os
+import platform
+import plistlib
+import shutil
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+BIN = ROOT / "build" / "cmake2spm"
+
+
+def run(*args, **kwargs):
+    return subprocess.run(args, check=True, text=True, **kwargs)
+
+
+def write_archive(destination, obj):
+    # Linux only checks archive members, not linkage. GNU ar can store Mach-O
+    # objects unmodified when asked not to generate an ELF symbol index.
+    mode = "rcs" if platform.system() == "Darwin" else "rcS"
+    run("ar", mode, str(destination), str(obj))
+
+
+def verify(work):
+    source = work / "source"
+    headers = source / "archive-headers"
+    public = source / "include"
+    headers.mkdir(parents=True)
+    public.mkdir()
+    (headers / "Public.h").write_text("int archive_answer(void);\n")
+    (headers / "Private.h").write_text("#error private archive header must not be exported\n")
+    modulemap = headers / "module.modulemap"
+    original_map = 'module ArchiveSDK { header "Public.h" export * }\n'
+    modulemap.write_text(original_map)
+    (public / "Wrapper.h").write_text("int wrapper_value(void);\n")
+    (source / "wrapper.c").write_text(
+        '#include <Public.h>\nint wrapper_value(void) { return archive_answer(); }\n')
+    for config, value in (("Debug", 41), ("Release", 42)):
+        out = source / "prebuilt" / config
+        out.mkdir(parents=True)
+        c_file = work / "archive.c"
+        c_file.write_text(f"int archive_answer(void) {{ return {value}; }}\n")
+        obj = work / "archive.o"
+        run("clang", "-target", "arm64-apple-macos11", "-c", str(c_file), "-o", str(obj))
+        write_archive(out / "libArchive.a", obj)
+    (source / "CMakeLists.txt").write_text(r'''
+cmake_minimum_required(VERSION 4.5)
+project(InferredArchive LANGUAGES C)
+add_library(Dependency::Archive STATIC IMPORTED)
+set_property(TARGET Dependency::Archive PROPERTY SYSTEM FALSE)
+set_target_properties(Dependency::Archive PROPERTIES
+    IMPORTED_CONFIGURATIONS "DEBUG;RELEASE"
+    IMPORTED_LOCATION_DEBUG "${CMAKE_CURRENT_SOURCE_DIR}/prebuilt/Debug/libArchive.a"
+    IMPORTED_LOCATION_RELEASE "${CMAKE_CURRENT_SOURCE_DIR}/prebuilt/Release/libArchive.a"
+    MAP_IMPORTED_CONFIG_RELWITHDEBINFO Release)
+target_sources(Dependency::Archive INTERFACE FILE_SET HEADERS
+    BASE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/archive-headers"
+    FILES "${CMAKE_CURRENT_SOURCE_DIR}/archive-headers/Public.h")
+add_library(Wrapper STATIC wrapper.c)
+target_include_directories(Wrapper PUBLIC include)
+if (EXPOSE_ARCHIVE)
+    target_link_libraries(Wrapper PUBLIC Dependency::Archive)
+else()
+    target_link_libraries(Wrapper PRIVATE Dependency::Archive)
+endif()
+''')
+    args = [BIN, source, "Wrapper", "--headers", "include", "--auto-xcframework",
+            "-DCMAKE_OSX_ARCHITECTURES=arm64", "-DCMAKE_BUILD_TYPE=RelWithDebInfo",
+            "-DCMAKE_C_FLAGS_RELWITHDEBINFO="]
+    stage = work / "stage"
+
+    def rejected(message, *options):
+        result = subprocess.run([*args, "--stage-dir", stage, *options],
+                                capture_output=True, text=True)
+        assert result.returncode and message in result.stderr, result.stdout + result.stderr
+        assert not stage.exists() and not (source / "SwiftPMBinaryArtifacts").exists()
+
+    rejected("public header dependency needs explicit mapping", "-DEXPOSE_ARCHIVE=ON")
+    modulemap.write_text('module ArchiveSDK { header "Public.h" header "Private.h" export * }\n')
+    rejected("modulemap lists different headers from the CMake file set")
+    modulemap.write_text(original_map)
+    existing = source / "SwiftPMBinaryArtifacts"
+    existing.mkdir()
+    sentinel = existing / "keep"
+    sentinel.write_text("original")
+    result = subprocess.run([*args, "--stage-dir", stage], capture_output=True, text=True)
+    assert result.returncode and "will not overwrite SwiftPMBinaryArtifacts" in result.stderr, result.stderr
+    assert sentinel.read_text() == "original" and not stage.exists()
+    shutil.rmtree(existing)
+    debug_archive = source / "prebuilt/Debug/libArchive.a"
+    original_debug = debug_archive.read_bytes()
+    obj = work / "wrong-sdk.o"
+    run("clang", "-target", "arm64-apple-ios16", "-c", str(work / "archive.c"), "-o", str(obj))
+    debug_archive.unlink()
+    write_archive(debug_archive, obj)
+    rejected("Mach-O platform does not match the CMake macOS destination.", "-DCMAKE_BUILD_TYPE=Debug",
+             "-DCMAKE_C_FLAGS_DEBUG=")
+    debug_archive.write_bytes(original_debug)
+    if platform.system() != "Darwin":
+        rejected("XCFramework creation requires macOS with Xcode.")
+        print("PASS: inferred CMake archive validation before Xcode on Linux", flush=True)
+        return
+
+    run(*args, "--stage-dir", stage)
+    preview = run(*args, "--print-manifest", capture_output=True)
+    manifest = (stage / "Package.swift").read_text()
+    assert preview.stdout == manifest
+    binding = "SwiftPMBinaryArtifacts/ArchiveSDK.xcframework"
+    assert f'.binaryTarget(name: "ArchiveSDK", path: "{binding}")' in manifest
+    assert '"archive-headers"' not in manifest
+    assert not (source / "SwiftPMBinaryArtifacts").exists()
+    bundle = stage / binding
+    slices = plistlib.loads((bundle / "Info.plist").read_bytes())["AvailableLibraries"]
+    assert len(slices) == 1 and slices[0]["SupportedPlatform"] == "macos", slices
+    info = slices[0]
+    variant = bundle / info["LibraryIdentifier"]
+    assert (variant / info["LibraryPath"]).read_bytes() == (source / "prebuilt/Release/libArchive.a").read_bytes()
+    assert sorted(f.name for f in (variant / info["HeadersPath"]).iterdir()) == ["Public.h", "module.modulemap"]
+    shutil.rmtree(stage / "prebuilt")
+    shutil.rmtree(stage / "archive-headers")
+    (stage / "CMakeLists.txt").unlink()
+
+    consumer = work / "consumer"
+    src = consumer / "Sources" / "Smoke"
+    src.mkdir(parents=True)
+    (consumer / "Package.swift").write_text('''// swift-tools-version: 5.9
+import PackageDescription
+let package = Package(name: "Smoke", dependencies: [.package(path: "../stage")],
+    targets: [.executableTarget(name: "Smoke",
+        dependencies: [.product(name: "Wrapper", package: "stage")])])
+''')
+    (src / "main.swift").write_text("import Wrapper\nprecondition(wrapper_value() == 42)\n")
+    blocked = work / "blocked"
+    blocked.mkdir()
+    shim = blocked / "cmake"
+    shim.write_text("#!/bin/sh\necho 'unexpected call to CMake' >&2\nexit 97\n")
+    shim.chmod(0o755)
+    env = {**os.environ, "PATH": str(blocked) + os.pathsep + os.environ["PATH"]}
+    for config in ("debug", "release"):
+        run("swift", "run", "--package-path", str(consumer), "-c", config, "Smoke", env=env)
+    print("PASS: inferred XCFramework builds without a mapping file in Debug and Release", flush=True)
+
+
+with tempfile.TemporaryDirectory(prefix="cmake2spm-inferred-archive-") as directory:
+    verify(Path(directory).resolve())

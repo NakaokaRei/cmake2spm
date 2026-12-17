@@ -10,7 +10,7 @@ let package = Package(
         .executableTarget(
             name: "cmake2spm",
             path: ".",
-            sources: ["src/cmake.cpp", "src/conversion.cpp", "src/discovery.cpp", "src/fetchcontent.cpp", "src/files.cpp", "src/main.cpp", "src/manifest.cpp", "src/package_map.cpp", "src/resources.cpp", "src/xcframework.cpp"],
+            sources: ["src/cmake.cpp", "src/conversion.cpp", "src/discovery.cpp", "src/fetchcontent.cpp", "src/files.cpp", "src/inferred_archive.cpp", "src/main.cpp", "src/manifest.cpp", "src/package_map.cpp", "src/resources.cpp", "src/xcframework.cpp"],
             cxxSettings: [.headerSearchPath("src/include"), .headerSearchPath("SwiftPMFetchContent/nlohmann_json/single_include")],
             linkerSettings: []
         )
