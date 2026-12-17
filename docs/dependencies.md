@@ -91,6 +91,29 @@ If CMake explicitly adds that slice's `Headers` directory, the generated
 binary target supplies it instead. This does not map other external header
 directories. Absolute paths are only used for matching, never emitted.
 
+On macOS arm64, add an explicit `archiveHeaders` directory to a local
+`file:` mapping to create the XCFramework while staging the package. The
+archive and header directory are relative to the project root. For example:
+
+```json
+{
+  "file:Prebuilt/libMath.a": {
+    "binaryTarget": {
+      "path": "Vendor/Math.xcframework",
+      "archiveHeaders": "Prebuilt/MathHeaders"
+    }
+  }
+}
+```
+
+Use `--stage-dir` with `--package-map`. CMake must link this archive directly
+and use the named directory as a private include root. The directory must
+contain its own `module.modulemap`. The archive must already be a thin macOS
+arm64 archive; this does not modify Mach-O records or create iOS slices.
+Xcode is required. Existing XCFrameworks are not overwritten. With
+`--print-manifest`, the bundle is validated and created only in the disposable
+preview directory.
+
 Internal library names normalize hyphens to underscores. Distinct CMake targets
 that normalize to the same SwiftPM name still fail.
 

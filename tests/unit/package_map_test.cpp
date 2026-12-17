@@ -46,15 +46,19 @@ void git_package() {
 void local_binaries() {
     const auto mappings = parse(R"({
         "Foo::Foo": {"binaryTarget": {"path":"Vendor/Foo.xcframework"}},
-        "file:prebuilt/libbar.a": {"binaryTarget": {"path":"Vendor/Bar.xcframework"}}
+        "file:prebuilt/libbar.a": {"binaryTarget": {"path":"Vendor/Bar.xcframework"}},
+        "file:prebuilt/Release/libbaz.a": {"binaryTarget": {"path":"Vendor/Baz.xcframework","archiveHeaders":"prebuilt/include"}}
     })");
-    check(!mappings.package && mappings.binaries.size() == 2, "expected only binary mappings");
+    check(!mappings.package && mappings.binaries.size() == 3, "expected only binary mappings");
     const auto &foo = mappings.binaries.at("Foo::Foo");
     const auto &bar = mappings.binaries.at("file:prebuilt/libbar.a");
     check(foo.name == "Foo" && foo.path == "Vendor/Foo.xcframework" && foo.url.empty(),
           "incorrect named XCFramework mapping");
     check(bar.name == "Bar" && bar.path == "Vendor/Bar.xcframework" &&
-          bar.verification_zip.empty(), "incorrect archive XCFramework mapping");
+          bar.verification_zip.empty() && bar.archive_headers.empty(), "incorrect archive XCFramework mapping");
+    const auto &baz = mappings.binaries.at("file:prebuilt/Release/libbaz.a");
+    check(baz.name == "Baz" && baz.path == "Vendor/Baz.xcframework" &&
+          baz.archive_headers == "prebuilt/include" && baz.url.empty(), "incorrect local packaging mapping");
 }
 
 void remote_metadata() {
@@ -86,6 +90,16 @@ void invalid_maps() {
             "path must stay inside the package");
     rejects(R"({"file:prebuilt/libfoo.so":{"binaryTarget":{"path":"Vendor/Foo.xcframework"}}})",
             "require an archive path");
+    rejects(R"({"Foo::Archive":{"binaryTarget":{"path":"Vendor/Foo.xcframework","archiveHeaders":"include"}}})",
+            "requires a project-relative file:");
+    rejects(R"({"file:/opt/libfoo.a":{"binaryTarget":{"path":"Vendor/Foo.xcframework","archiveHeaders":"include"}}})",
+            "requires a project-relative file:");
+    rejects(R"({"file:prebuilt/libfoo.a":{"binaryTarget":{"path":"Vendor/Foo.xcframework","archiveHeaders":true}}})",
+            "requires a project-relative file:");
+    rejects(R"({"file:prebuilt/libfoo.a":{"binaryTarget":{"path":"Vendor/Foo.xcframework","archiveHeaders":"../headers"}}})",
+            "must name a canonical directory inside the project");
+    rejects(R"({"file:prebuilt/libfoo.a":{"binaryTarget":{"path":"Vendor/Foo.xcframework","archiveHeaders":"include","url":"https://example.test/Foo.zip"}}})",
+            "requires a project-relative file:");
     rejects(std::string(32 * 1024 + 1, ' '), "at most 32 KiB");
 }
 

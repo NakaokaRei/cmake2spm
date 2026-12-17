@@ -292,8 +292,19 @@ PackageMappings read_package_map(const fs::path &path) {
                 if (component == "." || component == ".." || component.empty() ||
                     !std::regex_match(component.string(), std::regex("[A-Za-z0-9_. -]+")))
                     fail("--package-map binaryTarget path must stay inside the package.");
-            BinaryMapping mapping{module, bundle, {}, {}, {}};
-            if (binary.size() != 1) {
+            BinaryMapping mapping{module, bundle, {}, {}, {}, {}};
+            if (binary.contains("archiveHeaders")) {
+                if (!raw_archive || fs::path(name.substr(5)).is_absolute() || binary.size() != 2 ||
+                    !binary.at("archiveHeaders").is_string())
+                    fail("archiveHeaders requires a project-relative file: archive and a local binaryTarget path.");
+                mapping.archive_headers = binary.at("archiveHeaders").get<std::string>();
+                if (mapping.archive_headers.empty() || mapping.archive_headers.is_absolute())
+                    fail("archiveHeaders must name a project-relative public header directory.");
+                for (const auto &part : mapping.archive_headers)
+                    if (part == "." || part == ".." || part.empty() ||
+                        !std::regex_match(part.string(), std::regex("[A-Za-z0-9_. -]+")))
+                        fail("archiveHeaders must name a canonical directory inside the project.");
+            } else if (binary.size() != 1) {
                 if (binary.size() != 4 || !binary.contains("url") || !binary.at("url").is_string() ||
                     !binary.contains("checksum") || !binary.at("checksum").is_string() ||
                     !binary.contains("verificationZip") || !binary.at("verificationZip").is_string())
