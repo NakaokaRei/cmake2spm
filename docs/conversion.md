@@ -131,6 +131,11 @@ Release-only optimization flags. Passing tests does not prove ABI or build-flag
 parity with the original CMake build. Run it only on CMake projects you trust,
 because configure executes project code.
 
+If an in-tree include path is missing or points to a file instead of a
+directory, the error identifies the converted target and the relative path.
+For a compile definition whose value cannot be translated, the error names
+the target and macro without printing its value. Neither case is silently ignored.
+
 For C targets, ISO C90, C99, C11 and C17 map to `.c90`, `.c99`, `.c11` and `.c17`;
 explicit GNU modes map to `.gnu90`, `.gnu99`, `.gnu11` and `.gnu17`. Equivalent C90 spellings such as
 `-std=gnu89` are normalized. SwiftPM uses one C mode for the entire package:
