@@ -15,6 +15,13 @@ def run(*args, **kwargs):
     return subprocess.run(args, check=True, text=True, **kwargs)
 
 
+def write_archive(destination, obj):
+    # Linux only checks archive members, not linkage. GNU ar can store Mach-O
+    # objects unmodified when asked not to generate an ELF symbol index.
+    mode = "rcs" if platform.system() == "Darwin" else "rcS"
+    run("ar", mode, str(destination), str(obj))
+
+
 def verify(work):
     source = work / "source"
     headers = source / "archive-headers"
@@ -36,7 +43,7 @@ def verify(work):
         c_file.write_text(f"int archive_answer(void) {{ return {value}; }}\n")
         obj = work / "archive.o"
         run("clang", "-target", "arm64-apple-macos11", "-c", str(c_file), "-o", str(obj))
-        run("ar" if platform.system() == "Darwin" else "llvm-ar", "rcs", str(out / "libArchive.a"), str(obj))
+        write_archive(out / "libArchive.a", obj)
     (source / "CMakeLists.txt").write_text(r'''
 cmake_minimum_required(VERSION 4.5)
 project(InferredArchive LANGUAGES C)
@@ -86,7 +93,7 @@ endif()
     obj = work / "wrong-sdk.o"
     run("clang", "-target", "arm64-apple-ios16", "-c", str(work / "archive.c"), "-o", str(obj))
     debug_archive.unlink()
-    run("ar" if platform.system() == "Darwin" else "llvm-ar", "rcs", str(debug_archive), str(obj))
+    write_archive(debug_archive, obj)
     rejected("Mach-O platform does not match the CMake macOS destination.", "-DCMAKE_BUILD_TYPE=Debug",
              "-DCMAKE_C_FLAGS_DEBUG=")
     debug_archive.write_bytes(original_debug)
