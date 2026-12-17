@@ -1,0 +1,82 @@
+"""Keep CMake-only directories while excluding them from SwiftPM's scan."""
+from pathlib import Path
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def write(folder, relative, contents):
+    path = folder / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(contents)
+    return path
+
+
+def swift_build(package, *options):
+    return subprocess.run(['swift', 'build', '--package-path', package, *options],
+                          text=True, capture_output=True)
+
+
+def run(*args):
+    result = subprocess.run(args, text=True, capture_output=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+    return result.stdout
+
+
+def reject(expected, *args):
+    result = subprocess.run(args, text=True, capture_output=True)
+    assert result.returncode != 0 and expected in result.stderr, result.stdout + result.stderr
+
+
+def verify(work):
+    source = work / 'CMakeReader'
+    write(source, 'CMakeLists.txt', """cmake_minimum_required(VERSION 4.2)
+project(Reader LANGUAGES C)
+add_subdirectory(vendor)
+add_library(Reader STATIC src/reader.c)
+target_include_directories(Reader PUBLIC include)
+""")
+    write(source, 'vendor/CMakeLists.txt', '# Required during configure.\n')
+    relative = 'vendor/locales/en.lproj/Localizable.strings'
+    contents = '"title" = "example";\n'
+    write(source, relative, contents)
+    write(source, 'include/Reader.h', 'int read_value(void);\n')
+    write(source, 'src/reader.c', 'int read_value(void) { return 42; }\n')
+    write(source, 'data/cfg.txt', 'unchanged\n')
+    opts = [ROOT / 'build/cmake2spm', source, 'Reader', '--headers', 'include']
+    unusable = work / 'Unusable'
+    run(*opts, '--stage-dir', unusable)
+    result = swift_build(unusable)
+    assert result.returncode != 0 and 'defaultLocalization' in result.stderr, result.stderr
+    reject('add_subdirectory', *opts, '--stage-exclude', 'vendor', '--print-manifest')
+
+    staged = work / 'Staged'
+    extra = ['--target-exclude', 'vendor', '--resource', 'data/cfg.txt']
+    preview = run(*opts, *extra, '--print-manifest')
+    run(*opts, *extra, '--stage-dir', staged)
+    assert (staged / 'Package.swift').read_text() == preview
+    assert '"vendor"' in preview and 'defaultLocalization' not in preview
+    assert (staged / relative).read_text() == contents
+    assert (staged / 'SwiftPMResources/Data/data/cfg.txt').read_text() == 'unchanged\n'
+    (staged / 'CMakeLists.txt').unlink()
+    for config in ('debug', 'release'):
+        result = swift_build(staged, '-c', config)
+        assert result.returncode == 0, result.stdout + result.stderr
+
+    for directory, problem in [('include', 'header search directory'),
+                               ('src', 'compiled source'), ('../', 'project-relative directory'),
+                               ('missing', 'project-relative directory')]:
+        bad = work / 'Rejected'
+        reject(problem, *opts, '--target-exclude', directory, '--stage-dir', bad)
+        assert not bad.exists()
+    reject('runtime resource', *opts, '--resource', 'data/cfg.txt',
+           '--target-exclude', 'data', '--print-manifest')
+    reject('target exclusion', *opts, '--target-exclude', 'vendor',
+           '--target-exclude', 'vendor/locales', '--print-manifest')
+    reject('requires staged conversion', *opts, '--target-exclude', 'vendor')
+    print('PASS: SwiftPM target exclusions retain CMake inputs and reject overlapping build files')
+
+
+with tempfile.TemporaryDirectory(prefix='cmake2spm-target-exclude-') as scratch:
+    verify(Path(scratch).resolve())

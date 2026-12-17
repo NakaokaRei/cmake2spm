@@ -26,6 +26,6 @@ std::string render_manifest(const fs::path &root, const std::string &module_name
                             const std::string &c_dialect, const std::string &cxx_standard,
                             const PackageMappings &mappings, const Strings &resources,
                             const std::string &macos_minimum, bool has_configured_resources = false,
-                            const Strings &product_ids = {});
+                            const Strings &product_ids = {}, const Strings &target_excludes = {});
 
 } // namespace cmake2spm

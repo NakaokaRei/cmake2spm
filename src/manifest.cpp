@@ -20,7 +20,7 @@ std::string render_manifest(const fs::path &root, const std::string &module_name
                             const std::string &c_dialect, const std::string &cxx_standard,
                             const PackageMappings &mappings, const Strings &resources,
                             const std::string &macos_minimum, bool has_configured_resources,
-                            const Strings &product_ids) {
+                            const Strings &product_ids, const Strings &target_excludes) {
     const bool has_resources = has_configured_resources || !resources.empty();
     const auto name = swift(module_name);
     const auto resource_name = swift(module_name + "Resources");
@@ -60,11 +60,13 @@ std::string render_manifest(const fs::path &root, const std::string &module_name
         if (!target.dependencies.empty())
             output << "            dependencies: [" << join(target.dependencies) << "],\n";
         output << "            path: \".\",\n";
+        Strings excluded;
         if (has_resources) {
-            Strings excluded{swift(resource_target_directory)};
+            excluded.push_back(swift(resource_target_directory));
             for (const auto &file : resources) excluded.push_back(swift(file));
-            output << "            exclude: [" << join(excluded) << "],\n";
         }
+        for (const auto &path : target_excludes) excluded.push_back(swift(path));
+        if (!excluded.empty()) output << "            exclude: [" << join(excluded) << "],\n";
         output << "            sources: [" << join(target.sources) << "],\n";
         if (!target.executable)
             output << "            publicHeadersPath: " << swift(target.headers.lexically_relative(root).generic_string()) << ",\n";
