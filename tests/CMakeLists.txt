@@ -7,7 +7,7 @@ set_target_properties(cmake2spm_manifest_tests PROPERTIES CXX_STANDARD 17 CXX_ST
 target_include_directories(cmake2spm_manifest_tests PRIVATE ../src/include)
 target_link_libraries(cmake2spm_manifest_tests PRIVATE nlohmann_json::nlohmann_json)
 
-foreach(case IN ITEMS static_library executable binary_resources invalid_string)
+foreach(case IN ITEMS static_library executable multiple_products binary_resources invalid_string)
     add_test(NAME manifest.${case} COMMAND cmake2spm_manifest_tests ${case})
 endforeach()
 

@@ -22,6 +22,35 @@ the staged-mode regular-files-only rules, so ordinary configure writes
 do not alter your checkout. **This is not a sandbox:** use only trusted
 CMake projects.
 
+## Generate multiple products
+
+```sh
+cmake2spm ./sdk Reader Writer --stage-dir ./SDKSelected
+cmake2spm ./sdk --stage-dir ./SDKAll
+```
+
+Each selected CMake target becomes one SwiftPM product. Shared dependencies
+appear once in `targets`; a dependency becomes a product only if selected.
+The package name comes from CMake's top-level `project()`. Order of the input
+names does not change the manifest.
+
+With no names, the converter selects project-owned static libraries,
+standalone shared libraries and executables from the configured CMake graph.
+It does not expose custom, imported, interface or object targets as products.
+An unsupported dependency of a selected target is an error, not something the
+converter silently drops. Disable targets you do not need with the project's
+own CMake options, or select an explicit subset.
+
+This mode uses CMake 4.5+, infers a single checked-in public include directory
+per library when present, and does not accept target-specific flags such as
+`--headers`, `--package-map` or `--resource`. Libraries with no public
+include directory expose an empty Clang module. Shared libraries must be
+standalone. Executable links must meet the same static-chain restrictions as
+single-target conversion. SwiftPM cannot assign one compiled source to several
+targets in this layout or specify conflicting C/C++ dialects at the package
+level. Select a subset when the CMake project builds several variants from
+the same source files.
+
 ## Preview the manifest
 
 ```sh
@@ -71,8 +100,8 @@ version or a Debug/Release setting. When CMake selects the GNU C++17 dialect
 
 ## Supported subset
 
-The converter uses one evaluated CMake configuration and supports a single
-static library product with its in-tree static link dependencies, or a
+In single-target mode the converter uses one evaluated CMake configuration
+and supports one static library product with its in-tree static link dependencies, or a
 standalone shared library on macOS and Linux. SwiftPM builds the latter as
 a `.dynamic` product, with SwiftPM's naming and install metadata (not CMake's
 `OUTPUT_NAME` or versioned soname). Custom link flags and explicit dependencies
