@@ -77,8 +77,16 @@ void run_xcodebuild(Strings args) {
     for (auto &arg : args) argv.push_back(arg.data());
     argv.push_back(nullptr);
     pid_t pid = 0;
-    if (const int status = posix_spawn(&pid, argv[0], nullptr, nullptr, argv.data(), environ); status)
-        fail("Cannot start xcodebuild: " + std::to_string(status));
+    // Manifest previews reserve stdout for Package.swift.
+    posix_spawn_file_actions_t actions;
+    const int setup = posix_spawn_file_actions_init(&actions);
+    if (setup) fail("Cannot initialize xcodebuild output redirection: " + std::to_string(setup));
+    const int redirect = posix_spawn_file_actions_adddup2(&actions, STDERR_FILENO, STDOUT_FILENO);
+    const int result = redirect == 0
+        ? posix_spawn(&pid, argv[0], &actions, nullptr, argv.data(), environ)
+        : redirect;
+    posix_spawn_file_actions_destroy(&actions);
+    if (result) fail("Cannot start xcodebuild: " + std::to_string(result));
     int status = 0;
     while (waitpid(pid, &status, 0) < 0) {
         if (errno != EINTR) os_error("wait for xcodebuild");

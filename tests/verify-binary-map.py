@@ -318,8 +318,9 @@ target_include_directories(raw-fixture PUBLIC include)
     assert not (staged / "utility-ran").exists() and not (parent / "utility-ran").exists()
     shutil.rmtree(staged / "Prebuilt")
     if pack:
-        preview = run(*command, "--print-manifest", capture_output=True).stdout
-        assert preview == manifest and not (parent / "Vendor").exists()
+        preview = run(*command, "--print-manifest", capture_output=True)
+        assert preview.stdout == manifest, "Preview stdout must contain only the staged manifest."
+        assert not (parent / "Vendor").exists(), "Preview must not write to the source tree."
         packed = staged / "Vendor/RawNumber.xcframework"
         info = plistlib.loads((packed / "Info.plist").read_bytes())["AvailableLibraries"]
         assert len(info) == 1 and info[0]["SupportedPlatform"] == "macos", info
