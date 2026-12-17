@@ -106,7 +106,9 @@ public Swift module or guess which headers to select.
 Resources work with local static-library graphs or one standalone shared
 library. For a shared library, SwiftPM still emits a `.dynamic` product; the
 resource bundle is exposed by a separate Swift library product. Shared-library
-link graphs remain unsupported.
+link graphs remain unsupported. Resources can be combined with an explicit local
+`--generated-header` or `--prebuilt-header`; their existing validation rules
+still apply.
 
 For a local static library and its in-project static dependencies,
 repeat `--resource FILE` in staged mode to
