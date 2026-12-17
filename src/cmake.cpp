@@ -6,6 +6,7 @@
 #include <cerrno>
 #include <cctype>
 #include <fstream>
+#include <regex>
 #include <system_error>
 
 #include <spawn.h>
@@ -414,6 +415,75 @@ Strings split_flags(const std::string &flags) {
     return result;
 }
 
+std::optional<IosDestination> read_inferred_ios_destination(const fs::path &build) {
+    std::ifstream cache(build / "CMakeCache.txt");
+    if (!cache) fail("Missing CMake cache for XCFramework destination.");
+    std::map<std::string, std::string> values;
+    for (std::string line; std::getline(cache, line);) {
+        if (line.empty() || line[0] == '#' || line[0] == '/') continue;
+        const auto colon = line.find(':'), equals = line.find('=');
+        if (colon < equals && equals != std::string::npos)
+            values[line.substr(0, colon)] = line.substr(equals + 1);
+    }
+    const auto &system = values["CMAKE_SYSTEM_NAME"];
+    const auto &requested_sdk = values["CMAKE_OSX_SYSROOT"];
+    if (system != "iOS" && requested_sdk != "iphoneos" && requested_sdk != "iphonesimulator") return std::nullopt;
+#if !defined(__APPLE__) || !defined(__aarch64__)
+    fail("Automatic iOS XCFramework packaging requires Apple Silicon and Xcode.");
+#else
+    const fs::path requested_root = requested_sdk;
+    auto sdk = requested_sdk;
+    if (requested_root.is_absolute()) {
+        const auto name = requested_root.filename().string();
+        if (std::regex_match(name, std::regex(R"(iPhoneOS([0-9.]+)?[.]sdk)"))) sdk = "iphoneos";
+        if (std::regex_match(name, std::regex(R"(iPhoneSimulator([0-9.]+)?[.]sdk)"))) sdk = "iphonesimulator";
+    }
+    if (system != "iOS" || (sdk != "iphoneos" && sdk != "iphonesimulator") ||
+        values["CMAKE_OSX_ARCHITECTURES"] != "arm64")
+        fail("Automatic iOS packaging requires CMAKE_SYSTEM_NAME=iOS, one arm64 architecture, and iphoneos or iphonesimulator.");
+    static const std::regex deployment(R"([1-9][0-9]?\.[0-9]{1,2}(\.[0-9]{1,2})?)");
+    const auto &minimum = values["CMAKE_OSX_DEPLOYMENT_TARGET"];
+    if (!std::regex_match(minimum, deployment))
+        fail("Automatic iOS packaging requires an explicit CMAKE_OSX_DEPLOYMENT_TARGET.");
+    for (const auto *key : {"CMAKE_TOOLCHAIN_FILE", "CMAKE_SYSROOT", "CMAKE_SYSROOT_COMPILE", "CMAKE_SYSROOT_LINK",
+                            "CMAKE_C_COMPILER_TARGET", "CMAKE_CXX_COMPILER_TARGET"})
+        if (!values[key].empty()) fail("Automatic iOS packaging does not support overriding " + std::string(key) + ".");
+    unsigned systems = 0;
+    for (const auto &entry : fs::directory_iterator(build / "CMakeFiles")) {
+        if (!std::regex_match(entry.path().filename().string(), std::regex(R"([0-9]+\.[0-9]+\.[0-9]+([-A-Za-z0-9.]*)?)")))
+            continue;
+        std::ifstream input(entry.path() / "CMakeSystem.cmake");
+        if (!input) continue;
+        std::set<std::string> evaluations;
+        for (std::string line; std::getline(input, line);) evaluations.insert(line);
+        if (!evaluations.count("set(CMAKE_SYSTEM_NAME \"iOS\")") ||
+            !evaluations.count("set(CMAKE_HOST_SYSTEM_NAME \"Darwin\")"))
+            fail("The evaluated CMake destination is not iOS on macOS.");
+        ++systems;
+    }
+    if (systems != 1) fail("Expected one evaluated iOS CMake system file.");
+    const TempDirectory temp;
+    const auto script = temp.path / "sdk.cmake", output = temp.path / "sdk-path";
+    create_file(script, R"cmake(
+execute_process(COMMAND /usr/bin/xcrun --sdk "${SDK}" --show-sdk-path
+    RESULT_VARIABLE status OUTPUT_VARIABLE path OUTPUT_STRIP_TRAILING_WHITESPACE)
+if(NOT status STREQUAL "0" OR NOT IS_ABSOLUTE "${path}" OR NOT IS_DIRECTORY "${path}")
+    message(FATAL_ERROR "Unable to identify the selected Xcode SDK")
+endif()
+file(WRITE "${OUTPUT}" "${path}")
+)cmake");
+    run({"cmake", "-DSDK=" + sdk, "-DOUTPUT=" + output.string(), "-P", script.string()}, true);
+    std::ifstream result(output);
+    std::string path;
+    if (!std::getline(result, path) || result.peek() != std::ifstream::traits_type::eof())
+        fail("Expected the canonical path to one Xcode SDK.");
+    const auto sdk_root = fs::canonical(path);
+    if (requested_root.is_absolute() && fs::canonical(requested_root) != sdk_root)
+        fail("The CMake SDK path does not match the selected Xcode SDK.");
+    return IosDestination{sdk_root, minimum, sdk == "iphonesimulator"};
+#endif
+}
+
 void strip_native_arch(Strings &flags) {
     const auto arch = std::find(flags.begin(), flags.end(), "-arch");
     if (arch == flags.end()) return;
@@ -425,6 +495,42 @@ void strip_native_arch(Strings &flags) {
         (machine != "arm64" && machine != "x86_64") || *(arch + 1) != machine)
         fail("Cross-architecture or universal CMake compilation is not supported.");
     flags.erase(arch, arch + 2);
+}
+
+void strip_verified_ios_flags(Strings &flags, const fs::path &sdk_root,
+                              const std::string &minimum, bool simulator) {
+    const auto deployment = (simulator ? std::string("-mios-simulator-version-min=")
+                                       : std::string("-miphoneos-version-min=")) + minimum;
+    bool arch = false, sdk = false, version = false;
+    Strings remaining;
+    for (size_t i = 0; i < flags.size(); ++i) {
+        const auto &flag = flags[i];
+        if (flag == "-arch") {
+            if (arch || i + 1 == flags.size() || flags[++i] != "arm64")
+                fail("Expected one arm64 architecture in the iOS CMake compile flags.");
+            arch = true;
+        } else if (flag == "-isysroot") {
+            if (sdk || i + 1 == flags.size())
+                fail("Expected one SDK path in the iOS CMake compile flags.");
+            const fs::path path = flags[++i];
+            std::error_code ec;
+            if (!path.is_absolute() || fs::canonical(path, ec) != sdk_root || ec)
+                fail("The iOS compile sysroot does not match the selected Xcode SDK.");
+            sdk = true;
+        } else if (flag == deployment) {
+            if (version) fail("Multiple iOS deployment flags in the CMake compile group.");
+            version = true;
+        } else if (flag == "-target" || flag.rfind("-target=", 0) == 0 ||
+                   flag == "--target" || flag.rfind("--target=", 0) == 0 ||
+                   (flag.rfind("-m", 0) == 0 && flag.find("-version-min") != std::string::npos)) {
+            fail("Unexpected target or deployment override in the iOS CMake compile flags: " + flag);
+        } else {
+            remaining.push_back(flag);
+        }
+    }
+    if (!arch || !sdk || !version)
+        fail("Expected architecture, SDK and deployment flags in the iOS CMake compile group.");
+    flags = std::move(remaining);
 }
 
 void validate_shared_link(const Json &link) {

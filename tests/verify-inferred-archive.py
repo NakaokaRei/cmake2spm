@@ -142,5 +142,105 @@ let package = Package(name: "Smoke", dependencies: [.package(path: "../stage")],
     print("PASS: inferred XCFramework builds without a mapping file in Debug and Release", flush=True)
 
 
+def verify_ios(work):
+    work.mkdir()
+    fixture = work / "fixture"
+    (fixture / "include").mkdir(parents=True)
+    (fixture / "archive-headers").mkdir()
+    (fixture / "include" / "Wrapper.h").write_text("int wrapper_value(void);\n")
+    (fixture / "archive-headers" / "Public.h").write_text("int archive_answer(void);\n")
+    (fixture / "archive-headers" / "module.modulemap").write_text(
+        'module ArchiveSDK { header "Public.h" export * }\n')
+    (fixture / "wrapper.c").write_text(
+        "#include <Public.h>\nint wrapper_value(void) { return archive_answer(); }\n")
+    (fixture / "CMakeLists.txt").write_text(r"""
+cmake_minimum_required(VERSION 4.5)
+project(InferredIos LANGUAGES C)
+add_library(Dependency::Archive STATIC IMPORTED)
+set_target_properties(Dependency::Archive PROPERTIES
+    IMPORTED_LOCATION "${CMAKE_CURRENT_SOURCE_DIR}/libArchive.a" SYSTEM FALSE)
+target_sources(Dependency::Archive INTERFACE FILE_SET HEADERS
+    BASE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/archive-headers"
+    FILES "${CMAKE_CURRENT_SOURCE_DIR}/archive-headers/Public.h")
+add_library(Wrapper STATIC wrapper.c)
+target_include_directories(Wrapper PUBLIC include)
+target_link_libraries(Wrapper PRIVATE Dependency::Archive)
+""")
+    archive_sources = work / "archive.c"
+    archive_sources.write_text("int archive_answer(void) { return 42; }\n")
+    archives = {}
+    destinations = (("iphoneos", "arm64-apple-ios16.0", "ios-arm64"),
+                    ("iphonesimulator", "arm64-apple-ios16.0-simulator", "ios-arm64-simulator"))
+    for sdk, triple, _ in destinations:
+        slot = work / sdk
+        slot.mkdir()
+        obj = slot / "archive.o"
+        run("xcrun", "--sdk", sdk, "clang", "-target", triple, "-c", archive_sources, "-o", obj)
+        archives[sdk] = slot / "libArchive.a"
+        write_archive(archives[sdk], obj)
+    shim = work / "blocked" / "cmake"
+    shim.parent.mkdir()
+    shim.write_text("#!/bin/sh\necho 'unexpected CMake at consumption time' >&2\nexit 97\n")
+    shim.chmod(0o755)
+    consumer_env = {**os.environ, "PATH": str(shim.parent) + os.pathsep + os.environ["PATH"]}
+    configure_env = {**os.environ, "CMAKE_GENERATOR": "Ninja"}
+    for sdk, triple, identifier in destinations:
+        slot = work / sdk
+        stage = slot / "generated"
+        other = next(name for name in archives if name != sdk)
+        lib = fixture / "libArchive.a"
+        cmd = [BIN, fixture, "Wrapper", "--headers", "include", "--auto-xcframework",
+               "-DCMAKE_SYSTEM_NAME=iOS", f"-DCMAKE_OSX_SYSROOT={sdk}",
+               "-DCMAKE_OSX_DEPLOYMENT_TARGET=16.0", "-DCMAKE_OSX_ARCHITECTURES=arm64",
+               "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_C_FLAGS_RELEASE="]
+
+        def reject(fragment, *overrides):
+            rejected = subprocess.run([*cmd, *overrides, "--stage-dir", stage],
+                                      env=configure_env, capture_output=True, text=True)
+            assert rejected.returncode and fragment in rejected.stderr, rejected.stdout + rejected.stderr
+            assert not stage.exists() and not (fixture / "SwiftPMBinaryArtifacts").exists()
+
+        shutil.copyfile(archives[other], lib)
+        reject("Mach-O platform does not match")
+        shutil.copyfile(archives[sdk], lib)
+        reject("Mach-O deployment target exceeds", "-DCMAKE_OSX_DEPLOYMENT_TARGET=15.9")
+        run(*cmd, "--stage-dir", stage, env=configure_env)
+        manifest = (stage / "Package.swift").read_text()
+        relative = "SwiftPMBinaryArtifacts/ArchiveSDK.xcframework"
+        assert 'platforms: [.iOS("16.0")]' in manifest
+        assert f'.binaryTarget(name: "ArchiveSDK", path: "{relative}")' in manifest
+        bundle = stage / relative
+        info, = plistlib.loads((bundle / "Info.plist").read_bytes())["AvailableLibraries"]
+        assert info["LibraryIdentifier"] == identifier, info
+        assert (bundle / identifier / info["LibraryPath"]).read_bytes() == lib.read_bytes()
+        (stage / "CMakeLists.txt").unlink()
+        (stage / "libArchive.a").unlink()
+        shutil.rmtree(stage / "archive-headers")
+
+        consumer = slot / "consumer"
+        src = consumer / "Sources" / "Smoke"
+        src.mkdir(parents=True)
+        (consumer / "Package.swift").write_text('''// swift-tools-version: 5.9
+import PackageDescription
+let package = Package(name: "Smoke", platforms: [.iOS("16.0")],
+    dependencies: [.package(path: "../generated")],
+    targets: [.executableTarget(name: "Smoke",
+        dependencies: [.product(name: "Wrapper", package: "generated")])])
+''')
+        (src / "main.swift").write_text("import Wrapper\nprecondition(wrapper_value() == 42)\n")
+        sdk_root = run("xcrun", "--sdk", sdk, "--show-sdk-path", capture_output=True).stdout.strip()
+        for mode in ("debug", "release"):
+            sw = ["swift", "build", "--package-path", consumer, "-c", mode, "--sdk", sdk_root,
+                  "--triple", triple]
+            run(*sw, env=consumer_env)
+            output = Path(run(*sw, "--show-bin-path", env=consumer_env, capture_output=True).stdout.strip()) / "Smoke"
+            assert output.is_file() and output.read_bytes()[:4] == b"\xcf\xfa\xed\xfe", output
+        print(f"PASS: inferred {sdk} XCFramework without a map; SwiftPM consumer linked in Debug and Release",
+              flush=True)
+
+
 with tempfile.TemporaryDirectory(prefix="cmake2spm-inferred-archive-") as directory:
-    verify(Path(directory).resolve())
+    workspace = Path(directory).resolve()
+    verify(workspace)
+    if platform.system() == "Darwin" and platform.machine() == "arm64":
+        verify_ios(workspace / "ios")

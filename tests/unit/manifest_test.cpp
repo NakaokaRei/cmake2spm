@@ -107,6 +107,18 @@ void binary_resources() {
           "resources should be staged in a separate product");
 }
 
+void ios_deployment() {
+    const auto target = library();
+    const auto ios = render_manifest(root, target.name, {{target.name, target}}, target,
+                                     "c17", "", {}, {}, "", false, {}, {}, "16.0");
+    check(ios.find(R"(platforms: [.iOS("16.0")])") != std::string::npos,
+          "missing explicit iOS deployment minimum");
+    const auto both = render_manifest(root, target.name, {{target.name, target}}, target,
+                                      "c17", "", {}, {}, "13.0", false, {}, {}, "16.0");
+    check(both.find(R"(platforms: [.macOS("13.0"), .iOS("16.0")])") != std::string::npos,
+          "missing macOS plus iOS deployment minimums");
+}
+
 void invalid_string() {
     try {
         swift("unsafe\"file.cpp");
@@ -127,6 +139,7 @@ int main(int argc, char **argv) {
         else if (name == "executable") executable();
         else if (name == "multiple_products") multiple_products();
         else if (name == "binary_resources") binary_resources();
+        else if (name == "ios_deployment") ios_deployment();
         else if (name == "invalid_string") invalid_string();
         else return 2;
     } catch (const std::exception &error) {

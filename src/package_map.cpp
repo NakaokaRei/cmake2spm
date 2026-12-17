@@ -59,7 +59,9 @@ std::uint32_t field32(const std::string& s, std::size_t at) {
     return r;
 }
 
-std::uint32_t object_platform(std::ifstream& stream, Offset at, Offset size, const std::string& member) {
+struct ObjectBuildVersion { std::uint32_t platform, minimum; };
+
+ObjectBuildVersion object_build_version(std::ifstream& stream, Offset at, Offset size, const std::string& member) {
     const auto reject = [&](const char* why) { fail(member + ": " + why); };
     if (size < 32) reject("truncated Mach-O header");
     auto h = read_at(stream, at, 32);
@@ -72,7 +74,7 @@ std::uint32_t object_platform(std::ifstream& stream, Offset at, Offset size, con
     if (end > size - 32 || count > end / 8) reject("invalid load command table");
     Offset cursor = 0;
     unsigned modern = 0;
-    std::uint32_t platform = 0;
+    ObjectBuildVersion build{};
     for (std::uint32_t i = 0; i < count; ++i) {
         if (end - cursor < 8) reject("truncated load command");
         const auto header = read_at(stream, at + 32 + cursor, 8);
@@ -83,18 +85,19 @@ std::uint32_t object_platform(std::ifstream& stream, Offset at, Offset size, con
             if (++modern != 1 || bytes < 24) reject("ambiguous LC_BUILD_VERSION");
             const auto version = read_at(stream, at + 32 + cursor, 24);
             if (Offset(field32(version, 20)) * 8 + 24 != bytes) reject("invalid LC_BUILD_VERSION tool table");
-            platform = field32(version, 8);
+            build = {field32(version, 8), field32(version, 12)};
         }
         if (kind == 0x24 || kind == 0x25 || kind == 0x2f || kind == 0x30)
             reject("legacy deployment record is not supported");
         cursor += bytes;
     }
     if (cursor != end || modern != 1) reject("missing or incomplete LC_BUILD_VERSION");
-    if (platform != 1 && platform != 2 && platform != 7) reject("unsupported Mach-O platform");
-    return platform;
+    if (build.platform != 1 && build.platform != 2 && build.platform != 7) reject("unsupported Mach-O platform");
+    return build;
 }
 
-std::uint32_t archive_platform(const fs::path& path, std::optional<std::uint32_t> expected = {}) {
+std::uint32_t archive_platform(const fs::path& path, std::optional<std::uint32_t> expected = {},
+                               std::optional<std::uint32_t> deployment_ceiling = {}) {
     if (path.extension() != ".a" || !fs::is_regular_file(path) || path != fs::weakly_canonical(path))
         fail("Expected a canonical thin static archive.");
     const Offset size = std::filesystem::file_size(path);
@@ -134,12 +137,14 @@ std::uint32_t archive_platform(const fs::path& path, std::optional<std::uint32_t
                            name == "__.SYMDEF_64" || name == "__.SYMDEF_64 SORTED";
         if (index && objects) fail("Darwin symbol index must precede objects");
         if (!index) {
-            const auto current = object_platform(stream, pos + skip, member_size - skip, name);
-            if (expected && current != *expected)
+            const auto current = object_build_version(stream, pos + skip, member_size - skip, name);
+            if (expected && current.platform != *expected)
                 fail(name + ": Mach-O platform does not match the requested destination");
-            if (objects && current != platform)
+            if (deployment_ceiling && (!current.minimum || current.minimum > *deployment_ceiling))
+                fail(name + ": Mach-O deployment target exceeds or does not declare the requested minimum");
+            if (objects && current.platform != platform)
                 fail(name + ": archive contains mixed Mach-O platforms");
-            platform = current;
+            platform = current.platform;
             ++objects;
         }
         pos += member_size;
@@ -162,10 +167,20 @@ AppleBinaryPlatform detect_thin_apple_archive_platform(const fs::path &archive) 
     fail("Unsupported Mach-O platform.");
 }
 
-void verify_thin_apple_archive(const fs::path &archive, AppleBinaryPlatform platform) {
+void verify_thin_apple_archive(const fs::path &archive, AppleBinaryPlatform platform,
+                               const std::string &deployment_minimum) {
     const auto id = platform == AppleBinaryPlatform::macos ? 1u :
                     platform == AppleBinaryPlatform::ios_device ? 2u : 7u;
-    (void)archive_platform(archive, id);
+    std::optional<std::uint32_t> ceiling;
+    if (!deployment_minimum.empty()) {
+        static const std::regex version(R"(([1-9][0-9]?)\.([0-9]{1,2})(\.([0-9]{1,2}))?)");
+        std::smatch parts;
+        if (!std::regex_match(deployment_minimum, parts, version))
+            fail("Expected an explicit MAJOR.MINOR[.PATCH] Apple deployment target.");
+        ceiling = (std::stoul(parts[1].str()) << 16) | (std::stoul(parts[2].str()) << 8) |
+                  (parts[4].matched ? std::stoul(parts[4].str()) : 0u);
+    }
+    (void)archive_platform(archive, id, ceiling);
 }
 
 std::string macos_binary_architecture(const fs::path &build) {

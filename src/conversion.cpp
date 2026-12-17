@@ -280,7 +280,13 @@ void convert(const Options &o) {
             fail("A file: mapping must name one existing canonical archive.");
     }
     const bool auto_artifact = !o.artifact_triple.empty();
-    const auto binary_arch = binaries.empty() && !o.auto_xcframework ? std::string{} : macos_binary_architecture(build_root);
+    const auto ios = o.auto_xcframework ? read_inferred_ios_destination(build_root) : std::nullopt;
+    const auto binary_arch = ios ? std::string("arm64") :
+        (binaries.empty() && !o.auto_xcframework ? std::string{} : macos_binary_architecture(build_root));
+    const auto apple_platform = !ios ? AppleBinaryPlatform::macos :
+        ios->simulator ? AppleBinaryPlatform::ios_simulator : AppleBinaryPlatform::ios_device;
+    if (ios && !o.macos_minimum.empty())
+        fail("An iOS-only XCFramework cannot be combined with --macos-minimum.");
     std::map<fs::path, BinarySlice> binary_slices;
     struct ArchivePackInput { fs::path archive, headers; };
     std::map<fs::path, ArchivePackInput> archives_to_pack;
@@ -350,7 +356,7 @@ void convert(const Options &o) {
         const std::string opt = auto_artifact ? "--auto-artifactbundle" : "--auto-xcframework";
         if (cmake_root != root) fail(opt + " requires a top-level CMake project.");
         if (auto_artifact) require_native_linux_destination(build_root, o.artifact_triple);
-        else if (binary_arch != "arm64") fail(opt + " requires a standard macOS arm64 top-level CMake project.");
+        else if (binary_arch != "arm64") fail(opt + " requires a standard arm64 Apple destination.");
         const auto owner = read_reply(reply_file(reply, entries.at(selected_id)));
         const auto selected_links = owner.value("linkLibraries", Json::array());
         for (const auto &edge : selected_links) {
@@ -457,6 +463,9 @@ void convert(const Options &o) {
         const bool published = o.multiple_products && selected_products.count(id);
         result.name = !o.multiple_products && id == selected_id ? o.module_name : target.at("name").get<std::string>();
         const auto type = target.at("type").get<std::string>();
+        if (ios && (id != selected_id || type != "STATIC_LIBRARY" || object_edge ||
+                    populated(target, "objectDependencies") || populated(target, "archive")))
+            fail("Automatic iOS XCFramework packaging requires a single ordinary static CMake source target.");
         const FetchContentSource *origin = nullptr;
         if (has_fetch) {
             if (fetch_header_executable && (id != selected_id || type != "EXECUTABLE" ||
@@ -648,7 +657,8 @@ void convert(const Options &o) {
                     fail("Conflicting inputs for a generated XCFramework.");
                 else if (added) {
                     if (exists_any(bundle)) fail("archiveHeaders will not overwrite an existing XCFramework.");
-                    if (!binary.linux_artifact && detect_thin_apple_archive_platform(archive) != AppleBinaryPlatform::macos)
+                    if (ios) verify_thin_apple_archive(archive, apple_platform, ios->minimum);
+                    else if (!binary.linux_artifact && detect_thin_apple_archive_platform(archive) != AppleBinaryPlatform::macos)
                         fail("Mach-O platform does not match the CMake macOS destination.");
                 }
                 result.dependencies.push_back(swift(binary.name));
@@ -1159,7 +1169,8 @@ void convert(const Options &o) {
                 auto tokens = split_flags(fragment.at("fragment").get<std::string>());
                 flags.insert(flags.end(), tokens.begin(), tokens.end());
             }
-            strip_native_arch(flags);
+            if (ios) strip_verified_ios_flags(flags, ios->sdk_root, ios->minimum, ios->simulator);
+            else strip_native_arch(flags);
             if (is_cxx) {
                 // Preserve the explicit dialect instead of silently treating GNU C++ as ISO C++.
                 const auto iso_flag = "-std=c++" + standard;
@@ -1601,7 +1612,7 @@ void convert(const Options &o) {
         reject_exclusion(target.headers, "public header directory");
     const auto output = render_manifest(root, package_name, converted, primary, c_dialect, cxx_standard,
                                         mappings, o.resources, o.macos_minimum, !o.configured_resources.empty(),
-                                        product_ids, target_excludes);
+                                        product_ids, target_excludes, ios ? ios->minimum : std::string{});
     for (const auto &[bundle, inputs] : archives_to_pack) {
         fs::create_directories(bundle.parent_path());
         if (inferred_archive && inputs.archive == inferred_archive->archive) {
@@ -1615,7 +1626,7 @@ void convert(const Options &o) {
             if (auto_artifact)
                 pack_static_artifactbundle(bundle, o.artifact_triple, inputs.archive,
                                            fs::canonical(selected_headers.path), o.artifact_version);
-            else pack_static_xcframework(bundle, inputs.archive, fs::canonical(selected_headers.path), AppleBinaryPlatform::macos);
+            else pack_static_xcframework(bundle, inputs.archive, fs::canonical(selected_headers.path), apple_platform);
         } else pack_static_xcframework(bundle, inputs.archive, inputs.headers, AppleBinaryPlatform::macos);
     }
     if (o.print_manifest) {

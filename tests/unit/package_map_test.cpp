@@ -1,3 +1,4 @@
+#include "cmake.hpp"
 #include "files.hpp"
 #include "package_map.hpp"
 
@@ -103,6 +104,50 @@ void invalid_maps() {
     rejects(std::string(32 * 1024 + 1, ' '), "at most 32 KiB");
 }
 
+void ios_compile_flags() {
+    const TempDirectory temp;
+    const auto sdk = fs::canonical(temp.path);
+    const auto inputs = Strings{"-arch", "arm64", "-isysroot", sdk.string(),
+                                "-miphoneos-version-min=16.0", "-std=c++17", "-Wall"};
+    auto normalized = inputs;
+    strip_verified_ios_flags(normalized, sdk, "16.0", false);
+    check(normalized == Strings{"-std=c++17", "-Wall"}, "unrelated iOS flags must stay unchanged");
+    auto simulator = inputs;
+    simulator[4] = "-mios-simulator-version-min=16.0";
+    strip_verified_ios_flags(simulator, sdk, "16.0", true);
+    check(simulator == normalized, "iOS Simulator compiler settings were not consumed");
+    const auto reject_flags = [&](Strings flags, bool simulator, std::string_view expected) {
+        const auto before = flags;
+        try {
+            strip_verified_ios_flags(flags, sdk, "16.0", simulator);
+        } catch (const std::runtime_error &error) {
+            check(std::string_view(error.what()).find(expected) != std::string_view::npos, error.what());
+            check(flags == before, "rejected iOS compile flags must stay unchanged");
+            return;
+        }
+        throw std::runtime_error("invalid iOS compile settings accepted");
+    };
+    auto mutated = inputs;
+    mutated[1] = "x86_64";
+    reject_flags(mutated, false, "arm64");
+    mutated = inputs;
+    mutated[3] = sdk.parent_path().string();
+    reject_flags(mutated, false, "sysroot");
+    reject_flags(inputs, true, "deployment override");
+    mutated = inputs;
+    mutated[4] = "-miphoneos-version-min=15.0";
+    reject_flags(mutated, false, "deployment override");
+    mutated = inputs;
+    mutated.push_back("--target=arm64-apple-ios16-simulator");
+    reject_flags(mutated, false, "target or deployment override");
+    mutated = inputs;
+    mutated.push_back(inputs[4]);
+    reject_flags(mutated, false, "Multiple");
+    mutated = inputs;
+    mutated.erase(mutated.begin(), mutated.begin() + 2);
+    reject_flags(mutated, false, "Expected architecture");
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -113,6 +158,7 @@ int main(int argc, char **argv) {
         else if (name == "local_binaries") local_binaries();
         else if (name == "remote_metadata") remote_metadata();
         else if (name == "invalid_maps") invalid_maps();
+        else if (name == "ios_compile_flags") ios_compile_flags();
         else return 2;
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';

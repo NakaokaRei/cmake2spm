@@ -21,7 +21,8 @@ std::string render_manifest(const fs::path &root, const std::string &module_name
                             const std::string &c_dialect, const std::string &cxx_standard,
                             const PackageMappings &mappings, const Strings &resources,
                             const std::string &macos_minimum, bool has_configured_resources,
-                            const Strings &product_ids, const Strings &target_excludes) {
+                            const Strings &product_ids, const Strings &target_excludes,
+                            const std::string &ios_minimum) {
     const bool has_resources = has_configured_resources || !resources.empty();
     const auto name = swift(module_name);
     const auto resource_name = swift(module_name + "Resources");
@@ -33,8 +34,15 @@ std::string render_manifest(const fs::path &root, const std::string &module_name
            << "import PackageDescription\n\n"
            << "let package = Package(\n"
            << "    name: " << name << ",\n";
-    if (!macos_minimum.empty())
-        output << "    platforms: [.macOS(" << swift(macos_minimum) << ")],\n";
+    if (!macos_minimum.empty() || !ios_minimum.empty()) {
+        output << "    platforms: [";
+        if (!macos_minimum.empty()) output << ".macOS(" << swift(macos_minimum) << ")";
+        if (!ios_minimum.empty()) {
+            if (!macos_minimum.empty()) output << ", ";
+            output << ".iOS(" << swift(ios_minimum) << ")";
+        }
+        output << "],\n";
+    }
     output << "    products: [";
     const auto emit_product = [&](const Target &target) {
         const auto product = swift(target.name);

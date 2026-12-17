@@ -68,7 +68,7 @@ single-product behavior.
 | Argument | What it does |
 | --- | --- |
 | `--package-map FILE` | Map supported CMake imports to [SwiftPM products or XCFrameworks](dependencies.md#map-an-imported-cmake-target-to-a-swiftpm-product), including the documented binary payload cases. |
-| `--auto-xcframework` | [Infer and stage a local XCFramework](dependencies.md#infer-a-local-xcframework-without-a-package-map) from a directly linked CMake imported static archive. Requires macOS arm64 and a staged conversion or preview. |
+| `--auto-xcframework` | [Infer and stage a local XCFramework](dependencies.md#infer-a-local-xcframework-without-a-package-map) from a directly linked CMake imported static archive. Supports a single arm64 macOS, iOS device, or iOS Simulator slice. Requires Apple Silicon with Xcode and a staged conversion or preview. |
 | `--auto-artifactbundle TRIPLE --artifact-version VERSION` | [Infer and stage a local Linux artifact bundle](dependencies.md#infer-a-local-linux-artifact-bundle) from a directly linked CMake imported static archive. Requires a native GNU/Linux destination and staged conversion or preview. |
 | `--auto-fetchcontent` | Use CMake to acquire supported [pinned FetchContent payloads](dependencies.md#bundle-a-pinned-fetchcontent-source-dependency) and stage them for SwiftPM. |
 | `--fetchcontent-source NAME=DIR` | Point CMake at a [locally supplied dependency snapshot](dependencies.md#use-an-existing-snapshot-instead). Mutually exclusive with automatic fetching. |

@@ -179,6 +179,10 @@ def verify_selection(work, archives, native):
         assert archive.read_bytes() == archives[sdk].read_bytes()
         slots[mode] = archive
     for mode, other in [('ios', 'ios-simulator'), ('ios-simulator', 'ios')]:
+        run(SELECTOR, mode, slots[mode], '16.0')
+        too_new = subprocess.run([SELECTOR, mode, slots[mode], '15.9'],
+                                 text=True, capture_output=True)
+        assert too_new.returncode and 'deployment target exceeds' in too_new.stderr, too_new.stderr
         original = slots[mode].read_bytes()
         slots[mode].write_bytes(slots[other].read_bytes())
         result = subprocess.run([SELECTOR, mode, bundle], text=True, capture_output=True)
