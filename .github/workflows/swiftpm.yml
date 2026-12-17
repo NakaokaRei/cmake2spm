@@ -66,6 +66,8 @@ jobs:
         run: python tests/verify-resources.py
       - name: Verify runtime resources with local generated and prebuilt headers
         run: python tests/verify-resource-headers.py
+      - name: Verify runtime resources with a mapped static XCFramework
+        run: python tests/verify-resource-binary.py
       - name: Verify the bundled C fixture
         run: sh verify.sh
       - name: Test C, C++ and staged libraries with SwiftPM

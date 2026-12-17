@@ -127,6 +127,32 @@ void convert(const Options &o) {
     const auto mappings = read_package_map(o.package_map);
     const auto &package_map = mappings.package;
     const auto &binaries = mappings.binaries;
+    const auto resource_path_key = [](const fs::path &path) {
+        auto name = path.lexically_normal().generic_string();
+        std::transform(name.begin(), name.end(), name.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        return name;
+    };
+    std::set<std::string> local_resource_paths;
+    if (resource_plan) {
+        if (package_map)
+            fail("Resources with --package-map require binaryTarget mappings, not Swift package products.");
+        for (const auto &requested : o.resources)
+            local_resource_paths.insert(resource_path_key(requested));
+        for (const auto &[key, binary] : binaries) {
+            if (!binary.url.empty())
+                fail("Resources require a local XCFramework binaryTarget mapping.");
+            const auto prefix = resource_path_key(binary.path) + "/";
+            const auto entry = local_resource_paths.lower_bound(prefix);
+            if (entry != local_resource_paths.end() && entry->rfind(prefix, 0) == 0)
+                fail("Runtime resource overlaps an XCFramework mapping: " + *entry);
+        }
+    }
+    const auto reject_resource_archive = [&](const fs::path &archive) {
+        if (resource_plan && within(root, archive) &&
+            local_resource_paths.count(resource_path_key(archive.lexically_relative(root))))
+            fail("Runtime resource overlaps a linked binary archive: " + archive.lexically_relative(root).generic_string());
+    };
     if ((o.forward_private_interfaces || o.export_dependency_headers) && package_map)
         fail("Header export and INTERFACE forwarding support binaryTarget mappings, not Swift package products.");
     if (o.private_interfaces && package_map)
@@ -469,6 +495,7 @@ void convert(const Options &o) {
         const auto add_raw_binary_link = [&](const fs::path &archive, const std::string &key_name) {
             if (!used_raw_links.insert(archive).second)
                 fail("A file: binary mapping requires a unique archive link.");
+            reject_resource_archive(archive);
             const auto &binary = binaries.at(key_name);
             const auto bundle = root / binary.path;
             if (bundle != fs::weakly_canonical(bundle) || !fs::is_directory(bundle))
@@ -700,6 +727,7 @@ void convert(const Options &o) {
                                 if (archive != fs::weakly_canonical(archive) || !within(root, archive) ||
                                     archive.extension() != ".a" || !fs::is_regular_file(archive))
                                     fail("CMake archive must be a canonical static archive inside the staged project: " + name);
+                                reject_resource_archive(archive);
                                 auto slice = binary_slices.find(bundle);
                                 if (slice == binary_slices.end())
                                     slice = binary_slices.emplace(bundle, read_macos_binary_slice(bundle, binary_arch)).first;
@@ -1365,12 +1393,17 @@ void convert(const Options &o) {
             return name;
         };
         const auto resource_name = lowercase(o.module_name + "Resources");
+        for (const auto &[key, binary] : binaries)
+            if (lowercase(binary.name) == resource_name)
+                fail("Resource module name collides with a mapped binary target: " + binary.name);
         std::set<std::string> compiled_paths;
         for (const auto &source : converted_sources) compiled_paths.insert(lowercase(source));
         for (const auto &requested : o.resources)
             if (compiled_paths.count(lowercase(requested)))
                 fail("Runtime resource overlaps a compiled source: " + requested);
         for (const auto &[id, target] : converted) {
+            if (target.dynamic && !binaries.empty())
+                fail("Runtime resources with a mapped binary require local static libraries.");
             if (target.executable || !target.object_artifacts.empty() ||
                 (target.dynamic && converted.size() != 1))
                 fail("Runtime resources require local static libraries or one standalone shared library.");

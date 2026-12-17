@@ -108,7 +108,10 @@ library. For a shared library, SwiftPM still emits a `.dynamic` product; the
 resource bundle is exposed by a separate Swift library product. Shared-library
 link graphs remain unsupported. Resources can be combined with an explicit local
 `--generated-header` or `--prebuilt-header`; their existing validation rules
-still apply.
+still apply. A local static library may also bundle data alongside a verified
+local XCFramework `binaryTarget` mapping. The XCFramework and its linked
+archive cannot also be selected as resources. Remote binary targets, Swift
+package product mappings and FetchContent remain unsupported with resources.
 
 For a local static library and its in-project static dependencies,
 repeat `--resource FILE` in staged mode to
