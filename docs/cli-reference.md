@@ -16,6 +16,13 @@ paths and names; use quotes for shell arguments with spaces. Paths supplied
 inside a project are relative to the package root unless otherwise stated in
 the linked guide.
 
+## Create an XCFramework from static archives
+
+`cmake2spm xcframework --check|--create OUTPUT.xcframework SDK ARCHIVE.a HEADERS [SDK ARCHIVE.a HEADERS ...]`
+
+See [pack static archives](dependencies.md#pack-static-archives-into-an-xcframework)
+for supported inputs, platforms, and limitations.
+
 ## Discovery and CMake configuration
 
 | Argument | What it does |

@@ -87,6 +87,11 @@ though both are arm64. The Linux control uses `clang` and `llvm-ar`
 cross-compilation to test the selector, not Xcode or SwiftPM linking.
 These tests do not add iOS conversion to the CLI.
 
+On macOS, `python3 tests/verify-xcframework-pack.py` exercises the
+actual packaging CLI. Its SwiftPM client runs on macOS in Debug and
+Release, and C clients link for iOS device and Simulator. The iOS clients
+are not executed. The Linux control verifies input checks without Xcode.
+
 ## Repository layout
 
 - [`src/`](../src/) — C++ converter and its private headers in `src/include/`.
