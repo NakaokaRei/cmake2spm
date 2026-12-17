@@ -78,7 +78,7 @@ void convert(const Options &o) {
     const auto root = fs::weakly_canonical(o.project);
     std::optional<ResourcePlan> resource_plan;
     if (!o.resources.empty() || !o.configured_resources.empty())
-        resource_plan.emplace(root, o.resources);
+        resource_plan.emplace(root, o.resources, o.resource_extensions);
     const auto manifest = root / "Package.swift";
     if (!o.print_manifest && exists_any(manifest))
         fail("Package.swift already exists; refusing to overwrite it.");
@@ -1365,6 +1365,11 @@ void convert(const Options &o) {
             return name;
         };
         const auto resource_name = lowercase(o.module_name + "Resources");
+        std::set<std::string> compiled_paths;
+        for (const auto &source : converted_sources) compiled_paths.insert(lowercase(source));
+        for (const auto &requested : o.resources)
+            if (compiled_paths.count(lowercase(requested)))
+                fail("Runtime resource overlaps a compiled source: " + requested);
         for (const auto &[id, target] : converted) {
             if (target.executable || !target.object_artifacts.empty() ||
                 (target.dynamic && converted.size() != 1))
