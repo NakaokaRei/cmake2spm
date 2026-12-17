@@ -146,7 +146,7 @@ Options parse(int argc, char **argv) {
         fail("--prebuilt-header requires a library and --stage-dir or --print-manifest.");
     if ((!o.resources.empty() || !o.configured_resources.empty()) &&
         (o.executable || (o.stage_dir.empty() && !o.print_manifest) ||
-         o.system_zlib || !o.package_map.empty() || o.auto_fetchcontent || !o.fetchcontent_source.empty() ||
+         o.system_zlib || o.auto_fetchcontent || !o.fetchcontent_source.empty() ||
          !o.generated_sources.empty()))
         fail(std::string(o.resources.empty() ? "--configured-resource" : "--resource") +
              " requires a staged local source library without external dependencies or generated C sources.");
