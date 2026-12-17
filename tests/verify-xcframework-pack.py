@@ -56,6 +56,33 @@ def verify(work, native):
 
     prev = {path: path.read_bytes() for path in [*rows.values(), h, module]}
     assert run(*base, '--check', './Value.xcframework', *args, cwd=work).strip() == 'Validated 3 input slices'
+    auto_args = [arg if i % 3 else 'auto' for i, arg in enumerate(args)]
+    assert run(*base, '--check', output, *auto_args, cwd=work).strip() == 'Validated 3 input slices'
+    for mode, archive in rows.items():
+        reject('Duplicate platform slice', '--check', output, 'auto', archive, headers, mode, archive, headers)
+    # Build a deliberately mislabeled archive from two real arm64 Mach-O objects.
+    # The verifier must inspect beyond the first member.
+    mixed = work / 'mixed.a'
+    data = bytearray(b'!<arch>\n')
+    src = work / 'mixed.c'
+    src.write_text('int mixed(void) { return 1; }\n')
+    for stem, target in [('device', 'arm64-apple-ios16'), ('sim', 'arm64-apple-ios16-simulator')]:
+        obj = work / (stem + '.o')
+        run('clang', '-target', target, '-c', src, '-o', obj)
+        body = obj.read_bytes()
+        name = obj.name + '/'
+        data += f"{name:<16}{0:<12}{0:<6}{0:<6}{644:<8}{len(body):<10}`\n".encode()
+        data += body + (b'\n' if len(body) % 2 else b'')
+    mixed.write_bytes(data)
+    reject('mixed Mach-O platforms', '--check', output, 'auto', mixed, headers)
+    unsupported = work / 'unsupported.a'
+    obj = work / 'watch.o'
+    run('clang', '-target', 'arm64-apple-watchos9', '-c', src, '-o', obj)
+    body = obj.read_bytes()
+    unsupported.write_bytes(b'!<arch>\n' + f"{'watch.o/':<16}{0:<12}{0:<6}{0:<6}{644:<8}{len(body):<10}`\n".encode()
+                            + body + (b'\n' if len(body) % 2 else b''))
+    reject('unsupported Mach-O platform', '--check', output, 'auto', unsupported, headers)
+    print('PASS: inferred macOS, iOS device and Simulator from all Mach-O archive members')
     assert not output.exists()
     reject('platform does not match', '--check', output, 'ios', rows['ios-simulator'], headers)
     reject('Duplicate platform slice', '--check', output, *args[:3], *args[:3])
@@ -75,7 +102,7 @@ def verify(work, native):
         reject('requires macOS with Xcode', '--create', output, *args)
         assert not output.exists()
     else:
-        run(*base, '--create', output, *args, cwd=work)
+        run(*base, '--create', output, *auto_args, cwd=work)
         plist = plistlib.loads((output / 'Info.plist').read_bytes())
         assert len(plist['AvailableLibraries']) == 3
         for sdk, ident, target, mode in [
