@@ -80,6 +80,9 @@ jobs:
       - name: Verify combined source and XCFramework dependencies
         if: runner.os == 'macOS'
         run: python tests/verify-sdk-composition.py
+      - name: Verify Apple SDK selection for static XCFramework slices
+        if: runner.os == 'macOS'
+        run: python tests/verify-apple-slices.py
       - name: Verify a previously generated header
         run: python3 tests/verify-prebuilt-header.py
       - name: Collect tested example manifests

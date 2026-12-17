@@ -77,6 +77,16 @@ On macOS, it links and runs an independent Swift consumer in Debug and
 Release. On Linux, the optional binary fixture needs `clang` and
 `llvm-ar`; it checks conversion and manifest loading, not native linkage.
 
+### Apple SDK and XCFramework slice checks
+
+On Apple Silicon with Xcode, `python3 tests/verify-apple-slices.py` builds
+C and C++ fixtures for macOS, iOS, and iOS Simulator. It compares the
+evaluated CMake platform and compiler SDK paths with Xcode, then checks
+that the selector rejects swapped device and Simulator archives even
+though both are arm64. The Linux control uses `clang` and `llvm-ar`
+cross-compilation to test the selector, not Xcode or SwiftPM linking.
+These tests do not add iOS conversion to the CLI.
+
 ## Repository layout
 
 - [`src/`](../src/) — C++ converter and its private headers in `src/include/`.

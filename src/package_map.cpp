@@ -5,6 +5,10 @@
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <cctype>
+#include <charconv>
+#include <cstdint>
+#include <limits>
+#include <string_view>
 #include <fstream>
 #include <map>
 #include <regex>
@@ -27,6 +31,116 @@ std::string package_identity(const std::string &url) {
     return name;
 }
 
+
+using Offset = std::uintmax_t;
+
+
+std::string read_at(std::ifstream& stream, Offset pos, std::size_t size) {
+    std::string result(size, '\0');
+    if (!stream.seekg(static_cast<std::streamoff>(pos)) ||
+        (size && !stream.read(result.data(), static_cast<std::streamsize>(size))))
+        fail("truncated archive");
+    return result;
+}
+
+Offset unsigned_field(std::string_view value) {
+    while (!value.empty() && value.back() == ' ') value.remove_suffix(1);
+    Offset number = 0;
+    const auto end = value.data() + value.size();
+    const auto parsed = std::from_chars(value.data(), end, number);
+    if (parsed.ec != std::errc{} || parsed.ptr != end) fail("invalid numeric archive field");
+    return number;
+}
+
+std::uint32_t field32(const std::string& s, std::size_t at) {
+    std::uint32_t r = 0;
+    for (unsigned idx = 0; idx < 4; ++idx)
+        r |= std::uint32_t(static_cast<unsigned char>(s.at(at+idx))) << (8*idx);
+    return r;
+}
+
+void require_object(std::ifstream& stream, Offset at, Offset size,
+                    std::uint32_t platform, const std::string& member) {
+    const auto reject = [&](const char* why) { fail(member + ": " + why); };
+    if (size < 32) reject("truncated Mach-O header");
+    auto h = read_at(stream, at, 32);
+    if (field32(h, 0) != 0xfeedfacf || field32(h, 12) != 1)
+        reject("expected a little-endian 64-bit Mach-O object");
+    if (field32(h, 4) != 0x0100000c || (field32(h, 8) & 0x00ffffff) != 0)
+        reject("expected standard arm64 architecture");
+    const Offset end = field32(h, 20);
+    const auto count = field32(h, 16);
+    if (end > size - 32 || count > end / 8) reject("invalid load command table");
+    Offset cursor = 0;
+    unsigned modern = 0;
+    for (std::uint32_t i = 0; i < count; ++i) {
+        if (end - cursor < 8) reject("truncated load command");
+        const auto header = read_at(stream, at + 32 + cursor, 8);
+        const auto kind = field32(header, 0);
+        const Offset bytes = field32(header, 4);
+        if (bytes < 8 || bytes % 8 || bytes > end - cursor) reject("invalid load command size");
+        if (kind == 0x32) {
+            if (++modern != 1 || bytes < 24) reject("ambiguous LC_BUILD_VERSION");
+            const auto version = read_at(stream, at + 32 + cursor, 24);
+            if (Offset(field32(version, 20)) * 8 + 24 != bytes) reject("invalid LC_BUILD_VERSION tool table");
+            if (field32(version, 8) != platform) reject("Mach-O platform does not match the requested destination");
+        }
+        if (kind == 0x24 || kind == 0x25 || kind == 0x2f || kind == 0x30)
+            reject("legacy deployment record is not supported");
+        cursor += bytes;
+    }
+    if (cursor != end || modern != 1) reject("missing or incomplete LC_BUILD_VERSION");
+}
+
+void require_archive(const std::filesystem::path& path, std::uint32_t platform) {
+    const Offset size = std::filesystem::file_size(path);
+    if (size > static_cast<Offset>(std::numeric_limits<std::streamoff>::max()))
+        fail("archive is too large");
+    std::ifstream stream(path, std::ios::binary);
+    if (size < 8 || read_at(stream, 0, 8) != "!<arch>\n")
+        fail("expected a regular, single-architecture Darwin archive");
+    std::size_t objects = 0;
+    for (Offset pos = 8; pos < size;) {
+        if (size - pos < 60) fail("truncated archive member header");
+        const auto header = read_at(stream, pos, 60);
+        if (header.substr(58) != "`\n") fail("invalid archive member header");
+        auto name = header.substr(0, 16);
+        name.resize(name.find_last_not_of(' ') + 1);
+        const Offset member_size = unsigned_field(std::string_view(header).substr(48,10));
+        pos += 60;
+        if (member_size > size - pos) fail("truncated archive member");
+        Offset skip = 0;
+        if (name.compare(0, 3, "#1/") == 0) {
+            skip = unsigned_field(std::string_view(name).substr(3));
+            if (!skip || skip > member_size || skip > 1024) fail("invalid extended archive member name length");
+            name = read_at(stream, pos, static_cast<std::size_t>(skip));
+            const auto nul = name.find('\0');
+            if (nul != std::string::npos) {
+                if (name.find_first_not_of('\0', nul) != std::string::npos) fail("invalid archive member name");
+                name.resize(nul);
+            }
+        } else {
+            if (!name.empty() && name.back() == '/') name.pop_back();
+        }
+        if (name.empty() || name.find('/') != std::string::npos ||
+            name.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.- ") != std::string::npos)
+            fail("unsupported archive member name");
+        const bool index = name == "__.SYMDEF" || name == "__.SYMDEF SORTED" ||
+                           name == "__.SYMDEF_64" || name == "__.SYMDEF_64 SORTED";
+        if (index && objects) fail("Darwin symbol index must precede objects");
+        if (!index) {
+            require_object(stream, pos + skip, member_size - skip, platform, name);
+            ++objects;
+        }
+        pos += member_size;
+        if (member_size % 2) {
+            if (pos == size || read_at(stream, pos, 1) != "\n") fail("invalid archive member padding");
+            ++pos;
+        }
+    }
+    if (!objects) fail("archive has no Mach-O objects");
+
+}
 } // namespace
 
 std::string macos_binary_architecture(const fs::path &build) {
@@ -61,6 +175,17 @@ std::string macos_binary_architecture(const fs::path &build) {
 }
 
 BinarySlice read_macos_binary_slice(const fs::path &bundle, const std::string &architecture) {
+    return read_apple_binary_slice(bundle, AppleBinaryPlatform::macos, architecture);
+}
+
+BinarySlice read_apple_binary_slice(const fs::path &bundle, AppleBinaryPlatform platform,
+                                    const std::string &architecture) {
+    const bool ios = platform != AppleBinaryPlatform::macos;
+    const bool simulator = platform == AppleBinaryPlatform::ios_simulator;
+    const auto platform_name = ios ? "ios" : "macos";
+    const std::string destination = simulator ? "iOS Simulator" : ios ? "iOS" : "macOS";
+    if (ios && architecture != "arm64")
+        fail("iOS XCFramework mappings require a single arm64 architecture.");
     const auto plist = read_plist_json(bundle / "Info.plist");
     const auto &libraries = plist.at("AvailableLibraries");
     if (!libraries.is_array()) fail("Invalid XCFramework AvailableLibraries.");
@@ -69,11 +194,16 @@ BinarySlice read_macos_binary_slice(const fs::path &bundle, const std::string &a
         return !name.empty() && name != "." && name != ".." && fs::path(name).filename() == name;
     };
     for (const auto &slice : libraries) {
-        if (slice.at("SupportedPlatform") != "macos" || slice.contains("SupportedPlatformVariant")) continue;
+        if (slice.at("SupportedPlatform") != platform_name) continue;
+        if (simulator ? slice.value("SupportedPlatformVariant", "") != "simulator"
+                      : slice.contains("SupportedPlatformVariant"))
+            continue;
         const auto &architectures = slice.at("SupportedArchitectures");
         if (!architectures.is_array()) fail("Invalid XCFramework SupportedArchitectures.");
         if (std::find(architectures.begin(), architectures.end(), architecture) == architectures.end()) continue;
-        if (!selected.archive.empty()) fail("Ambiguous macOS XCFramework slice for " + architecture);
+        if (!selected.archive.empty()) fail("Ambiguous " + destination + " XCFramework slice for " + architecture);
+        if (ios && architectures.size() != 1)
+            fail("iOS XCFramework mappings require a thin arm64 archive slice.");
         const auto id = slice.at("LibraryIdentifier").get<std::string>();
         const auto library = slice.at("LibraryPath").get<std::string>();
         const auto headers = slice.value("HeadersPath", "");
@@ -82,7 +212,13 @@ BinarySlice read_macos_binary_slice(const fs::path &bundle, const std::string &a
         selected.archive = bundle / id / library;
         if (!headers.empty()) selected.headers = bundle / id / headers;
     }
-    if (selected.archive.empty()) fail("Missing macOS XCFramework slice for " + architecture);
+    if (selected.archive.empty()) fail("Missing " + destination + " XCFramework slice for " + architecture);
+    if (ios) {
+        if (selected.archive.extension() != ".a" || !fs::is_regular_file(selected.archive) ||
+            selected.archive != fs::weakly_canonical(selected.archive))
+            fail("Expected a canonical static archive in the selected iOS XCFramework slice.");
+        require_archive(selected.archive, simulator ? 7 : 2);
+    }
     return selected;
 }
 
