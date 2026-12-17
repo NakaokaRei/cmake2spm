@@ -24,3 +24,8 @@ target_link_libraries(cmake2spm_package_map_tests PRIVATE nlohmann_json::nlohman
 foreach(case IN ITEMS git_package local_binaries remote_metadata invalid_maps)
     add_test(NAME package_map.${case} COMMAND cmake2spm_package_map_tests ${case})
 endforeach()
+
+add_executable(cmake2spm_apple_slice_probe unit/apple_slice_probe.cpp ../src/package_map.cpp ../src/cmake.cpp ../src/files.cpp)
+set_target_properties(cmake2spm_apple_slice_probe PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+target_include_directories(cmake2spm_apple_slice_probe PRIVATE ../src/include)
+target_link_libraries(cmake2spm_apple_slice_probe PRIVATE nlohmann_json::nlohmann_json)
