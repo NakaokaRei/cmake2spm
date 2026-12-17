@@ -54,6 +54,32 @@ def option(tokens, flag):
     return result
 
 
+
+def codemodel_destination(build):
+    """Read the metadata the converter sees, not the generated compiler command."""
+    reply = build / '.cmake/api/v1/reply'
+    index = json.loads(next(reply.glob('index-*.json')).read_text())
+    model = json.loads((reply / index['reply']['codemodel-v2']['jsonFile']).read_text())
+    configuration, = model['configurations']
+    proof, = [target for target in configuration['targets'] if target['name'] == 'proof']
+    target = json.loads((reply / proof['jsonFile']).read_text())
+    observed = {}
+    for group in target['compileGroups']:
+        flags = [word for fragment in group.get('compileCommandFragments', [])
+                 for word in shlex.split(fragment['fragment'])]
+        record = {key: option(flags, key) for key in ('-arch', '-isysroot', '-target')}
+        record['deployment'] = [word for word in flags
+                                if word.startswith(('-miphoneos-version-min=',
+                                                    '-mios-simulator-version-min=',
+                                                    '-mios-version-min=',
+                                                    '-mmacosx-version-min='))]
+        record['sysroot'] = group.get('sysroot', {}).get('path')
+        language = group['language']
+        assert language not in observed, (language, record)
+        observed[language] = record
+    assert set(observed) == {'C', 'CXX'}, observed
+    return observed
+
 def probe(src, work, name, sdk=None):
     build = work / name
     build.mkdir()
@@ -73,7 +99,11 @@ def probe(src, work, name, sdk=None):
     observed = dict(line.split('\t', 1) for line in (build / 'observed.tsv').read_text().splitlines())
     commands = json.loads((build / 'compile_commands.json').read_text())
     assert {Path(entry['file']).suffix for entry in commands} == {'.c', '.cpp'}
+    codemodel = codemodel_destination(build)
     if not sdk:
+        assert all(not group['-arch'] and not group['-isysroot'] and
+                   not group['-target'] and not group['deployment'] and not group['sysroot']
+                   for group in codemodel.values()), codemodel
         assert observed['CMAKE_SYSTEM_NAME'] == 'Linux', observed
         archive = (build / 'libproof.a').read_bytes()
         if archive.startswith(b'!<arch>\n'):
@@ -89,6 +119,14 @@ def probe(src, work, name, sdk=None):
         roots = option(tokens, '-isysroot')
         assert len(roots) == 1 and Path(roots[0]).resolve(strict=True) == expected_root, roots
         assert option(tokens, '-arch') == ['arm64'], tokens
+    for language, record in codemodel.items():
+        for root in [*record['-isysroot'], *([record['sysroot']] if record['sysroot'] else [])]:
+            assert Path(root).resolve(strict=True) == expected_root, (language, record)
+        assert record['-arch'] in ([], ['arm64']), (language, record)
+        # Record how each SDK renders the flags without baking a runner SDK path into test output.
+        print(f"CODEMODEL {sdk} {language} arch={record['-arch']} "
+              f"isysroot={bool(record['-isysroot'])} sysroot={bool(record['sysroot'])} "
+              f"target={record['-target']} deployment={record['deployment']}")
     print(f'PASS: {sdk} evaluated SDK and architecture match the C and C++ compile commands')
     return build / 'libproof.a'
 
