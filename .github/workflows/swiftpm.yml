@@ -84,6 +84,8 @@ jobs:
       - name: Verify transitive XCFramework mappings
         if: runner.os == 'macOS'
         run: python3 tests/verify-binary-map.py
+      - name: Verify inferred static archive packaging
+        run: python3 tests/verify-inferred-archive.py
       - name: Verify public source headers and private INTERFACE forwarding
         run: python tests/verify-sdk-source-composition.py
       - name: Verify combined source and XCFramework dependencies

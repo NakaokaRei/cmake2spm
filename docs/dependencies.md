@@ -117,6 +117,28 @@ preview directory.
 Internal library names normalize hyphens to underscores. Distinct CMake targets
 that normalize to the same SwiftPM name still fail.
 
+## Infer a local XCFramework without a package map
+
+Pass `--auto-xcframework` with `--stage-dir` (or `--print-manifest`) to opt in.
+This experimental mode requires CMake 4.5+, a standard macOS arm64 configuration,
+and a selected static source library with one direct PRIVATE imported static archive.
+CMake must expose one public HEADERS file set and a canonical project-local archive
+for the selected configuration. The archive's header root must contain an explicit
+`module.modulemap` that names exactly those headers. The converter copies only those
+declared headers into the XCFramework, without rewriting the archive.
+It uses the module name from the module map for the local SwiftPM binary target.
+
+The following command assumes `Wrapper` privately links a local imported library
+with those declarations. No user-authored mapping JSON is needed.
+
+```sh
+cmake2spm . Wrapper --headers include --auto-xcframework --stage-dir ../Wrapper-SwiftPM
+```
+
+A bare `find_library()` result does not establish which headers the archive exports.
+Use the explicit package map for that case, or for remote, system, and unsupported
+imported libraries. This mode does not create missing iOS or Simulator slices.
+
 ## Pack static archives into an XCFramework
 
 Use the explicit `xcframework` subcommand to bundle already-built thin
