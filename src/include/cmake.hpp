@@ -3,6 +3,7 @@
 #include "conversion.hpp"
 
 #include <nlohmann/json.hpp>
+#include <optional>
 #include <set>
 #include <vector>
 
@@ -29,7 +30,15 @@ bool plain_imported_library(const Json &target);
 void add_interface_probe(const fs::path &build, Strings &defines, bool public_headers);
 bool is_direct_link(const Json &target, const Json &link);
 Strings split_flags(const std::string &flags);
+struct IosDestination {
+    fs::path sdk_root;
+    std::string minimum;
+    bool simulator;
+};
+std::optional<IosDestination> read_inferred_ios_destination(const fs::path &build);
 void strip_native_arch(Strings &flags);
+void strip_verified_ios_flags(Strings &flags, const fs::path &sdk_root,
+                              const std::string &minimum, bool simulator);
 void validate_shared_link(const Json &link);
 fs::path read_static_archive(const Json &target, const fs::path &build_root);
 void validate_executable_link(const Json &target, const fs::path &build_root,

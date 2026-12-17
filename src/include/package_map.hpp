@@ -29,7 +29,8 @@ BinarySlice read_macos_binary_slice(const fs::path &bundle, const std::string &a
 BinarySlice read_apple_binary_slice(const fs::path &bundle, AppleBinaryPlatform platform,
                                     const std::string &architecture);
 AppleBinaryPlatform detect_thin_apple_archive_platform(const fs::path &archive);
-void verify_thin_apple_archive(const fs::path &archive, AppleBinaryPlatform platform);
+void verify_thin_apple_archive(const fs::path &archive, AppleBinaryPlatform platform,
+                               const std::string &deployment_minimum = {});
 PackageMappings read_package_map(const fs::path &path);
 
 } // namespace cmake2spm

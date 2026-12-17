@@ -120,8 +120,9 @@ that normalize to the same SwiftPM name still fail.
 ## Infer a local XCFramework without a package map
 
 Pass `--auto-xcframework` with `--stage-dir` (or `--print-manifest`) to opt in.
-This experimental mode requires CMake 4.5+, a standard macOS arm64 configuration,
-and a selected static source library with one direct PRIVATE imported static archive.
+This experimental mode requires CMake 4.5+, Apple Silicon with Xcode to stage
+the bundle, and a selected static source library with one direct PRIVATE
+imported static archive.
 CMake must expose one public HEADERS file set and a canonical project-local archive
 for the selected configuration. The archive's header root must contain an explicit
 `module.modulemap` that names exactly those headers. The converter copies only those
@@ -134,6 +135,23 @@ with those declarations. No user-authored mapping JSON is needed.
 ```sh
 cmake2spm . Wrapper --headers include --auto-xcframework --stage-dir ../Wrapper-SwiftPM
 ```
+
+For a single iOS device slice, select the iOS SDK and deployment target when
+configuring the CMake project:
+
+```sh
+CMAKE_GENERATOR=Ninja cmake2spm . Wrapper --headers include --auto-xcframework \
+  --stage-dir ../Wrapper-iOS \
+  -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphoneos \
+  -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=16.0
+```
+
+Use `iphonesimulator` instead of `iphoneos` with an archive already built for
+arm64 iOS Simulator. Each conversion produces one slice. The converter checks
+the SDK and architecture that CMake used, verifies the archive's platform and
+minimum OS, and emits the CMake deployment minimum in `Package.swift`. This
+iOS mode supports one static source target and its imported static archive;
+custom toolchains and extra source targets are not supported.
 
 A bare `find_library()` result does not establish which headers the archive exports.
 Use the explicit package map for that case, or for remote, system, and unsupported
@@ -157,8 +175,7 @@ archives must share a filename and each object must match the platform
 declared on the command line. Use `--check` instead of `--create` to
 validate inputs without writing a bundle. Existing destinations are never
 overwritten. The command does not build sources, thin archives, generate
-module maps, or create a remote ZIP. Packaging an iOS slice does not make
-the CMake-to-SwiftPM conversion accept iOS destinations.
+module maps, or create a remote ZIP. It does not generate `Package.swift`.
 
 ## Bundle a pinned FetchContent source dependency
 
