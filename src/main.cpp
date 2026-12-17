@@ -14,7 +14,7 @@ const char *usage =
     "Usage: cmake2spm PROJECT TARGET (--auto-headers | --headers DIR | --header FILE... | --export-header FILE[=DEST]... | --executable) "
     "[--system-zlib | --system-sqlite3 | --package-map FILE] [--auto-fetchcontent | --fetchcontent-source NAME=DIR] [--cmake-source DIR] [--configuration NAME] [--module-name NAME] [--macos-minimum VERSION] [--link-library NAME[@linux|@macos] ...] "
     "[--stage-dir NEW_DIR --stage-exclude DIR ... --generated-header BUILD_HEADER[=STAGED_ALIAS] ... --generated-source BUILD_C_FILE ...] "
-    "[--private-interfaces | --public-interface-headers] [--fetch-generated-header NAME ...] [--prebuilt-header UTILITY=HEADER ...] [--resource FILE ...] [--configured-resource BUILD_FILE ...] [-DNAME=VALUE ...] [--omit-flag=FLAG ...] [--print-manifest]\n"
+    "[--private-interfaces | --public-interface-headers] [--forward-private-interfaces] [--export-dependency-headers] [--fetch-generated-header NAME ...] [--prebuilt-header UTILITY=HEADER ...] [--resource FILE ...] [--configured-resource BUILD_FILE ...] [-DNAME=VALUE ...] [--omit-flag=FLAG ...] [--print-manifest]\n"
     "       cmake2spm PROJECT [TARGET ...] [--stage-dir NEW_DIR | --print-manifest] [CMake options]\n"
     "       cmake2spm PROJECT --list-targets [--cmake-source DIR] [--configuration NAME] [--stage-exclude DIR ...] [-DNAME=VALUE ...]\n"
     "FetchContent modes can be combined with binaryTarget mappings only; --system-zlib is incompatible.";
@@ -35,7 +35,9 @@ Options parse(int argc, char **argv) {
         else if (arg == "--print-manifest") o.print_manifest = true;
         else if (arg == "--executable") o.executable = true;
         else if (arg == "--private-interfaces") o.private_interfaces = true;
+        else if (arg == "--forward-private-interfaces") o.forward_private_interfaces = true;
         else if (arg == "--public-interface-headers") o.public_interface_headers = true;
+        else if (arg == "--export-dependency-headers") o.export_dependency_headers = true;
         else if (arg == "--auto-headers") o.auto_headers = true;
         else if (arg == "--system-zlib") o.system_zlib = true;
         else if (arg == "--system-sqlite3") o.system_sqlite3 = true;
@@ -85,7 +87,7 @@ Options parse(int argc, char **argv) {
     for (const auto &d : o.defines)
         if (d.empty() || d.find('=') == std::string::npos) fail("Expected -DNAME=VALUE");
     if (o.list_targets) {
-        if (positional.size() != 1 || header_modes != 0 || o.executable || o.private_interfaces || o.public_interface_headers || o.print_manifest || !o.module_name.empty() || !o.macos_minimum.empty() ||
+        if (positional.size() != 1 || header_modes != 0 || o.executable || o.private_interfaces || o.public_interface_headers || o.export_dependency_headers || o.forward_private_interfaces || o.print_manifest || !o.module_name.empty() || !o.macos_minimum.empty() ||
             !o.extra_libraries.empty() || o.system_zlib || o.system_sqlite3 || !o.package_map.empty() || !o.stage_dir.empty() ||
             o.auto_fetchcontent || !o.fetchcontent_source.empty() ||
             !o.generated_headers.empty() || !o.generated_sources.empty() || !o.fetch_generated_headers.empty() || !o.prebuilt_headers.empty() || !o.resources.empty() || !o.configured_resources.empty() || !o.omit.empty())
@@ -95,7 +97,7 @@ Options parse(int argc, char **argv) {
     }
     if (!positional.empty() && (positional.size() != 2 || (!o.executable && header_modes == 0))) {
         if ((header_modes && !o.auto_headers) || o.executable || !o.module_name.empty() ||
-            o.private_interfaces || o.public_interface_headers || o.system_zlib || o.system_sqlite3 ||
+            o.private_interfaces || o.public_interface_headers || o.export_dependency_headers || o.forward_private_interfaces || o.system_zlib || o.system_sqlite3 ||
             !o.package_map.empty() || !o.extra_libraries.empty() || o.auto_fetchcontent ||
             !o.fetchcontent_source.empty() || !o.fetch_generated_headers.empty() ||
             !o.generated_headers.empty() || !o.generated_sources.empty() || !o.prebuilt_headers.empty() ||
@@ -111,11 +113,23 @@ Options parse(int argc, char **argv) {
         o.auto_headers = true;
         return o;
     }
+    if (o.export_dependency_headers &&
+        (o.executable || o.public_interface_headers || o.system_zlib || o.system_sqlite3 ||
+         o.auto_fetchcontent || !o.fetchcontent_source.empty() ||
+         !o.extra_libraries.empty() || !o.generated_headers.empty() || !o.generated_sources.empty() ||
+         !o.prebuilt_headers.empty() || !o.resources.empty() || !o.configured_resources.empty() ||
+         (o.headers.empty() && !o.auto_headers) || (o.stage_dir.empty() && !o.print_manifest)))
+        fail("--export-dependency-headers requires a staged local static library with --headers or --auto-headers.");
+    if (o.forward_private_interfaces &&
+        (o.executable || o.public_interface_headers || o.system_zlib || o.system_sqlite3 ||
+         o.auto_fetchcontent || !o.fetchcontent_source.empty() ||
+         !o.generated_headers.empty() || !o.generated_sources.empty() || !o.prebuilt_headers.empty() ||
+         !o.resources.empty() || !o.configured_resources.empty() || !o.extra_libraries.empty()))
+        fail("--forward-private-interfaces requires local static libraries and supports only local source links or binaryTarget mappings.");
     const bool fetch_header_executable =
         o.executable && o.private_interfaces && (o.auto_fetchcontent || !o.fetchcontent_source.empty());
-    if (o.private_interfaces && ((o.executable && !fetch_header_executable) || o.system_zlib || !o.extra_libraries.empty() ||
-                                 (!o.package_map.empty() && !o.auto_fetchcontent)))
-        fail("--private-interfaces requires a static source library; package mappings require --auto-fetchcontent.");
+    if (o.private_interfaces && ((o.executable && !fetch_header_executable) || o.system_zlib || !o.extra_libraries.empty()))
+        fail("--private-interfaces requires a supported local library or FetchContent executable.");
     if (o.public_interface_headers &&
         (o.private_interfaces || o.executable || o.system_zlib || !o.package_map.empty() ||
          o.auto_fetchcontent || !o.fetchcontent_source.empty() || !o.extra_libraries.empty() ||

@@ -127,6 +127,10 @@ void convert(const Options &o) {
     const auto mappings = read_package_map(o.package_map);
     const auto &package_map = mappings.package;
     const auto &binaries = mappings.binaries;
+    if ((o.forward_private_interfaces || o.export_dependency_headers) && package_map)
+        fail("Header export and INTERFACE forwarding support binaryTarget mappings, not Swift package products.");
+    if (o.private_interfaces && package_map)
+        fail("--private-interfaces supports binaryTarget mappings, not mappings to Swift packages.");
     if ((!o.fetchcontent_source.empty() || o.auto_fetchcontent) && package_map)
         fail("FetchContent staging only supports binaryTarget package mappings.");
     const TempDirectory build;
@@ -151,8 +155,8 @@ void convert(const Options &o) {
         fail("--fetch-generated-header requires exactly one FetchContent source.");
     fs::path fetch_generated_include;
     bool fetch_generated_used_by_owner = false;
-    if (o.private_interfaces || o.public_interface_headers)
-        add_interface_probe(build_root, defines, o.public_interface_headers);
+    if (o.private_interfaces || o.public_interface_headers || o.forward_private_interfaces)
+        add_interface_probe(build_root, defines, o.public_interface_headers || o.forward_private_interfaces);
     if (o.system_sqlite3) add_sqlite_probe(build_root, defines);
     configure(cmake_root, build.path, defines, o.print_manifest);
     if (resource_plan) resource_plan->add_configured(build_root, o.configured_resources);
@@ -174,7 +178,9 @@ void convert(const Options &o) {
     std::string generator;
     const auto configuration = read_configuration(reply, o.configuration, (o.executable || o.multiple_products) ? &generator : nullptr,
                                                   (package_map || !binaries.empty()) ? "--package-map" : o.auto_headers ? "--auto-headers" :
-                                                  o.public_interface_headers ? "--public-interface-headers" : nullptr);
+                                                  o.public_interface_headers ? "--public-interface-headers" :
+                                                  o.export_dependency_headers ? "--export-dependency-headers" :
+                                                  o.forward_private_interfaces ? "--forward-private-interfaces" : nullptr);
     std::map<std::string, Json> entries;
     std::string selected_id;
     std::map<std::string, std::string> available_products;
@@ -270,11 +276,15 @@ void convert(const Options &o) {
         interfaces_checked.insert(id);
         if (o.public_interface_headers) public_interface_nodes.push_back(node);
     };
+    bool processed_forwarder = false;
     std::string system_zlib_id, system_sqlite3_id, mapped_package_id;
     std::map<std::string, std::string> used_binaries;
     std::map<fs::path, std::string> fetched_ids;
     std::map<std::string, std::set<std::string>> fetch_link_graph;
     std::map<std::string, Target> converted;
+    // Only headers already verified in a target's evaluated compile command
+    // can be carried to its PUBLIC consumers.
+    std::map<std::string, std::map<fs::path, bool>> public_binary_headers;
     std::string cxx_standard;
     std::set<std::string> c_dialects;
     std::set<std::string> active, names, converted_sources;
@@ -454,14 +464,60 @@ void convert(const Options &o) {
             fail("Unsupported non-link build dependency: " + dependency);
         }
         std::set<fs::path> used_raw_links, raw_bundle_headers;
+        std::map<fs::path, std::size_t> forwarded_raw_headers;
+        std::set<fs::path> used_forwarded_raw_headers;
+        const auto add_raw_binary_link = [&](const fs::path &archive, const std::string &key_name) {
+            if (!used_raw_links.insert(archive).second)
+                fail("A file: binary mapping requires a unique archive link.");
+            const auto &binary = binaries.at(key_name);
+            const auto bundle = root / binary.path;
+            if (bundle != fs::weakly_canonical(bundle) || !fs::is_directory(bundle))
+                fail("Expected the file: mapping's XCFramework in the staged source tree.");
+            auto slice = binary_slices.find(bundle);
+            if (slice == binary_slices.end())
+                slice = binary_slices.emplace(bundle, read_macos_binary_slice(bundle, binary_arch)).first;
+            if (slice->second.archive.extension() != ".a" || !archives_match(archive, slice->second.archive))
+                fail("The raw archive differs from the selected XCFramework slice.");
+            const auto [used, inserted] = used_binaries.emplace(key_name, archive.string());
+            if ((inserted && !names.insert(binary.name).second) ||
+                (!inserted && used->second != archive.string()))
+                fail("Ambiguous or duplicate binary module: " + binary.name);
+            if (inserted && !binary.url.empty())
+                verify_binary_zip(binary.verification_zip, bundle, binary.checksum);
+            for (const auto &snapshot : fetched)
+                if (snapshot.binary_only && within(snapshot.source, archive))
+                    used_payloads.insert(snapshot.source);
+            result.dependencies.push_back(swift(binary.name));
+            const auto &headers = slice->second.headers;
+            if (!headers.empty() && headers == fs::weakly_canonical(headers) &&
+                (headers / "module.modulemap") == fs::weakly_canonical(headers / "module.modulemap") &&
+                fs::is_regular_file(headers / "module.modulemap"))
+                return headers;
+            return fs::path{};
+        };
         std::map<std::string, std::size_t> binary_links;
         std::map<fs::path, std::pair<std::size_t, bool>> binary_includes;
+        std::set<fs::path> outward_binary_includes;
+        std::map<fs::path, std::pair<std::size_t, bool>> inherited_binary_includes;
+        const auto one_edge_at = [&](const char *key, const std::string &dependency, std::size_t site) {
+            const auto edges = target.value(key, Json::array());
+            return std::count_if(edges.begin(), edges.end(), [&](const Json &edge) {
+                return !edge.contains("fromDependency") && !edge.contains("fragment") &&
+                       edge.value("id", "") == dependency && edge.contains("backtrace") &&
+                       edge.at("backtrace").get<std::size_t>() == site;
+            }) == 1;
+        };
+        const auto publishes_binary_headers = [&](const std::string &dependency, std::size_t site) {
+            return one_edge_at("compileDependencies", dependency, site) &&
+                   one_edge_at("interfaceCompileDependencies", dependency, site) &&
+                   one_edge_at("interfaceLinkLibraries", dependency, site);
+        };
         std::set<std::size_t> mapped_link_sites, fetch_link_sites;
         std::map<std::string, std::size_t> fetch_direct_link_sites;
         std::set<std::string> fetch_interface_links;
         std::map<fs::path, bool> mapped_includes;
         fs::path system_sqlite_include;
-        std::set<std::string> private_interface_links;
+        std::set<std::string> private_interface_links, forwarded_interfaces, forwarded_leaves;
         const auto public_compile = target.value("interfaceCompileDependencies", Json::array());
         std::set<std::string> public_header_dependencies;
         std::set<fs::path> public_header_roots;
@@ -496,6 +552,90 @@ void convert(const Options &o) {
                     if (abstract != abstract_entries.end()) {
                         if (public_header_dependencies.count(dependency_id)) continue;
                         const auto imported = read_reply(reply_file(reply, abstract->second));
+                        const auto interface_links = imported.value("interfaceLinkLibraries", Json::array());
+                        const bool forwards_compiled_link = std::any_of(interface_links.begin(), interface_links.end(),
+                            [&](const Json &edge) {
+                                return edge.contains("fragment") || entries.count(edge.value("id", "")) != 0;
+                            });
+                        if (o.forward_private_interfaces && imported.at("type") == "INTERFACE_LIBRARY" &&
+                            !imported.value("imported", false) &&
+                            (!o.private_interfaces || forwards_compiled_link)) {
+                            const auto name = imported.at("name").get<std::string>();
+                            const auto reject = [&] { fail("Unsupported PRIVATE INTERFACE static forwarding: " + name); };
+                            if (type != "STATIC_LIBRARY" || object_edge || !object_ids.empty() ||
+                                link.contains("fragment") || !is_direct_link(target, link) ||
+                                std::any_of(public_compile.begin(), public_compile.end(),
+                                            [&](const Json &edge) { return edge.value("id", "") == dependency_id; }))
+                                reject();
+                            const auto same_edge = [](const Json &edges, const Json &expected) {
+                                return std::count_if(edges.begin(), edges.end(), [&](const Json &edge) {
+                                    return edge.contains("id") && edge.at("id") == expected.at("id") &&
+                                           edge.contains("backtrace") && edge.at("backtrace") == expected.at("backtrace") &&
+                                           !edge.contains("fromDependency") && !edge.contains("fragment");
+                                }) == 1;
+                            };
+                            if (std::string_view(key) == "linkLibraries") {
+                                if (!has_interface_proof(name) ||
+                                    !same_edge(target.value("compileDependencies", Json::array()), link) ||
+                                    !forwarded_interfaces.insert(dependency_id).second)
+                                    reject();
+                                for (const auto *field : {"artifacts", "archive", "link", "dependencies", "orderDependencies",
+                                                          "fileDependencies", "objectDependencies", "sources", "interfaceSources",
+                                                          "interfaceSourceIndexes", "compileGroups", "linkLibraries",
+                                                          "compileDependencies", "interfaceDefines"})
+                                    if (populated(imported, field)) reject();
+                                const auto &wrapper_paths = imported.at("paths");
+                                const auto wrapper_source = fs::weakly_canonical(cmake_root / wrapper_paths.at("source").get<std::string>());
+                                const auto wrapper_build = fs::weakly_canonical(build_root / wrapper_paths.at("build").get<std::string>());
+                                if (!within(cmake_root, wrapper_source) || !within(build_root, wrapper_build) ||
+                                    within(build_root / "_deps", wrapper_build))
+                                    reject();
+                                const auto links = imported.value("interfaceLinkLibraries", Json::array());
+                                const auto compile = imported.value("interfaceCompileDependencies", Json::array());
+                                if (links.size() != 1 || !is_direct_link(imported, links.front()))
+                                    reject();
+                                if (links.front().contains("fragment") && !links.front().contains("id")) {
+                                    const fs::path archive = links.front().at("fragment").get<std::string>();
+                                    const auto raw = raw_binary_paths.find(archive);
+                                    const auto includes = imported.value("interfaceIncludes", Json::array());
+                                    if (raw == raw_binary_paths.end() || !compile.empty() || includes.size() != 1)
+                                        reject();
+                                    const auto &include = includes.front();
+                                    const auto headers = add_raw_binary_link(raw->first, raw->second);
+                                    if (headers.empty() || fs::path(include.at("path").get<std::string>()) != headers ||
+                                        include.value("isSystem", false) || include.contains("languages") ||
+                                        !forwarded_raw_headers.emplace(headers, link.at("backtrace").get<std::size_t>()).second)
+                                        reject();
+                                    private_interface_links.insert(dependency_id);
+                                    processed_forwarder = true;
+                                    continue;
+                                }
+                                if (populated(imported, "interfaceIncludes") || compile.size() != 1 ||
+                                    !links.front().contains("id") || links.front().contains("fragment") ||
+                                    !same_edge(compile, links.front()))
+                                    reject();
+                                const auto leaf = links.front().at("id").get<std::string>();
+                                if (!entries.count(leaf) || direct.count(leaf) || !forwarded_leaves.insert(leaf).second)
+                                    reject();
+                                const auto actual = read_reply(reply_file(reply, entries.at(leaf)));
+                                const auto &paths = actual.at("paths");
+                                const auto owner = fs::weakly_canonical(cmake_root / paths.at("source").get<std::string>());
+                                const auto output = fs::weakly_canonical(build_root / paths.at("build").get<std::string>());
+                                if (actual.at("type") != "STATIC_LIBRARY" || !within(cmake_root, owner) ||
+                                    !within(build_root, output) || within(build_root / "_deps", output))
+                                    reject();
+                                for (const auto *field : {"dependencies", "orderDependencies", "objectDependencies",
+                                                          "linkLibraries", "interfaceLinkLibraries", "compileDependencies",
+                                                          "interfaceCompileDependencies", "archive"})
+                                    if (populated(actual, field)) reject();
+                                add_dependency(leaf, analyze(leaf, false));
+                                private_interface_links.insert(dependency_id);
+                                processed_forwarder = true;
+                            } else if (!forwarded_interfaces.count(dependency_id)) {
+                                reject();
+                            }
+                            continue;
+                        }
                         if (o.private_interfaces && imported.at("type") == "INTERFACE_LIBRARY" &&
                             !imported.value("imported", false)) {
                             if ((type != "STATIC_LIBRARY" && !fetch_header_executable) ||
@@ -574,6 +714,7 @@ void convert(const Options &o) {
                                         (path / "module.modulemap") != fs::weakly_canonical(path / "module.modulemap") ||
                                         !binary_includes.emplace(path, std::make_pair(site, include.value("isSystem", false))).second)
                                         fail("Binary mapping requires the archive slice's Headers directory: " + name);
+                                    if (publishes_binary_headers(dependency_id, site)) outward_binary_includes.insert(path);
                                 }
                                 const auto [used, inserted] = used_binaries.emplace(name, dependency_id);
                                 if ((inserted && !names.insert(binary.name).second) ||
@@ -641,6 +782,8 @@ void convert(const Options &o) {
                         }
                     }
                     if (!object_ids.count(dependency_id)) {
+                        if (forwarded_leaves.count(dependency_id))
+                            fail("A forwarded static library is also linked directly: " + dependency_id);
                         if (has_fetch && dependency_id == selected_id)
                             fail("FetchContent library may not link the selected root.");
                         const auto &source_dep = analyze(dependency_id, false);
@@ -648,6 +791,18 @@ void convert(const Options &o) {
                             [&](const auto &source) { return source.second == dependency_id; }))
                             fail("A FetchContent library may not link back into project-owned code.");
                         add_dependency(dependency_id, source_dep);
+                        if (!binaries.empty() && std::string_view(key) == "linkLibraries" &&
+                            is_direct_link(target, link)) {
+                            const auto site = link.at("backtrace").get<std::size_t>();
+                            if (const auto exported = public_binary_headers.find(dependency_id);
+                                exported != public_binary_headers.end() && one_edge_at("compileDependencies", dependency_id, site)) {
+                                for (const auto &[path, system] : exported->second) {
+                                    if (!inherited_binary_includes.emplace(path, std::make_pair(site, system)).second)
+                                        fail("Ambiguous inherited XCFramework headers: " + path.string());
+                                    if (publishes_binary_headers(dependency_id, site)) outward_binary_includes.insert(path);
+                                }
+                            }
+                        }
                         if (has_fetch && std::string_view(key) == "linkLibraries") {
                             if (!is_direct_link(target, link))
                                 fail("FetchContent dependency must be linked directly by target_link_libraries.");
@@ -671,31 +826,10 @@ void convert(const Options &o) {
                         if (!used_raw_links.count(raw->first)) fail("A file: binary mapping requires a direct library link.");
                         continue;
                     }
-                    if (!is_direct_link(target, link) || !used_raw_links.insert(raw->first).second)
+                    if (!is_direct_link(target, link))
                         fail("A file: binary mapping requires a unique direct library link.");
-                    const auto &binary = binaries.at(key_name);
-                    const auto bundle = root / binary.path;
-                    if (bundle != fs::weakly_canonical(bundle) || !fs::is_directory(bundle))
-                        fail("Expected the file: mapping's XCFramework in the staged source tree.");
-                    auto slice = binary_slices.find(bundle);
-                    if (slice == binary_slices.end())
-                        slice = binary_slices.emplace(bundle, read_macos_binary_slice(bundle, binary_arch)).first;
-                    if (slice->second.archive.extension() != ".a" || !archives_match(raw->first, slice->second.archive))
-                        fail("The raw archive differs from the selected XCFramework slice.");
-                    if (!slice->second.headers.empty() &&
-                        slice->second.headers == fs::weakly_canonical(slice->second.headers) &&
-                        (slice->second.headers / "module.modulemap") == fs::weakly_canonical(slice->second.headers / "module.modulemap") &&
-                        fs::is_regular_file(slice->second.headers / "module.modulemap"))
-                        raw_bundle_headers.insert(slice->second.headers);
-                    const auto [used, inserted] = used_binaries.emplace(key_name, lib);
-                    if ((inserted && !names.insert(binary.name).second) || (!inserted && used->second != lib))
-                        fail("Ambiguous or duplicate binary module: " + binary.name);
-                    if (inserted && !binary.url.empty())
-                        verify_binary_zip(binary.verification_zip, bundle, binary.checksum);
-                    for (const auto &snapshot : fetched)
-                        if (snapshot.binary_only && within(snapshot.source, raw->first))
-                            used_payloads.insert(snapshot.source);
-                    result.dependencies.push_back(swift(binary.name));
+                    const auto headers = add_raw_binary_link(raw->first, key_name);
+                    if (!headers.empty()) raw_bundle_headers.insert(headers);
                     continue;
                 }
                 // CMake preserves the -l spelling when given directly in target_link_libraries.
@@ -738,7 +872,8 @@ void convert(const Options &o) {
         }
         for (const auto &entry : target.value("dependencies", Json::array())) {
             const auto dependency_id = entry.at("id").get<std::string>();
-            if (result.reachable.count(dependency_id) == 0 && !ignored_utilities.count(dependency_id))
+            if (result.reachable.count(dependency_id) == 0 && !ignored_utilities.count(dependency_id) &&
+                !forwarded_interfaces.count(dependency_id))
                 fail("Unsupported non-link build dependency: " + dependency_id);
         }
         if (result.executable && !o.multiple_products)
@@ -927,9 +1062,32 @@ void convert(const Options &o) {
                 auto path = fs::weakly_canonical(include.at("path").get<std::string>());
                 if (!system_sqlite_include.empty() && path == system_sqlite_include &&
                     include.value("isSystem", false) && !include.contains("languages")) continue;
-                if (const auto mapped = binary_includes.find(path); mapped != binary_includes.end() &&
-                    include.contains("backtrace") && mapped->second.first == include.at("backtrace").get<std::size_t>() &&
-                    include.value("isSystem", false) == mapped->second.second) continue;
+                const auto match_binary_include = [&](const auto &includes) {
+                    const auto match = includes.find(path);
+                    return match != includes.end() && include.contains("backtrace") &&
+                           match->second.first == include.at("backtrace").get<std::size_t>() &&
+                           include.value("isSystem", false) == match->second.second;
+                };
+                if (const bool inherited = match_binary_include(inherited_binary_includes);
+                    match_binary_include(binary_includes) || inherited) {
+                    const bool exact = fs::path(include.at("path").get<std::string>()) == path &&
+                                       !include.contains("languages");
+                    if ((inherited && !exact) ||
+                        (inherited_binary_includes.count(path) && binary_includes.count(path)))
+                        fail("Ambiguous or noncanonical inherited XCFramework include: " + path.string());
+                    if (exact && outward_binary_includes.count(path))
+                        public_binary_headers[id].emplace(path, include.value("isSystem", false));
+                    continue;
+                }
+                if (const auto forwarded = forwarded_raw_headers.find(path); forwarded != forwarded_raw_headers.end()) {
+                    if (fs::path(include.at("path").get<std::string>()) != path || include.value("isSystem", false) ||
+                        include.contains("languages") || !include.contains("backtrace") ||
+                        include.at("backtrace").get<std::size_t>() != forwarded->second ||
+                        raw_bundle_headers.count(path) || binary_includes.count(path) || inherited_binary_includes.count(path))
+                        fail("Forwarded XCFramework headers must come from the proven PRIVATE INTERFACE link.");
+                    used_forwarded_raw_headers.insert(path);
+                    continue;
+                }
                 if (raw_bundle_headers.count(path) && !include.value("isSystem", false) &&
                     fs::path(include.at("path").get<std::string>()) == path &&
                     include.contains("backtrace")) {
@@ -1023,6 +1181,8 @@ void convert(const Options &o) {
                     fail("SwiftPM cannot preserve different compile definitions or include paths for C and C++ in one target.");
             }
         }
+        if (used_forwarded_raw_headers.size() != forwarded_raw_headers.size())
+            fail("Forwarded XCFramework headers were not present in the evaluated compile groups.");
         auto &sources = result.sources;
         if (sources.empty()) fail("No C or C++ sources found.");
         if (object_edge && sources.size() != result.object_artifacts.size())
@@ -1068,6 +1228,89 @@ void convert(const Options &o) {
         }
     }
     const auto &primary = analyze(selected_id, false);
+    std::set<std::string> public_dependency_headers;
+    std::map<std::string, std::map<fs::path, fs::path>> staged_public_headers;
+    const std::string umbrella_name = "_cmake2spm_umbrella.h";
+    if (o.export_dependency_headers) {
+        if (primary.dynamic || primary.executable || !primary.object_artifacts.empty())
+            fail("--export-dependency-headers requires a local static library.");
+        Strings pending{selected_id};
+        std::set<fs::path> roots{primary.headers};
+        while (!pending.empty()) {
+            const auto caller_id = std::move(pending.back());
+            pending.pop_back();
+            const auto caller = read_reply(reply_file(reply, entries.at(caller_id)));
+            for (const auto &link : caller.value("linkLibraries", Json::array())) {
+                if (!link.contains("id") || link.contains("fragment") || !is_direct_link(caller, link))
+                    continue;
+                const auto id = link.at("id").get<std::string>();
+                const auto own_edge = [&](const char *key) {
+                    const auto edges = caller.value(key, Json::array());
+                    return std::count_if(edges.begin(), edges.end(), [&](const Json &edge) {
+                        return !edge.contains("fragment") && !edge.contains("fromDependency") &&
+                               edge.value("id", "") == id && edge.contains("backtrace") &&
+                               edge.at("backtrace") == link.at("backtrace");
+                    }) == 1;
+                };
+                if (!own_edge("compileDependencies") || !own_edge("interfaceLinkLibraries") ||
+                    !own_edge("interfaceCompileDependencies"))
+                    continue;
+                // The analyzed target already retains this proven binary edge. Its headers
+                // belong to the binary target, never to a staged source module.
+                if (abstract_entries.count(id) &&
+                    std::any_of(used_binaries.begin(), used_binaries.end(),
+                                [&](const auto &mapping) { return mapping.second == id; }))
+                    continue;
+                const auto dependency = converted.find(id);
+                if (dependency == converted.end() || !converted.at(caller_id).reachable.count(id) ||
+                    dependency->second.dynamic || dependency->second.executable ||
+                    !dependency->second.object_artifacts.empty())
+                    fail("Unsupported PUBLIC dependency for header export: " + id);
+                if (!public_dependency_headers.insert(id).second) continue;
+                const auto info = read_reply(reply_file(reply, entries.at(id)));
+                const auto include = read_public_include(info, root, build_root);
+                if (within(auxiliary, include))
+                    fail("PUBLIC dependency headers cannot use SwiftPMHeaders.");
+                for (const auto &other : roots)
+                    if (within(other, include) || within(include, other))
+                        fail("PUBLIC dependency header roots must be disjoint: " + include.string());
+                roots.insert(include);
+                dependency->second.headers = include;
+                pending.push_back(id);
+            }
+        }
+        if (public_dependency_headers.empty())
+            fail("No direct PUBLIC CMake link with publishable dependency headers was found.");
+        auto public_targets = public_dependency_headers;
+        public_targets.insert(selected_id);
+        std::map<std::string, fs::path> global_header_paths;
+        for (const auto &id : public_targets) {
+            auto &node = converted.at(id);
+            if (within(auxiliary, node.headers))
+                fail("Public headers cannot use SwiftPMHeaders.");
+            auto &headers = staged_public_headers[id];
+            for (const auto &entry : fs::recursive_directory_iterator(node.headers)) {
+                const auto path = entry.path();
+                const auto rel = path.lexically_relative(node.headers);
+                if (entry.is_symlink() || (!entry.is_directory() && !entry.is_regular_file()) ||
+                    !std::regex_match(rel.generic_string(), std::regex("[A-Za-z0-9_./+-]+")))
+                    fail("Unsupported file in PUBLIC dependency headers: " + path.string());
+                if (entry.is_directory()) continue;
+                if (!header_extension(path))
+                    fail("PUBLIC dependency include roots must contain only headers: " + path.string());
+                auto folded = rel.generic_string();
+                std::transform(folded.begin(), folded.end(), folded.begin(),
+                               [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                if (folded == umbrella_name || !global_header_paths.emplace(folded, path).second)
+                    fail("Conflicting public header path: " + rel.generic_string());
+                headers.emplace(rel, path);
+            }
+            if (headers.empty()) fail("No public headers found for " + node.name);
+            node.headers = auxiliary / node.name;
+        }
+    }
+    if (o.forward_private_interfaces && !processed_forwarder)
+        fail("No proven PRIVATE INTERFACE static forwarding target was used.");
     if (used_header_utilities.size() != supplied_headers.size())
         fail("An explicitly named prebuilt-header utility has no verified order-only dependency.");
     if (used_binaries.size() != binaries.size()) fail("--package-map contains an unused binaryTarget mapping.");
@@ -1154,8 +1397,24 @@ void convert(const Options &o) {
             }
         }
         for (const auto &[id, target] : converted) {
-            if (o.multiple_products ? !target.executable && target.headers.parent_path() == auxiliary
-                                    : id != selected_id) {
+            if (const auto staged = staged_public_headers.find(id); staged != staged_public_headers.end()) {
+                fs::create_directory(target.headers);
+                std::string map = "module " + target.name + " {\n";
+                std::string umbrella = "#pragma once\n";
+                for (const auto &[relative, source] : staged->second) {
+                    const auto destination = target.headers / relative;
+                    fs::create_directories(destination.parent_path());
+                    fs::copy_file(source, destination);
+                    map += "  textual header " + swift(relative.generic_string()) + "\n";
+                    if (id == selected_id) umbrella += "#include " + swift(relative.generic_string()) + "\n";
+                }
+                if (id == selected_id) {
+                    create_file(target.headers / umbrella_name, umbrella);
+                    map += "  header " + swift(umbrella_name) + "\n  export *\n";
+                }
+                create_file(target.headers / "module.modulemap", map + "}\n");
+            } else if (o.multiple_products ? !target.executable && target.headers.parent_path() == auxiliary
+                                           : id != selected_id) {
                 fs::create_directory(target.headers);
                 create_file(target.headers / "module.modulemap", "module " + target.name + " {}\n");
             }

@@ -67,6 +67,16 @@ and automatic discovery. It checks that a common dependency occurs once,
 compares preview and staged manifests, and builds a separate Swift client
 plus the generated executable in Debug and Release without CMake.
 
+### Combining source headers and XCFrameworks
+
+`python3 tests/verify-sdk-source-composition.py` tests the public headers of
+a local static dependency and two private INTERFACE dependencies in
+separate Swift and C++ consumers. `python3 tests/verify-sdk-composition.py`
+also checks two mapped static XCFrameworks built from synthetic C sources.
+On macOS, it links and runs an independent Swift consumer in Debug and
+Release. On Linux, the optional binary fixture needs `clang` and
+`llvm-ar`; it checks conversion and manifest loading, not native linkage.
+
 ## Repository layout
 
 - [`src/`](../src/) — C++ converter and its private headers in `src/include/`.
