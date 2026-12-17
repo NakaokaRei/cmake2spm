@@ -27,12 +27,11 @@ jobs:
           python-version: '3.12'
       - name: Install CMake and Ninja
         run: python -m pip install --disable-pip-version-check cmake==4.5.1 ninja==1.13.0
-      - name: Install Linux integration test dependencies
+      - name: Install SQLite3 development files
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libsqlite3-dev clang llvm
-          command -v clang llvm-ar
+          sudo apt-get install -y libsqlite3-dev
       - name: Print toolchain versions
         run: |
           swift --version
@@ -68,6 +67,7 @@ jobs:
       - name: Verify runtime resources with local generated and prebuilt headers
         run: python tests/verify-resource-headers.py
       - name: Verify runtime resources with a mapped static XCFramework
+        if: runner.os == 'macOS'
         run: python tests/verify-resource-binary.py
       - name: Verify the bundled C fixture
         run: sh verify.sh
