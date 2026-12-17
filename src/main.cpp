@@ -1,3 +1,4 @@
+#include "artifactbundle.hpp"
 #include "conversion.hpp"
 #include "files.hpp"
 #include "xcframework.hpp"
@@ -5,6 +6,7 @@
 #include <exception>
 #include <iostream>
 #include <regex>
+#include <string_view>
 
 namespace {
 using cmake2spm::fail;
@@ -19,6 +21,7 @@ const char *usage =
     "       cmake2spm PROJECT [TARGET ...] [--stage-dir NEW_DIR | --print-manifest] [CMake options]\n"
     "       cmake2spm PROJECT --list-targets [--cmake-source DIR] [--configuration NAME] [--stage-exclude DIR ...] [-DNAME=VALUE ...]\n"
     "       cmake2spm xcframework --check|--create OUTPUT.xcframework SDK ARCHIVE.a HEADERS [...]\n"
+    "       cmake2spm artifactbundle --create OUTPUT.artifactbundle TRIPLE ARCHIVE.a HEADERS VERSION [LICENSE]\n"
     "FetchContent modes can be combined with binaryTarget mappings only; --system-zlib is incompatible.";
 
 Options parse(int argc, char **argv) {
@@ -217,6 +220,8 @@ int main(int argc, char **argv) {
         return 0;
     }
     try {
+        if (argc > 2 && std::string_view(argv[1]) == "artifactbundle")
+            return cmake2spm::run_artifactbundle_command(argc - 1, argv + 1);
         if (argc > 2 && std::string(argv[1]) == "xcframework") {
             const std::string option = argv[2];
             if (option == "--create" || option == "--check" || option == "--help")
