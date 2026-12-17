@@ -1,0 +1,146 @@
+"""Exercise inferred binary packaging with a pinned xxHash archive and a Swift consumer."""
+import argparse
+import hashlib
+import os
+from pathlib import Path
+import platform
+import shutil
+import subprocess
+import tarfile
+import tempfile
+import urllib.request
+
+URL = "https://codeload.github.com/Cyan4973/xxHash/tar.gz/refs/tags/v0.8.3"
+SHA256 = "aae608dfe8213dfd05d909a57718ef82f30722c392344583d3f39050c7f29a80"
+
+
+def run(*args, env=None):
+    return subprocess.check_output(args, text=True, env=env)
+
+
+def checkout(archive, work):
+    if archive is None:
+        archive = work / "xxhash.tar.gz"
+        with urllib.request.urlopen(URL, timeout=30) as source:
+            archive.write_bytes(source.read(2 * 1024 * 1024))
+    assert hashlib.sha256(archive.read_bytes()).hexdigest() == SHA256, "Unexpected xxHash source archive"
+    output = work / "upstream"
+    output.mkdir()
+    with tarfile.open(archive) as tar:
+        for name in ("xxhash.c", "xxhash.h", "LICENSE"):
+            member = tar.getmember(f"xxHash-0.8.3/{name}")
+            assert member.isfile(), member
+            (output / name).write_bytes(tar.extractfile(member).read())
+    return output
+
+
+def verify(work, source, binary, sdk=None):
+    ios = sdk in ("iphoneos", "iphonesimulator")
+    project = work / "project"
+    headers = project / "archive-headers"
+    include = project / "include"
+    headers.mkdir(parents=True)
+    include.mkdir()
+    shutil.copyfile(source / "xxhash.h", headers / "xxhash.h")
+    shutil.copyfile(source / "LICENSE", project / "LICENSE.xxHash")
+    (headers / "module.modulemap").write_text('module XXHashBinary { header "xxhash.h" export * }\n')
+    (include / "HashWrapper.h").write_text("unsigned int hash_empty(void);\n")
+    (project / "wrapper.c").write_text('#include <xxhash.h>\nunsigned int hash_empty(void) { return XXH32("", 0, 0); }\n')
+    (project / "CMakeLists.txt").write_text(r"""
+cmake_minimum_required(VERSION 4.5)
+project(XXHashWrapper LANGUAGES C)
+add_library(XXHash::Binary STATIC IMPORTED)
+set_target_properties(XXHash::Binary PROPERTIES
+    IMPORTED_LOCATION "${CMAKE_CURRENT_SOURCE_DIR}/libxxhash.a" SYSTEM FALSE)
+target_sources(XXHash::Binary INTERFACE FILE_SET HEADERS
+    BASE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/archive-headers"
+    FILES "${CMAKE_CURRENT_SOURCE_DIR}/archive-headers/xxhash.h")
+add_library(Wrapper STATIC wrapper.c)
+target_include_directories(Wrapper PUBLIC include)
+target_link_libraries(Wrapper PRIVATE XXHash::Binary)
+""")
+    obj = work / "xxhash.o"
+    archive = project / "libxxhash.a"
+    generated = work / "generated"
+    cmd = [binary, project, "Wrapper", "--headers", "include", "--stage-dir", generated,
+           "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_C_FLAGS_RELEASE="]
+    options = []
+    if ios:
+        triple = "arm64-apple-ios16.0" + ("-simulator" if sdk == "iphonesimulator" else "")
+        clang = ["xcrun", "--sdk", sdk, "clang", "-target", triple]
+        ar = ["xcrun", "--sdk", sdk, "ar"]
+        options = ["--sdk", run("xcrun", "--sdk", sdk, "--show-sdk-path").strip(), "--triple", triple]
+        cmd += ["--auto-xcframework", "-DCMAKE_SYSTEM_NAME=iOS", f"-DCMAKE_OSX_SYSROOT={sdk}",
+                "-DCMAKE_OSX_ARCHITECTURES=arm64", "-DCMAKE_OSX_DEPLOYMENT_TARGET=16.0"]
+    elif sdk == "macosx":
+        clang = ["xcrun", "--sdk", sdk, "clang", "-target", "arm64-apple-macos13.0"]
+        ar = ["xcrun", "--sdk", sdk, "ar"]
+        cmd += ["--auto-xcframework", "--macos-minimum", "13.0", "-DCMAKE_OSX_ARCHITECTURES=arm64"]
+    else:
+        clang, ar = ["cc", "-fPIC"], ["ar"]
+        cmd += ["--auto-artifactbundle", f"{platform.machine()}-unknown-linux-gnu",
+                "--artifact-version", "0.8.3"]
+    run(*clang, "-O2", "-c", source / "xxhash.c", "-o", obj)
+    run(*ar, "rcs", archive, obj)
+    run(*cmd, env={**os.environ, "CMAKE_GENERATOR": "Ninja"})
+    manifest = (generated / "Package.swift").read_text()
+    suffix = "xcframework" if sdk else "artifactbundle"
+    relative = f"SwiftPMBinaryArtifacts/XXHashBinary.{suffix}"
+    assert f'.binaryTarget(name: "XXHashBinary", path: "{relative}")' in manifest
+    artifact = generated / relative
+    emitted, = artifact.rglob("*.a")
+    assert emitted.read_bytes() == archive.read_bytes()
+    assert (generated / "LICENSE.xxHash").read_bytes() == (source / "LICENSE").read_bytes()
+    shutil.rmtree(generated / "archive-headers")
+    (generated / "libxxhash.a").unlink()
+    (generated / "CMakeLists.txt").unlink()
+
+    consumer = work / "consumer"
+    src = consumer / "Sources/Smoke"
+    src.mkdir(parents=True)
+    platforms = ('platforms: [.iOS("16.0")], ' if ios else
+                 'platforms: [.macOS("13.0")], ' if sdk == "macosx" else "")
+    (consumer / "Package.swift").write_text(f"""// swift-tools-version: 6.2
+import PackageDescription
+let package = Package(name: "Smoke", {platforms}dependencies: [.package(path: "../generated")],
+    targets: [.executableTarget(name: "Smoke",
+        dependencies: [.product(name: "Wrapper", package: "generated")])])
+""")
+    (src / "main.swift").write_text('import Wrapper\nprecondition(hash_empty() == 0x02CC5D05)\nprint("xxHash OK")\n')
+    shim = work / "no-cmake" / "cmake"
+    shim.parent.mkdir()
+    shim.write_text("#!/bin/sh\nexit 97\n")
+    shim.chmod(0o755)
+    env = {**os.environ, "PATH": str(shim.parent) + os.pathsep + os.environ["PATH"]}
+    for config in ("debug", "release"):
+        if ios:
+            command = ["swift", "build", "--package-path", consumer, "-c", config, *options]
+            run(*command, env=env)
+            output = Path(run(*command, "--show-bin-path", env=env).strip()) / "Smoke"
+            with output.open("rb") as stream:
+                assert stream.read(4) == b"\xcf\xfa\xed\xfe", output
+        else:
+            assert run("swift", "run", "--package-path", consumer, "-c", config, "Smoke", env=env).strip() == "xxHash OK"
+    result = "linked" if ios else "built and ran"
+    print(f'PASS: xxHash v0.8.3 {result} for {sdk or "native GNU/Linux"} in Debug and Release', flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--bin", required=True, type=Path)
+    parser.add_argument("--archive", type=Path)
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory(prefix="cmake2spm-xxhash-") as temporary:
+        work = Path(temporary).resolve()
+        source = checkout(args.archive, work)
+        if platform.system() == "Darwin" and platform.machine() == "arm64":
+            for sdk in ("macosx", "iphoneos", "iphonesimulator"):
+                verify(work / sdk, source, args.bin.resolve(strict=True), sdk)
+        elif platform.system() == "Linux":
+            verify(work / "linux", source, args.bin.resolve(strict=True))
+        else:
+            raise SystemExit("Requires Apple Silicon or a supported native Linux host")
+
+
+if __name__ == "__main__":
+    main()
