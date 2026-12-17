@@ -1,5 +1,6 @@
 #include "conversion.hpp"
 #include "files.hpp"
+#include "xcframework.hpp"
 
 #include <exception>
 #include <iostream>
@@ -17,6 +18,7 @@ const char *usage =
     "[--private-interfaces | --public-interface-headers] [--forward-private-interfaces] [--export-dependency-headers] [--fetch-generated-header NAME ...] [--prebuilt-header UTILITY=HEADER ...] [--resource FILE ...] [--configured-resource BUILD_FILE ...] [-DNAME=VALUE ...] [--omit-flag=FLAG ...] [--print-manifest]\n"
     "       cmake2spm PROJECT [TARGET ...] [--stage-dir NEW_DIR | --print-manifest] [CMake options]\n"
     "       cmake2spm PROJECT --list-targets [--cmake-source DIR] [--configuration NAME] [--stage-exclude DIR ...] [-DNAME=VALUE ...]\n"
+    "       cmake2spm xcframework --check|--create OUTPUT.xcframework SDK ARCHIVE.a HEADERS [...]\n"
     "FetchContent modes can be combined with binaryTarget mappings only; --system-zlib is incompatible.";
 
 Options parse(int argc, char **argv) {
@@ -199,6 +201,11 @@ int main(int argc, char **argv) {
         return 0;
     }
     try {
+        if (argc > 2 && std::string(argv[1]) == "xcframework") {
+            const std::string option = argv[2];
+            if (option == "--create" || option == "--check" || option == "--help")
+                return cmake2spm::run_xcframework_command(argc - 1, argv + 1);
+        }
         const auto options = parse(argc, argv);
         if (options.list_targets) cmake2spm::list_targets(options, std::cout);
         else cmake2spm::generate(options);

@@ -143,6 +143,14 @@ void require_archive(const std::filesystem::path& path, std::uint32_t platform) 
 }
 } // namespace
 
+void verify_thin_apple_archive(const fs::path &archive, AppleBinaryPlatform platform) {
+    if (archive.extension() != ".a" || !fs::is_regular_file(archive) || archive != fs::weakly_canonical(archive))
+        fail("Expected a canonical thin static archive.");
+    const auto id = platform == AppleBinaryPlatform::macos ? 1u :
+                    platform == AppleBinaryPlatform::ios_device ? 2u : 7u;
+    require_archive(archive, id);
+}
+
 std::string macos_binary_architecture(const fs::path &build) {
     std::ifstream cache(build / "CMakeCache.txt");
     if (!cache) fail("Missing CMake cache for XCFramework destination.");

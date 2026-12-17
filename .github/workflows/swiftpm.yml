@@ -83,6 +83,9 @@ jobs:
       - name: Verify Apple SDK selection for static XCFramework slices
         if: runner.os == 'macOS'
         run: python tests/verify-apple-slices.py
+      - name: Pack and consume a generated static XCFramework
+        if: runner.os == 'macOS'
+        run: python tests/verify-xcframework-pack.py
       - name: Verify a previously generated header
         run: python3 tests/verify-prebuilt-header.py
       - name: Collect tested example manifests

@@ -94,6 +94,27 @@ directories. Absolute paths are only used for matching, never emitted.
 Internal library names normalize hyphens to underscores. Distinct CMake targets
 that normalize to the same SwiftPM name still fail.
 
+## Pack static archives into an XCFramework
+
+Use the explicit `xcframework` subcommand to bundle already-built thin
+arm64 static archives. Supply a platform, archive and public header
+directory for each slice. On macOS, Xcode is required for `--create`.
+
+```sh
+cmake2spm xcframework --create ./Math.xcframework \
+  macos ./build/macos/libMath.a ./include \
+  ios ./build/ios/libMath.a ./include \
+  ios-simulator ./build/simulator/libMath.a ./include
+```
+
+Each header directory must already contain a root `module.modulemap`;
+archives must share a filename and each object must match the platform
+declared on the command line. Use `--check` instead of `--create` to
+validate inputs without writing a bundle. Existing destinations are never
+overwritten. The command does not build sources, thin archives, generate
+module maps, or create a remote ZIP. Packaging an iOS slice does not make
+the CMake-to-SwiftPM conversion accept iOS destinations.
+
 ## Bundle a pinned FetchContent source dependency
 
 For a narrow class of CMake projects, the person converting the library

@@ -1,0 +1,164 @@
+#include "xcframework.hpp"
+#include "package_map.hpp"
+#include "cmake.hpp"
+#include "files.hpp"
+
+#include <cerrno>
+#include <cstdlib>
+#include <filesystem>
+#include <iostream>
+#include <set>
+#include <string>
+#include <vector>
+#ifdef __APPLE__
+#include <stdio.h>
+#include <spawn.h>
+#include <sys/wait.h>
+#include <unistd.h>
+extern char **environ;
+#endif
+
+using namespace cmake2spm;
+
+namespace {
+struct Slice { AppleBinaryPlatform platform; fs::path archive, headers; };
+
+AppleBinaryPlatform parse_destination(const std::string &name) {
+    if (name == "macos") return AppleBinaryPlatform::macos;
+    if (name == "ios") return AppleBinaryPlatform::ios_device;
+    if (name == "ios-simulator") return AppleBinaryPlatform::ios_simulator;
+    fail("Expected macos, ios, or ios-simulator.");
+}
+
+fs::path canonical_input(const fs::path &path) {
+    const auto full = fs::absolute(path);
+    fs::path checked;
+    for (const auto &component : full) {
+        if (component == ".") continue;
+        if (component == "..") fail("Parent traversal is not accepted in XCFramework paths.");
+        checked /= component;
+        if (fs::is_symlink(fs::symlink_status(checked)))
+            fail("XCFramework paths must not traverse symlinks: " + path.string());
+    }
+    return fs::canonical(checked);
+}
+
+std::set<fs::path> header_files(const fs::path &headers) {
+    if (!fs::is_directory(headers)) fail("Expected a directory of public headers.");
+    std::set<fs::path> files;
+    for (const auto &entry : fs::recursive_directory_iterator(headers)) {
+        const auto type = entry.symlink_status().type();
+        if (type == fs::file_type::directory) continue;
+        if (type != fs::file_type::regular) fail("Header trees must not contain symlinks or special files.");
+        const auto rel = entry.path().lexically_relative(headers);
+        if (!header_extension(rel) && rel != "module.modulemap")
+            fail("Unexpected non-header input: " + rel.string());
+        files.insert(rel);
+    }
+    if (!files.count("module.modulemap") || files.size() < 2)
+        fail("Expected public headers and a root module.modulemap.");
+    return files;
+}
+
+#ifdef __APPLE__
+struct SiblingStage {
+    fs::path path;
+    explicit SiblingStage(const fs::path &parent) {
+        auto name = (parent / ".cmake2spm-xcframework.XXXXXX").string();
+        if (!mkdtemp(name.data())) os_error("create XCFramework scratch directory");
+        path = name;
+    }
+    ~SiblingStage() { std::error_code ignored; fs::remove_all(path, ignored); }
+};
+
+void run_xcodebuild(Strings args) {
+    std::vector<char *> argv;
+    for (auto &arg : args) argv.push_back(arg.data());
+    argv.push_back(nullptr);
+    pid_t pid = 0;
+    if (const int status = posix_spawn(&pid, argv[0], nullptr, nullptr, argv.data(), environ); status)
+        fail("Cannot start xcodebuild: " + std::to_string(status));
+    int status = 0;
+    while (waitpid(pid, &status, 0) < 0) {
+        if (errno != EINTR) os_error("wait for xcodebuild");
+    }
+    if (!WIFEXITED(status) || WEXITSTATUS(status)) fail("xcodebuild -create-xcframework failed.");
+}
+#endif
+}
+
+int cmake2spm::run_xcframework_command(int argc, char **argv) {
+    const std::string usage = "Usage: cmake2spm xcframework --check|--create OUTPUT.xcframework "
+                              "SDK ARCHIVE.a HEADERS [SDK ARCHIVE.a HEADERS ...]";
+    if (argc == 2 && std::string(argv[1]) == "--help") {
+        std::cout << usage << '\n';
+        return 0;
+    }
+    if (argc < 6 || (argc - 3) % 3) fail(usage);
+    const std::string mode = argv[1];
+    if (mode != "--check" && mode != "--create") fail("Expected --check or --create.");
+    const fs::path named = fs::absolute(argv[2]);
+    const auto requested = canonical_input(named.parent_path()) / named.filename();
+    if (requested.extension() != ".xcframework" || !fs::is_directory(requested.parent_path()))
+        fail("Expected a new .xcframework path in an existing canonical directory.");
+    if (exists_any(requested)) fail("Will not overwrite an existing output.");
+    std::vector<Slice> slices;
+    std::set<AppleBinaryPlatform> platforms;
+    for (int i = 3; i < argc; i += 3) {
+        Slice row{parse_destination(argv[i]), canonical_input(argv[i+1]), canonical_input(argv[i+2])};
+        if (!platforms.insert(row.platform).second) fail("Duplicate platform slice.");
+        verify_thin_apple_archive(row.archive, row.platform);
+        header_files(row.headers);
+        if (requested.parent_path() == row.headers || within(row.headers, requested.parent_path()))
+            fail("Output must not be inside an input header directory.");
+        if (!slices.empty() && row.archive.filename() != slices.front().archive.filename())
+            fail("All archives must use the same library filename.");
+        slices.push_back(row);
+    }
+    if (mode == "--check") {
+        std::cout << "Validated " << slices.size() << " input slices\n";
+        return 0;
+    }
+#ifndef __APPLE__
+    fail("XCFramework creation requires macOS with Xcode.");
+#else
+    const SiblingStage stage(requested.parent_path());
+    const auto output = stage.path / requested.filename();
+    Strings args{"/usr/bin/xcodebuild", "-create-xcframework"};
+    for (std::size_t i = 0; i < slices.size(); ++i) {
+        auto &slice = slices[i];
+        const auto slot = stage.path / std::to_string(i);
+        const auto headers = slot / "Headers";
+        fs::create_directories(headers);
+        const auto archive = slot / slice.archive.filename();
+        fs::copy_file(slice.archive, archive);
+        for (const auto &rel : header_files(slice.headers)) {
+            fs::create_directories((headers / rel).parent_path());
+            fs::copy_file(slice.headers / rel, headers / rel);
+        }
+        verify_thin_apple_archive(archive, slice.platform);
+        slice.archive = archive;
+        slice.headers = headers;
+        args.insert(args.end(), {"-library", archive.string(), "-headers", headers.string()});
+    }
+    args.insert(args.end(), {"-output", output.string()});
+    run_xcodebuild(std::move(args));
+    const auto plist = read_plist_json(output / "Info.plist");
+    if (!plist.at("AvailableLibraries").is_array() || plist.at("AvailableLibraries").size() != slices.size())
+        fail("Unexpected number of XCFramework slices.");
+    for (const auto &slice : slices) {
+        const auto actual = read_apple_binary_slice(output, slice.platform, "arm64");
+        verify_thin_apple_archive(actual.archive, slice.platform);
+        if (!archives_match(actual.archive, slice.archive) || actual.headers.empty() ||
+            header_files(actual.headers) != header_files(slice.headers))
+            fail("Packaged slice did not preserve its inputs.");
+        for (const auto &rel : header_files(slice.headers))
+            if (!archives_match(actual.headers / rel, slice.headers / rel))
+                fail("Packaged header bytes changed.");
+    }
+    if (renamex_np(output.c_str(), requested.c_str(), RENAME_EXCL))
+        os_error("publish XCFramework without replacing an existing destination");
+    std::cout << requested.string() << '\n';
+    return 0;
+#endif
+}

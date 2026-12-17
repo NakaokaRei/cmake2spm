@@ -25,6 +25,7 @@ add_executable(cmake2spm
     src/manifest.cpp
     src/package_map.cpp
     src/resources.cpp
+    src/xcframework.cpp
 )
 target_include_directories(cmake2spm PRIVATE src/include)
 set_target_properties(cmake2spm PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
