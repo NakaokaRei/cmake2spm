@@ -105,7 +105,7 @@ target_link_libraries(Wrapper PRIVATE XXHash::Binary)
     print(f'PASS: xxHash v0.8.3 {result} for {sdk or "native GNU/Linux"} in Debug and Release', flush=True)
 
 
-def exercise_consumer(work, sdk, options):
+def exercise_consumer(work, sdk, options, *, public_binary=False):
     ios = sdk in ("iphoneos", "iphonesimulator")
     consumer = work / "consumer"
     src = consumer / "Sources/Smoke"
@@ -118,7 +118,9 @@ let package = Package(name: "Smoke", {platforms}dependencies: [.package(path: ".
     targets: [.executableTarget(name: "Smoke",
         dependencies: [.product(name: "Wrapper", package: "generated")])])
 """)
-    (src / "main.swift").write_text('import Wrapper\nprecondition(hash_empty() == 0x02CC5D05)\nprint("xxHash OK")\n')
+    call = ('let hash: XXH32_hash_t = hash_empty()\nprecondition(hash == 0x02CC5D05)' if public_binary
+            else 'precondition(hash_empty() == 0x02CC5D05)')
+    (src / "main.swift").write_text(f'import Wrapper\n{call}\nprint("xxHash OK")\n')
     shim = work / "no-cmake" / "cmake"
     shim.parent.mkdir()
     shim.write_text("#!/bin/sh\nexit 97\n")
@@ -187,8 +189,9 @@ target_link_libraries(Wrapper PRIVATE XXHashInterface)
     print("PASS: forwarded xxHash v0.8.3 XCFramework built and ran in Debug and Release", flush=True)
 
 
-def verify_mapped_ios(work, source, binary, *, nested=False):
-    suffix = "-graph" if nested else ""
+def verify_mapped_ios(work, source, binary, *, nested=False, public_binary=False):
+    assert not public_binary or nested
+    suffix = "-public" if public_binary else "-graph" if nested else ""
     project = work / f"prebuilt-ios{suffix}"
     include = project / "include"
     include.mkdir(parents=True)
@@ -224,6 +227,15 @@ target_link_libraries(Wrapper PRIVATE XXHash::Binary)
             "target_include_directories(Lower PUBLIC lower/include)\n"
             "target_link_libraries(Lower PRIVATE XXHash::Binary)\n"
             "target_link_libraries(Wrapper PUBLIC Lower)"
+        ))
+    if public_binary:
+        # Make the public C API require the binary's Clang module. Merely
+        # linking through Lower without importing its headers cannot pass.
+        (lower_headers / "low.h").write_text("#include <xxhash.h>\nXXH32_hash_t low_hash(void);\n")
+        (include / "HashWrapper.h").write_text("#include <low.h>\nXXH32_hash_t hash_empty(void);\n")
+        cmake.write_text(cmake.read_text().replace(
+            "target_link_libraries(Lower PRIVATE XXHash::Binary)",
+            "target_link_libraries(Lower PUBLIC XXHash::Binary)",
         ))
     relative = "Vendor/XXHashBinary.xcframework"
     bundle = project / relative
@@ -280,11 +292,12 @@ target_link_libraries(Wrapper PRIVATE XXHash::Binary)
         (generated / "CMakeLists.txt").unlink()
         triple = "arm64-apple-ios16.0" + ("-simulator" if sdk == "iphonesimulator" else "")
         options = ["--sdk", run("xcrun", "--sdk", sdk, "--show-sdk-path").strip(), "--triple", triple]
-        exercise_consumer(client, sdk, options)
-        case = "through a source target " if nested else ""
+        exercise_consumer(client, sdk, options, public_binary=public_binary)
+        case = ("through public headers " if public_binary else
+                "through a source target " if nested else "")
         print(f"PASS: mapped existing xxHash iOS XCFramework linked {case}for {sdk} in Debug and Release", flush=True)
 
-    if nested:
+    if nested and not public_binary:
         return
 
     def expect_failure(output, arguments, diagnostic):
@@ -293,10 +306,11 @@ target_link_libraries(Wrapper PRIVATE XXHash::Binary)
         assert result.returncode != 0 and diagnostic in result.stdout, result.stdout
         assert not (output / "Package.swift").exists()
 
-    mismatched = work / "mapped-wrong-slice"
-    expect_failure(mismatched, command("iphonesimulator", mismatched, "iphoneos"),
-                   "CMake archive does not match the selected XCFramework slice")
-    missing_map = work / "mapped-no-module"
+    if not public_binary:
+        mismatched = work / "mapped-wrong-slice"
+        expect_failure(mismatched, command("iphonesimulator", mismatched, "iphoneos"),
+                       "CMake archive does not match the selected XCFramework slice")
+    missing_map = work / f"mapped-no-module{suffix}"
     (slices["iphonesimulator"][1] / "module.modulemap").unlink()
     expect_failure(missing_map, command("iphonesimulator", missing_map),
                    "iOS binaryTarget mappings require a regular Headers/module.modulemap")
@@ -315,6 +329,7 @@ def main():
                 verify(work / sdk, source, args.bin.resolve(strict=True), sdk)
             verify_mapped_ios(work, source, args.bin.resolve(strict=True))
             verify_mapped_ios(work, source, args.bin.resolve(strict=True), nested=True)
+            verify_mapped_ios(work, source, args.bin.resolve(strict=True), nested=True, public_binary=True)
         elif platform.system() == "Linux":
             verify(work / "linux", source, args.bin.resolve(strict=True))
         else:

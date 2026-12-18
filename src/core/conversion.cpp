@@ -803,13 +803,15 @@ void convert(const Options &o) {
                 !archives_match(archive, slice->second.archive))
                 fail("CMake archive does not match the selected XCFramework slice: " + name);
             if (mapped_ios) {
+                const bool has_public_compile_edge = std::any_of(
+                    public_compile.begin(), public_compile.end(), [&](const Json &edge) {
+                        return edge.value("id", "") == dependency_id;
+                    });
                 if (imported.at("type") != "STATIC_LIBRARY" || forwarded ||
                     !one_edge_at("compileDependencies", dependency_id, site) ||
                     !one_edge_at("interfaceLinkLibraries", dependency_id, site) ||
-                    std::any_of(public_compile.begin(), public_compile.end(), [&](const Json &edge) {
-                        return edge.value("id", "") == dependency_id;
-                    }))
-                    fail("iOS binaryTarget mappings support direct PRIVATE static imports only: " + name);
+                    (has_public_compile_edge && !publishes_binary_headers(dependency_id, site)))
+                    fail("iOS binaryTarget mappings require a proven direct PRIVATE or PUBLIC static import: " + name);
                 verify_thin_apple_archive(archive, apple_platform, ios->minimum);
                 const auto module_map = slice->second.headers / "module.modulemap";
                 if (slice->second.headers.empty() || !fs::is_regular_file(module_map) ||
