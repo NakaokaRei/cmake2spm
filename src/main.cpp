@@ -15,7 +15,7 @@ using cmake2spm::Strings;
 
 const char *usage =
     "Usage: cmake2spm PROJECT TARGET (--auto-headers | --headers DIR | --header FILE... | --export-header FILE[=DEST]... | --executable) "
-    "[--system-zlib | --system-sqlite3 | --package-map FILE | --auto-xcframework [--ios-device-and-simulator] | --auto-artifactbundle TRIPLE --artifact-version VERSION] [--auto-fetchcontent | --fetchcontent-source NAME=DIR] [--cmake-source DIR] [--configuration NAME] [--module-name NAME] [--macos-minimum VERSION] [--link-library NAME[@linux|@macos] ...] "
+    "[--system-zlib | --system-sqlite3 | --package-map FILE | --auto-xcframework [--ios-device-and-simulator] | --auto-artifactbundle TRIPLE --artifact-version VERSION] [--auto-fetchcontent | --fetchcontent-source NAME=DIR ...] [--cmake-source DIR] [--configuration NAME] [--module-name NAME] [--macos-minimum VERSION] [--link-library NAME[@linux|@macos] ...] "
     "[--stage-dir NEW_DIR --stage-exclude DIR ... --target-exclude DIR ... --generated-header BUILD_HEADER[=STAGED_ALIAS] ... --generated-source BUILD_C_FILE ...] "
     "[--private-interfaces | --public-interface-headers] [--forward-private-interfaces] [--export-dependency-headers] [--fetch-generated-header NAME ...] [--prebuilt-header UTILITY=HEADER ...] [--resource FILE ...] [--resource-extension EXT ...] [--configured-resource BUILD_FILE ...] [-DNAME=VALUE ...] [--omit-flag=FLAG ...] [--print-manifest]\n"
     "       cmake2spm PROJECT [TARGET ...] [--stage-dir NEW_DIR | --print-manifest] [CMake options]\n"
@@ -48,9 +48,9 @@ Options parse(int argc, char **argv) {
         else if (arg == "--system-sqlite3") o.system_sqlite3 = true;
         else if (arg == "--auto-fetchcontent") o.auto_fetchcontent = true;
         else if (option == "--fetchcontent-source") {
-            if (!o.fetchcontent_source.empty()) fail("Specify --fetchcontent-source only once.");
-            o.fetchcontent_source = value();
-            if (o.fetchcontent_source.empty()) fail("Expected --fetchcontent-source NAME=DIR.");
+            const auto spec = value();
+            if (spec.empty()) fail("Expected --fetchcontent-source NAME=DIR.");
+            o.fetchcontent_sources.push_back(spec);
         }
         else if (option == "--package-map") {
             if (!o.package_map.empty()) fail("Specify --package-map only once.");
@@ -131,7 +131,7 @@ Options parse(int argc, char **argv) {
     if ((o.auto_xcframework || auto_artifact) &&
         (positional.size() != 2 || o.list_targets || o.executable || header_modes != 1 ||
          (o.stage_dir.empty() && !o.print_manifest) || !o.package_map.empty() ||
-         o.auto_fetchcontent || !o.fetchcontent_source.empty() || o.private_interfaces ||
+         o.auto_fetchcontent || !o.fetchcontent_sources.empty() || o.private_interfaces ||
          o.forward_private_interfaces || o.public_interface_headers || o.export_dependency_headers ||
          o.system_zlib || o.system_sqlite3 || !o.extra_libraries.empty() ||
          !o.generated_sources.empty() || !o.generated_headers.empty() ||
@@ -141,7 +141,7 @@ Options parse(int argc, char **argv) {
     if (o.list_targets) {
         if (positional.size() != 1 || header_modes != 0 || o.executable || o.private_interfaces || o.public_interface_headers || o.export_dependency_headers || o.forward_private_interfaces || o.print_manifest || !o.module_name.empty() || !o.macos_minimum.empty() ||
             !o.extra_libraries.empty() || o.system_zlib || o.system_sqlite3 || !o.package_map.empty() || !o.stage_dir.empty() ||
-            o.auto_fetchcontent || !o.fetchcontent_source.empty() ||
+            o.auto_fetchcontent || !o.fetchcontent_sources.empty() ||
             !o.generated_headers.empty() || !o.generated_sources.empty() || !o.fetch_generated_headers.empty() || !o.prebuilt_headers.empty() || !o.resources.empty() || !o.configured_resources.empty() || !o.omit.empty())
             fail("--list-targets accepts only PROJECT, --cmake-source, --configuration, --stage-exclude and -D options.");
         o.project = positional[0];
@@ -151,7 +151,7 @@ Options parse(int argc, char **argv) {
         if ((header_modes && !o.auto_headers) || o.executable || !o.module_name.empty() ||
             o.private_interfaces || o.public_interface_headers || o.export_dependency_headers || o.forward_private_interfaces || o.system_zlib || o.system_sqlite3 ||
             !o.package_map.empty() || !o.extra_libraries.empty() || o.auto_fetchcontent ||
-            !o.fetchcontent_source.empty() || !o.fetch_generated_headers.empty() ||
+            !o.fetchcontent_sources.empty() || !o.fetch_generated_headers.empty() ||
             !o.generated_headers.empty() || !o.generated_sources.empty() || !o.prebuilt_headers.empty() ||
             !o.resources.empty() || !o.configured_resources.empty())
             fail("Multiple-product conversion infers each library's headers. Use single-target mode for target-specific options.");
@@ -167,24 +167,24 @@ Options parse(int argc, char **argv) {
     }
     if (o.export_dependency_headers &&
         (o.executable || o.public_interface_headers || o.system_zlib || o.system_sqlite3 ||
-         o.auto_fetchcontent || !o.fetchcontent_source.empty() ||
+         o.auto_fetchcontent || !o.fetchcontent_sources.empty() ||
          !o.extra_libraries.empty() || !o.generated_headers.empty() || !o.generated_sources.empty() ||
          !o.prebuilt_headers.empty() || !o.resources.empty() || !o.configured_resources.empty() ||
          (o.headers.empty() && !o.auto_headers) || (o.stage_dir.empty() && !o.print_manifest)))
         fail("--export-dependency-headers requires a staged local static library with --headers or --auto-headers.");
     if (o.forward_private_interfaces &&
         (o.executable || o.public_interface_headers || o.system_zlib || o.system_sqlite3 ||
-         o.auto_fetchcontent || !o.fetchcontent_source.empty() ||
+         o.auto_fetchcontent || !o.fetchcontent_sources.empty() ||
          !o.generated_headers.empty() || !o.generated_sources.empty() || !o.prebuilt_headers.empty() ||
          !o.resources.empty() || !o.configured_resources.empty() || !o.extra_libraries.empty()))
         fail("--forward-private-interfaces requires local static libraries and supports only local source links or binaryTarget mappings.");
     const bool fetch_header_executable =
-        o.executable && o.private_interfaces && (o.auto_fetchcontent || !o.fetchcontent_source.empty());
+        o.executable && o.private_interfaces && (o.auto_fetchcontent || !o.fetchcontent_sources.empty());
     if (o.private_interfaces && ((o.executable && !fetch_header_executable) || o.system_zlib || !o.extra_libraries.empty()))
         fail("--private-interfaces requires a supported local library or FetchContent executable.");
     if (o.public_interface_headers &&
         (o.private_interfaces || o.executable || o.system_zlib || !o.package_map.empty() ||
-         o.auto_fetchcontent || !o.fetchcontent_source.empty() || !o.extra_libraries.empty() ||
+         o.auto_fetchcontent || !o.fetchcontent_sources.empty() || !o.extra_libraries.empty() ||
          o.exported_headers.empty() || (!o.print_manifest && o.stage_dir.empty()) ||
          !o.generated_headers.empty() || !o.generated_sources.empty() || !o.prebuilt_headers.empty() ||
          !o.omit.empty()))
@@ -193,7 +193,7 @@ Options parse(int argc, char **argv) {
         fail("--prebuilt-header requires a library and --stage-dir or --print-manifest.");
     if ((!o.resources.empty() || !o.configured_resources.empty()) &&
         (o.executable || (o.stage_dir.empty() && !o.print_manifest) ||
-         o.system_zlib || o.auto_fetchcontent || !o.fetchcontent_source.empty() ||
+         o.system_zlib || o.auto_fetchcontent || !o.fetchcontent_sources.empty() ||
          !o.generated_sources.empty()))
         fail(std::string(o.resources.empty() ? "--configured-resource" : "--resource") +
              " requires a staged local source library without external dependencies or generated C sources.");
@@ -201,7 +201,7 @@ Options parse(int argc, char **argv) {
         fail("--executable does not accept public header options.");
     if (o.executable && o.system_zlib) fail("--system-zlib requires a static library.");
     if (o.system_sqlite3 && (o.list_targets || o.executable || o.system_zlib ||
-        !o.package_map.empty() || o.auto_fetchcontent || !o.fetchcontent_source.empty() ||
+        !o.package_map.empty() || o.auto_fetchcontent || !o.fetchcontent_sources.empty() ||
         o.private_interfaces || o.public_interface_headers || o.auto_headers ||
         !o.extra_libraries.empty() || !o.generated_headers.empty() || !o.generated_sources.empty() ||
         !o.prebuilt_headers.empty() || !o.fetch_generated_headers.empty() ||
@@ -209,11 +209,11 @@ Options parse(int argc, char **argv) {
         fail("--system-sqlite3 requires a standalone static C library with explicit headers.");
     if (!o.package_map.empty() && (o.executable || o.system_zlib))
         fail("--package-map requires a static library and cannot be combined with --system-zlib.");
-    if (o.auto_fetchcontent && !o.fetchcontent_source.empty())
+    if (o.auto_fetchcontent && !o.fetchcontent_sources.empty())
         fail("--auto-fetchcontent and --fetchcontent-source are mutually exclusive.");
-    if (!o.fetch_generated_headers.empty() && !o.auto_fetchcontent && o.fetchcontent_source.empty())
+    if (!o.fetch_generated_headers.empty() && !o.auto_fetchcontent && o.fetchcontent_sources.empty())
         fail("--fetch-generated-header requires a FetchContent source mode.");
-    if (o.auto_fetchcontent || !o.fetchcontent_source.empty()) {
+    if (o.auto_fetchcontent || !o.fetchcontent_sources.empty()) {
         const std::string mode = o.auto_fetchcontent ? "--auto-fetchcontent" : "--fetchcontent-source";
         if ((o.executable && !fetch_header_executable) || o.system_zlib || !o.generated_sources.empty() ||
             !o.generated_headers.empty() || (fetch_header_executable && !o.fetch_generated_headers.empty()))

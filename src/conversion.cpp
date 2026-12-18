@@ -205,7 +205,7 @@ void convert(const Options &o) {
         reject_exclusion(root / binary.path, "mapped XCFramework");
         if (binary.archive_headers.empty()) continue;
         if (o.stage_dir.empty() || o.forward_private_interfaces || o.export_dependency_headers ||
-            o.auto_fetchcontent || !o.fetchcontent_source.empty())
+            o.auto_fetchcontent || !o.fetchcontent_sources.empty())
             fail("archiveHeaders requires a staged local library with a direct archive link.");
         reject_exclusion(root / binary.archive_headers, "static archive header directory");
         if (std::count_if(binaries.begin(), binaries.end(), [&](const auto &entry) {
@@ -244,7 +244,7 @@ void convert(const Options &o) {
         fail("Header export and INTERFACE forwarding support binaryTarget mappings, not Swift package products.");
     if (o.private_interfaces && package_map)
         fail("--private-interfaces supports binaryTarget mappings, not mappings to Swift packages.");
-    if ((!o.fetchcontent_source.empty() || o.auto_fetchcontent) && package_map)
+    if ((!o.fetchcontent_sources.empty() || o.auto_fetchcontent) && package_map)
         fail("FetchContent staging only supports binaryTarget package mappings.");
     const TempDirectory build;
     const auto build_root = fs::canonical(build.path);
@@ -254,7 +254,7 @@ void convert(const Options &o) {
         if (key.rfind("file:", 0) == 0)
             explicit_archives.push_back(root / fs::path(key.substr(5)));
     const auto fetch_specs = o.auto_fetchcontent ? acquire_fetchcontent(root, cmake_root, defines, explicit_archives)
-        : o.fetchcontent_source.empty() ? Strings{} : Strings{o.fetchcontent_source};
+        : o.fetchcontent_sources;
     const auto fetched = prepare_fetchcontent(fetch_specs, root, build_root, defines, explicit_archives);
     std::set<fs::path> used_payloads;
     for (const auto &snapshot : fetched) reject_exclusion(snapshot.source, "FetchContent source tree");
@@ -1563,7 +1563,9 @@ void convert(const Options &o) {
         if (fetched_ids.size() + used_payloads.size() != fetched.size() || converted.size() != reached.size())
             fail(fetched.size() == 1
                 ? "Selected library must reach exactly one static target from the declared FetchContent source."
-                : "Selected library must reach exactly one static target per acquired FetchContent source.");
+                : o.auto_fetchcontent
+                    ? "Selected library must reach exactly one static target per acquired FetchContent source."
+                    : "Selected library must reach exactly one static target per supplied FetchContent source.");
     }
     for (const auto &[file, destination] : staged_sources)
         if (!used_generated_sources.count(file))

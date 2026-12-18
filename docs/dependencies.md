@@ -282,25 +282,28 @@ use their actual project-relative path as the `file:` key.
 ### Use an existing snapshot instead
 
 If the dependency does not have a Swift package, the experimental
-`--fetchcontent-source NAME=DIR` mode converts one locally supplied
-FetchContent static source dependency into an internal target of the same
+`--fetchcontent-source NAME=DIR` mode converts locally supplied
+FetchContent static source dependencies into internal targets of the same
 SwiftPM package as its parent:
 
 ```sh
 ./build/cmake2spm MyProject MyLibrary --headers include --stage-dir MyPackage \
-  --fetchcontent-source my_dependency=vendor/my_dependency
+  --fetchcontent-source my_dependency=vendor/my_dependency \
+  --fetchcontent-source another_dependency=vendor/another_dependency
 ```
 
 `NAME` is the content name from `FetchContent_Declare`; `DIR` is a directory
 under the original package root. Place the pinned source snapshot there first
-and verify its version or checksum. During conversion, the tool passes the
+and verify its version or checksum. Repeat the flag with distinct
+case-insensitive names and distinct source directories as needed. During conversion, the tool passes the
 staged directory to CMake as its local FetchContent override and requests
 disconnected population. It does **not** download, resolve, or verify the
 snapshot against the declaration. It validates that the selected static
-library directly links one leaf static target whose source and standard
-FetchContent build directory match the override. The two targets' source
-files must remain separate. No dependency `Package.swift` or second package
-repository is needed. Other FetchContent graphs are outside this mode's scope.
+library reaches one static target per supplied source, using verified CMake
+link edges and matching source and standard FetchContent build directories.
+Each target's source files must remain separate. No dependency `Package.swift`
+or second package repository is needed. Executable conversion and
+`--fetch-generated-header` still require exactly one source snapshot.
 
 The cJSON and pugixml fixtures verify C and C++ source dependencies,
 respectively, by running separate Swift consumers in Debug and Release after
