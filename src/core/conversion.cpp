@@ -764,6 +764,68 @@ void convert(const Options &o) {
             for (const auto &dependency : public_header_dependencies)
                 prove_header_only_interface(dependency);
         }
+        const auto add_named_binary_link = [&](const Json &imported, const auto &binary,
+                                               const std::string &dependency_id, std::size_t site,
+                                               bool forwarded) {
+            const auto name = imported.at("name").get<std::string>();
+            if (!binary_links.emplace(dependency_id, site).second)
+                fail("Duplicate mapped binary link: " + name);
+            const auto bundle = root / binary.path;
+            const auto artifacts = imported.value("artifacts", Json::array());
+            if (bundle != fs::weakly_canonical(bundle) || !fs::is_regular_file(bundle / "Info.plist") ||
+                artifacts.size() != 1)
+                fail("Expected a staged XCFramework and one CMake archive for: " + name);
+            const fs::path archive = artifacts.front().at("path").get<std::string>();
+            if (archive != fs::weakly_canonical(archive) || !within(root, archive) ||
+                archive.extension() != ".a" || !fs::is_regular_file(archive))
+                fail("CMake archive must be a canonical static archive inside the staged project: " + name);
+            reject_resource_archive(archive);
+            auto slice = binary_slices.find(bundle);
+            if (slice == binary_slices.end())
+                slice = binary_slices.emplace(bundle, read_macos_binary_slice(bundle, binary_arch)).first;
+            if (slice->second.archive.extension() != ".a" ||
+                (within(bundle, archive) && slice->second.archive != archive) ||
+                !archives_match(archive, slice->second.archive))
+                fail("CMake archive does not match the selected XCFramework slice: " + name);
+            if (!toolchain.sdk_root.empty())
+                verify_thin_apple_archive(archive, apple_platform, macos_minimum);
+            for (const auto &include : imported.value("interfaceIncludes", Json::array())) {
+                const fs::path path = include.at("path").get<std::string>();
+                if (path != slice->second.headers || path != fs::weakly_canonical(path) ||
+                    include.contains("languages"))
+                    fail("Binary mapping requires the archive slice's Headers directory: " + name);
+                const auto module_map = path / "module.modulemap";
+                if (!fs::is_regular_file(module_map) || module_map != fs::weakly_canonical(module_map)) {
+                    const auto public_deps = target.value("interfaceCompileDependencies", Json::array());
+                    const auto groups = target.value("compileGroups", Json::array());
+                    // Only direct PRIVATE links of static C++ libraries can use the
+                    // slice's headers textually without publishing a Clang module.
+                    const bool private_cxx = !forwarded && binary.url.empty() && type == "STATIC_LIBRARY" &&
+                        one_edge_at("compileDependencies", dependency_id, site) &&
+                        one_edge_at("interfaceLinkLibraries", dependency_id, site) &&
+                        std::none_of(public_deps.begin(), public_deps.end(), [&](const Json &edge) {
+                            return edge.value("id", "") == dependency_id;
+                        }) &&
+                        !groups.empty() &&
+                        std::all_of(groups.begin(), groups.end(), [](const Json &group) {
+                            return group.value("language", "") == "CXX";
+                        });
+                    if (!private_cxx ||
+                        fs::symlink_status(module_map).type() != fs::file_type::not_found)
+                        fail("Binary mapping requires a regular Headers/module.modulemap in the selected XCFramework slice: " + name);
+                }
+                if (!binary_includes.emplace(path, std::make_pair(site, include.value("isSystem", false))).second)
+                    fail("Duplicate archive slice Headers directory in binary mapping: " + name);
+                if (!forwarded && publishes_binary_headers(dependency_id, site)) outward_binary_includes.insert(path);
+            }
+            const auto [used, inserted] = used_binaries.emplace(name, dependency_id);
+            if ((inserted && !names.insert(binary.name).second) ||
+                (!inserted && used->second != dependency_id))
+                fail("Ambiguous or duplicate binary module: " + binary.name);
+            if (inserted && !binary.url.empty())
+                verify_binary_zip(binary.verification_zip, bundle, binary.checksum);
+            result.dependencies.push_back(swift(binary.name));
+        };
         for (const auto *key : {"linkLibraries", "interfaceLinkLibraries"}) {
             for (const auto &link : target.value(key, Json::array())) {
                 if (link.contains("id")) {
@@ -846,8 +908,24 @@ void convert(const Options &o) {
                                     !same_edge(compile, links.front()))
                                     reject();
                                 const auto leaf = links.front().at("id").get<std::string>();
-                                if (!entries.count(leaf) || direct.count(leaf) || !forwarded_leaves.insert(leaf).second)
+                                if (direct.count(leaf) || !forwarded_leaves.insert(leaf).second)
                                     reject();
+                                const auto abstract_leaf = abstract_entries.find(leaf);
+                                if (abstract_leaf != abstract_entries.end()) {
+                                    const auto actual = read_reply(reply_file(reply, abstract_leaf->second));
+                                    if (!actual.value("imported", false))
+                                        reject();
+                                    const auto mapped = binaries.find(actual.at("name").get<std::string>());
+                                    if (mapped == binaries.end() || !mapped->second.url.empty() ||
+                                        actual.at("type") != "STATIC_LIBRARY" || !plain_imported_library(actual))
+                                        reject();
+                                    add_named_binary_link(actual, mapped->second, leaf,
+                                                          link.at("backtrace").get<std::size_t>(), true);
+                                    private_interface_links.insert(dependency_id);
+                                    processed_forwarder = true;
+                                    continue;
+                                }
+                                if (!entries.count(leaf)) reject();
                                 const auto actual = read_reply(reply_file(reply, entries.at(leaf)));
                                 const auto &paths = actual.at("paths");
                                 const auto owner = fs::weakly_canonical(cmake_root / paths.at("source").get<std::string>());
@@ -920,64 +998,7 @@ void convert(const Options &o) {
                                 if (!is_direct_link(target, link))
                                     fail("Binary mapping requires a direct library link: " + name);
                                 const auto site = link.at("backtrace").get<std::size_t>();
-                                if (!binary_links.emplace(dependency_id, site).second)
-                                    fail("Duplicate mapped binary link: " + name);
-                                const auto &binary = mapping->second;
-                                const auto bundle = root / binary.path;
-                                const auto artifacts = imported.value("artifacts", Json::array());
-                                if (bundle != fs::weakly_canonical(bundle) || !fs::is_regular_file(bundle / "Info.plist") ||
-                                    artifacts.size() != 1)
-                                    fail("Expected a staged XCFramework and one CMake archive for: " + name);
-                                const fs::path archive = artifacts.front().at("path").get<std::string>();
-                                if (archive != fs::weakly_canonical(archive) || !within(root, archive) ||
-                                    archive.extension() != ".a" || !fs::is_regular_file(archive))
-                                    fail("CMake archive must be a canonical static archive inside the staged project: " + name);
-                                reject_resource_archive(archive);
-                                auto slice = binary_slices.find(bundle);
-                                if (slice == binary_slices.end())
-                                    slice = binary_slices.emplace(bundle, read_macos_binary_slice(bundle, binary_arch)).first;
-                                if (slice->second.archive.extension() != ".a" ||
-                                    (within(bundle, archive) && slice->second.archive != archive) ||
-                                    !archives_match(archive, slice->second.archive))
-                                    fail("CMake archive does not match the selected XCFramework slice: " + name);
-                                if (!toolchain.sdk_root.empty())
-                                    verify_thin_apple_archive(archive, apple_platform, macos_minimum);
-                                for (const auto &include : imported.value("interfaceIncludes", Json::array())) {
-                                    const fs::path path = include.at("path").get<std::string>();
-                                    if (path != slice->second.headers || path != fs::weakly_canonical(path) ||
-                                        include.contains("languages"))
-                                        fail("Binary mapping requires the archive slice's Headers directory: " + name);
-                                    const auto module_map = path / "module.modulemap";
-                                    if (!fs::is_regular_file(module_map) || module_map != fs::weakly_canonical(module_map)) {
-                                        const auto public_deps = target.value("interfaceCompileDependencies", Json::array());
-                                        const auto groups = target.value("compileGroups", Json::array());
-                                        // Only direct PRIVATE links of static C++ libraries can use the
-                                        // slice's headers textually without publishing a Clang module.
-                                        const bool private_cxx = binary.url.empty() && type == "STATIC_LIBRARY" &&
-                                            one_edge_at("compileDependencies", dependency_id, site) &&
-                                            one_edge_at("interfaceLinkLibraries", dependency_id, site) &&
-                                            std::none_of(public_deps.begin(), public_deps.end(), [&](const Json &edge) {
-                                                return edge.value("id", "") == dependency_id;
-                                            }) &&
-                                            !groups.empty() &&
-                                            std::all_of(groups.begin(), groups.end(), [](const Json &group) {
-                                                return group.value("language", "") == "CXX";
-                                            });
-                                        if (!private_cxx ||
-                                            fs::symlink_status(module_map).type() != fs::file_type::not_found)
-                                            fail("Binary mapping requires a regular Headers/module.modulemap in the selected XCFramework slice: " + name);
-                                    }
-                                    if (!binary_includes.emplace(path, std::make_pair(site, include.value("isSystem", false))).second)
-                                        fail("Duplicate archive slice Headers directory in binary mapping: " + name);
-                                    if (publishes_binary_headers(dependency_id, site)) outward_binary_includes.insert(path);
-                                }
-                                const auto [used, inserted] = used_binaries.emplace(name, dependency_id);
-                                if ((inserted && !names.insert(binary.name).second) ||
-                                    (!inserted && used->second != dependency_id))
-                                    fail("Ambiguous or duplicate binary module: " + binary.name);
-                                if (inserted && !binary.url.empty())
-                                    verify_binary_zip(binary.verification_zip, bundle, binary.checksum);
-                                result.dependencies.push_back(swift(binary.name));
+                                add_named_binary_link(imported, mapping->second, dependency_id, site, false);
                                 continue;
                             }
                             if (package_map && id == selected_id && name == package_map->cmake_target) {

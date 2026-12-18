@@ -293,14 +293,16 @@ target_link_libraries(sample-sdk PRIVATE sample-child)
     print("PASS: transitive XCFramework mappings from named imports inside and outside the bundle", flush=True)
 
 
-def verify_private_cxx_headers_without_module_map(work):
+def verify_private_cxx_mapped_headers(work, *, forward=False):
     source = work / "source"
     public = source / "include"
     public.mkdir(parents=True)
     slice_path = bundle(work, source, "Vendor", 42)
     headers = source / slice_path / "Headers"
     module_map = headers / "module.modulemap"
-    module_map.unlink()
+    original_map = module_map.read_text()
+    if not forward:
+        module_map.unlink()
     (headers / "Vendor.hpp").write_text(
         'extern "C" {\n#include "Vendor.h"\n}\n'
         'namespace vendor { inline int value() { return vendor_value(); } }\n')
@@ -322,6 +324,11 @@ add_library(sdk STATIC sdk.cpp)
 target_include_directories(sdk PUBLIC include)
 target_link_libraries(sdk PRIVATE Vendor::Binary)
 """
+    if forward:
+        recipe = recipe.replace("target_link_libraries(sdk PRIVATE Vendor::Binary)",
+            "add_library(VendorWrapper INTERFACE)\n"
+            "target_link_libraries(VendorWrapper INTERFACE Vendor::Binary)\n"
+            "target_link_libraries(sdk PRIVATE VendorWrapper)")
     cmake.write_text(recipe)
     mapping = work / "mapping.json"
     mapping.write_text(json.dumps({
@@ -332,9 +339,11 @@ target_link_libraries(sdk PRIVATE Vendor::Binary)
                "--headers", "include", "--package-map", str(mapping)]
     if platform.system() != "Darwin":
         command += ["-DCMAKE_OSX_ARCHITECTURES=arm64"]
+    if forward:
+        command += ["--forward-private-interfaces"]
     staged = work / "staged"
     run(*command, "--stage-dir", str(staged))
-    assert not (staged / slice_path / "Headers" / "module.modulemap").exists()
+    assert (staged / slice_path / "Headers" / "module.modulemap").exists() == forward
     package = json.loads(run("swift", "package", "--package-path", str(staged), "dump-package",
                              capture_output=True).stdout)
     graph = {t["name"]: (t["type"], [d["byName"][0] for d in t["dependencies"]]) for t in package["targets"]}
@@ -343,17 +352,32 @@ target_link_libraries(sdk PRIVATE Vendor::Binary)
     if platform.system() == "Darwin":
         run_swift_consumer(staged, work / "consumer")
 
-    def reject(label):
+    def reject(label, expected, args=None):
         output = work / label
-        r = subprocess.run([*command, "--stage-dir", str(output)], capture_output=True, text=True)
-        assert r.returncode and not output.exists() and "Headers/module.modulemap" in r.stderr, r.stderr
+        r = subprocess.run([*(command if args is None else args), "--stage-dir", str(output)],
+                           capture_output=True, text=True)
+        assert r.returncode and not output.exists() and expected in r.stderr, r.stderr
 
-    cmake.write_text(recipe.replace("PRIVATE Vendor::Binary", "PUBLIC Vendor::Binary"))
-    reject("public-no-map")
-    cmake.write_text(recipe)
-    module_map.mkdir()
-    reject("directory-as-module-map")
-    print("PASS: private C++ uses a local XCFramework without a module map; public use and invalid maps are rejected", flush=True)
+    if forward:
+        cmake.write_text(recipe.replace("PRIVATE VendorWrapper", "PUBLIC VendorWrapper"))
+        reject("public-wrapper", "Unsupported PRIVATE INTERFACE static forwarding")
+        cmake.write_text(recipe.replace("INTERFACE Vendor::Binary", "INTERFACE Vendor::Binary m"))
+        reject("extra-link", "Unsupported PRIVATE INTERFACE static forwarding")
+        cmake.write_text(recipe.replace("PRIVATE VendorWrapper", "PRIVATE VendorWrapper Vendor::Binary"))
+        reject("duplicate-direct", "Duplicate mapped binary link")
+        cmake.write_text(recipe)
+        reject("no-option", "not an in-tree build target", command[:-1])
+        module_map.unlink()
+        reject("missing-wrapper-module-map", "Headers/module.modulemap")
+        module_map.write_text(original_map)
+        print("PASS: one PRIVATE INTERFACE wrapper forwards a named imported static XCFramework", flush=True)
+    else:
+        cmake.write_text(recipe.replace("PRIVATE Vendor::Binary", "PUBLIC Vendor::Binary"))
+        reject("public-no-map", "Headers/module.modulemap")
+        cmake.write_text(recipe)
+        module_map.mkdir()
+        reject("directory-as-module-map", "Headers/module.modulemap")
+        print("PASS: private C++ uses a local XCFramework without a module map; public use and invalid maps are rejected", flush=True)
 
 
 def verify_raw_archive(work, pack=False):
@@ -780,7 +804,9 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="cmake2spm-binary-") as scratch:
         verify(Path(scratch).resolve())
     with tempfile.TemporaryDirectory(prefix="cmake2spm-private-cxx-binary-") as scratch:
-        verify_private_cxx_headers_without_module_map(Path(scratch).resolve())
+        verify_private_cxx_mapped_headers(Path(scratch).resolve())
+    with tempfile.TemporaryDirectory(prefix="cmake2spm-forwarded-cxx-binary-") as scratch:
+        verify_private_cxx_mapped_headers(Path(scratch).resolve(), forward=True)
     with tempfile.TemporaryDirectory(prefix="cmake2spm-raw-binary-") as scratch:
         verify_raw_archive(Path(scratch).resolve())
     with tempfile.TemporaryDirectory(prefix="cmake2spm-pack-mapping-") as scratch:

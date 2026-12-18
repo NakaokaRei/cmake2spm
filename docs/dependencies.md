@@ -78,6 +78,14 @@ direct link on the consuming source target.
 No absolute library or header paths are emitted. Use `--stage-dir` to produce
 a standalone package copy. This mode does not turn a bare `.a` into an XCFramework.
 
+With `--forward-private-interfaces`, the named local import can also be the
+single dependency of a project-owned `INTERFACE` target that the static source
+library links `PRIVATE`. The wrapper may not add its own usage requirements.
+The converter validates the imported archive and its headers and emits only
+the source and binary targets, not a SwiftPM target for the wrapper. This
+case still requires a module map. Public wrappers and multiple forwarded
+libraries are not supported.
+
 To emit a remote binary target, add `url` (an HTTPS ZIP URL), `checksum`
 (the ZIP's SHA256), and `verificationZip` (a local copy of that ZIP, relative
 to the mapping file or absolute). Keep `path` as the local XCFramework
