@@ -197,6 +197,8 @@ std::vector<FetchContentSource> prepare_fetchcontent(const Strings &specs, const
     }
     const auto base = build / "_deps";
     std::vector<FetchContentSource> sources;
+    std::set<std::string> content_names;
+    std::set<fs::path> source_directories;
     for (const auto &spec : specs) {
         const auto split = spec.find('=');
         const auto name = spec.substr(0, split);
@@ -220,6 +222,10 @@ std::vector<FetchContentSource> prepare_fetchcontent(const Strings &specs, const
         std::string upper = name, lower = name;
         for (auto &c : upper) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
         for (auto &c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (!content_names.insert(lower).second)
+            fail("Duplicate case-insensitive FetchContent name: " + name);
+        if (!source_directories.insert(source).second)
+            fail("Multiple FetchContent names cannot use the same source directory.");
         for (const auto &other : sources)
             if ((binary_only || other.binary_only) &&
                 (within(source, other.source) || within(other.source, source)))

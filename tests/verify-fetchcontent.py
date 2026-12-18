@@ -716,6 +716,66 @@ let package = Package(name: "Smoke", dependencies: [.package(path: "../staged")]
     print("PASS: project source graph runs Debug/Release; fetched-to-project reverse link rejected")
 
 
+def verify_local_snapshots(root):
+    src = root / "src"
+    (src / "include").mkdir(parents=True)
+    (src / "include" / "offline.h").write_text("int offline_answer(void);\n")
+    (src / "offline.c").write_text(
+        "int first_value(void); int second_value(void);\n"
+        "int offline_answer(void) { return first_value() + second_value(); }\n")
+    (src / "CMakeLists.txt").write_text("""cmake_minimum_required(VERSION 4.2)
+project(Offline LANGUAGES C)
+include(FetchContent)
+FetchContent_Declare(First GIT_REPOSITORY https://invalid.example/first.git GIT_TAG v1)
+FetchContent_Declare(Second GIT_REPOSITORY https://invalid.example/second.git GIT_TAG v2)
+FetchContent_MakeAvailable(First Second)
+add_library(Offline STATIC offline.c)
+target_include_directories(Offline PUBLIC include)
+target_link_libraries(Offline PRIVATE first second)
+""")
+    for name, number in (("first", 20), ("second", 22)):
+        leaf = src / "vendor" / name
+        leaf.mkdir(parents=True)
+        (leaf / "CMakeLists.txt").write_text(f"add_library({name} STATIC {name}.c)\n")
+        (leaf / f"{name}.c").write_text(f"int {name}_value(void) {{ return {number}; }}\n")
+    converter = os.environ.get("CMAKE2SPM_BIN", str(Path(__file__).resolve().parents[1] / "build" / "cmake2spm"))
+    command = [converter, str(src), "Offline", "--headers", "include",
+               "--fetchcontent-source", "FIRST=vendor/first", "-DCMAKE_BUILD_TYPE=SwiftPM"]
+    rejected = root / "rejected"
+    for extras, error in (
+        (["--fetchcontent-source", "first=vendor/second"], "Duplicate case-insensitive FetchContent name"),
+        (["--fetchcontent-source", "second=vendor/first"], "cannot use the same source directory"),
+        (["--fetchcontent-source", "second=vendor/second", "--auto-fetchcontent"], "mutually exclusive"),
+    ):
+        result = subprocess.run([*command, *extras, "--stage-dir", str(rejected)],
+                                text=True, capture_output=True, timeout=80)
+        assert result.returncode and error in result.stderr and not rejected.exists(), result.stderr
+    staged = root / "staged"
+    subprocess.run([*command, "--fetchcontent-source=Second=vendor/second", "--stage-dir", str(staged)],
+                   check=True, timeout=80)
+    manifest = (staged / "Package.swift").read_text()
+    for needle in ('dependencies: ["first", "second"]', 'sources: ["vendor/first/first.c"]',
+                   'sources: ["vendor/second/second.c"]'):
+        assert needle in manifest, manifest
+    for path in staged.rglob("CMakeLists.txt"):
+        path.unlink()
+    consumer = root / "consumer"
+    app = consumer / "Sources" / "Smoke"
+    app.mkdir(parents=True)
+    (consumer / "Package.swift").write_text("""// swift-tools-version: 5.9
+import PackageDescription
+let package = Package(name: "Smoke", dependencies: [.package(path: "../staged")],
+    targets: [.executableTarget(name: "Smoke",
+        dependencies: [.product(name: "Offline", package: "staged")])])
+""")
+    (app / "main.swift").write_text("import Offline\nprecondition(offline_answer() == 42)\n")
+    env = block_cmake(root)
+    for config in ("debug", "release"):
+        subprocess.run(["swift", "run", "--package-path", str(consumer), "-c", config, "Smoke"],
+                       check=True, env=env, timeout=120)
+    print("PASS: multiple offline FetchContent snapshots build and run in Debug and Release")
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="cmake2spm-fetch-") as scratch:
         verify(Path(scratch) / "c")
@@ -728,3 +788,4 @@ if __name__ == "__main__":
         verify_nested_public_header(Path(scratch) / "nested-public-header")
         verify_pinned_git(Path(scratch) / "git")
         verify_project_modules(Path(scratch) / "project-modules")
+        verify_local_snapshots(Path(scratch) / "local-snapshots")
