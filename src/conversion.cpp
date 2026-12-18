@@ -1563,7 +1563,9 @@ void convert(const Options &o) {
         if (fetched_ids.size() + used_payloads.size() != fetched.size() || converted.size() != reached.size())
             fail(fetched.size() == 1
                 ? "Selected library must reach exactly one static target from the declared FetchContent source."
-                : "Selected library must reach exactly one static target per supplied or acquired FetchContent source.");
+                : o.auto_fetchcontent
+                    ? "Selected library must reach exactly one static target per acquired FetchContent source."
+                    : "Selected library must reach exactly one static target per supplied FetchContent source.");
     }
     for (const auto &[file, destination] : staged_sources)
         if (!used_generated_sources.count(file))
