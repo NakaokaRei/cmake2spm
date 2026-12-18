@@ -110,8 +110,11 @@ link graphs remain unsupported. Resources can be combined with an explicit local
 `--generated-header` or `--prebuilt-header`; their existing validation rules
 still apply. A local static library may also bundle data alongside a verified
 local XCFramework `binaryTarget` mapping. The XCFramework and its linked
-archive cannot also be selected as resources. Remote binary targets, Swift
-package product mappings and FetchContent remain unsupported with resources.
+archive cannot also be selected as resources. Remote binary targets and Swift
+package product mappings remain unsupported with resources. Both FetchContent
+source modes can bundle existing project-owned files with `--resource`.
+Resources inside a dependency snapshot are rejected. This combination does not
+support `--configured-resource` or `--package-map`.
 
 For a local static library and its in-project static dependencies,
 repeat `--resource FILE` in staged mode to

@@ -51,6 +51,7 @@ target_include_directories(JsonWrapper PUBLIC include PRIVATE "${{json_vendor_SO
 target_link_libraries(JsonWrapper PRIVATE cjson)
 """)
     (parent / "include" / "wrapper.h").write_text("int wrapper_answer(void);\n")
+    (parent / "defaults.json").write_text("{\"value\":42}\n")
     (parent / "wrapper.c").write_text(r"""#include "wrapper.h"
 #include "cJSON.h"
 
@@ -67,7 +68,8 @@ int wrapper_answer(void) {
     converter = os.environ.get("CMAKE2SPM_BIN", str(Path(__file__).resolve().parents[1] / "build" / "cmake2spm"))
     command = [converter, str(parent), "JsonWrapper", "--headers", "include",
                "-DBUILD_SHARED_LIBS=OFF", "-DENABLE_CJSON_TEST=OFF", "-DENABLE_CUSTOM_COMPILER_FLAGS=OFF",
-               "-DCMAKE_BUILD_TYPE=SwiftPM", "-DCMAKE_POLICY_VERSION_MINIMUM=3.5", "--omit-flag=-fvisibility=hidden"]
+               "-DCMAKE_BUILD_TYPE=SwiftPM", "-DCMAKE_POLICY_VERSION_MINIMUM=3.5", "--omit-flag=-fvisibility=hidden",
+               "--resource", "defaults.json"]
     spec = "json_vendor=vendor/cJSON-1.7.19"
 
     def reject(specification, expected, *extra):
@@ -92,7 +94,7 @@ int wrapper_answer(void) {
         raise RuntimeError("FetchContent conversion modified the original checkout")
     manifest = (pack / "Package.swift").read_text()
     if ('dependencies: ["cjson"]' not in manifest or 'sources: ["vendor/cJSON-1.7.19/cJSON.c"]' not in manifest
-            or 'products: [.library(name: "JsonWrapper", targets: ["JsonWrapper"])]' not in manifest
+            or 'products: [.library(name: "JsonWrapper", targets: ["JsonWrapper"]), .library(name: "JsonWrapperResources", targets: ["JsonWrapperResources"])]' not in manifest
             or "file://" in manifest or str(work) in manifest or ".binaryTarget(" in manifest):
         raise RuntimeError("Generated manifest must contain a private portable cJSON source target")
     if (pack / "vendor" / "cJSON-1.7.19" / "Package.swift").exists():
@@ -143,10 +145,18 @@ import PackageDescription
 let package = Package(name: "Smoke",
     dependencies: [.package(path: "../staged")],
     targets: [.executableTarget(name: "Smoke", dependencies: [
-        .product(name: "JsonWrapper", package: "staged")
+        .product(name: "JsonWrapper", package: "staged"),
+        .product(name: "JsonWrapperResources", package: "staged")
     ])])
 """
-    (app / "main.swift").write_text("import JsonWrapper\nprecondition(wrapper_answer() == 42)\n")
+    (app / "main.swift").write_text(r'''import Foundation
+import JsonWrapper
+import JsonWrapperResources
+precondition(wrapper_answer() == 42)
+let defaults = Resources.directory!.appendingPathComponent("defaults.json")
+let config = try String(contentsOf: defaults, encoding: .utf8)
+precondition(config == "{\"value\":42}\n")
+''')
     for package in (pack, auto):
         (consumer / "Package.swift").write_text(consumer_recipe.replace("staged", package.name))
         for configuration in ("debug", "release"):
@@ -154,6 +164,7 @@ let package = Package(name: "Smoke",
                             "--scratch-path", str(work / f"build-{package.name}"), "-c", configuration, "Smoke"],
                            env=env, check=True)
     print("PASS: manual and automatic FetchContent cJSON source packages (debug and release)", flush=True)
+    print("PASS: project resources with automatic and manual pinned cJSON", flush=True)
 
 
 def verify_cxx(work, dual=False):
@@ -720,6 +731,7 @@ def verify_local_snapshots(root):
     src = root / "src"
     (src / "include").mkdir(parents=True)
     (src / "include" / "offline.h").write_text("int offline_answer(void);\n")
+    (src / "label.txt").write_text("original\n")
     (src / "offline.c").write_text(
         "int first_value(void); int second_value(void);\n"
         "int offline_answer(void) { return first_value() + second_value(); }\n")
@@ -732,6 +744,7 @@ FetchContent_MakeAvailable(First Second)
 add_library(Offline STATIC offline.c)
 target_include_directories(Offline PUBLIC include)
 target_link_libraries(Offline PRIVATE first second)
+file(WRITE "${CMAKE_CURRENT_SOURCE_DIR}/label.txt" "changed")
 """)
     for name, number in (("first", 20), ("second", 22)):
         leaf = src / "vendor" / name
@@ -750,9 +763,22 @@ target_link_libraries(Offline PRIVATE first second)
         result = subprocess.run([*command, *extras, "--stage-dir", str(rejected)],
                                 text=True, capture_output=True, timeout=80)
         assert result.returncode and error in result.stderr and not rejected.exists(), result.stderr
+    (src / "vendor" / "first" / "fixture.txt").write_text("dependency-owned\n")
+    for extras, expected in (
+        (["--resource", "vendor/first/fixture.txt"], "overlaps a FetchContent source tree"),
+        (["--resource", "offline.c", "--resource-extension", ".c"], "overlaps a compiled source"),
+        (["--configured-resource", "out.txt"], "must be existing project files"),
+        (["--resource", "label.txt", "--package-map", "unused.json"], "cannot be combined with --package-map"),
+    ):
+        result = subprocess.run([*command, "--fetchcontent-source", "Second=vendor/second",
+                                 *extras, "--stage-dir", str(rejected)], text=True, capture_output=True, timeout=80)
+        assert result.returncode and expected in result.stderr and not rejected.exists(), result.stderr
     staged = root / "staged"
-    subprocess.run([*command, "--fetchcontent-source=Second=vendor/second", "--stage-dir", str(staged)],
+    subprocess.run([*command, "--fetchcontent-source=Second=vendor/second",
+                    "--resource", "label.txt", "--stage-dir", str(staged)],
                    check=True, timeout=80)
+    assert (src / "label.txt").read_text() == "original\n"
+    assert (staged / "SwiftPMResources/Data/label.txt").read_text() == "original\n"
     manifest = (staged / "Package.swift").read_text()
     for needle in ('dependencies: ["first", "second"]', 'sources: ["vendor/first/first.c"]',
                    'sources: ["vendor/second/second.c"]'):
@@ -766,9 +792,17 @@ target_link_libraries(Offline PRIVATE first second)
 import PackageDescription
 let package = Package(name: "Smoke", dependencies: [.package(path: "../staged")],
     targets: [.executableTarget(name: "Smoke",
-        dependencies: [.product(name: "Offline", package: "staged")])])
+        dependencies: [.product(name: "Offline", package: "staged"),
+                       .product(name: "OfflineResources", package: "staged")])])
 """)
-    (app / "main.swift").write_text("import Offline\nprecondition(offline_answer() == 42)\n")
+    (app / "main.swift").write_text(r'''import Foundation
+import Offline
+import OfflineResources
+precondition(offline_answer() == 42)
+let url = Resources.directory!.appendingPathComponent("label.txt")
+let text = try String(contentsOf: url, encoding: .utf8)
+precondition(text == "original\n")
+''')
     env = block_cmake(root)
     for config in ("debug", "release"):
         subprocess.run(["swift", "run", "--package-path", str(consumer), "-c", config, "Smoke"],

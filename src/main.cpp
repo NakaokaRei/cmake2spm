@@ -193,10 +193,12 @@ Options parse(int argc, char **argv) {
         fail("--prebuilt-header requires a library and --stage-dir or --print-manifest.");
     if ((!o.resources.empty() || !o.configured_resources.empty()) &&
         (o.executable || (o.stage_dir.empty() && !o.print_manifest) ||
-         o.system_zlib || o.auto_fetchcontent || !o.fetchcontent_sources.empty() ||
-         !o.generated_sources.empty()))
+         o.system_zlib || !o.generated_sources.empty()))
         fail(std::string(o.resources.empty() ? "--configured-resource" : "--resource") +
              " requires a staged local source library without external dependencies or generated C sources.");
+    if ((o.auto_fetchcontent || !o.fetchcontent_sources.empty()) &&
+        (!o.configured_resources.empty() || (!o.resources.empty() && !o.package_map.empty())))
+        fail("FetchContent resources must be existing project files and cannot be combined with --package-map.");
     if (o.executable && header_modes != 0)
         fail("--executable does not accept public header options.");
     if (o.executable && o.system_zlib) fail("--system-zlib requires a static library.");

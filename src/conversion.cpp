@@ -257,7 +257,13 @@ void convert(const Options &o) {
         : o.fetchcontent_sources;
     const auto fetched = prepare_fetchcontent(fetch_specs, root, build_root, defines, explicit_archives);
     std::set<fs::path> used_payloads;
-    for (const auto &snapshot : fetched) reject_exclusion(snapshot.source, "FetchContent source tree");
+    for (const auto &snapshot : fetched) {
+        reject_exclusion(snapshot.source, "FetchContent source tree");
+        const auto prefix = resource_path_key(snapshot.source.lexically_relative(root)) + "/";
+        const auto item = local_resource_paths.lower_bound(prefix);
+        if (item != local_resource_paths.end() && item->rfind(prefix, 0) == 0)
+            fail("Runtime resource overlaps a FetchContent source tree: " + *item);
+    }
     const bool has_fetch = !fetched.empty();
     const bool fetch_header_executable = has_fetch && o.executable;
     if (fetch_header_executable && (fetched.size() != 1 || fetched.front().binary_only))
