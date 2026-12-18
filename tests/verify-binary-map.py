@@ -243,6 +243,23 @@ target_link_libraries(sample-sdk PRIVATE sample-child)
     mapping.write_text(json.dumps({**entries, "First::Binary": {"binaryTarget": {"path": "../First.xcframework"}}}))
     reject("path must stay inside the package")
     mapping.write_text(json.dumps(entries))
+    headers = parent / slices["First"] / "Headers"
+    module_map = headers / "module.modulemap"
+    module_map_contents = module_map.read_bytes()
+    try:
+        module_map.unlink()
+        expected = "Binary mapping requires a regular Headers/module.modulemap in the selected XCFramework slice: First::Binary"
+        reject(expected)
+        module_map.mkdir()
+        reject(expected)
+    finally:
+        if module_map.is_dir():
+            module_map.rmdir()
+        module_map.write_bytes(module_map_contents)
+    (parent / "WrongHeaders").mkdir()
+    source.write_text(recipe.replace(f"/{slices['First']}/Headers", "/WrongHeaders", 1))
+    reject("Binary mapping requires the archive slice's Headers directory: First::Binary")
+    print("PASS: XCFramework mapping distinguishes missing module maps from mismatched include directories", flush=True)
     source.write_text(recipe + "\nadd_library(sample_child STATIC other.c)\n"
                       "target_link_libraries(sample-sdk PRIVATE sample_child)\n")
     (parent / "other.c").write_text("int other(void) { return 0; }\n")
