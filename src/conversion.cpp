@@ -1,6 +1,7 @@
 #include "conversion.hpp"
 #include "artifactbundle.hpp"
 #include "cmake.hpp"
+#include "compile_settings.hpp"
 #include "fetchcontent.hpp"
 #include "files.hpp"
 #include "inferred_archive.hpp"
@@ -29,21 +30,6 @@
 namespace cmake2spm {
 
 namespace {
-bool standard_compile_flag(std::string_view flag) {
-    // Keep this list explicit: flags such as -Ofast, -Wp,... and -Wl,...
-    // change more than the optimization level or diagnostic policy.
-    static const std::set<std::string_view> flags{
-        "-O", "-O0", "-O1", "-O2", "-O3", "-Os", "-Oz",
-        "-g", "-g0", "-g1", "-g2", "-g3",
-        "-Wall", "-Wextra", "-Werror", "-Wno-error", "-Wpedantic", "-pedantic", "-pedantic-errors",
-        "-Wconversion", "-Wsign-conversion", "-Wshadow", "-Wformat", "-Wformat=2",
-        "-Wsign-compare", "-Wpointer-arith", "-Wmissing-declarations",
-        "-Wstrict-prototypes", "-Wwrite-strings", "-Wcast-qual",
-        "-Wdeclaration-after-statement", "-Wno-long-long", "-Wno-overlength-strings", "-Wno-unused-parameter",
-    };
-    return flags.count(flag) != 0;
-}
-
 void require_native_linux_destination(const fs::path &build, const std::string &triple) {
     const std::string expected = triple.substr(0, triple.find('-'));
 #if defined(__linux__) && defined(__x86_64__)
@@ -1192,14 +1178,7 @@ void convert(const Options &o) {
             for (const auto *key : {"precompileHeaders", "sysroot"})
                 if (populated(group, key)) fail(std::string("Unsupported compiler setting: ") + key);
             const auto standard = group.value("languageStandard", Json::object()).value("standard", "");
-            if (!is_cxx) {
-                if (!standard.empty() && standard != "90" && standard != "99" && standard != "11" && standard != "17")
-                    fail("The only supported explicit C standards are C90, C99, C11 and C17: " + result.name);
-            }
-            if (is_cxx) {
-                if (standard != "11" && standard != "14" && standard != "17" && standard != "20")
-                    fail("Expected a C++11, 14, 17 or 20 standard reported by CMake: " + result.name);
-            }
+            validate_compile_standard(is_cxx, standard, result.name);
             Strings flags;
             for (const auto &fragment : group.value("compileCommandFragments", Json::array())) {
                 auto tokens = split_flags(fragment.at("fragment").get<std::string>());
@@ -1209,65 +1188,23 @@ void convert(const Options &o) {
             else if (!toolchain.sdk_root.empty())
                 strip_verified_macos_toolchain_flags(flags, toolchain.sdk_root, toolchain.minimum);
             else strip_native_arch(flags);
+            const auto dialect = consume_compile_standard(flags, is_cxx, standard, result.name);
             if (is_cxx) {
-                // Preserve the explicit dialect instead of silently treating GNU C++ as ISO C++.
-                const auto iso_flag = "-std=c++" + standard;
-                const auto gnu_flag = "-std=gnu++" + standard;
-                bool iso = false, gnu = false;
-                for (const auto &flag : flags) {
-                    if (flag == iso_flag) iso = true;
-                    else if (flag == gnu_flag) gnu = true;
-                    else if (flag.rfind("-std=", 0) == 0)
-                        fail("C++ target explicitly selects a different standard: " + flag);
-                }
-                if (iso && gnu) fail("C++ target selects conflicting ISO and GNU dialects: " + result.name);
-                const auto dialect = (gnu ? "gnucxx" : "cxx") + standard;
                 if (o.public_interface_headers && dialect != "cxx17")
                     fail("--public-interface-headers currently requires ISO C++17 for C++ sources.");
                 if (!cxx_standard.empty() && cxx_standard != dialect)
                     fail("SwiftPM requires a single C++ standard and dialect across this package.");
                 cxx_standard = dialect;
-                const auto &mapped_flag = gnu ? gnu_flag : iso_flag;
-                flags.erase(std::remove(flags.begin(), flags.end(), mapped_flag), flags.end());
-            } else if (!standard.empty()) {
-                const auto iso_mode = "c" + standard;
-                const auto gnu_mode = "gnu" + standard;
-                bool iso = false, gnu = false;
-                const auto is_standard = [](const std::string &flag) { return flag.rfind("-std=", 0) == 0; };
-                for (const auto &flag : flags) {
-                    if (!is_standard(flag)) continue;
-                    const auto mode = flag.substr(5);
-                    if (mode == iso_mode || (standard == "90" && (mode == "c89" || mode == "iso9899:1990")) ||
-                        (standard == "11" && mode == "iso9899:2011") ||
-                        (standard == "17" && (mode == "c18" || mode == "iso9899:2018")))
-                        iso = true;
-                    else if (mode == gnu_mode || (standard == "90" && mode == "gnu89") ||
-                             (standard == "17" && mode == "gnu18"))
-                        gnu = true;
-                    else
-                        fail("C" + standard + " target explicitly selects a different C standard: " + flag);
-                }
-                if (iso && gnu) fail("C target selects conflicting ISO and GNU dialects: " + result.name);
-                c_dialects.insert(gnu ? gnu_mode : iso_mode);
-                flags.erase(std::remove_if(flags.begin(), flags.end(), is_standard), flags.end());
             } else {
-                c_dialects.insert("");
+                c_dialects.insert(dialect);
             }
             Strings definitions;
             for (const auto &entry : group.value("defines", Json::array()))
                 definitions.push_back(entry.at("define").get<std::string>());
-            flags.erase(std::remove_if(flags.begin(), flags.end(), [&](const std::string &flag) {
-                if (flag.rfind("-D", 0) != 0 || flag.size() == 2) return false;
-                definitions.push_back(flag.substr(2));
-                return true;
-            }), flags.end());
+            consume_definition_flags(flags, definitions);
             if (o.public_interface_headers && !definitions.empty())
                 fail("--public-interface-headers cannot translate compile definitions.");
-            Strings unsupported;
-            for (const auto &flag : flags)
-                if (!(o.omit_standard_flags && standard_compile_flag(flag)) &&
-                    std::find(o.omit.begin(), o.omit.end(), flag) == o.omit.end())
-                    unsupported.push_back(flag);
+            const auto unsupported = unmapped_compile_flags(flags, o.omit, o.omit_standard_flags);
             if (!unsupported.empty()) fail("Unmapped compiler flags: " + join(unsupported));
             if (!flags.empty()) std::cerr << "Explicitly omitted compiler flags: " << join(flags) << '\n';
 
@@ -1420,43 +1357,11 @@ void convert(const Options &o) {
             }
             if (used_archive_headers != required_archive_headers)
                 fail("archiveHeaders must match a direct private CMake include directory.");
-            std::map<std::string, std::string> unique_macros;
-            for (const auto &value : definitions) {
-                const auto equals = value.find('=');
-                const auto key = value.substr(0, equals);
-                if (!std::regex_match(key, std::regex("[A-Za-z_][A-Za-z0-9_]*"))) fail("Invalid macro: " + key);
-                const auto [existing, inserted] = unique_macros.emplace(key, value);
-                if (!inserted) {
-                    if (existing->second != value) fail("Conflicting definitions for macro: " + key);
-                    continue;
-                }
-                const auto edit = o.compile_definition_edits.find(key);
-                const bool edited = id == selected_id && edit != o.compile_definition_edits.end();
-                if (edited) {
-                    edited_definitions.insert(key);
-                    if (!edit->second) continue;
-                }
-                auto define = ".define(" + swift(key);
-                if (edited || equals != std::string::npos) {
-                    try {
-                        const auto replacement = edited ? *edit->second : value.substr(equals + 1);
-                        if (edited && replacement.size() >= 2 && replacement.front() == '"' && replacement.back() == '"') {
-                            const auto literal = replacement.substr(1, replacement.size() - 2);
-                            static const std::regex portable(R"([A-Za-z0-9_.+-]+(/[A-Za-z0-9_.+-]+)*/?)");
-                            if (!std::regex_match(literal, portable))
-                                fail("Expected a portable quoted literal.");
-                            define += ", to: " + Json(replacement).dump();
-                        } else {
-                            if (edited && replacement.find('/') != std::string::npos)
-                                fail("Expected a quoted relative path.");
-                            define += ", to: " + swift(replacement);
-                        }
-                    } catch (const std::runtime_error &) {
-                        fail("Unsupported value for compile definition " + key + " in target " + result.name + ".");
-                    }
-                }
-                settings.push_back(define + ")");
-            }
+            static const CompileDefinitionEdits no_definition_edits;
+            const auto defines = render_compile_definitions(
+                definitions, id == selected_id ? o.compile_definition_edits : no_definition_edits,
+                result.name, edited_definitions);
+            settings.insert(settings.end(), defines.begin(), defines.end());
             if (mixed) {
                 if (!first_group_settings) first_group_settings = result.settings;
                 else if (*first_group_settings != result.settings)

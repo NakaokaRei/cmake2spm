@@ -19,6 +19,7 @@ add_executable(cmake2spm
     src/artifactbundle.cpp
     src/main.cpp
     src/cmake.cpp
+    src/compile_settings.cpp
     src/conversion.cpp
     src/discovery.cpp
     src/fetchcontent.cpp

@@ -1,11 +1,10 @@
 #pragma once
 
+#include "compile_settings.hpp"
 #include "strings.hpp"
 
 #include <filesystem>
 #include <iosfwd>
-#include <map>
-#include <optional>
 #include <string>
 
 namespace cmake2spm {
@@ -33,7 +32,7 @@ struct Options {
     fs::path project, stage_dir, package_map;
     std::string target, module_name, headers, configuration, cmake_source = ".";
     std::string macos_minimum;
-    std::map<std::string, std::optional<std::string>> compile_definition_edits;
+    CompileDefinitionEdits compile_definition_edits;
     Strings header, defines, omit, extra_libraries, generated_headers, generated_sources, exported_headers, stage_excludes, target_excludes;
     Strings fetchcontent_sources, fetch_generated_headers, prebuilt_headers, resources, resource_dirs, configured_resources, resource_extensions;
 };
