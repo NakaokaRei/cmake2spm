@@ -296,10 +296,10 @@ void convert(const Options &o) {
     const bool mapped_ios = ios.has_value() && !binaries.empty() && !o.auto_xcframework;
     if (mapped_ios) {
         if (binaries.size() != 1 || package_map || has_fetch || o.forward_private_interfaces ||
-            o.private_interfaces || o.public_interface_headers || o.export_dependency_headers ||
+            o.private_interfaces || o.public_interface_headers ||
             !o.prebuilt_headers.empty() || !o.generated_headers.empty() ||
             !o.generated_sources.empty() || resource_plan || o.executable || o.multiple_products)
-            fail("iOS binaryTarget mappings require one direct local imported archive with an ordinary static source target.");
+            fail("iOS binaryTarget mappings require one direct local imported archive in an ordinary static source graph.");
         const auto &[key, binary] = *binaries.begin();
         if (key.rfind("file:", 0) == 0 || !binary.url.empty() || !binary.archive_headers.empty())
             fail("iOS binaryTarget mappings require a named CMake import and an existing local XCFramework.");
@@ -492,9 +492,10 @@ void convert(const Options &o) {
         const bool published = o.multiple_products && selected_products.count(id);
         result.name = !o.multiple_products && id == selected_id ? o.module_name : target.at("name").get<std::string>();
         const auto type = target.at("type").get<std::string>();
-        if (ios && (id != selected_id || type != "STATIC_LIBRARY" || object_edge ||
+        if (ios && ((!mapped_ios && id != selected_id) || type != "STATIC_LIBRARY" || object_edge ||
                     populated(target, "objectDependencies") || populated(target, "archive")))
-            fail("iOS XCFramework conversion requires a single ordinary static CMake source target.");
+            fail(mapped_ios ? "iOS XCFramework mappings require ordinary static CMake source targets."
+                            : "iOS XCFramework conversion requires a single ordinary static CMake source target.");
         const FetchContentSource *origin = nullptr;
         if (has_fetch) {
             if (fetch_header_executable) {
