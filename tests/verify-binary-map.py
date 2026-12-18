@@ -109,7 +109,24 @@ target_link_libraries(sample-sdk PRIVATE sample-child)
     assert external_recipe != recipe
     source.write_text(external_recipe)
     external_stage = work / "external"
-    run(*command, "--stage-dir", str(external_stage))
+    native_toolchain = platform.system() == "Darwin" and platform.machine() == "arm64"
+    if native_toolchain:
+        arch = platform.machine()
+        (parent / "native-macos.cmake").write_text(
+            'set(CMAKE_SYSTEM_NAME Darwin)\n'
+            f'set(CMAKE_SYSTEM_PROCESSOR "{arch}")\n'
+            f'set(CMAKE_OSX_ARCHITECTURES "{arch}" CACHE STRING "")\n'
+            'set(CMAKE_OSX_SYSROOT macosx CACHE STRING "")\n'
+            'set(CMAKE_OSX_DEPLOYMENT_TARGET "" CACHE STRING "" FORCE)\n')
+        toolchain = "-DCMAKE_TOOLCHAIN_FILE=native-macos.cmake"
+        wrong = work / "wrong-toolchain"
+        rejected = subprocess.run([*command, toolchain, f"-DCMAKE_C_FLAGS=-target {arch}-apple-macos14.0",
+                                   "--stage-dir", str(wrong)], capture_output=True, text=True)
+        assert rejected.returncode and not wrong.exists(), rejected.stdout
+        assert "target or deployment override in the macOS toolchain compile flags" in rejected.stderr, rejected.stderr
+        run(*command, toolchain, "--stage-dir", str(external_stage))
+    else:
+        run(*command, "--stage-dir", str(external_stage))
     assert (external_stage / "Package.swift").read_text() == (staged / "Package.swift").read_text()
     shutil.rmtree(external_stage / "Prebuilt")
     source.write_text(recipe)
@@ -130,6 +147,8 @@ let package = Package(name: "Smoke", dependencies: [.package(path: "../staged")]
         (sources / "main.swift").write_text("import SampleSDK\nprecondition(answer() == 42)\n")
         for config in ("debug", "release"):
             run("swift", "run", "--package-path", str(consumer), "-c", config, "Smoke", timeout=120)
+        if native_toolchain:
+            print("PASS: native macOS CMake toolchain with a mapped XCFramework in Debug and Release", flush=True)
 
     verification_zip = work / "First.zip"
     first_bundle = parent / "Vendor" / "First.xcframework"

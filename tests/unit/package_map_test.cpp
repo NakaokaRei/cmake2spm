@@ -104,6 +104,28 @@ void invalid_maps() {
     rejects(std::string(32 * 1024 + 1, ' '), "at most 32 KiB");
 }
 
+void macos_toolchain_flags() {
+    const TempDirectory temp;
+    const auto sdk = fs::canonical(temp.path);
+    Strings flags{"-isysroot", sdk.string(), "-Wall"};
+    strip_verified_macos_toolchain_flags(flags, sdk);
+    check(flags == Strings{"-Wall"}, "ordinary compiler flags must remain");
+    const auto invalid = [&](Strings input, std::string_view expected) {
+        try {
+            strip_verified_macos_toolchain_flags(input, sdk);
+        } catch (const std::runtime_error &error) {
+            check(std::string_view(error.what()).find(expected) != std::string_view::npos, error.what());
+            return;
+        }
+        throw std::runtime_error("invalid macOS compiler settings accepted");
+    };
+    invalid({"-isysroot", sdk.parent_path().string()}, "does not match");
+    invalid({"-isysroot", sdk.string(), "-isysroot", sdk.string()}, "at most one");
+    invalid({"--target=arm64-apple-ios16-simulator"}, "target or deployment override");
+    invalid({"-mmacosx-version-min=12.0"}, "target or deployment override");
+    invalid({"--sysroot=/tmp"}, "target or deployment override");
+}
+
 void ios_compile_flags() {
     const TempDirectory temp;
     const auto sdk = fs::canonical(temp.path);
@@ -199,6 +221,7 @@ int main(int argc, char **argv) {
         else if (name == "local_binaries") local_binaries();
         else if (name == "remote_metadata") remote_metadata();
         else if (name == "invalid_maps") invalid_maps();
+        else if (name == "macos_toolchain_flags") macos_toolchain_flags();
         else if (name == "ios_compile_flags") ios_compile_flags();
         else if (name == "ios_package_snapshots") ios_package_snapshots();
         else return 2;

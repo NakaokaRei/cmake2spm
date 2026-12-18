@@ -183,7 +183,7 @@ void verify_thin_apple_archive(const fs::path &archive, AppleBinaryPlatform plat
     (void)archive_platform(archive, id, ceiling);
 }
 
-std::string macos_binary_architecture(const fs::path &build) {
+std::string macos_binary_architecture(const fs::path &build, fs::path *verified_toolchain_sdk) {
     std::ifstream cache(build / "CMakeCache.txt");
     if (!cache) fail("Missing CMake cache for XCFramework destination.");
     std::map<std::string, std::string> values;
@@ -198,8 +198,7 @@ std::string macos_binary_architecture(const fs::path &build) {
     if ((!sysroot.empty() && sysroot != "macosx" &&
          !std::regex_match(sysroot, std::regex("MacOSX([0-9.]+)?[.]sdk"))) ||
         (!values["CMAKE_SYSTEM_NAME"].empty() && values["CMAKE_SYSTEM_NAME"] != "Darwin") ||
-        !values["CMAKE_TOOLCHAIN_FILE"].empty() || !values["CMAKE_C_COMPILER_TARGET"].empty() ||
-        !values["CMAKE_CXX_COMPILER_TARGET"].empty())
+        !values["CMAKE_C_COMPILER_TARGET"].empty() || !values["CMAKE_CXX_COMPILER_TARGET"].empty())
         fail("XCFramework mappings currently require the standard macOS destination.");
     auto architecture = values["CMAKE_OSX_ARCHITECTURES"];
 #if defined(__APPLE__)
@@ -211,6 +210,19 @@ std::string macos_binary_architecture(const fs::path &build) {
 #endif
     if (architecture != "arm64" && architecture != "x86_64")
         fail("XCFramework mappings require one macOS architecture (arm64 or x86_64).");
+    if (!values["CMAKE_TOOLCHAIN_FILE"].empty()) {
+        if (!verified_toolchain_sdk || architecture != "arm64")
+            fail("XCFramework toolchain files require a verified arm64 macOS destination.");
+        for (const auto *key : {"CMAKE_SYSROOT", "CMAKE_SYSROOT_COMPILE", "CMAKE_SYSROOT_LINK"})
+            if (!values[key].empty()) fail("XCFramework toolchain files cannot override " + std::string(key) + ".");
+        if (!values["CMAKE_OSX_DEPLOYMENT_TARGET"].empty())
+            fail("XCFramework toolchain files with an explicit deployment target are not yet supported.");
+#if defined(__APPLE__)
+        *verified_toolchain_sdk = verify_native_macos_toolchain(build, architecture, values["CMAKE_OSX_SYSROOT"]);
+#else
+        fail("XCFramework toolchain files require a macOS host.");
+#endif
+    }
     return architecture;
 }
 
