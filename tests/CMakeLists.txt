@@ -32,3 +32,18 @@ add_executable(cmake2spm_apple_slice_probe unit/apple_slice_probe.cpp ../src/pac
 set_target_properties(cmake2spm_apple_slice_probe PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
 target_include_directories(cmake2spm_apple_slice_probe PRIVATE ../src/include)
 target_link_libraries(cmake2spm_apple_slice_probe PRIVATE nlohmann_json::nlohmann_json)
+
+add_executable(cmake2spm_compile_settings_tests
+    unit/compile_settings_test.cpp
+    ../src/compile_settings.cpp
+    ../src/manifest.cpp
+    ../src/files.cpp
+)
+set_target_properties(cmake2spm_compile_settings_tests PROPERTIES
+    CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+target_include_directories(cmake2spm_compile_settings_tests PRIVATE ../src/include)
+target_link_libraries(cmake2spm_compile_settings_tests PRIVATE nlohmann_json::nlohmann_json)
+
+foreach(case IN ITEMS dialects rejected_dialects flag_filtering definitions rejected_definitions)
+    add_test(NAME compile_settings.${case} COMMAND cmake2spm_compile_settings_tests ${case})
+endforeach()

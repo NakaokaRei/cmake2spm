@@ -12,10 +12,12 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
-CTest runs the manifest renderer and package-map parser directly in C++, with
+CTest runs the compile-settings mapper, manifest renderer, and package-map parser directly in C++, with
 no Swift toolchain or network requests during the tests. The package-map tests
 check Git package metadata, XCFramework mapping syntax, and rejection of invalid
-inputs. End-to-end tests still verify actual archive contents and linkage. These
+inputs. Compile-settings tests cover ISO/GNU dialects, safe flag omission, macro
+replacements, and rejection of conflicting definitions. End-to-end tests still
+verify actual archive contents and linkage. These
 unit tests use the converter's
 existing nlohmann/json dependency and do not add a test framework dependency.
 Configure with `-DBUILD_TESTING=OFF` to build only the converter. The Python
