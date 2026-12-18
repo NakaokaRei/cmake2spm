@@ -293,6 +293,69 @@ target_link_libraries(sample-sdk PRIVATE sample-child)
     print("PASS: transitive XCFramework mappings from named imports inside and outside the bundle", flush=True)
 
 
+def verify_private_cxx_headers_without_module_map(work):
+    source = work / "source"
+    public = source / "include"
+    public.mkdir(parents=True)
+    slice_path = bundle(work, source, "Vendor", 42)
+    headers = source / slice_path / "Headers"
+    module_map = headers / "module.modulemap"
+    module_map.unlink()
+    (headers / "Vendor.hpp").write_text(
+        'extern "C" {\n#include "Vendor.h"\n}\n'
+        'namespace vendor { inline int value() { return vendor_value(); } }\n')
+    (public / "SampleSDK.h").write_text(
+        '#ifdef __cplusplus\nextern "C" {\n#endif\n'
+        'int answer(void);\n#ifdef __cplusplus\n}\n#endif\n')
+    (source / "sdk.cpp").write_text(
+        '#include "SampleSDK.h"\n#include <Vendor.hpp>\nint answer(void) { return vendor::value(); }\n')
+    cmake = source / "CMakeLists.txt"
+    recipe = f"""cmake_minimum_required(VERSION 4.5)
+project(PrivateBinaryHeaders LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_EXTENSIONS OFF)
+add_library(Vendor::Binary STATIC IMPORTED)
+set_target_properties(Vendor::Binary PROPERTIES
+  IMPORTED_LOCATION "${{CMAKE_CURRENT_SOURCE_DIR}}/{slice_path}/libVendor.a"
+  INTERFACE_INCLUDE_DIRECTORIES "${{CMAKE_CURRENT_SOURCE_DIR}}/{slice_path}/Headers")
+add_library(sdk STATIC sdk.cpp)
+target_include_directories(sdk PUBLIC include)
+target_link_libraries(sdk PRIVATE Vendor::Binary)
+"""
+    cmake.write_text(recipe)
+    mapping = work / "mapping.json"
+    mapping.write_text(json.dumps({
+        "Vendor::Binary": {"binaryTarget": {"path": "Vendor/Vendor.xcframework"}}
+    }))
+    converter = os.environ.get("CMAKE2SPM_BIN", str(Path(__file__).resolve().parents[1] / "build" / "cmake2spm"))
+    command = [converter, str(source), "sdk", "--module-name", "SampleSDK",
+               "--headers", "include", "--package-map", str(mapping)]
+    if platform.system() != "Darwin":
+        command += ["-DCMAKE_OSX_ARCHITECTURES=arm64"]
+    staged = work / "staged"
+    run(*command, "--stage-dir", str(staged))
+    assert not (staged / slice_path / "Headers" / "module.modulemap").exists()
+    package = json.loads(run("swift", "package", "--package-path", str(staged), "dump-package",
+                             capture_output=True).stdout)
+    graph = {t["name"]: (t["type"], [d["byName"][0] for d in t["dependencies"]]) for t in package["targets"]}
+    assert graph == {"SampleSDK": ("regular", ["Vendor"]), "Vendor": ("binary", [])}, graph
+    assert str(work) not in (staged / "Package.swift").read_text()
+    if platform.system() == "Darwin":
+        run_swift_consumer(staged, work / "consumer")
+
+    def reject(label):
+        output = work / label
+        r = subprocess.run([*command, "--stage-dir", str(output)], capture_output=True, text=True)
+        assert r.returncode and not output.exists() and "Headers/module.modulemap" in r.stderr, r.stderr
+
+    cmake.write_text(recipe.replace("PRIVATE Vendor::Binary", "PUBLIC Vendor::Binary"))
+    reject("public-no-map")
+    cmake.write_text(recipe)
+    module_map.mkdir()
+    reject("directory-as-module-map")
+    print("PASS: private C++ uses a local XCFramework without a module map; public use and invalid maps are rejected", flush=True)
+
+
 def verify_raw_archive(work, pack=False):
     parent = work / "source"
     (parent / "include").mkdir(parents=True)
@@ -716,6 +779,8 @@ let package = Package(name: "Smoke", dependencies: [.package(path: "../staged")]
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="cmake2spm-binary-") as scratch:
         verify(Path(scratch).resolve())
+    with tempfile.TemporaryDirectory(prefix="cmake2spm-private-cxx-binary-") as scratch:
+        verify_private_cxx_headers_without_module_map(Path(scratch).resolve())
     with tempfile.TemporaryDirectory(prefix="cmake2spm-raw-binary-") as scratch:
         verify_raw_archive(Path(scratch).resolve())
     with tempfile.TemporaryDirectory(prefix="cmake2spm-pack-mapping-") as scratch:
