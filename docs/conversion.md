@@ -179,3 +179,24 @@ the result collides. Extra CMake linker flags, system or external link inputs,
 branching graphs, and install layouts are not converted.
 SwiftPM uses the selected target name (or explicit `--module-name`) for its
 executable, not a CMake output-name override.
+
+
+### Omit or replace compile definitions
+
+Use `--omit-define NAME` if a macro is not needed in the SwiftPM build, or
+`--define NAME=VALUE` to replace an existing macro on the selected CMake target.
+Unlike `-DNAME=VALUE`, these options do not change CMake configuration or edit
+dependency targets. Unknown names and repeated edits to the same name are errors.
+Other compile definitions are still validated.
+
+For example, to replace an absolute path produced by CMake with a project-specific
+relative string literal:
+
+```sh
+cmake2spm . Reader --headers include --stage-dir ../Reader-SPM \
+  --define 'DATA_PATH="data/presets"'
+```
+
+This changes the macro only; it does not copy data or resolve the path relative
+to a resource bundle. Use a resource option separately when the files need to
+be packaged.
