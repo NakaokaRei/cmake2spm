@@ -415,6 +415,92 @@ Strings split_flags(const std::string &flags) {
     return result;
 }
 
+#if defined(__APPLE__)
+fs::path verify_native_macos_toolchain(const fs::path &build, const std::string &architecture,
+                                      const std::string &requested_sdk) {
+    struct utsname host {};
+    if (uname(&host) != 0) os_error("uname");
+    if (std::string(host.sysname) != "Darwin" || architecture != host.machine)
+        fail("A macOS toolchain file must use the host architecture.");
+    fs::path system_directory;
+    for (const auto &entry : fs::directory_iterator(build / "CMakeFiles")) {
+        std::ifstream system(entry.path() / "CMakeSystem.cmake");
+        if (!system) continue;
+        if (!system_directory.empty()) fail("Expected one evaluated macOS CMake system.");
+        std::set<std::string> values;
+        for (std::string line; std::getline(system, line);) values.insert(line);
+        if (!values.count("set(CMAKE_HOST_SYSTEM_NAME \"Darwin\")") ||
+            !values.count("set(CMAKE_SYSTEM_NAME \"Darwin\")") ||
+            !values.count("set(CMAKE_SYSTEM_PROCESSOR \"" + architecture + "\")"))
+            fail("XCFramework toolchain files must evaluate to native macOS.");
+        system_directory = entry.path();
+    }
+    if (system_directory.empty()) fail("Missing evaluated macOS CMake system.");
+
+    const TempDirectory temp;
+    const auto probe = temp.path / "verify-toolchain.cmake";
+    const auto result = temp.path / "paths";
+    create_file(probe, R"cmake(
+foreach(key IN ITEMS sdk clang clangxx)
+    if(key STREQUAL "sdk")
+        set(args --show-sdk-path)
+    elseif(key STREQUAL "clang")
+        set(args --find clang)
+    else()
+        set(args --find clang++)
+    endif()
+    execute_process(COMMAND /usr/bin/xcrun --sdk macosx ${args}
+        RESULT_VARIABLE status OUTPUT_VARIABLE path OUTPUT_STRIP_TRAILING_WHITESPACE)
+    if(NOT status STREQUAL "0" OR NOT IS_ABSOLUTE "${path}" OR NOT EXISTS "${path}")
+        message(FATAL_ERROR "Unable to identify the selected macOS Xcode SDK and compiler")
+    endif()
+    file(APPEND "${OUTPUT}" "${path}\n")
+endforeach()
+)cmake");
+    run({"cmake", "-DOUTPUT=" + result.string(), "-P", probe.string()}, true);
+    std::ifstream paths(result);
+    std::string sdk, clang, clangxx;
+    if (!std::getline(paths, sdk) || !std::getline(paths, clang) || !std::getline(paths, clangxx) ||
+        paths.peek() != std::ifstream::traits_type::eof())
+        fail("Expected one Xcode macOS SDK and its default compilers.");
+    const auto sdk_root = fs::canonical(sdk);
+    if (!requested_sdk.empty() && requested_sdk != "macosx" &&
+        (!fs::path(requested_sdk).is_absolute() || fs::canonical(requested_sdk) != sdk_root))
+        fail("The CMake toolchain SDK is not the selected Xcode macOS SDK.");
+    int compilers = 0;
+    for (const auto *lang : {"C", "CXX"}) {
+        const std::string key = std::string("CMAKE_") + lang;
+        const auto metadata = system_directory / (std::string("CMake") + lang + "Compiler.cmake");
+        std::ifstream compiler(metadata);
+        if (!compiler) continue;
+        std::string path;
+        bool apple = false;
+        const auto prefix = "set(" + key + "_COMPILER \"";
+        for (std::string line; std::getline(compiler, line);) {
+            if (line == "set(" + key + "_COMPILER_ID \"AppleClang\")") apple = true;
+            if (line.rfind("set(" + key + "_COMPILER_ARG1 ", 0) == 0 &&
+                line != "set(" + key + "_COMPILER_ARG1 \"\")")
+                fail("XCFramework toolchain files cannot add compiler driver arguments.");
+            if (line.rfind(prefix, 0) == 0 && line.size() > prefix.size() + 2 &&
+                line.compare(line.size() - 2, 2, "\")") == 0) {
+                if (!path.empty()) fail("Ambiguous evaluated macOS CMake compiler.");
+                path = line.substr(prefix.size(), line.size() - prefix.size() - 2);
+            }
+        }
+        const bool c = std::string_view(lang) == "C";
+        const fs::path expected = c ? clang : clangxx;
+        const std::string shim = c ? "/usr/bin/clang" : "/usr/bin/clang++";
+        const std::string default_shim = c ? "/usr/bin/cc" : "/usr/bin/c++";
+        if (!apple || !fs::path(path).is_absolute() ||
+            (path != shim && path != default_shim && fs::canonical(path) != fs::canonical(expected)))
+            fail("XCFramework toolchain files must use the selected Xcode AppleClang compilers.");
+        ++compilers;
+    }
+    if (!compilers) fail("Missing evaluated macOS CMake compilers.");
+    return sdk_root;
+}
+#endif
+
 std::optional<IosDestination> read_inferred_ios_destination(const fs::path &build) {
     std::ifstream cache(build / "CMakeCache.txt");
     if (!cache) fail("Missing CMake cache for XCFramework destination.");
@@ -495,6 +581,30 @@ void strip_native_arch(Strings &flags) {
         (machine != "arm64" && machine != "x86_64") || *(arch + 1) != machine)
         fail("Cross-architecture or universal CMake compilation is not supported.");
     flags.erase(arch, arch + 2);
+}
+
+void strip_verified_macos_toolchain_flags(Strings &flags, const fs::path &sdk_root) {
+    strip_native_arch(flags);
+    bool sdk = false;
+    Strings remaining;
+    for (size_t i = 0; i < flags.size(); ++i) {
+        const auto &flag = flags[i];
+        if (flag == "-isysroot") {
+            if (sdk || i + 1 == flags.size()) fail("Expected at most one macOS compile SDK path.");
+            const fs::path path = flags[++i];
+            std::error_code ec;
+            if (!path.is_absolute() || fs::canonical(path, ec) != sdk_root || ec)
+                fail("The macOS compile sysroot does not match the selected Xcode SDK.");
+            sdk = true;
+        } else if (flag.rfind("-target", 0) == 0 || flag.rfind("--target", 0) == 0 ||
+                   flag.rfind("-isysroot", 0) == 0 || flag.rfind("--sysroot", 0) == 0 ||
+                   (flag.rfind("-m", 0) == 0 && flag.find("-version-min") != std::string::npos)) {
+            fail("Unexpected target or deployment override in the macOS toolchain compile flags: " + flag);
+        } else {
+            remaining.push_back(flag);
+        }
+    }
+    flags = std::move(remaining);
 }
 
 void strip_verified_ios_flags(Strings &flags, const fs::path &sdk_root,

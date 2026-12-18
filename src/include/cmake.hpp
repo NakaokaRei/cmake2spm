@@ -35,8 +35,13 @@ struct IosDestination {
     std::string minimum;
     bool simulator;
 };
+#if defined(__APPLE__)
+fs::path verify_native_macos_toolchain(const fs::path &build, const std::string &architecture,
+                                      const std::string &requested_sdk);
+#endif
 std::optional<IosDestination> read_inferred_ios_destination(const fs::path &build);
 void strip_native_arch(Strings &flags);
+void strip_verified_macos_toolchain_flags(Strings &flags, const fs::path &sdk_root);
 void strip_verified_ios_flags(Strings &flags, const fs::path &sdk_root,
                               const std::string &minimum, bool simulator);
 void validate_shared_link(const Json &link);

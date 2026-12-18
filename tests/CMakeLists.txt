@@ -24,6 +24,7 @@ target_link_libraries(cmake2spm_package_map_tests PRIVATE nlohmann_json::nlohman
 foreach(case IN ITEMS git_package local_binaries remote_metadata invalid_maps)
     add_test(NAME package_map.${case} COMMAND cmake2spm_package_map_tests ${case})
 endforeach()
+add_test(NAME cmake.macos_toolchain_flags COMMAND cmake2spm_package_map_tests macos_toolchain_flags)
 add_test(NAME cmake.ios_compile_flags COMMAND cmake2spm_package_map_tests ios_compile_flags)
 add_test(NAME packaging.ios_package_snapshots COMMAND cmake2spm_package_map_tests ios_package_snapshots)
 

@@ -290,8 +290,9 @@ void convert(const Options &o) {
     }
     const bool auto_artifact = !o.artifact_triple.empty();
     const auto ios = o.auto_xcframework ? read_inferred_ios_destination(build_root) : std::nullopt;
+    fs::path verified_toolchain_sdk;
     const auto binary_arch = ios ? std::string("arm64") :
-        (binaries.empty() && !o.auto_xcframework ? std::string{} : macos_binary_architecture(build_root));
+        (binaries.empty() && !o.auto_xcframework ? std::string{} : macos_binary_architecture(build_root, &verified_toolchain_sdk));
     const auto apple_platform = !ios ? AppleBinaryPlatform::macos :
         ios->simulator ? AppleBinaryPlatform::ios_simulator : AppleBinaryPlatform::ios_device;
     if (ios && !o.macos_minimum.empty())
@@ -680,6 +681,9 @@ void convert(const Options &o) {
                 slice = binary_slices.emplace(bundle, read_macos_binary_slice(bundle, binary_arch)).first;
             if (slice->second.archive.extension() != ".a" || !archives_match(archive, slice->second.archive))
                 fail("The raw archive differs from the selected XCFramework slice.");
+            if (!verified_toolchain_sdk.empty() &&
+                detect_thin_apple_archive_platform(archive) != AppleBinaryPlatform::macos)
+                fail("Mach-O platform does not match the evaluated macOS toolchain.");
             if (inserted && !binary.url.empty())
                 verify_binary_zip(binary.verification_zip, bundle, binary.checksum);
             for (const auto &snapshot : fetched)
@@ -917,6 +921,9 @@ void convert(const Options &o) {
                                     (within(bundle, archive) && slice->second.archive != archive) ||
                                     !archives_match(archive, slice->second.archive))
                                     fail("CMake archive does not match the selected XCFramework slice: " + name);
+                                if (!verified_toolchain_sdk.empty() &&
+                                    detect_thin_apple_archive_platform(archive) != AppleBinaryPlatform::macos)
+                                    fail("Mach-O platform does not match the evaluated macOS toolchain: " + name);
                                 for (const auto &include : imported.value("interfaceIncludes", Json::array())) {
                                     const fs::path path = include.at("path").get<std::string>();
                                     if (path != slice->second.headers || path != fs::weakly_canonical(path) ||
@@ -1179,6 +1186,7 @@ void convert(const Options &o) {
                 flags.insert(flags.end(), tokens.begin(), tokens.end());
             }
             if (ios) strip_verified_ios_flags(flags, ios->sdk_root, ios->minimum, ios->simulator);
+            else if (!verified_toolchain_sdk.empty()) strip_verified_macos_toolchain_flags(flags, verified_toolchain_sdk);
             else strip_native_arch(flags);
             if (is_cxx) {
                 // Preserve the explicit dialect instead of silently treating GNU C++ as ISO C++.
