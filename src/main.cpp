@@ -15,7 +15,7 @@ using cmake2spm::Strings;
 
 const char *usage =
     "Usage: cmake2spm PROJECT TARGET (--auto-headers | --headers DIR | --header FILE... | --export-header FILE[=DEST]... | --executable) "
-    "[--system-zlib | --system-sqlite3 | --package-map FILE | --auto-xcframework | --auto-artifactbundle TRIPLE --artifact-version VERSION] [--auto-fetchcontent | --fetchcontent-source NAME=DIR] [--cmake-source DIR] [--configuration NAME] [--module-name NAME] [--macos-minimum VERSION] [--link-library NAME[@linux|@macos] ...] "
+    "[--system-zlib | --system-sqlite3 | --package-map FILE | --auto-xcframework [--ios-device-and-simulator] | --auto-artifactbundle TRIPLE --artifact-version VERSION] [--auto-fetchcontent | --fetchcontent-source NAME=DIR] [--cmake-source DIR] [--configuration NAME] [--module-name NAME] [--macos-minimum VERSION] [--link-library NAME[@linux|@macos] ...] "
     "[--stage-dir NEW_DIR --stage-exclude DIR ... --target-exclude DIR ... --generated-header BUILD_HEADER[=STAGED_ALIAS] ... --generated-source BUILD_C_FILE ...] "
     "[--private-interfaces | --public-interface-headers] [--forward-private-interfaces] [--export-dependency-headers] [--fetch-generated-header NAME ...] [--prebuilt-header UTILITY=HEADER ...] [--resource FILE ...] [--resource-extension EXT ...] [--configured-resource BUILD_FILE ...] [-DNAME=VALUE ...] [--omit-flag=FLAG ...] [--print-manifest]\n"
     "       cmake2spm PROJECT [TARGET ...] [--stage-dir NEW_DIR | --print-manifest] [CMake options]\n"
@@ -78,6 +78,7 @@ Options parse(int argc, char **argv) {
         }
         else if (option == "--link-library") o.extra_libraries.push_back(value());
         else if (arg == "--auto-xcframework") o.auto_xcframework = true;
+        else if (arg == "--ios-device-and-simulator") o.ios_device_and_simulator = true;
         else if (option == "--auto-artifactbundle") {
             if (!o.artifact_triple.empty()) fail("Specify --auto-artifactbundle only once.");
             o.artifact_triple = value();
@@ -111,6 +112,15 @@ Options parse(int argc, char **argv) {
     if (!o.target_excludes.empty() && (o.list_targets || (o.stage_dir.empty() && !o.print_manifest)))
         fail("--target-exclude requires staged conversion or --print-manifest.");
     const bool auto_artifact = !o.artifact_triple.empty();
+    if (o.ios_device_and_simulator) {
+        if (!o.auto_xcframework || o.stage_dir.empty() || o.print_manifest || !o.macos_minimum.empty())
+            fail("--ios-device-and-simulator requires --auto-xcframework and --stage-dir without preview or macOS options.");
+        for (const auto &define : o.defines) {
+            const auto key = define.substr(0, define.find_first_of("=:"));
+            if (key == "CMAKE_SYSTEM_NAME" || key == "CMAKE_OSX_SYSROOT" || key == "CMAKE_OSX_ARCHITECTURES")
+                fail("--ios-device-and-simulator sets " + key + " automatically.");
+        }
+    }
     if (auto_artifact != !o.artifact_version.empty())
         fail("--auto-artifactbundle and --artifact-version must be specified together.");
     if (auto_artifact && (o.auto_xcframework || !o.macos_minimum.empty()))

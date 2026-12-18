@@ -18,8 +18,10 @@ namespace cmake2spm {
     throw std::system_error(errno, std::generic_category(), message);
 }
 
-TempDirectory::TempDirectory() {
-    auto pattern = (fs::temp_directory_path() / "cmake2spm-XXXXXX").string();
+TempDirectory::TempDirectory() : TempDirectory(fs::temp_directory_path()) {}
+
+TempDirectory::TempDirectory(const fs::path &parent) {
+    auto pattern = (parent / "cmake2spm-XXXXXX").string();
     if (!mkdtemp(pattern.data())) os_error("mkdtemp");
     path = pattern;
 }
@@ -88,6 +90,43 @@ void copy_checkout(const fs::path &source, const fs::path &staged, const Strings
         else if (fs::is_regular_file(status)) fs::copy_file(entry->path(), destination);
         else fail("Staged mode only copies regular files and directories: " + entry->path().string());
     }
+}
+
+void require_matching_staged_packages(const fs::path &left, const fs::path &right) {
+    const fs::path binary_dir = "SwiftPMBinaryArtifacts";
+    const auto snapshot = [&](const fs::path &root) {
+        if (root != fs::canonical(root) || fs::symlink_status(root).type() != fs::file_type::directory ||
+            fs::symlink_status(root / "Package.swift").type() != fs::file_type::regular)
+            fail("Expected a canonical staged package with Package.swift.");
+        if (fs::symlink_status(root / binary_dir).type() != fs::file_type::directory)
+            fail("Expected a regular SwiftPMBinaryArtifacts directory in each staged package.");
+        std::map<fs::path, fs::file_type> files;
+        fs::recursive_directory_iterator it(root), end;
+        for (; it != end; ++it) {
+            const auto path = it->path().lexically_relative(root);
+            const auto type = it->symlink_status().type();
+            if (type != fs::file_type::directory && type != fs::file_type::regular)
+                fail("Staged iOS packages must not contain symlinks or special files: " + path.generic_string());
+            if (path == binary_dir) {
+                it.disable_recursion_pending();
+                continue;
+            }
+            files.emplace(path, type);
+        }
+        return files;
+    };
+    const auto first = snapshot(left);
+    const auto second = snapshot(right);
+    for (const auto &[path, type] : first) {
+        const auto other = second.find(path);
+        if (other == second.end() || other->second != type)
+            fail("Staged iOS packages have different files: " + path.generic_string());
+        if (type == fs::file_type::regular && !archives_match(left / path, right / path))
+            fail("Staged iOS packages differ outside the XCFramework: " + path.generic_string());
+    }
+    for (const auto &[path, type] : second)
+        if (!first.count(path))
+            fail("Staged iOS packages have different files: " + path.generic_string());
 }
 
 namespace {

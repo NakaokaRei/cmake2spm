@@ -147,11 +147,27 @@ CMAKE_GENERATOR=Ninja cmake2spm . Wrapper --headers include --auto-xcframework \
 ```
 
 Use `iphonesimulator` instead of `iphoneos` with an archive already built for
-arm64 iOS Simulator. Each conversion produces one slice. The converter checks
+arm64 iOS Simulator. That command produces one slice. The converter checks
 the SDK and architecture that CMake used, verifies the archive's platform and
 minimum OS, and emits the CMake deployment minimum in `Package.swift`. This
 iOS mode supports one static source target and its imported static archive;
 custom toolchains and extra source targets are not supported.
+
+To put both arm64 slices in one XCFramework, add `--ios-device-and-simulator`
+instead of passing `CMAKE_SYSTEM_NAME`, `CMAKE_OSX_SYSROOT`, or
+`CMAKE_OSX_ARCHITECTURES`:
+
+```sh
+CMAKE_GENERATOR=Ninja cmake2spm . Wrapper --headers include --auto-xcframework \
+  --ios-device-and-simulator --stage-dir ../Wrapper-iOS \
+  -DCMAKE_OSX_DEPLOYMENT_TARGET=16.0
+```
+
+CMake configures twice and must select an existing archive built for each SDK.
+The archives must have the same filename, and the two configurations must
+produce identical public headers, module map, manifest, and other staged files
+outside the XCFramework. If they differ, no package is published. The combined
+package still has one `.binaryTarget`; the XCFramework contains both slices.
 
 A bare `find_library()` result does not establish which headers the archive exports.
 Use the explicit package map for that case, or for remote, system, and unsupported

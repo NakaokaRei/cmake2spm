@@ -148,6 +148,47 @@ void ios_compile_flags() {
     reject_flags(mutated, false, "Expected architecture");
 }
 
+void ios_package_snapshots() {
+    const TempDirectory device_tmp, simulator_tmp;
+    const auto device = fs::canonical(device_tmp.path), simulator = fs::canonical(simulator_tmp.path);
+    for (const auto &stage : {device, simulator}) {
+        fs::create_directories(stage / "SwiftPMBinaryArtifacts" / "SDK.xcframework");
+        fs::create_directories(stage / "include");
+        create_file(stage / "Package.swift", "// manifest\n");
+        create_file(stage / "include" / "SDK.h", "// public\n");
+    }
+    // Only the reserved top-level binary subtree is allowed to differ here.
+    create_file(device / "SwiftPMBinaryArtifacts" / "SDK.xcframework" / "device.a", "device");
+    create_file(simulator / "SwiftPMBinaryArtifacts" / "SDK.xcframework" / "simulator.a", "simulator");
+    require_matching_staged_packages(device, simulator);
+    const auto reject = [&](std::string_view expected) {
+        try {
+            require_matching_staged_packages(device, simulator);
+        } catch (const std::runtime_error &error) {
+            check(std::string_view(error.what()).find(expected) != std::string_view::npos, error.what());
+            return;
+        }
+        throw std::runtime_error("mismatching staged iOS packages were accepted");
+    };
+    fs::remove(simulator / "Package.swift");
+    create_file(simulator / "Package.swift", "// modified\n");
+    reject("outside the XCFramework: Package.swift");
+    fs::remove(simulator / "Package.swift");
+    create_file(simulator / "Package.swift", "// manifest\n");
+    fs::remove(simulator / "include" / "SDK.h");
+    create_file(simulator / "include" / "SDK.h", "// hidden\n");
+    reject("outside the XCFramework: include/SDK.h");
+    fs::remove(simulator / "include" / "SDK.h");
+    create_file(simulator / "include" / "SDK.h", "// public\n");
+    create_file(simulator / "extra.c", "// extra\n");
+    reject("different files: extra.c");
+    fs::remove(simulator / "extra.c");
+    fs::create_symlink(simulator / "include" / "SDK.h", simulator / "link.h");
+    reject("must not contain symlinks");
+    fs::remove(simulator / "link.h");
+    require_matching_staged_packages(device, simulator);
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -159,6 +200,7 @@ int main(int argc, char **argv) {
         else if (name == "remote_metadata") remote_metadata();
         else if (name == "invalid_maps") invalid_maps();
         else if (name == "ios_compile_flags") ios_compile_flags();
+        else if (name == "ios_package_snapshots") ios_package_snapshots();
         else return 2;
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';
