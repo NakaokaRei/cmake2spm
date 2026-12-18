@@ -948,8 +948,25 @@ void convert(const Options &o) {
                                         include.contains("languages"))
                                         fail("Binary mapping requires the archive slice's Headers directory: " + name);
                                     const auto module_map = path / "module.modulemap";
-                                    if (!fs::is_regular_file(module_map) || module_map != fs::weakly_canonical(module_map))
-                                        fail("Binary mapping requires a regular Headers/module.modulemap in the selected XCFramework slice: " + name);
+                                    if (!fs::is_regular_file(module_map) || module_map != fs::weakly_canonical(module_map)) {
+                                        const auto public_deps = target.value("interfaceCompileDependencies", Json::array());
+                                        const auto groups = target.value("compileGroups", Json::array());
+                                        // Only direct PRIVATE links of static C++ libraries can use the
+                                        // slice's headers textually without publishing a Clang module.
+                                        const bool private_cxx = binary.url.empty() && type == "STATIC_LIBRARY" &&
+                                            one_edge_at("compileDependencies", dependency_id, site) &&
+                                            one_edge_at("interfaceLinkLibraries", dependency_id, site) &&
+                                            std::none_of(public_deps.begin(), public_deps.end(), [&](const Json &edge) {
+                                                return edge.value("id", "") == dependency_id;
+                                            }) &&
+                                            !groups.empty() &&
+                                            std::all_of(groups.begin(), groups.end(), [](const Json &group) {
+                                                return group.value("language", "") == "CXX";
+                                            });
+                                        if (!private_cxx ||
+                                            fs::symlink_status(module_map).type() != fs::file_type::not_found)
+                                            fail("Binary mapping requires a regular Headers/module.modulemap in the selected XCFramework slice: " + name);
+                                    }
                                     if (!binary_includes.emplace(path, std::make_pair(site, include.value("isSystem", false))).second)
                                         fail("Duplicate archive slice Headers directory in binary mapping: " + name);
                                     if (publishes_binary_headers(dependency_id, site)) outward_binary_includes.insert(path);

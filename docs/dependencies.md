@@ -68,9 +68,13 @@ Alternate sysroots, non-matching target triples, and compiler driver arguments
 are not supported.
 To inspect a generated manifest on Linux, use a JSON-capable `plutil` and specify
 `-DCMAKE_OSX_ARCHITECTURES=arm64` or `x86_64`. The bundle name must match its SwiftPM module name.
-If the import publishes headers, they must be the slice's `Headers` directory
-and provide the appropriate module map. The converter emits one local binary
-target per mapping and preserves the direct link on the consuming source target.
+The imported include path must be the slice's `Headers` directory. A module map
+is required unless the XCFramework is local and linked directly and privately
+by a static library with only C++ sources. In that case its implementation may
+include the headers textually without a map. This does not make the binary
+importable from Swift or support including its headers from a public header.
+The converter emits one local binary target per mapping and preserves the
+direct link on the consuming source target.
 No absolute library or header paths are emitted. Use `--stage-dir` to produce
 a standalone package copy. This mode does not turn a bare `.a` into an XCFramework.
 
