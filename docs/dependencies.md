@@ -225,10 +225,12 @@ SwiftPM then builds the staged sources without CMake, a separate dependency
 manifest, or another download. Different projects may need their own CMake options.
 
 An executable can use the same acquisition mode with
-`--executable --private-interfaces` when it directly links exactly one proven
-header-only INTERFACE target from one fetched source. The include directory
-becomes a compiler search path, not a separately compiled SwiftPM target.
-Compiled link dependencies in this particular mode are rejected. See
+`--executable --private-interfaces`. The executable or one directly linked
+project-owned static library can privately use a single proven header-only
+INTERFACE target from one fetched source. The fetched include directory
+becomes a compiler search path on that consumer, not a separately compiled
+SwiftPM target. The local library cannot link another compiled library or export
+compile settings in this mode. See
 [cmake2spm's own manifest regeneration](getting-started.md#build-cmake2spm-itself-with-swiftpm)
 for a complete example.
 

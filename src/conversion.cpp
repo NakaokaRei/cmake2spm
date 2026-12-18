@@ -270,6 +270,7 @@ void convert(const Options &o) {
     if (fetch_header_executable && (fetched.size() != 1 || fetched.front().binary_only))
         fail("An executable requires one fetched header-only source dependency.");
     fs::path executable_header_root;
+    std::string executable_header_owner;
     std::optional<std::size_t> executable_header_link_site;
     bool executable_header_used = false;
     if (!o.fetch_generated_headers.empty() && (fetched.size() != 1 || fetched.front().binary_only))
@@ -484,9 +485,17 @@ void convert(const Options &o) {
             fail("Automatic iOS XCFramework packaging requires a single ordinary static CMake source target.");
         const FetchContentSource *origin = nullptr;
         if (has_fetch) {
-            if (fetch_header_executable && (id != selected_id || type != "EXECUTABLE" ||
-                                           object_edge || populated(target, "objectDependencies")))
-                fail("FetchContent executable mode requires a standalone executable and a header-only dependency.");
+            if (fetch_header_executable) {
+                if (object_edge || populated(target, "objectDependencies") ||
+                    (id == selected_id ? type != "EXECUTABLE" : type != "STATIC_LIBRARY"))
+                    fail("FetchContent executable mode requires an executable and at most one local static library.");
+                if (id != selected_id) {
+                    for (const auto *key : {"dependencies", "orderDependencies", "interfaceCompileDependencies",
+                                            "interfaceIncludes", "interfaceDefines", "interfaceCompileOptions"})
+                        if (populated(target, key))
+                            fail("A FetchContent executable's local static dependency may not link compiled libraries or export compile settings.");
+                }
+            }
             if ((!fetch_header_executable && type != "STATIC_LIBRARY") || object_edge || populated(target, "archive"))
                 fail("FetchContent staging only supports ordinary static source libraries.");
             const auto &paths = target.at("paths");
@@ -511,6 +520,8 @@ void convert(const Options &o) {
                 fail("FetchContent staging could not identify this target as a project-owned source library.");
         }
         const bool is_fetched = origin != nullptr;
+        if (fetch_header_executable && is_fetched)
+            fail("FetchContent executable mode cannot link a compiled FetchContent target.");
         // Normalize internal target names; keep the public module name explicit.
         if (o.multiple_products || id != selected_id)
             std::replace(result.name.begin(), result.name.end(), '-', '_');
@@ -886,6 +897,7 @@ void convert(const Options &o) {
                                         !fs::is_directory(path) || include.value("isSystem", false) || include.contains("languages"))
                                         fail("Fetched executable headers must use one ordinary include subdirectory of their source.");
                                     executable_header_root = path;
+                                    executable_header_owner = id;
                                     executable_header_link_site = link.at("backtrace").get<std::size_t>();
                                 }
                                 private_interface_links.insert(dependency_id);
@@ -1310,7 +1322,8 @@ void convert(const Options &o) {
                     path = (root / path.lexically_relative(build_root)).lexically_normal();
                 }
                 if (fetch_header_executable && (within(fetched.front().source, path) || within(path, fetched.front().source))) {
-                    if (executable_header_used || path != executable_header_root || !executable_header_link_site ||
+                    if (id != executable_header_owner || executable_header_used || path != executable_header_root ||
+                        !executable_header_link_site ||
                         fs::path(include.at("path").get<std::string>()) != path ||
                         !include.contains("backtrace") || include.at("backtrace") != *executable_header_link_site ||
                         include.value("isSystem", false) || include.contains("languages"))
@@ -1507,8 +1520,8 @@ void convert(const Options &o) {
     if (!o.fetch_generated_headers.empty() && !fetch_generated_used_by_owner)
         fail("The FetchContent target does not compile with its generated header directory.");
     if (fetch_header_executable) {
-        if (!executable_header_used || converted.size() != 1)
-            fail("The executable must use one proven header-only FetchContent include directory.");
+        if (!executable_header_used || converted.size() > 2)
+            fail("The executable must use one proven header-only FetchContent dependency and at most one local static library.");
     } else if (has_fetch) {
         std::set<std::string> reached;
         Strings pending{selected_id};

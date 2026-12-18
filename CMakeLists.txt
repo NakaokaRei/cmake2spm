@@ -15,9 +15,8 @@ FetchContent_Declare(nlohmann_json
 )
 FetchContent_MakeAvailable(nlohmann_json)
 
-add_executable(cmake2spm
+add_library(cmake2spm_core STATIC
     src/artifactbundle.cpp
-    src/main.cpp
     src/cmake.cpp
     src/compile_settings.cpp
     src/conversion.cpp
@@ -30,9 +29,14 @@ add_executable(cmake2spm
     src/resources.cpp
     src/xcframework.cpp
 )
+target_include_directories(cmake2spm_core PRIVATE src/include)
+set_target_properties(cmake2spm_core PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+target_link_libraries(cmake2spm_core PRIVATE nlohmann_json::nlohmann_json)
+
+add_executable(cmake2spm src/main.cpp)
 target_include_directories(cmake2spm PRIVATE src/include)
 set_target_properties(cmake2spm PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
-target_link_libraries(cmake2spm PRIVATE nlohmann_json::nlohmann_json)
+target_link_libraries(cmake2spm PRIVATE cmake2spm_core)
 install(TARGETS cmake2spm RUNTIME DESTINATION bin)
 
 include(CTest)

@@ -20,6 +20,9 @@ replacements, and rejection of conflicting definitions. End-to-end tests still
 verify actual archive contents and linkage. These
 unit tests use the converter's
 existing nlohmann/json dependency and do not add a test framework dependency.
+The `cmake2spm` CLI and C++ unit tests link the same `cmake2spm_core` static
+library. Individual features stay in separate C++ source files inside the core.
+Only the CLI is installed and exposed as a SwiftPM product.
 Configure with `-DBUILD_TESTING=OFF` to build only the converter. The Python
 integration tests still build actual generated packages with SwiftPM and run
 separate consumers.
