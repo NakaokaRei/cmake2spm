@@ -52,10 +52,10 @@ def main():
             raise RuntimeError("An invalid --macos-minimum must fail before generation")
         cmake = regenerated / "CMakeLists.txt"
         original = cmake.read_text(encoding="utf-8")
-        second = regenerated / "src" / "second_static.cpp"
+        second = regenerated / "src" / "core" / "second_static.cpp"
         second.write_text("int another_library() { return 0; }\n", encoding="utf-8")
         with cmake.open("a", encoding="utf-8") as file:
-            file.write("\nadd_library(second_static STATIC src/second_static.cpp)\n"
+            file.write("\nadd_library(second_static STATIC src/core/second_static.cpp)\n"
                        "set_target_properties(second_static PROPERTIES CXX_STANDARD 17 CXX_EXTENSIONS OFF)\n"
                        "target_link_libraries(cmake2spm PRIVATE second_static)\n")
         branched = subprocess.run([bin_path / "cmake2spm", regenerated, "cmake2spm", "--executable",
@@ -69,7 +69,7 @@ def main():
         cmake.write_text(original, encoding="utf-8")
         second.unlink()
         with cmake.open("a", encoding="utf-8") as file:
-            file.write("\nadd_library(unexpected STATIC src/resources.cpp)\n"
+            file.write("\nadd_library(unexpected STATIC src/core/resources.cpp)\n"
                        "target_link_libraries(nlohmann_json INTERFACE unexpected)\n")
         negative = subprocess.run([bin_path / "cmake2spm", regenerated, "cmake2spm", "--executable",
                                    "--private-interfaces", "--fetchcontent-source",

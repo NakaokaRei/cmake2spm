@@ -2,7 +2,7 @@ add_executable(cmake2spm_manifest_tests
     unit/manifest_test.cpp
 )
 set_target_properties(cmake2spm_manifest_tests PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
-target_include_directories(cmake2spm_manifest_tests PRIVATE ../src/include)
+target_include_directories(cmake2spm_manifest_tests PRIVATE ../src/core/include)
 target_link_libraries(cmake2spm_manifest_tests PRIVATE cmake2spm_core)
 
 foreach(case IN ITEMS static_library executable multiple_products binary_resources ios_deployment invalid_string)
@@ -13,7 +13,7 @@ add_executable(cmake2spm_package_map_tests
     unit/package_map_test.cpp
 )
 set_target_properties(cmake2spm_package_map_tests PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
-target_include_directories(cmake2spm_package_map_tests PRIVATE ../src/include)
+target_include_directories(cmake2spm_package_map_tests PRIVATE ../src/core/include)
 target_link_libraries(cmake2spm_package_map_tests PRIVATE cmake2spm_core nlohmann_json::nlohmann_json)
 
 foreach(case IN ITEMS git_package local_binaries remote_metadata invalid_maps)
@@ -25,7 +25,7 @@ add_test(NAME packaging.ios_package_snapshots COMMAND cmake2spm_package_map_test
 
 add_executable(cmake2spm_apple_slice_probe unit/apple_slice_probe.cpp)
 set_target_properties(cmake2spm_apple_slice_probe PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
-target_include_directories(cmake2spm_apple_slice_probe PRIVATE ../src/include)
+target_include_directories(cmake2spm_apple_slice_probe PRIVATE ../src/core/include)
 target_link_libraries(cmake2spm_apple_slice_probe PRIVATE cmake2spm_core nlohmann_json::nlohmann_json)
 
 add_executable(cmake2spm_compile_settings_tests
@@ -33,7 +33,7 @@ add_executable(cmake2spm_compile_settings_tests
 )
 set_target_properties(cmake2spm_compile_settings_tests PROPERTIES
     CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
-target_include_directories(cmake2spm_compile_settings_tests PRIVATE ../src/include)
+target_include_directories(cmake2spm_compile_settings_tests PRIVATE ../src/core/include)
 target_link_libraries(cmake2spm_compile_settings_tests PRIVATE cmake2spm_core)
 
 foreach(case IN ITEMS dialects rejected_dialects flag_filtering definitions rejected_definitions)

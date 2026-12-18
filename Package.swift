@@ -11,16 +11,16 @@ let package = Package(
             name: "cmake2spm",
             dependencies: ["cmake2spm_core"],
             path: ".",
-            sources: ["src/main.cpp"],
-            cxxSettings: [.headerSearchPath("src/include")],
+            sources: ["src/cli/main.cpp"],
+            cxxSettings: [.headerSearchPath("src/core/include")],
             linkerSettings: []
         ),
         .target(
             name: "cmake2spm_core",
             path: ".",
-            sources: ["src/artifactbundle.cpp", "src/cmake.cpp", "src/compile_settings.cpp", "src/conversion.cpp", "src/discovery.cpp", "src/fetchcontent.cpp", "src/files.cpp", "src/inferred_archive.cpp", "src/manifest.cpp", "src/package_map.cpp", "src/resources.cpp", "src/xcframework.cpp"],
+            sources: ["src/core/artifactbundle.cpp", "src/core/cmake.cpp", "src/core/compile_settings.cpp", "src/core/conversion.cpp", "src/core/discovery.cpp", "src/core/fetchcontent.cpp", "src/core/files.cpp", "src/core/inferred_archive.cpp", "src/core/manifest.cpp", "src/core/package_map.cpp", "src/core/resources.cpp", "src/core/xcframework.cpp"],
             publicHeadersPath: "SwiftPMHeaders/cmake2spm_core",
-            cxxSettings: [.headerSearchPath("src/include"), .headerSearchPath("SwiftPMFetchContent/nlohmann_json/single_include")],
+            cxxSettings: [.headerSearchPath("src/core/include"), .headerSearchPath("SwiftPMFetchContent/nlohmann_json/single_include")],
             linkerSettings: []
         )
     ],
