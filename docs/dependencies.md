@@ -56,8 +56,8 @@ in-tree dependency. SwiftPM consumers do not need CMake:
 The XCFramework and the archive used by CMake must be inside the input package.
 CMake can link the slice declared by `Info.plist` directly, or link a separate
 `.a` file whose contents match that slice byte-for-byte. The converter checks the
-slice for the selected macOS architecture. This mode supports a single macOS
-architecture, not iOS or Simulator. On Apple Silicon, a toolchain file is accepted if
+slice for the configured destination. The general mapping mode supports a
+single macOS architecture. See below for the narrower iOS mode. On Apple Silicon, a toolchain file is accepted if
 CMake evaluates it to native arm64, the selected Xcode macOS SDK and its
 AppleClang compilers, and the archive contains only arm64 macOS objects.
 An explicit `CMAKE_OSX_DEPLOYMENT_TARGET` is emitted as the SwiftPM macOS
@@ -86,7 +86,29 @@ the source and binary targets, not a SwiftPM target for the wrapper. This
 case still requires a module map. Public wrappers and multiple forwarded
 libraries are not supported.
 
-To emit a remote binary target, add `url` (an HTTPS ZIP URL), `checksum`
+#### Existing local iOS XCFrameworks
+
+On Apple Silicon with Xcode, a named local `binaryTarget` mapping can also
+target one iOS destination. Configure CMake with `-DCMAKE_SYSTEM_NAME=iOS`,
+`-DCMAKE_OSX_ARCHITECTURES=arm64`, an explicit
+`-DCMAKE_OSX_DEPLOYMENT_TARGET=16.0` (or the deployment target required by
+your project), and `-DCMAKE_OSX_SYSROOT=iphoneos` or `iphonesimulator`.
+
+Start with one ordinary static source target and a direct `PRIVATE` link to
+one `STATIC IMPORTED` CMake target. Set its `IMPORTED_LOCATION` to the actual
+static archive selected for that destination, not the XCFramework directory.
+The selected XCFramework slice must ship `Headers/module.modulemap`. The
+converter checks the archive's platform, architecture, minimum version and
+byte-for-byte identity with the selected slice. It emits the local
+`.binaryTarget` and the SwiftPM iOS deployment minimum. The existing bundle
+is preserved; only the configured destination is verified by that conversion.
+Run conversion for each destination you need to verify.
+
+This mode does not package a new XCFramework. Raw archive mappings, remote
+binary targets, custom toolchains, public or forwarded binary links, and
+combining this mode with resource or generated-source staging are not supported.
+
+To emit a remote binary target on macOS, add `url` (an HTTPS ZIP URL), `checksum`
 (the ZIP's SHA256), and `verificationZip` (a local copy of that ZIP, relative
 to the mapping file or absolute). Keep `path` as the local XCFramework
 used to verify the archive CMake links. During conversion, Python 3 checks the ZIP checksum and verifies
