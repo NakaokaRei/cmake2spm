@@ -20,6 +20,9 @@ replacements, and rejection of conflicting definitions. End-to-end tests still
 verify actual archive contents and linkage. These
 unit tests use the converter's
 existing nlohmann/json dependency and do not add a test framework dependency.
+The `cmake2spm` CLI and C++ unit tests link the same `cmake2spm_core` static
+library. Individual features stay in separate C++ source files inside the core.
+Only the CLI is installed and exposed as a SwiftPM product.
 Configure with `-DBUILD_TESTING=OFF` to build only the converter. The Python
 integration tests still build actual generated packages with SwiftPM and run
 separate consumers.
@@ -96,7 +99,8 @@ are not executed. The Linux control verifies input checks without Xcode.
 
 ## Repository layout
 
-- [`src/`](../src/) — C++ converter and its private headers in `src/include/`.
+- [`src/cli/`](../src/cli/) — CLI entry point (the `cmake2spm` target).
+- [`src/core/`](../src/core/) — conversion code and private headers in `src/core/include/` (the `cmake2spm_core` target).
 - [`examples/`](../examples/) — runnable C, modular C++, and mixed SDK examples.
 - [`tests/`](../tests/) — Python compatibility scripts and test fixtures. Root `verify.sh` remains the shell smoke-test entry point.
 
@@ -105,8 +109,12 @@ package. CI runs the same examples, not copies of their CMake projects.
 
 ## Source layout
 
-`src/main.cpp` handles CLI arguments. `src/cmake.cpp` runs configure and
-reads the File API. `src/discovery.cpp` lists configured targets;
-`src/conversion.cpp` validates and translates the target
-graph. `src/manifest.cpp` renders Package.swift, and `src/files.cpp` handles
+`src/cli/main.cpp` handles CLI arguments. `src/core/cmake.cpp` runs configure and
+reads the File API. `src/core/discovery.cpp` lists configured targets;
+`src/core/conversion.cpp` validates and translates the target
+graph. `src/core/manifest.cpp` renders Package.swift, and `src/core/files.cpp` handles
 staging, path checks and file creation.
+
+The CLI and C++ unit tests link the same core library. The generated
+self-host manifest keeps package-relative source and header paths and
+exports only the CLI product.

@@ -56,14 +56,15 @@ Run `swift build` or `swift run cmake2spm --help` from the repository root.
 SwiftPM builds the C++ tool without invoking CMake or downloading dependencies.
 Using the compiled tool to **convert** a project still requires CMake.
 
-The root `Package.swift` is generated from this project's CMake target, not
-maintained by hand. To regenerate it with an already built executable:
+The root `Package.swift` is generated from the CMake CLI and its internal
+`cmake2spm_core` library, not maintained by hand. To regenerate it with an already built executable:
 
 ```sh
 out=$(mktemp)
 ./build/cmake2spm . cmake2spm --executable --print-manifest \
   --private-interfaces --auto-fetchcontent --stage-exclude build \
-  --stage-exclude SwiftPMFetchContent --macos-minimum 10.15 > "$out" &&
+  --stage-exclude SwiftPMFetchContent --stage-exclude SwiftPMHeaders \
+  --macos-minimum 10.15 > "$out" &&
   mv "$out" Package.swift
 ```
 
@@ -78,6 +79,7 @@ build without a download. See the [pinned header and license](../SwiftPMFetchCon
 
 Either a CMake-built or a SwiftPM-built `cmake2spm` can regenerate the manifest.
 The self-host test builds with CMake blocked, then uses CMake to resolve the
-pinned dependency and compares the regenerated manifest, header, and license
+pinned dependency and compares the regenerated manifest, internal module map,
+header, and license
 byte-for-byte. The regeneration step itself requires GitHub access for the
 pinned archive; building with SwiftPM does not.

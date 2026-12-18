@@ -10,6 +10,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 HEADER = "SwiftPMFetchContent/nlohmann_json/single_include/nlohmann/json.hpp"
 LICENSE = "SwiftPMFetchContent/nlohmann_json/LICENSE.MIT"
+CORE_MODULE_MAP = "SwiftPMHeaders/cmake2spm_core/module.modulemap"
 HEADER_SHA256 = "9bea4c8066ef4a1c206b2be5a36302f8926f7fdc6087af5d20b417d0cf103ea6"
 
 
@@ -20,7 +21,7 @@ def main():
         work = Path(tmp)
         source = work / "source"
         source.mkdir()
-        for path in ("src", "SwiftPMFetchContent"):
+        for path in ("src", "SwiftPMFetchContent", "SwiftPMHeaders"):
             shutil.copytree(ROOT / path, source / path)
         for path in ("CMakeLists.txt", "Package.swift"):
             shutil.copy2(ROOT / path, source / path)
@@ -36,8 +37,9 @@ def main():
         bin_path = Path(subprocess.check_output([*swift, "--show-bin-path"], env=env, text=True).strip())
         command = [bin_path / "cmake2spm", source, "cmake2spm", "--executable", "--private-interfaces",
                    "--auto-fetchcontent", "--stage-exclude", "SwiftPMFetchContent",
+                   "--stage-exclude", "SwiftPMHeaders",
                    "-DBUILD_TESTING=OFF", "--macos-minimum", "10.15"]
-        expected = {path: (source / path).read_bytes() for path in ("Package.swift", HEADER, LICENSE)}
+        expected = {path: (source / path).read_bytes() for path in ("Package.swift", HEADER, LICENSE, CORE_MODULE_MAP)}
         (source / "Package.swift").unlink()  # Only the temporary copy, never the checked-in manifest.
         regenerated = work / "generated"
         subprocess.run([*command, "--stage-dir", regenerated], check=True, timeout=180)
@@ -49,15 +51,33 @@ def main():
         if rejected.returncode == 0 or rejected.stdout or b"Expected --macos-minimum" not in rejected.stderr:
             raise RuntimeError("An invalid --macos-minimum must fail before generation")
         cmake = regenerated / "CMakeLists.txt"
+        original = cmake.read_text(encoding="utf-8")
+        second = regenerated / "src" / "core" / "second_static.cpp"
+        second.write_text("int another_library() { return 0; }\n", encoding="utf-8")
         with cmake.open("a", encoding="utf-8") as file:
-            file.write("\nadd_library(unexpected STATIC src/resources.cpp)\n"
+            file.write("\nadd_library(second_static STATIC src/core/second_static.cpp)\n"
+                       "set_target_properties(second_static PROPERTIES CXX_STANDARD 17 CXX_EXTENSIONS OFF)\n"
+                       "target_link_libraries(cmake2spm PRIVATE second_static)\n")
+        branched = subprocess.run([bin_path / "cmake2spm", regenerated, "cmake2spm", "--executable",
+                                   "--private-interfaces", "--fetchcontent-source",
+                                   "nlohmann_json=SwiftPMFetchContent/nlohmann_json",
+                                   "--stage-exclude", "SwiftPMHeaders",
+                                   "-DBUILD_TESTING=OFF", "--print-manifest"],
+                                  capture_output=True, check=False, timeout=120)
+        if branched.returncode == 0 or branched.stdout or b"non-branching chain" not in branched.stderr:
+            raise RuntimeError(f"Expected branching static executable graph rejection: {branched.stderr.decode()}")
+        cmake.write_text(original, encoding="utf-8")
+        second.unlink()
+        with cmake.open("a", encoding="utf-8") as file:
+            file.write("\nadd_library(unexpected STATIC src/core/resources.cpp)\n"
                        "target_link_libraries(nlohmann_json INTERFACE unexpected)\n")
         negative = subprocess.run([bin_path / "cmake2spm", regenerated, "cmake2spm", "--executable",
                                    "--private-interfaces", "--fetchcontent-source",
                                    "nlohmann_json=SwiftPMFetchContent/nlohmann_json",
+                                   "--stage-exclude", "SwiftPMHeaders",
                                    "-DBUILD_TESTING=OFF", "--print-manifest"],
                                   capture_output=True, check=False, timeout=120)
-        if negative.returncode == 0 or negative.stdout or b"must not link a compiled target" not in negative.stderr:
+        if negative.returncode == 0 or negative.stdout or b"may not link compiled libraries" not in negative.stderr:
             raise RuntimeError(f"Expected compiled dependency rejection: {negative.stderr.decode()}")
         print(f"PASS: cmake2spm built without CMake and regenerated its own manifest ({config})")
 
