@@ -82,7 +82,14 @@ CMAKE_GENERATOR="Ninja Multi-Config" ./build/cmake2spm examples/01-c-adder/CAdde
 This selects one CMake snapshot for both the target inventory and the
 generated package. It does not generate separate SwiftPM Debug and Release
 settings. The example explicitly leaves debug-symbol flags to SwiftPM;
-other unsupported flags still need review. The multi-config tests use
+other unsupported flags still need review. If you want SwiftPM to choose its
+own warning, optimization and debug-information settings, use
+`--omit-standard-flags` to omit the supported subset, for example `-Wall`,
+`-Wextra`, `-Werror`, `-O3`, and `-g`. The converter reports what it omits;
+floating-point options (including `-Ofast`), visibility, PIC flags, and
+arguments forwarded to other tools are not covered. Without the option,
+conversion still requires explicit handling of each unsupported flag.
+The multi-config tests use
 Ninja, which must be installed for these commands.
 
 ## How source files and language modes are selected
