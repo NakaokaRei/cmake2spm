@@ -94,12 +94,14 @@ target one iOS destination. Configure CMake with `-DCMAKE_SYSTEM_NAME=iOS`,
 `-DCMAKE_OSX_DEPLOYMENT_TARGET=16.0` (or the deployment target required by
 your project), and `-DCMAKE_OSX_SYSROOT=iphoneos` or `iphonesimulator`.
 
-Use ordinary static source targets and one direct `PRIVATE` link from a
-source target to a `STATIC IMPORTED` CMake target. An in-tree static library
-can own that private binary link. With `--export-dependency-headers`, the
-consuming source library can expose that in-tree library's supported C headers
-over a `PUBLIC` source-to-source link. The binary remains a private
-implementation dependency; its headers are not re-exported.
+Use ordinary static source targets and one direct `PRIVATE` or `PUBLIC`
+link from a source target to a `STATIC IMPORTED` CMake target. A `PRIVATE`
+binary link remains an implementation dependency. For a `PUBLIC` binary
+link, the converter requires matching evaluated CMake compile and link
+dependencies before it propagates the selected slice's header path.
+With `--export-dependency-headers`, an upper source target can also
+expose a lower source target's supported C headers, including headers
+that use the binary's C API over a proven `PUBLIC` dependency path.
 Set the imported target's `IMPORTED_LOCATION` to the actual
 static archive selected for that destination, not the XCFramework directory.
 The selected XCFramework slice must ship `Headers/module.modulemap`. The
@@ -110,7 +112,7 @@ is preserved; only the configured destination is verified by that conversion.
 Run conversion for each destination you need to verify.
 
 This mode does not package a new XCFramework. Raw archive mappings, remote
-binary targets, custom toolchains, public or forwarded binary links, and
+binary targets, custom toolchains, forwarded binary links, and
 combining this mode with resource or generated-source staging are not supported.
 
 To emit a remote binary target on macOS, add `url` (an HTTPS ZIP URL), `checksum`
