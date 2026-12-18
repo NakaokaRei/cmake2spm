@@ -187,6 +187,94 @@ target_link_libraries(Wrapper PRIVATE XXHashInterface)
     print("PASS: forwarded xxHash v0.8.3 XCFramework built and ran in Debug and Release", flush=True)
 
 
+def verify_mapped_ios(work, source, binary):
+    project = work / "prebuilt-ios"
+    include = project / "include"
+    include.mkdir(parents=True)
+    shutil.copyfile(source / "LICENSE", project / "LICENSE.xxHash")
+    (include / "HashWrapper.h").write_text("unsigned int hash_empty(void);\n")
+    (project / "wrapper.c").write_text('#include <xxhash.h>\nunsigned int hash_empty(void) { return XXH32("", 0, 0); }\n')
+    (project / "CMakeLists.txt").write_text(r"""
+cmake_minimum_required(VERSION 4.5)
+project(PrebuiltXxHash LANGUAGES C)
+add_library(XXHash::Binary STATIC IMPORTED)
+set_target_properties(XXHash::Binary PROPERTIES
+    IMPORTED_LOCATION "${CMAKE_CURRENT_SOURCE_DIR}/${XXHASH_ARCHIVE}" SYSTEM FALSE)
+target_include_directories(XXHash::Binary INTERFACE
+    "${CMAKE_CURRENT_SOURCE_DIR}/${XXHASH_HEADERS}")
+add_library(Wrapper STATIC wrapper.c)
+target_include_directories(Wrapper PUBLIC include)
+target_link_libraries(Wrapper PRIVATE XXHash::Binary)
+""")
+    relative = "Vendor/XXHashBinary.xcframework"
+    bundle = project / relative
+    bundle.parent.mkdir()
+    inputs = []
+    for sdk in ("iphoneos", "iphonesimulator"):
+        existing = work / sdk / "generated/SwiftPMBinaryArtifacts/XXHashBinary.xcframework"
+        with (existing / "Info.plist").open("rb") as stream:
+            spec, = plistlib.load(stream)["AvailableLibraries"]
+        slice_dir = existing / spec["LibraryIdentifier"]
+        inputs += ["-library", slice_dir / spec["LibraryPath"], "-headers", slice_dir / spec["HeadersPath"]]
+    run("xcodebuild", "-create-xcframework", *inputs, "-output", bundle)
+    with (bundle / "Info.plist").open("rb") as stream:
+        info = plistlib.load(stream)
+    slices = {
+        "iphonesimulator" if spec.get("SupportedPlatformVariant") == "simulator" else "iphoneos":
+        (bundle / spec["LibraryIdentifier"] / spec["LibraryPath"],
+         bundle / spec["LibraryIdentifier"] / spec["HeadersPath"])
+        for spec in info["AvailableLibraries"]
+    }
+    assert len(info["AvailableLibraries"]) == 2
+    assert set(slices) == {"iphoneos", "iphonesimulator"}
+    mapping = work / "ios-binary-map.json"
+    mapping.write_text(json.dumps({"XXHash::Binary": {"binaryTarget": {"path": relative}}}))
+    env = {**os.environ, "CMAKE_GENERATOR": "Ninja"}
+
+    def command(sdk, output, archive_sdk=None):
+        archive, _ = slices[archive_sdk or sdk]
+        _, headers = slices[sdk]
+        return [binary, project, "Wrapper", "--headers", "include", "--package-map", mapping,
+                "--stage-dir", output, "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_C_FLAGS_RELEASE=",
+                "-DCMAKE_SYSTEM_NAME=iOS", f"-DCMAKE_OSX_SYSROOT={sdk}",
+                "-DCMAKE_OSX_ARCHITECTURES=arm64", "-DCMAKE_OSX_DEPLOYMENT_TARGET=16.0",
+                f"-DXXHASH_ARCHIVE={archive.relative_to(project)}",
+                f"-DXXHASH_HEADERS={headers.relative_to(project)}"]
+
+    for sdk in slices:
+        client = work / f"mapped-{sdk}"
+        client.mkdir()
+        generated = client / "generated"
+        run(*command(sdk, generated), env=env)
+        text = (generated / "Package.swift").read_text()
+        assert '.iOS("16.0")' in text
+        assert f'.binaryTarget(name: "XXHashBinary", path: "{relative}")' in text
+        assert 'dependencies: ["XXHashBinary"]' in text
+        assert str(work) not in text
+        for archive, _ in slices.values():
+            assert (generated / archive.relative_to(project)).read_bytes() == archive.read_bytes()
+        assert (generated / "LICENSE.xxHash").read_bytes() == (source / "LICENSE").read_bytes()
+        (generated / "CMakeLists.txt").unlink()
+        triple = "arm64-apple-ios16.0" + ("-simulator" if sdk == "iphonesimulator" else "")
+        options = ["--sdk", run("xcrun", "--sdk", sdk, "--show-sdk-path").strip(), "--triple", triple]
+        exercise_consumer(client, sdk, options)
+        print(f"PASS: mapped existing xxHash iOS XCFramework linked for {sdk} in Debug and Release", flush=True)
+
+    def expect_failure(output, arguments, diagnostic):
+        result = subprocess.run(arguments, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                env=env, check=False)
+        assert result.returncode != 0 and diagnostic in result.stdout, result.stdout
+        assert not (output / "Package.swift").exists()
+
+    mismatched = work / "mapped-wrong-slice"
+    expect_failure(mismatched, command("iphonesimulator", mismatched, "iphoneos"),
+                   "CMake archive does not match the selected XCFramework slice")
+    missing_map = work / "mapped-no-module"
+    (slices["iphonesimulator"][1] / "module.modulemap").unlink()
+    expect_failure(missing_map, command("iphonesimulator", missing_map),
+                   "iOS binaryTarget mappings require a regular Headers/module.modulemap")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--bin", required=True, type=Path)
@@ -198,6 +286,7 @@ def main():
         if platform.system() == "Darwin" and platform.machine() == "arm64":
             for sdk in ("macosx", "iphoneos", "iphonesimulator"):
                 verify(work / sdk, source, args.bin.resolve(strict=True), sdk)
+            verify_mapped_ios(work, source, args.bin.resolve(strict=True))
         elif platform.system() == "Linux":
             verify(work / "linux", source, args.bin.resolve(strict=True))
         else:

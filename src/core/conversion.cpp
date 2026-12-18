@@ -291,7 +291,19 @@ void convert(const Options &o) {
             fail("A file: mapping must name one existing canonical archive.");
     }
     const bool auto_artifact = !o.artifact_triple.empty();
-    const auto ios = o.auto_xcframework ? read_inferred_ios_destination(build_root) : std::nullopt;
+    const auto ios = (o.auto_xcframework || !binaries.empty())
+        ? read_inferred_ios_destination(build_root) : std::nullopt;
+    const bool mapped_ios = ios.has_value() && !binaries.empty() && !o.auto_xcframework;
+    if (mapped_ios) {
+        if (binaries.size() != 1 || package_map || has_fetch || o.forward_private_interfaces ||
+            o.private_interfaces || o.public_interface_headers || o.export_dependency_headers ||
+            !o.prebuilt_headers.empty() || !o.generated_headers.empty() ||
+            !o.generated_sources.empty() || resource_plan || o.executable || o.multiple_products)
+            fail("iOS binaryTarget mappings require one direct local imported archive with an ordinary static source target.");
+        const auto &[key, binary] = *binaries.begin();
+        if (key.rfind("file:", 0) == 0 || !binary.url.empty() || !binary.archive_headers.empty())
+            fail("iOS binaryTarget mappings require a named CMake import and an existing local XCFramework.");
+    }
     VerifiedMacosToolchain toolchain;
     const auto binary_arch = ios ? std::string("arm64") :
         (binaries.empty() && !o.auto_xcframework ? std::string{} : macos_binary_architecture(build_root, &toolchain));
@@ -482,7 +494,7 @@ void convert(const Options &o) {
         const auto type = target.at("type").get<std::string>();
         if (ios && (id != selected_id || type != "STATIC_LIBRARY" || object_edge ||
                     populated(target, "objectDependencies") || populated(target, "archive")))
-            fail("Automatic iOS XCFramework packaging requires a single ordinary static CMake source target.");
+            fail("iOS XCFramework conversion requires a single ordinary static CMake source target.");
         const FetchContentSource *origin = nullptr;
         if (has_fetch) {
             if (fetch_header_executable) {
@@ -782,13 +794,29 @@ void convert(const Options &o) {
             reject_resource_archive(archive);
             auto slice = binary_slices.find(bundle);
             if (slice == binary_slices.end())
-                slice = binary_slices.emplace(bundle, read_macos_binary_slice(bundle, binary_arch)).first;
+                slice = binary_slices.emplace(bundle, mapped_ios
+                    ? read_apple_binary_slice(bundle, apple_platform, binary_arch)
+                    : read_macos_binary_slice(bundle, binary_arch)).first;
             if (slice->second.archive.extension() != ".a" ||
                 (within(bundle, archive) && slice->second.archive != archive) ||
                 !archives_match(archive, slice->second.archive))
                 fail("CMake archive does not match the selected XCFramework slice: " + name);
-            if (!toolchain.sdk_root.empty())
+            if (mapped_ios) {
+                if (imported.at("type") != "STATIC_LIBRARY" || forwarded ||
+                    !one_edge_at("compileDependencies", dependency_id, site) ||
+                    !one_edge_at("interfaceLinkLibraries", dependency_id, site) ||
+                    std::any_of(public_compile.begin(), public_compile.end(), [&](const Json &edge) {
+                        return edge.value("id", "") == dependency_id;
+                    }))
+                    fail("iOS binaryTarget mappings support direct PRIVATE static imports only: " + name);
+                verify_thin_apple_archive(archive, apple_platform, ios->minimum);
+                const auto module_map = slice->second.headers / "module.modulemap";
+                if (slice->second.headers.empty() || !fs::is_regular_file(module_map) ||
+                    module_map != fs::weakly_canonical(module_map))
+                    fail("iOS binaryTarget mappings require a regular Headers/module.modulemap: " + name);
+            } else if (!toolchain.sdk_root.empty()) {
                 verify_thin_apple_archive(archive, apple_platform, macos_minimum);
+            }
             for (const auto &include : imported.value("interfaceIncludes", Json::array())) {
                 const fs::path path = include.at("path").get<std::string>();
                 if (path != slice->second.headers || path != fs::weakly_canonical(path) ||
