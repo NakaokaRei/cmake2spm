@@ -11,7 +11,7 @@ import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
-CONVERTER = ROOT / "build/cmake2spm"
+CONVERTER = Path(os.environ.get("CMAKE2SPM_BIN", str(ROOT / "build/cmake2spm")))
 
 
 def write(root, relative, value):
@@ -112,9 +112,8 @@ def main():
         packed_bytes = gzip.compress(b"weights: [1, 2, 3]\n", mtime=0)
         write(source, model, "").write_bytes(model_bytes)
         write(source, packed, "").write_bytes(packed_bytes)
-        extra = ["--resource", model, "--resource", packed,
-                 "--resource-extension", ".onnx", "--resource-extension", ".gz"]
-        resources = ["--resource", first, "--resource", second, *configured, *extra]
+        extensions = ["--resource-extension", ".onnx", "--resource-extension", ".gz"]
+        resources = ["--resource-dir", "assets", "--resource", second, *configured, *extensions]
         staged = work / "ReaderPackage"
         preview = subprocess.run([*command, *resources, "--print-manifest"],
                                  check=True, capture_output=True, text=True).stdout
@@ -223,6 +222,25 @@ def main():
         link.unlink()
         reject(["--print-manifest", "--resource", first, "--resource", first], "Duplicate runtime resource")
         reject(["--print-manifest", "--stage-exclude", "assets", "--resource", first], "before CMake runs")
+        reject(["--resource-dir", "assets"], "requires a staged local source library")
+        reject(["--print-manifest", "--resource-dir", "../assets"], "relative project subdirectory")
+        reject(["--print-manifest", "--resource-dir", "assets/not-here"], "existing non-symlink")
+        (source / "empty").mkdir()
+        reject(["--print-manifest", "--resource-dir", "empty"], "contains no files")
+        reject(["--print-manifest", "--resource-dir", "assets"], "Unsupported runtime resource type")
+        reject(["--print-manifest", "--resource-dir", "assets", "--resource", first, *extensions],
+               "Duplicate runtime resource")
+        reject(["--print-manifest", "--resource-dir", "assets", "--stage-exclude", "assets/models", *extensions],
+               "before CMake runs")
+        linked_dir = source / "assets/nested-link"
+        linked_dir.symlink_to("nested", target_is_directory=True)
+        reject(["--print-manifest", "--resource-dir", "assets", *extensions], "only accepts regular files")
+        reject(["--print-manifest", "--resource-dir", "assets/nested-link"], "existing non-symlink")
+        linked_dir.unlink()
+        write(source, "assets/nested/CMakeLists.txt", "# unrelated build metadata\n")
+        reject(["--print-manifest", "--resource-dir", "assets", *extensions], "CMake metadata")
+        (source / "assets/nested/CMakeLists.txt").unlink()
+        print("PASS: directory runtime resources preserve nested paths and reject unsafe inputs")
         # Distinct files whose directory spelling collides after case folding, even on APFS.
         collision = "Assets/other.txt"
         write(source, collision, "9\n")

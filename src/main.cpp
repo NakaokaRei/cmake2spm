@@ -17,7 +17,7 @@ const char *usage =
     "Usage: cmake2spm PROJECT TARGET (--auto-headers | --headers DIR | --header FILE... | --export-header FILE[=DEST]... | --executable) "
     "[--system-zlib | --system-sqlite3 | --package-map FILE | --auto-xcframework [--ios-device-and-simulator] | --auto-artifactbundle TRIPLE --artifact-version VERSION] [--auto-fetchcontent | --fetchcontent-source NAME=DIR ...] [--cmake-source DIR] [--configuration NAME] [--module-name NAME] [--macos-minimum VERSION] [--link-library NAME[@linux|@macos] ...] "
     "[--stage-dir NEW_DIR --stage-exclude DIR ... --target-exclude DIR ... --generated-header BUILD_HEADER[=STAGED_ALIAS] ... --generated-source BUILD_C_FILE ...] "
-    "[--private-interfaces | --public-interface-headers] [--forward-private-interfaces] [--export-dependency-headers] [--fetch-generated-header NAME ...] [--prebuilt-header UTILITY=HEADER ...] [--resource FILE ...] [--resource-extension EXT ...] [--configured-resource BUILD_FILE ...] [-DNAME=VALUE ...] [--omit-flag=FLAG ...] [--print-manifest]\n"
+    "[--private-interfaces | --public-interface-headers] [--forward-private-interfaces] [--export-dependency-headers] [--fetch-generated-header NAME ...] [--prebuilt-header UTILITY=HEADER ...] [--resource FILE ...] [--resource-dir DIR ...] [--resource-extension EXT ...] [--configured-resource BUILD_FILE ...] [-DNAME=VALUE ...] [--omit-flag=FLAG ...] [--print-manifest]\n"
     "       cmake2spm PROJECT [TARGET ...] [--stage-dir NEW_DIR | --print-manifest] [CMake options]\n"
     "       cmake2spm PROJECT --list-targets [--cmake-source DIR] [--configuration NAME] [--stage-exclude DIR ...] [-DNAME=VALUE ...]\n"
     "       cmake2spm xcframework --check|--create OUTPUT.xcframework SDK ARCHIVE.a HEADERS [...]\n"
@@ -61,6 +61,7 @@ Options parse(int argc, char **argv) {
         else if (option == "--header") o.header.push_back(value());
         else if (option == "--export-header") o.exported_headers.push_back(value());
         else if (option == "--resource") o.resources.push_back(value());
+        else if (option == "--resource-dir") o.resource_dirs.push_back(value());
         else if (option == "--resource-extension") o.resource_extensions.push_back(value());
         else if (option == "--configured-resource") o.configured_resources.push_back(value());
         else if (option == "--cmake-source") o.cmake_source = value();
@@ -104,11 +105,12 @@ Options parse(int argc, char **argv) {
         else if (!arg.empty() && arg[0] == '-') fail("Unknown option: " + arg);
         else positional.push_back(arg);
     }
+    const bool has_local_resources = !o.resources.empty() || !o.resource_dirs.empty();
     const int header_modes = o.auto_headers + !o.headers.empty() + !o.header.empty() + !o.exported_headers.empty();
     for (const auto &d : o.defines)
         if (d.empty() || d.find('=') == std::string::npos) fail("Expected -DNAME=VALUE");
-    if (!o.resource_extensions.empty() && o.resources.empty() && o.configured_resources.empty())
-        fail("--resource-extension requires --resource or --configured-resource.");
+    if (!o.resource_extensions.empty() && !has_local_resources && o.configured_resources.empty())
+        fail("--resource-extension requires --resource, --resource-dir or --configured-resource.");
     if (!o.target_excludes.empty() && (o.list_targets || (o.stage_dir.empty() && !o.print_manifest)))
         fail("--target-exclude requires staged conversion or --print-manifest.");
     const bool auto_artifact = !o.artifact_triple.empty();
@@ -135,14 +137,14 @@ Options parse(int argc, char **argv) {
          o.forward_private_interfaces || o.public_interface_headers || o.export_dependency_headers ||
          o.system_zlib || o.system_sqlite3 || !o.extra_libraries.empty() ||
          !o.generated_sources.empty() || !o.generated_headers.empty() ||
-         !o.prebuilt_headers.empty() || !o.resources.empty() || !o.configured_resources.empty()))
+         !o.prebuilt_headers.empty() || has_local_resources || !o.configured_resources.empty()))
         fail(std::string(auto_artifact ? "--auto-artifactbundle" : "--auto-xcframework") +
              " requires one staged local static library without other mapping modes.");
     if (o.list_targets) {
         if (positional.size() != 1 || header_modes != 0 || o.executable || o.private_interfaces || o.public_interface_headers || o.export_dependency_headers || o.forward_private_interfaces || o.print_manifest || !o.module_name.empty() || !o.macos_minimum.empty() ||
             !o.extra_libraries.empty() || o.system_zlib || o.system_sqlite3 || !o.package_map.empty() || !o.stage_dir.empty() ||
             o.auto_fetchcontent || !o.fetchcontent_sources.empty() ||
-            !o.generated_headers.empty() || !o.generated_sources.empty() || !o.fetch_generated_headers.empty() || !o.prebuilt_headers.empty() || !o.resources.empty() || !o.configured_resources.empty() || !o.omit.empty())
+            !o.generated_headers.empty() || !o.generated_sources.empty() || !o.fetch_generated_headers.empty() || !o.prebuilt_headers.empty() || has_local_resources || !o.configured_resources.empty() || !o.omit.empty())
             fail("--list-targets accepts only PROJECT, --cmake-source, --configuration, --stage-exclude and -D options.");
         o.project = positional[0];
         return o;
@@ -153,7 +155,7 @@ Options parse(int argc, char **argv) {
             !o.package_map.empty() || !o.extra_libraries.empty() || o.auto_fetchcontent ||
             !o.fetchcontent_sources.empty() || !o.fetch_generated_headers.empty() ||
             !o.generated_headers.empty() || !o.generated_sources.empty() || !o.prebuilt_headers.empty() ||
-            !o.resources.empty() || !o.configured_resources.empty())
+            has_local_resources || !o.configured_resources.empty())
             fail("Multiple-product conversion infers each library's headers. Use single-target mode for target-specific options.");
         if (o.print_manifest && !o.stage_dir.empty())
             fail("--print-manifest uses a disposable copy; do not combine it with --stage-dir.");
@@ -169,14 +171,14 @@ Options parse(int argc, char **argv) {
         (o.executable || o.public_interface_headers || o.system_zlib || o.system_sqlite3 ||
          o.auto_fetchcontent || !o.fetchcontent_sources.empty() ||
          !o.extra_libraries.empty() || !o.generated_headers.empty() || !o.generated_sources.empty() ||
-         !o.prebuilt_headers.empty() || !o.resources.empty() || !o.configured_resources.empty() ||
+         !o.prebuilt_headers.empty() || has_local_resources || !o.configured_resources.empty() ||
          (o.headers.empty() && !o.auto_headers) || (o.stage_dir.empty() && !o.print_manifest)))
         fail("--export-dependency-headers requires a staged local static library with --headers or --auto-headers.");
     if (o.forward_private_interfaces &&
         (o.executable || o.public_interface_headers || o.system_zlib || o.system_sqlite3 ||
          o.auto_fetchcontent || !o.fetchcontent_sources.empty() ||
          !o.generated_headers.empty() || !o.generated_sources.empty() || !o.prebuilt_headers.empty() ||
-         !o.resources.empty() || !o.configured_resources.empty() || !o.extra_libraries.empty()))
+         has_local_resources || !o.configured_resources.empty() || !o.extra_libraries.empty()))
         fail("--forward-private-interfaces requires local static libraries and supports only local source links or binaryTarget mappings.");
     const bool fetch_header_executable =
         o.executable && o.private_interfaces && (o.auto_fetchcontent || !o.fetchcontent_sources.empty());
@@ -191,13 +193,13 @@ Options parse(int argc, char **argv) {
         fail("--public-interface-headers requires explicit --export-header entries for a staged local C or C++ library.");
     if (!o.prebuilt_headers.empty() && (o.executable || (o.stage_dir.empty() && !o.print_manifest)))
         fail("--prebuilt-header requires a library and --stage-dir or --print-manifest.");
-    if ((!o.resources.empty() || !o.configured_resources.empty()) &&
+    if ((has_local_resources || !o.configured_resources.empty()) &&
         (o.executable || (o.stage_dir.empty() && !o.print_manifest) ||
          o.system_zlib || !o.generated_sources.empty()))
-        fail(std::string(o.resources.empty() ? "--configured-resource" : "--resource") +
+        fail(std::string(!has_local_resources ? "--configured-resource" : "--resource") +
              " requires a staged local source library without external dependencies or generated C sources.");
     if ((o.auto_fetchcontent || !o.fetchcontent_sources.empty()) &&
-        (!o.configured_resources.empty() || (!o.resources.empty() && !o.package_map.empty())))
+        (!o.configured_resources.empty() || (has_local_resources && !o.package_map.empty())))
         fail("FetchContent resources must be existing project files and cannot be combined with --package-map.");
     if (o.executable && header_modes != 0)
         fail("--executable does not accept public header options.");

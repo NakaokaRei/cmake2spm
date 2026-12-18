@@ -1761,6 +1761,10 @@ void convert_dual_ios(Options options) {
 } // namespace
 
 void generate(Options options) {
+    if (!options.resource_dirs.empty()) {
+        const auto files = expand_resource_directories(fs::canonical(options.project), options.resource_dirs);
+        options.resources.insert(options.resources.end(), files.begin(), files.end());
+    }
     if (options.ios_device_and_simulator) {
         convert_dual_ios(std::move(options));
     } else if (options.print_manifest) {
