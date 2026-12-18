@@ -17,7 +17,7 @@ const char *usage =
     "Usage: cmake2spm PROJECT TARGET (--auto-headers | --headers DIR | --header FILE... | --export-header FILE[=DEST]... | --executable) "
     "[--system-zlib | --system-sqlite3 | --package-map FILE | --auto-xcframework [--ios-device-and-simulator] | --auto-artifactbundle TRIPLE --artifact-version VERSION] [--auto-fetchcontent | --fetchcontent-source NAME=DIR ...] [--cmake-source DIR] [--configuration NAME] [--module-name NAME] [--macos-minimum VERSION] [--link-library NAME[@linux|@macos] ...] "
     "[--stage-dir NEW_DIR --stage-exclude DIR ... --target-exclude DIR ... --generated-header BUILD_HEADER[=STAGED_ALIAS] ... --generated-source BUILD_C_FILE ...] "
-    "[--private-interfaces | --public-interface-headers] [--forward-private-interfaces] [--export-dependency-headers] [--fetch-generated-header NAME ...] [--prebuilt-header UTILITY=HEADER ...] [--resource FILE ...] [--resource-dir DIR ...] [--resource-extension EXT ...] [--configured-resource BUILD_FILE ...] [-DNAME=VALUE ...] [--omit-flag=FLAG ...] [--print-manifest]\n"
+    "[--private-interfaces | --public-interface-headers] [--forward-private-interfaces] [--export-dependency-headers] [--fetch-generated-header NAME ...] [--prebuilt-header UTILITY=HEADER ...] [--resource FILE ...] [--resource-dir DIR ...] [--resource-extension EXT ...] [--configured-resource BUILD_FILE ...] [-DNAME=VALUE ...] [--omit-flag=FLAG ...] [--omit-standard-flags] [--print-manifest]\n"
     "       cmake2spm PROJECT [TARGET ...] [--stage-dir NEW_DIR | --print-manifest] [CMake options]\n"
     "       cmake2spm PROJECT --list-targets [--cmake-source DIR] [--configuration NAME] [--stage-exclude DIR ...] [-DNAME=VALUE ...]\n"
     "       cmake2spm xcframework --check|--create OUTPUT.xcframework SDK ARCHIVE.a HEADERS [...]\n"
@@ -100,6 +100,7 @@ Options parse(int argc, char **argv) {
         else if (option == "--prebuilt-header") o.prebuilt_headers.push_back(value());
         else if (option == "--fetch-generated-header") o.fetch_generated_headers.push_back(value());
         else if (option == "--omit-flag") o.omit.push_back(value());
+        else if (arg == "--omit-standard-flags") o.omit_standard_flags = true;
         else if (arg == "-D") o.defines.push_back(value());
         else if (arg.rfind("-D", 0) == 0) o.defines.push_back(arg.substr(2));
         else if (!arg.empty() && arg[0] == '-') fail("Unknown option: " + arg);
@@ -144,7 +145,7 @@ Options parse(int argc, char **argv) {
         if (positional.size() != 1 || header_modes != 0 || o.executable || o.private_interfaces || o.public_interface_headers || o.export_dependency_headers || o.forward_private_interfaces || o.print_manifest || !o.module_name.empty() || !o.macos_minimum.empty() ||
             !o.extra_libraries.empty() || o.system_zlib || o.system_sqlite3 || !o.package_map.empty() || !o.stage_dir.empty() ||
             o.auto_fetchcontent || !o.fetchcontent_sources.empty() ||
-            !o.generated_headers.empty() || !o.generated_sources.empty() || !o.fetch_generated_headers.empty() || !o.prebuilt_headers.empty() || has_local_resources || !o.configured_resources.empty() || !o.omit.empty())
+            !o.generated_headers.empty() || !o.generated_sources.empty() || !o.fetch_generated_headers.empty() || !o.prebuilt_headers.empty() || has_local_resources || !o.configured_resources.empty() || !o.omit.empty() || o.omit_standard_flags)
             fail("--list-targets accepts only PROJECT, --cmake-source, --configuration, --stage-exclude and -D options.");
         o.project = positional[0];
         return o;

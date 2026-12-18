@@ -29,6 +29,21 @@
 namespace cmake2spm {
 
 namespace {
+bool standard_compile_flag(std::string_view flag) {
+    // Keep this list explicit: flags such as -Ofast, -Wp,... and -Wl,...
+    // change more than the optimization level or diagnostic policy.
+    static const std::set<std::string_view> flags{
+        "-O", "-O0", "-O1", "-O2", "-O3", "-Os", "-Oz",
+        "-g", "-g0", "-g1", "-g2", "-g3",
+        "-Wall", "-Wextra", "-Werror", "-Wno-error", "-Wpedantic", "-pedantic", "-pedantic-errors",
+        "-Wconversion", "-Wsign-conversion", "-Wshadow", "-Wformat", "-Wformat=2",
+        "-Wsign-compare", "-Wpointer-arith", "-Wmissing-declarations",
+        "-Wstrict-prototypes", "-Wwrite-strings", "-Wcast-qual",
+        "-Wdeclaration-after-statement", "-Wno-long-long", "-Wno-overlength-strings", "-Wno-unused-parameter",
+    };
+    return flags.count(flag) != 0;
+}
+
 void require_native_linux_destination(const fs::path &build, const std::string &triple) {
     const std::string expected = triple.substr(0, triple.find('-'));
 #if defined(__linux__) && defined(__x86_64__)
@@ -1249,7 +1264,9 @@ void convert(const Options &o) {
                 fail("--public-interface-headers cannot translate compile definitions.");
             Strings unsupported;
             for (const auto &flag : flags)
-                if (std::find(o.omit.begin(), o.omit.end(), flag) == o.omit.end()) unsupported.push_back(flag);
+                if (!(o.omit_standard_flags && standard_compile_flag(flag)) &&
+                    std::find(o.omit.begin(), o.omit.end(), flag) == o.omit.end())
+                    unsupported.push_back(flag);
             if (!unsupported.empty()) fail("Unmapped compiler flags: " + join(unsupported));
             if (!flags.empty()) std::cerr << "Explicitly omitted compiler flags: " << join(flags) << '\n';
 
