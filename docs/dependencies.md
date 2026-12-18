@@ -94,8 +94,13 @@ target one iOS destination. Configure CMake with `-DCMAKE_SYSTEM_NAME=iOS`,
 `-DCMAKE_OSX_DEPLOYMENT_TARGET=16.0` (or the deployment target required by
 your project), and `-DCMAKE_OSX_SYSROOT=iphoneos` or `iphonesimulator`.
 
-Start with one ordinary static source target and a direct `PRIVATE` link to
-one `STATIC IMPORTED` CMake target. Set its `IMPORTED_LOCATION` to the actual
+Use ordinary static source targets and one direct `PRIVATE` link from a
+source target to a `STATIC IMPORTED` CMake target. An in-tree static library
+can own that private binary link. With `--export-dependency-headers`, the
+consuming source library can expose that in-tree library's supported C headers
+over a `PUBLIC` source-to-source link. The binary remains a private
+implementation dependency; its headers are not re-exported.
+Set the imported target's `IMPORTED_LOCATION` to the actual
 static archive selected for that destination, not the XCFramework directory.
 The selected XCFramework slice must ship `Headers/module.modulemap`. The
 converter checks the archive's platform, architecture, minimum version and

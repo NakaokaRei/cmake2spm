@@ -187,8 +187,9 @@ target_link_libraries(Wrapper PRIVATE XXHashInterface)
     print("PASS: forwarded xxHash v0.8.3 XCFramework built and ran in Debug and Release", flush=True)
 
 
-def verify_mapped_ios(work, source, binary):
-    project = work / "prebuilt-ios"
+def verify_mapped_ios(work, source, binary, *, nested=False):
+    suffix = "-graph" if nested else ""
+    project = work / f"prebuilt-ios{suffix}"
     include = project / "include"
     include.mkdir(parents=True)
     shutil.copyfile(source / "LICENSE", project / "LICENSE.xxHash")
@@ -206,6 +207,24 @@ add_library(Wrapper STATIC wrapper.c)
 target_include_directories(Wrapper PUBLIC include)
 target_link_libraries(Wrapper PRIVATE XXHash::Binary)
 """)
+    if nested:
+        # Wrapper publishes its own dependency's C header, but the XCFramework
+        # belongs to Lower's implementation and must not be exposed by Wrapper.
+        (include / "HashWrapper.h").write_text('#include <low.h>\nunsigned int hash_empty(void);\n')
+        lower_headers = project / "lower" / "include"
+        lower_headers.mkdir(parents=True)
+        (lower_headers / "low.h").write_text("unsigned int low_hash(void);\n")
+        (project / "low.c").write_text('#include <xxhash.h>\nunsigned int low_hash(void) { return XXH32("", 0, 0); }\n')
+        (project / "wrapper.c").write_text('#include "HashWrapper.h"\nunsigned int hash_empty(void) { return low_hash(); }\n')
+        cmake = project / "CMakeLists.txt"
+        original = cmake.read_text()
+        cmake.write_text(original.replace(
+            "target_link_libraries(Wrapper PRIVATE XXHash::Binary)",
+            "add_library(Lower STATIC low.c)\n"
+            "target_include_directories(Lower PUBLIC lower/include)\n"
+            "target_link_libraries(Lower PRIVATE XXHash::Binary)\n"
+            "target_link_libraries(Wrapper PUBLIC Lower)"
+        ))
     relative = "Vendor/XXHashBinary.xcframework"
     bundle = project / relative
     bundle.parent.mkdir()
@@ -227,22 +246,23 @@ target_link_libraries(Wrapper PRIVATE XXHash::Binary)
     }
     assert len(info["AvailableLibraries"]) == 2
     assert set(slices) == {"iphoneos", "iphonesimulator"}
-    mapping = work / "ios-binary-map.json"
+    mapping = work / f"ios-binary-map{suffix}.json"
     mapping.write_text(json.dumps({"XXHash::Binary": {"binaryTarget": {"path": relative}}}))
     env = {**os.environ, "CMAKE_GENERATOR": "Ninja"}
 
     def command(sdk, output, archive_sdk=None):
         archive, _ = slices[archive_sdk or sdk]
         _, headers = slices[sdk]
+        headers_option = ["--export-dependency-headers"] if nested else []
         return [binary, project, "Wrapper", "--headers", "include", "--package-map", mapping,
-                "--stage-dir", output, "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_C_FLAGS_RELEASE=",
+                *headers_option, "--stage-dir", output, "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_C_FLAGS_RELEASE=",
                 "-DCMAKE_SYSTEM_NAME=iOS", f"-DCMAKE_OSX_SYSROOT={sdk}",
                 "-DCMAKE_OSX_ARCHITECTURES=arm64", "-DCMAKE_OSX_DEPLOYMENT_TARGET=16.0",
                 f"-DXXHASH_ARCHIVE={archive.relative_to(project)}",
                 f"-DXXHASH_HEADERS={headers.relative_to(project)}"]
 
     for sdk in slices:
-        client = work / f"mapped-{sdk}"
+        client = work / f"mapped-{sdk}{suffix}"
         client.mkdir()
         generated = client / "generated"
         run(*command(sdk, generated), env=env)
@@ -250,6 +270,9 @@ target_link_libraries(Wrapper PRIVATE XXHash::Binary)
         assert '.iOS("16.0")' in text
         assert f'.binaryTarget(name: "XXHashBinary", path: "{relative}")' in text
         assert 'dependencies: ["XXHashBinary"]' in text
+        if nested:
+            assert 'dependencies: ["Lower"]' in text
+            assert (generated / "SwiftPMHeaders/Lower/low.h").is_file()
         assert str(work) not in text
         for archive, _ in slices.values():
             assert (generated / archive.relative_to(project)).read_bytes() == archive.read_bytes()
@@ -258,7 +281,11 @@ target_link_libraries(Wrapper PRIVATE XXHash::Binary)
         triple = "arm64-apple-ios16.0" + ("-simulator" if sdk == "iphonesimulator" else "")
         options = ["--sdk", run("xcrun", "--sdk", sdk, "--show-sdk-path").strip(), "--triple", triple]
         exercise_consumer(client, sdk, options)
-        print(f"PASS: mapped existing xxHash iOS XCFramework linked for {sdk} in Debug and Release", flush=True)
+        case = "through a source target " if nested else ""
+        print(f"PASS: mapped existing xxHash iOS XCFramework linked {case}for {sdk} in Debug and Release", flush=True)
+
+    if nested:
+        return
 
     def expect_failure(output, arguments, diagnostic):
         result = subprocess.run(arguments, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -287,6 +314,7 @@ def main():
             for sdk in ("macosx", "iphoneos", "iphonesimulator"):
                 verify(work / sdk, source, args.bin.resolve(strict=True), sdk)
             verify_mapped_ios(work, source, args.bin.resolve(strict=True))
+            verify_mapped_ios(work, source, args.bin.resolve(strict=True), nested=True)
         elif platform.system() == "Linux":
             verify(work / "linux", source, args.bin.resolve(strict=True))
         else:
