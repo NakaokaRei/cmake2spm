@@ -474,6 +474,7 @@ void convert(const Options &o) {
     std::set<std::string> active, names, converted_sources;
     std::map<std::string, std::set<std::string>> direct_dependencies;
     std::set<fs::path> product_header_roots;
+    std::set<std::string> edited_definitions;
     std::function<const Target &(const std::string &, bool)> analyze;
     analyze = [&](const std::string &id, bool object_edge) -> const Target & {
         if (const auto existing = converted.find(id); existing != converted.end()) {
@@ -1429,10 +1430,27 @@ void convert(const Options &o) {
                     if (existing->second != value) fail("Conflicting definitions for macro: " + key);
                     continue;
                 }
+                const auto edit = o.compile_definition_edits.find(key);
+                const bool edited = id == selected_id && edit != o.compile_definition_edits.end();
+                if (edited) {
+                    edited_definitions.insert(key);
+                    if (!edit->second) continue;
+                }
                 auto define = ".define(" + swift(key);
-                if (equals != std::string::npos) {
+                if (edited || equals != std::string::npos) {
                     try {
-                        define += ", to: " + swift(value.substr(equals + 1));
+                        const auto replacement = edited ? *edit->second : value.substr(equals + 1);
+                        if (edited && replacement.size() >= 2 && replacement.front() == '"' && replacement.back() == '"') {
+                            const auto literal = replacement.substr(1, replacement.size() - 2);
+                            static const std::regex portable(R"([A-Za-z0-9_.+-]+(/[A-Za-z0-9_.+-]+)*/?)");
+                            if (!std::regex_match(literal, portable))
+                                fail("Expected a portable quoted literal.");
+                            define += ", to: " + Json(replacement).dump();
+                        } else {
+                            if (edited && replacement.find('/') != std::string::npos)
+                                fail("Expected a quoted relative path.");
+                            define += ", to: " + swift(replacement);
+                        }
                     } catch (const std::runtime_error &) {
                         fail("Unsupported value for compile definition " + key + " in target " + result.name + ".");
                     }
@@ -1573,6 +1591,9 @@ void convert(const Options &o) {
             node.headers = auxiliary / node.name;
         }
     }
+    for (const auto &[name, replacement] : o.compile_definition_edits)
+        if (!edited_definitions.count(name))
+            fail("Compile definition not found on CMake target " + o.target + ": " + name);
     if (o.forward_private_interfaces && !processed_forwarder)
         fail("No proven PRIVATE INTERFACE static forwarding target was used.");
     if (used_header_utilities.size() != supplied_headers.size())

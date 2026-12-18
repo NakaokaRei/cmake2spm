@@ -62,6 +62,8 @@ single-product behavior.
 | `--link-library NAME[@linux\|@macos]` | Add an explicit system library link, optionally restricted to Linux or macOS. Repeat as needed. |
 | `--omit-flag=FLAG` | Explicitly omit a compiler flag the converter does not translate. Review the impact first; see the [supported subset](conversion.md#supported-subset). |
 | `--omit-standard-flags` | Omit selected CMake warning, optimization-level and debug-information flags. SwiftPM chooses its own build settings. Other flags still require explicit handling. |
+| `--omit-define NAME` | Omit an existing compile definition from the selected CMake target's SwiftPM settings. Repeat for distinct names. |
+| `--define NAME=VALUE` | Replace an existing definition on that target without changing CMake configuration. Repeat for distinct names. |
 | `--print-manifest` | [Print the generated manifest](conversion.md#preview-the-manifest) from a disposable copy without persisting a buildable stage. Cannot be combined with `--stage-dir`. |
 
 ## External dependencies

@@ -70,6 +70,69 @@ def verify_omission(work):
     print('PASS: opt-in standard compiler flag omission keeps unsupported semantic flags strict')
 
 
+def verify_definition_edits(work):
+    source = work / 'Source'
+    (source / 'dep.c').write_text('int dependency_value(void) { return API_LEVEL + DEP_ONLY; }\n')
+    cmakelists = source / 'CMakeLists.txt'
+    with cmakelists.open('a') as output:
+        output.write("""
+add_library(Dep STATIC dep.c)
+target_compile_definitions(Dep PRIVATE API_LEVEL=10 DEP_ONLY=1)
+target_link_libraries(Reader PRIVATE Dep)
+""")
+    (source / 'reader.c').write_text(r"""
+int dependency_value(void);
+#ifndef DATA_PATH
+#define DATA_PATH "default"
+#endif
+const char *read_path(void) { return DATA_PATH; }
+int read_value(void) { return API_LEVEL + dependency_value(); }
+""")
+    (source / 'include' / 'Reader.h').write_text(
+        'const char *read_path(void);\nint read_value(void);\n')
+    bad_value = '-DBAD_VALUE=ON'
+    omit = convert(source, bad_value, '--omit-define', 'DATA_PATH')
+    assert not omit.returncode and 'DATA_PATH' not in omit.stdout, omit.stderr + omit.stdout
+    for settings, expected in [
+        (('--omit-define', 'MISSING'), 'Compile definition not found on CMake target Reader: MISSING'),
+        (('--omit-define', 'DEP_ONLY'), 'Compile definition not found on CMake target Reader: DEP_ONLY'),
+        (('--define', 'MISSING=1'), 'Compile definition not found on CMake target Reader: MISSING'),
+        (('--define', 'DATA_PATH=1', '--omit-define', 'DATA_PATH'), 'Multiple compile definition edits'),
+        (('--define', 'DATA_PATH='), 'Expected --define NAME=VALUE'),
+        (('--omit-define', 'DATA_PATH=1'), 'Expected --omit-define NAME'),
+        (('--define', 'DATA_PATH="/var/data"'), 'Unsupported value for compile definition DATA_PATH'),
+        (('--define', 'DATA_PATH=/var/data'), 'Unsupported value for compile definition DATA_PATH'),
+    ]:
+        cmake_options = (bad_value,) if "Unsupported value" in expected else ()
+        rejected = convert(source, *cmake_options, *settings)
+        assert rejected.returncode and expected in rejected.stderr, rejected.stderr + rejected.stdout
+        assert 'redacted-fixture-data' not in rejected.stderr
+    assert not (source / 'Package.swift').exists()
+
+    staged = work / 'Package'
+    subprocess.run([CONVERTER, source, 'Reader', '--headers', 'include', '--stage-dir', staged,
+                    bad_value, '--define', 'DATA_PATH="data/presets"', '--define=API_LEVEL=17'], check=True)
+    manifest = (staged / 'Package.swift').read_text()
+    assert '.define("DATA_PATH"' in manifest and 'redacted-fixture-data' not in manifest, manifest
+    consumer = work / 'Consumer'
+    (consumer / 'Sources' / 'Probe').mkdir(parents=True)
+    (consumer / 'Package.swift').write_text("""
+ // swift-tools-version: 5.9
+ import PackageDescription
+ let package = Package(name: "Probe", dependencies: [.package(path: "../Package")],
+    targets: [.executableTarget(name: "Probe", dependencies: [.product(name: "Reader", package: "Package")])])
+""".lstrip())
+    (consumer / 'Sources' / 'Probe' / 'main.swift').write_text("""
+import Reader
+precondition(String(cString: read_path()) == "data/presets")
+precondition(read_value() == 28)
+""")
+    for configuration in ('debug', 'release'):
+        subprocess.run(['swift', 'run', '--package-path', consumer, '-c', configuration, 'Probe'], check=True)
+    print('PASS: named compile definition edits reach independent SwiftPM consumers in Debug and Release')
+
+
 with tempfile.TemporaryDirectory(prefix='cmake2spm-compile-diagnostics-') as scratch:
     verify(Path(scratch).resolve())
     verify_omission(Path(scratch).resolve())
+    verify_definition_edits(Path(scratch).resolve())
