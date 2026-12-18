@@ -1,9 +1,11 @@
 """Exercise inferred binary packaging with a pinned xxHash archive and a Swift consumer."""
 import argparse
 import hashlib
+import json
 import os
 from pathlib import Path
 import platform
+import plistlib
 import shutil
 import subprocess
 import tarfile
@@ -91,10 +93,20 @@ target_link_libraries(Wrapper PRIVATE XXHash::Binary)
     emitted, = artifact.rglob("*.a")
     assert emitted.read_bytes() == archive.read_bytes()
     assert (generated / "LICENSE.xxHash").read_bytes() == (source / "LICENSE").read_bytes()
+    if sdk == "macosx":
+        verify_forwarded_xcframework(work / "forwarded", source, binary, artifact)
+
     shutil.rmtree(generated / "archive-headers")
     (generated / "libxxhash.a").unlink()
     (generated / "CMakeLists.txt").unlink()
 
+    exercise_consumer(work, sdk, options)
+    result = "linked" if ios else "built and ran"
+    print(f'PASS: xxHash v0.8.3 {result} for {sdk or "native GNU/Linux"} in Debug and Release', flush=True)
+
+
+def exercise_consumer(work, sdk, options):
+    ios = sdk in ("iphoneos", "iphonesimulator")
     consumer = work / "consumer"
     src = consumer / "Sources/Smoke"
     src.mkdir(parents=True)
@@ -121,8 +133,58 @@ let package = Package(name: "Smoke", {platforms}dependencies: [.package(path: ".
                 assert stream.read(4) == b"\xcf\xfa\xed\xfe", output
         else:
             assert run("swift", "run", "--package-path", consumer, "-c", config, "Smoke", env=env).strip() == "xxHash OK"
-    result = "linked" if ios else "built and ran"
-    print(f'PASS: xxHash v0.8.3 {result} for {sdk or "native GNU/Linux"} in Debug and Release', flush=True)
+
+
+def verify_forwarded_xcframework(work, source, binary, artifact):
+    project = work / "project"
+    relative = Path("Vendor/XXHashBinary.xcframework")
+    local = project / relative
+    shutil.copytree(artifact, local)
+    info = plistlib.loads((local / "Info.plist").read_bytes())
+    slice_info, = info["AvailableLibraries"]
+    assert slice_info["SupportedPlatform"] == "macos"
+    assert slice_info["SupportedArchitectures"] == ["arm64"]
+    selected = relative / slice_info["LibraryIdentifier"]
+    archive = selected / slice_info["LibraryPath"]
+    headers = selected / slice_info["HeadersPath"]
+    assert (project / headers / "module.modulemap").is_file()
+    shutil.copyfile(source / "LICENSE", project / "LICENSE.xxHash")
+    (project / "include").mkdir()
+    (project / "include" / "Wrapper.h").write_text(
+        '#ifdef __cplusplus\nextern "C" {\n#endif\n'
+        'unsigned int hash_empty(void);\n#ifdef __cplusplus\n}\n#endif\n')
+    (project / "wrapper.cpp").write_text(
+        '#include "Wrapper.h"\n#include <xxhash.h>\n'
+        'unsigned int hash_empty(void) { return XXH32("", 0, 0); }\n')
+    (project / "CMakeLists.txt").write_text(f"""
+cmake_minimum_required(VERSION 4.5)
+project(ForwardedXXHash LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_EXTENSIONS OFF)
+add_library(XXHash::Binary STATIC IMPORTED)
+set_target_properties(XXHash::Binary PROPERTIES
+    IMPORTED_LOCATION "${{CMAKE_CURRENT_SOURCE_DIR}}/{archive.as_posix()}"
+    INTERFACE_INCLUDE_DIRECTORIES "${{CMAKE_CURRENT_SOURCE_DIR}}/{headers.as_posix()}")
+add_library(XXHashInterface INTERFACE)
+target_link_libraries(XXHashInterface INTERFACE XXHash::Binary)
+add_library(Wrapper STATIC wrapper.cpp)
+target_include_directories(Wrapper PUBLIC include)
+target_link_libraries(Wrapper PRIVATE XXHashInterface)
+""")
+    mapping = work / "mapping.json"
+    mapping.write_text(json.dumps({"XXHash::Binary": {"binaryTarget": {"path": relative.as_posix()}}}))
+    generated = work / "generated"
+    run(binary, project, "Wrapper", "--headers", "include", "--stage-dir", generated,
+        "--forward-private-interfaces", "--package-map", mapping, "--macos-minimum", "13.0",
+        "-DCMAKE_OSX_ARCHITECTURES=arm64", env={**os.environ, "CMAKE_GENERATOR": "Ninja"})
+    manifest = json.loads(run("swift", "package", "--package-path", generated, "dump-package"))
+    graph = {t["name"]: (t["type"], [d["byName"][0] for d in t["dependencies"]]) for t in manifest["targets"]}
+    assert graph == {"Wrapper": ("regular", ["XXHashBinary"]), "XXHashBinary": ("binary", [])}, graph
+    assert (generated / archive).read_bytes() == (project / archive).read_bytes()
+    assert (generated / "LICENSE.xxHash").read_bytes() == (source / "LICENSE").read_bytes()
+    (generated / "CMakeLists.txt").unlink()
+    exercise_consumer(work, "macosx", [])
+    print("PASS: forwarded xxHash v0.8.3 XCFramework built and ran in Debug and Release", flush=True)
 
 
 def main():
