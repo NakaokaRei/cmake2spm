@@ -159,7 +159,8 @@ target_link_libraries(sample-sdk PRIVATE sample-child)
         sources.mkdir(parents=True)
         (consumer / "Package.swift").write_text("""// swift-tools-version: 5.9
 import PackageDescription
-let package = Package(name: "Smoke", dependencies: [.package(path: "../staged")],
+let package = Package(name: "Smoke", platforms: [.macOS("13.0")],
+    dependencies: [.package(path: "../staged")],
     targets: [.executableTarget(name: "Smoke",
         dependencies: [.product(name: "SampleSDK", package: "staged")])])
 """)
