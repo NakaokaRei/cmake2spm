@@ -61,6 +61,7 @@ single-product behavior.
 | `--macos-minimum MAJOR.MINOR[.PATCH]` | Write a macOS deployment version into the SwiftPM manifest. This does not change CMake's selected SDK or configuration. See [the self-build example](getting-started.md#build-cmake2spm-itself-with-swiftpm). |
 | `--link-library NAME[@linux\|@macos]` | Add an explicit system library link, optionally restricted to Linux or macOS. Repeat as needed. |
 | `--omit-flag=FLAG` | Explicitly omit a compiler flag the converter does not translate. Review the impact first; see the [supported subset](conversion.md#supported-subset). |
+| `--omit-standard-flags` | Omit selected CMake warning, optimization-level and debug-information flags. SwiftPM chooses its own build settings. Other flags still require explicit handling. |
 | `--print-manifest` | [Print the generated manifest](conversion.md#preview-the-manifest) from a disposable copy without persisting a buildable stage. Cannot be combined with `--stage-dir`. |
 
 ## External dependencies

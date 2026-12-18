@@ -13,6 +13,7 @@ namespace fs = std::filesystem;
 struct Options {
     bool list_targets = false;
     bool print_manifest = false;
+    bool omit_standard_flags = false;
     bool executable = false;
     bool multiple_products = false;
     Strings product_targets;

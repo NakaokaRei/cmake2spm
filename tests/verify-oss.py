@@ -24,8 +24,7 @@ CBOR_PUBLIC = ("arrays.h", "bytestrings.h", "callbacks.h", "common.h", "data.h",
 MINIZ_DIGEST = "98468f8924934b723276680f85238b6c78bf1f8b49b4459cc9b7214a20e2e9fb"
 MINIZ_OPTIONS = [
     "-DBUILD_TESTS=OFF", "-DBUILD_EXAMPLES=OFF", "-DBUILD_SHARED_LIBS=OFF", "-DCMAKE_BUILD_TYPE=SwiftPM",
-    "--omit-flag=-Wshadow", "--omit-flag=-Wformat=2", "--omit-flag=-Wall",
-    "--omit-flag=-Wno-overlength-strings", "--omit-flag=-pedantic",
+    "--omit-standard-flags",
 ]
 MINIZ_BODY = """let input = Array("SwiftPM miniz".utf8)
 var compressed = [UInt8](repeating: 0, count: Int(mz_compressBound(UInt(input.count))))
