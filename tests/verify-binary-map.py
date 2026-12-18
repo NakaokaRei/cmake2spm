@@ -9,6 +9,7 @@ import plistlib
 import shutil
 import subprocess
 import tempfile
+from urllib.request import urlopen
 from zipfile import ZipFile
 
 
@@ -51,6 +52,35 @@ def bundle(work, parent, name, value):
     slices = plistlib.loads((destination / "Info.plist").read_bytes())["AvailableLibraries"]
     assert len(slices) == 1
     return destination.relative_to(parent) / slices[0]["LibraryIdentifier"]
+
+
+def fetch_pinned_ios_cmake(source):
+    commit = "b36d5bce6f9a2d11d9f144bd5882ba31cfdca420"
+    url = f"https://raw.githubusercontent.com/leetal/ios-cmake/{commit}/ios.toolchain.cmake"
+    with urlopen(url, timeout=30) as response:
+        data = response.read(128 * 1024 + 1)
+    if len(data) > 128 * 1024:
+        raise RuntimeError("Pinned ios-cmake toolchain exceeds size limit")
+    blob = hashlib.sha1(f"blob {len(data)}\0".encode("ascii") + data).hexdigest()
+    if blob != "526ae983d97329f32c61df726295d1749d9020f2":
+        raise RuntimeError("Unexpected ios-cmake toolchain contents")
+    (source / "ios.toolchain.cmake").write_bytes(data)
+
+
+def run_swift_consumer(stage, consumer):
+    (stage / "CMakeLists.txt").unlink()
+    sources = consumer / "Sources" / "Smoke"
+    sources.mkdir(parents=True)
+    (consumer / "Package.swift").write_text(f"""// swift-tools-version: 5.9
+import PackageDescription
+let package = Package(name: "Smoke", platforms: [.macOS("13.0")],
+    dependencies: [.package(path: "../{stage.name}")],
+    targets: [.executableTarget(name: "Smoke",
+        dependencies: [.product(name: "SampleSDK", package: "{stage.name}")])])
+""")
+    (sources / "main.swift").write_text("import SampleSDK\nprecondition(answer() == 42)\n")
+    for config in ("debug", "release"):
+        run("swift", "run", "--package-path", str(consumer), "-c", config, "Smoke", timeout=120)
 
 
 def verify(work):
@@ -153,23 +183,21 @@ target_link_libraries(sample-sdk PRIVATE sample-child)
     if platform.system() == "Darwin":
         shutil.rmtree(staged)
         external_stage.rename(staged)
-        (staged / "CMakeLists.txt").unlink()
-        consumer = work / "consumer"
-        sources = consumer / "Sources" / "Smoke"
-        sources.mkdir(parents=True)
-        (consumer / "Package.swift").write_text("""// swift-tools-version: 5.9
-import PackageDescription
-let package = Package(name: "Smoke", platforms: [.macOS("13.0")],
-    dependencies: [.package(path: "../staged")],
-    targets: [.executableTarget(name: "Smoke",
-        dependencies: [.product(name: "SampleSDK", package: "staged")])])
-""")
-        (sources / "main.swift").write_text("import SampleSDK\nprecondition(answer() == 42)\n")
-        for config in ("debug", "release"):
-            run("swift", "run", "--package-path", str(consumer), "-c", config, "Smoke", timeout=120)
+        run_swift_consumer(staged, work / "consumer")
         if native_toolchain:
             print("PASS: native macOS CMake toolchain with a mapped XCFramework in Debug and Release", flush=True)
             print("PASS: verified CMake macOS deployment target and archive minimum in Debug and Release", flush=True)
+            fetch_pinned_ios_cmake(parent)
+            upstream_stage = work / "ios-cmake-stage"
+            run(*command, "-DCMAKE_TOOLCHAIN_FILE=ios.toolchain.cmake", "-DPLATFORM=MAC_ARM64",
+                "-DDEPLOYMENT_TARGET=13.0", "-DENABLE_VISIBILITY=ON",
+                "--omit-flag", "-fvisibility=default", "--stage-dir", str(upstream_stage),
+                env={**os.environ, "CMAKE_GENERATOR": "Ninja"})
+            manifest = (upstream_stage / "Package.swift").read_text()
+            assert '.macOS("13.0")' in manifest, manifest
+            assert manifest.count(".binaryTarget(") == 2, manifest
+            run_swift_consumer(upstream_stage, work / "ios-cmake-consumer")
+            print("PASS: pinned ios-cmake MAC_ARM64 with Ninja and SwiftPM Debug and Release", flush=True)
 
     verification_zip = work / "First.zip"
     first_bundle = parent / "Vendor" / "First.xcframework"

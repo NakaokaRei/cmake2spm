@@ -429,9 +429,13 @@ fs::path verify_native_macos_toolchain(const fs::path &build, const std::string 
         if (!system_directory.empty()) fail("Expected one evaluated macOS CMake system.");
         std::set<std::string> values;
         for (std::string line; std::getline(system, line);) values.insert(line);
+        const auto processor = "set(CMAKE_SYSTEM_PROCESSOR \"" + architecture + "\")";
+        // Some native Apple Silicon toolchains use the AArch64 name for the
+        // CMake system processor. The SDK, compiler, and archive are still verified independently.
+        const bool native_processor = values.count(processor) ||
+            (architecture == "arm64" && values.count("set(CMAKE_SYSTEM_PROCESSOR \"aarch64\")"));
         if (!values.count("set(CMAKE_HOST_SYSTEM_NAME \"Darwin\")") ||
-            !values.count("set(CMAKE_SYSTEM_NAME \"Darwin\")") ||
-            !values.count("set(CMAKE_SYSTEM_PROCESSOR \"" + architecture + "\")"))
+            !values.count("set(CMAKE_SYSTEM_NAME \"Darwin\")") || !native_processor)
             fail("XCFramework toolchain files must evaluate to native macOS.");
         system_directory = entry.path();
     }
@@ -597,7 +601,8 @@ std::string normalize_macos_deployment_target(const std::string &version) {
 void strip_verified_macos_toolchain_flags(Strings &flags, const fs::path &sdk_root,
                                           const std::string &minimum) {
     strip_native_arch(flags);
-    bool sdk = false, deployment = false, target = false;
+    bool sdk = false, deployment = false;
+    unsigned targets = 0;
     auto verify_version = [&](const std::string &version) {
         if (minimum.empty() || version.empty() || normalize_macos_deployment_target(version) != minimum)
             fail("The macOS compile deployment target does not match CMAKE_OSX_DEPLOYMENT_TARGET.");
@@ -620,7 +625,6 @@ void strip_verified_macos_toolchain_flags(Strings &flags, const fs::path &sdk_ro
             deployment = true;
         } else if (!minimum.empty() &&
                    (flag == "-target" || flag == "--target" || flag.rfind("--target=", 0) == 0)) {
-            if (target) fail("Repeated macOS compile target flag.");
             std::string value;
             if (flag.rfind("--target=", 0) == 0) value = flag.substr(9);
             else if (i + 1 < flags.size()) value = flags[++i];
@@ -628,7 +632,9 @@ void strip_verified_macos_toolchain_flags(Strings &flags, const fs::path &sdk_ro
             if (!std::regex_match(value, match, triple))
                 fail("Expected a native arm64 macOS compile target triple.");
             verify_version(match[1].str());
-            target = true;
+            // Ninja may emit both the verified compiler target and the same
+            // target from the toolchain's flags. Validate each one before omitting it.
+            if (++targets > 2) fail("Too many macOS compile target flags.");
         } else if (flag.rfind("-target", 0) == 0 || flag.rfind("--target", 0) == 0 ||
                    flag.rfind("-isysroot", 0) == 0 || flag.rfind("--sysroot", 0) == 0 ||
                    (flag.rfind("-m", 0) == 0 && flag.find("-version-min") != std::string::npos)) {
@@ -637,7 +643,7 @@ void strip_verified_macos_toolchain_flags(Strings &flags, const fs::path &sdk_ro
             remaining.push_back(flag);
         }
     }
-    if (!minimum.empty() && !deployment && !target)
+    if (!minimum.empty() && !deployment && targets == 0)
         fail("The CMake compile flags do not confirm CMAKE_OSX_DEPLOYMENT_TARGET.");
     flags = std::move(remaining);
 }

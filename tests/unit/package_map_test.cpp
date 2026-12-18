@@ -133,6 +133,9 @@ void macos_toolchain_flags() {
     flags = {"--target=arm64-apple-macos13.2.1"};
     strip_verified_macos_toolchain_flags(flags, sdk, "13.2.1");
     check(flags.empty(), "joined target must preserve the configured patch");
+    flags = {"--target=arm64-apple-macosx13.0", "-target", "arm64-apple-macos13.0.0", "-Wall"};
+    strip_verified_macos_toolchain_flags(flags, sdk, "13.0");
+    check(flags == Strings{"-Wall"}, "two equivalent native target flags may be normalized");
     const auto reject = [&](Strings input, std::string_view expected) {
         try {
             strip_verified_macos_toolchain_flags(input, sdk, "13.0");
@@ -147,7 +150,11 @@ void macos_toolchain_flags() {
     reject({"-mmacosx-version-min=13.0", "-mmacosx-version-min=13.0"}, "Repeated");
     reject({"-target", "x86_64-apple-macosx13.0"}, "native arm64 macOS");
     reject({"-target", "arm64-apple-ios13.0-simulator"}, "native arm64 macOS");
-    reject({"--target=arm64-apple-macosx13.0", "-target", "arm64-apple-macosx13.0"}, "Repeated");
+    reject({"--target=arm64-apple-macosx13.0", "-target", "arm64-apple-macosx12.0"}, "does not match");
+    reject({"--target=arm64-apple-macosx13.0", "-target", "arm64-apple-ios13.0-simulator"},
+           "native arm64 macOS");
+    reject({"--target=arm64-apple-macosx13.0", "-target", "arm64-apple-macosx13.0",
+            "--target=arm64-apple-macosx13.0"}, "Too many");
     reject({"-mmacosx-version-min="}, "does not match");
     reject({"-mmacosx-version-min=13.0beta"}, "MAJOR.MINOR");
 }
