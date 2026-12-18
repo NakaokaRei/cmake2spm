@@ -59,8 +59,13 @@ CMake can link the slice declared by `Info.plist` directly, or link a separate
 slice for the selected macOS architecture. This mode supports a single macOS
 architecture, not iOS or Simulator. On Apple Silicon, a toolchain file is accepted if
 CMake evaluates it to native arm64, the selected Xcode macOS SDK and its
-AppleClang compilers, and the archive contains only arm64 macOS objects. Alternate sysroots, target triples, compiler driver
-arguments and explicit deployment targets are not supported in that mode.
+AppleClang compilers, and the archive contains only arm64 macOS objects.
+An explicit `CMAKE_OSX_DEPLOYMENT_TARGET` is emitted as the SwiftPM macOS
+minimum when the evaluated compile flags agree. The matching arm64 macOS
+triple and minimum-version flags are omitted from the manifest. Archives built
+for a newer macOS minimum or a conflicting `--macos-minimum` are rejected.
+Alternate sysroots, non-matching target triples, and compiler driver arguments
+are not supported.
 To inspect a generated manifest on Linux, use a JSON-capable `plutil` and specify
 `-DCMAKE_OSX_ARCHITECTURES=arm64` or `x86_64`. The bundle name must match its SwiftPM module name.
 If the import publishes headers, they must be the slice's `Headers` directory

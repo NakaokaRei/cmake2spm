@@ -28,7 +28,8 @@ def bundle(work, parent, name, value):
     archive = scratch / f"lib{name}.a"
     destination = parent / "Vendor" / f"{name}.xcframework"
     if platform.system() == "Darwin":
-        run("xcrun", "clang", "-c", str(source), "-o", str(obj))
+        run("xcrun", "--sdk", "macosx", "clang", "-mmacosx-version-min=13.0",
+            "-c", str(source), "-o", str(obj))
         run("xcrun", "ar", "rcs", str(archive), str(obj))
         run("xcodebuild", "-create-xcframework", "-library", str(archive), "-headers", str(headers),
             "-output", str(destination))
@@ -117,17 +118,35 @@ target_link_libraries(sample-sdk PRIVATE sample-child)
             f'set(CMAKE_SYSTEM_PROCESSOR "{arch}")\n'
             f'set(CMAKE_OSX_ARCHITECTURES "{arch}" CACHE STRING "")\n'
             'set(CMAKE_OSX_SYSROOT macosx CACHE STRING "")\n'
-            'set(CMAKE_OSX_DEPLOYMENT_TARGET "" CACHE STRING "" FORCE)\n')
+            'set(CMAKE_OSX_DEPLOYMENT_TARGET "${CMAKE_OSX_DEPLOYMENT_TARGET}" CACHE STRING "")\n')
         toolchain = "-DCMAKE_TOOLCHAIN_FILE=native-macos.cmake"
+        no_minimum = [toolchain, "-DCMAKE_OSX_DEPLOYMENT_TARGET="]
         wrong = work / "wrong-toolchain"
-        rejected = subprocess.run([*command, toolchain, f"-DCMAKE_C_FLAGS=-target {arch}-apple-macos14.0",
+        rejected = subprocess.run([*command, *no_minimum, f"-DCMAKE_C_FLAGS=-target {arch}-apple-macos14.0",
                                    "--stage-dir", str(wrong)], capture_output=True, text=True)
         assert rejected.returncode and not wrong.exists(), rejected.stdout
         assert "target or deployment override in the macOS toolchain compile flags" in rejected.stderr, rejected.stderr
-        run(*command, toolchain, "--stage-dir", str(external_stage))
+        run(*command, *no_minimum, "--stage-dir", str(external_stage))
     else:
         run(*command, "--stage-dir", str(external_stage))
     assert (external_stage / "Package.swift").read_text() == (staged / "Package.swift").read_text()
+    if native_toolchain:
+        minimum_options = [toolchain, "-DCMAKE_OSX_DEPLOYMENT_TARGET=13.0"]
+        rejected_cases = [
+            (["-DCMAKE_OSX_DEPLOYMENT_TARGET=12.0"], "Mach-O deployment target exceeds"),
+            (["-DCMAKE_OSX_DEPLOYMENT_TARGET=13.0", "--macos-minimum", "14.0"],
+             "--macos-minimum conflicts with CMAKE_OSX_DEPLOYMENT_TARGET"),
+        ]
+        for idx, (options, diagnostic) in enumerate(rejected_cases):
+            dest = work / f"bad-deployment-{idx}"
+            rejected = subprocess.run([*command, toolchain, *options, "--stage-dir", str(dest)],
+                                      capture_output=True, text=True)
+            assert rejected.returncode and not dest.exists(), rejected.stdout
+            assert diagnostic in rejected.stderr, rejected.stderr
+        shutil.rmtree(external_stage)
+        run(*command, *minimum_options, "--macos-minimum", "13.0.0", "--stage-dir", str(external_stage))
+        manifest = (external_stage / "Package.swift").read_text()
+        assert '.macOS("13.0")' in manifest, manifest
     shutil.rmtree(external_stage / "Prebuilt")
     source.write_text(recipe)
 
@@ -149,6 +168,7 @@ let package = Package(name: "Smoke", dependencies: [.package(path: "../staged")]
             run("swift", "run", "--package-path", str(consumer), "-c", config, "Smoke", timeout=120)
         if native_toolchain:
             print("PASS: native macOS CMake toolchain with a mapped XCFramework in Debug and Release", flush=True)
+            print("PASS: verified CMake macOS deployment target and archive minimum in Debug and Release", flush=True)
 
     verification_zip = work / "First.zip"
     first_bundle = parent / "Vendor" / "First.xcframework"

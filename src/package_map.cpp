@@ -183,7 +183,7 @@ void verify_thin_apple_archive(const fs::path &archive, AppleBinaryPlatform plat
     (void)archive_platform(archive, id, ceiling);
 }
 
-std::string macos_binary_architecture(const fs::path &build, fs::path *verified_toolchain_sdk) {
+std::string macos_binary_architecture(const fs::path &build, VerifiedMacosToolchain *toolchain) {
     std::ifstream cache(build / "CMakeCache.txt");
     if (!cache) fail("Missing CMake cache for XCFramework destination.");
     std::map<std::string, std::string> values;
@@ -211,14 +211,13 @@ std::string macos_binary_architecture(const fs::path &build, fs::path *verified_
     if (architecture != "arm64" && architecture != "x86_64")
         fail("XCFramework mappings require one macOS architecture (arm64 or x86_64).");
     if (!values["CMAKE_TOOLCHAIN_FILE"].empty()) {
-        if (!verified_toolchain_sdk || architecture != "arm64")
+        if (!toolchain || architecture != "arm64")
             fail("XCFramework toolchain files require a verified arm64 macOS destination.");
         for (const auto *key : {"CMAKE_SYSROOT", "CMAKE_SYSROOT_COMPILE", "CMAKE_SYSROOT_LINK"})
             if (!values[key].empty()) fail("XCFramework toolchain files cannot override " + std::string(key) + ".");
-        if (!values["CMAKE_OSX_DEPLOYMENT_TARGET"].empty())
-            fail("XCFramework toolchain files with an explicit deployment target are not yet supported.");
 #if defined(__APPLE__)
-        *verified_toolchain_sdk = verify_native_macos_toolchain(build, architecture, values["CMAKE_OSX_SYSROOT"]);
+        toolchain->sdk_root = verify_native_macos_toolchain(build, architecture, values["CMAKE_OSX_SYSROOT"]);
+        toolchain->minimum = normalize_macos_deployment_target(values["CMAKE_OSX_DEPLOYMENT_TARGET"]);
 #else
         fail("XCFramework toolchain files require a macOS host.");
 #endif

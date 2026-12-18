@@ -583,9 +583,27 @@ void strip_native_arch(Strings &flags) {
     flags.erase(arch, arch + 2);
 }
 
-void strip_verified_macos_toolchain_flags(Strings &flags, const fs::path &sdk_root) {
+std::string normalize_macos_deployment_target(const std::string &version) {
+    if (version.empty()) return {};
+    static const std::regex syntax(R"(([1-9][0-9]?)[.]([0-9]{1,2})([.]([0-9]{1,2}))?)");
+    std::smatch parts;
+    if (!std::regex_match(version, parts, syntax))
+        fail("Expected a macOS deployment target in MAJOR.MINOR[.PATCH] format.");
+    const auto minor = std::stoul(parts[2].str());
+    const auto patch = parts[4].matched ? std::stoul(parts[4].str()) : 0;
+    return parts[1].str() + "." + std::to_string(minor) + (patch ? "." + std::to_string(patch) : "");
+}
+
+void strip_verified_macos_toolchain_flags(Strings &flags, const fs::path &sdk_root,
+                                          const std::string &minimum) {
     strip_native_arch(flags);
-    bool sdk = false;
+    bool sdk = false, deployment = false, target = false;
+    auto verify_version = [&](const std::string &version) {
+        if (minimum.empty() || version.empty() || normalize_macos_deployment_target(version) != minimum)
+            fail("The macOS compile deployment target does not match CMAKE_OSX_DEPLOYMENT_TARGET.");
+    };
+    const std::string deployment_prefix = "-mmacosx-version-min=";
+    static const std::regex triple(R"(arm64-apple-macosx?([0-9.]+))");
     Strings remaining;
     for (size_t i = 0; i < flags.size(); ++i) {
         const auto &flag = flags[i];
@@ -596,6 +614,21 @@ void strip_verified_macos_toolchain_flags(Strings &flags, const fs::path &sdk_ro
             if (!path.is_absolute() || fs::canonical(path, ec) != sdk_root || ec)
                 fail("The macOS compile sysroot does not match the selected Xcode SDK.");
             sdk = true;
+        } else if (!minimum.empty() && flag.rfind(deployment_prefix, 0) == 0) {
+            if (deployment) fail("Repeated macOS compile deployment flag.");
+            verify_version(flag.substr(deployment_prefix.size()));
+            deployment = true;
+        } else if (!minimum.empty() &&
+                   (flag == "-target" || flag == "--target" || flag.rfind("--target=", 0) == 0)) {
+            if (target) fail("Repeated macOS compile target flag.");
+            std::string value;
+            if (flag.rfind("--target=", 0) == 0) value = flag.substr(9);
+            else if (i + 1 < flags.size()) value = flags[++i];
+            std::smatch match;
+            if (!std::regex_match(value, match, triple))
+                fail("Expected a native arm64 macOS compile target triple.");
+            verify_version(match[1].str());
+            target = true;
         } else if (flag.rfind("-target", 0) == 0 || flag.rfind("--target", 0) == 0 ||
                    flag.rfind("-isysroot", 0) == 0 || flag.rfind("--sysroot", 0) == 0 ||
                    (flag.rfind("-m", 0) == 0 && flag.find("-version-min") != std::string::npos)) {
@@ -604,6 +637,8 @@ void strip_verified_macos_toolchain_flags(Strings &flags, const fs::path &sdk_ro
             remaining.push_back(flag);
         }
     }
+    if (!minimum.empty() && !deployment && !target)
+        fail("The CMake compile flags do not confirm CMAKE_OSX_DEPLOYMENT_TARGET.");
     flags = std::move(remaining);
 }
 

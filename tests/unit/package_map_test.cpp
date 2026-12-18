@@ -124,6 +124,32 @@ void macos_toolchain_flags() {
     invalid({"--target=arm64-apple-ios16-simulator"}, "target or deployment override");
     invalid({"-mmacosx-version-min=12.0"}, "target or deployment override");
     invalid({"--sysroot=/tmp"}, "target or deployment override");
+    check(normalize_macos_deployment_target("13.00.0") == "13.0", "equivalent versions");
+    check(normalize_macos_deployment_target("13.02.1") == "13.2.1", "preserve patch version");
+    flags = {"-isysroot", sdk.string(), "-target", "arm64-apple-macosx13.0.0",
+             "-mmacosx-version-min=13.0", "-Wall"};
+    strip_verified_macos_toolchain_flags(flags, sdk, "13.0");
+    check(flags == Strings{"-Wall"}, "only verified destination flags may disappear");
+    flags = {"--target=arm64-apple-macos13.2.1"};
+    strip_verified_macos_toolchain_flags(flags, sdk, "13.2.1");
+    check(flags.empty(), "joined target must preserve the configured patch");
+    const auto reject = [&](Strings input, std::string_view expected) {
+        try {
+            strip_verified_macos_toolchain_flags(input, sdk, "13.0");
+        } catch (const std::runtime_error &error) {
+            check(std::string_view(error.what()).find(expected) != std::string_view::npos, error.what());
+            return;
+        }
+        throw std::runtime_error("inconsistent macOS deployment accepted");
+    };
+    reject({"-Wall"}, "do not confirm");
+    reject({"-mmacosx-version-min=12.0"}, "does not match");
+    reject({"-mmacosx-version-min=13.0", "-mmacosx-version-min=13.0"}, "Repeated");
+    reject({"-target", "x86_64-apple-macosx13.0"}, "native arm64 macOS");
+    reject({"-target", "arm64-apple-ios13.0-simulator"}, "native arm64 macOS");
+    reject({"--target=arm64-apple-macosx13.0", "-target", "arm64-apple-macosx13.0"}, "Repeated");
+    reject({"-mmacosx-version-min="}, "does not match");
+    reject({"-mmacosx-version-min=13.0beta"}, "MAJOR.MINOR");
 }
 
 void ios_compile_flags() {
