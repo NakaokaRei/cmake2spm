@@ -24,7 +24,8 @@ struct PackageMappings {
 };
 enum class AppleBinaryPlatform { macos, ios_device, ios_simulator };
 struct BinarySlice { fs::path archive, headers; };
-std::string macos_binary_architecture(const fs::path &build, fs::path *verified_toolchain_sdk = nullptr);
+struct VerifiedMacosToolchain { fs::path sdk_root; std::string minimum; };
+std::string macos_binary_architecture(const fs::path &build, VerifiedMacosToolchain *toolchain = nullptr);
 BinarySlice read_macos_binary_slice(const fs::path &bundle, const std::string &architecture);
 BinarySlice read_apple_binary_slice(const fs::path &bundle, AppleBinaryPlatform platform,
                                     const std::string &architecture);

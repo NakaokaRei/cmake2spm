@@ -290,13 +290,17 @@ void convert(const Options &o) {
     }
     const bool auto_artifact = !o.artifact_triple.empty();
     const auto ios = o.auto_xcframework ? read_inferred_ios_destination(build_root) : std::nullopt;
-    fs::path verified_toolchain_sdk;
+    VerifiedMacosToolchain toolchain;
     const auto binary_arch = ios ? std::string("arm64") :
-        (binaries.empty() && !o.auto_xcframework ? std::string{} : macos_binary_architecture(build_root, &verified_toolchain_sdk));
+        (binaries.empty() && !o.auto_xcframework ? std::string{} : macos_binary_architecture(build_root, &toolchain));
     const auto apple_platform = !ios ? AppleBinaryPlatform::macos :
         ios->simulator ? AppleBinaryPlatform::ios_simulator : AppleBinaryPlatform::ios_device;
     if (ios && !o.macos_minimum.empty())
         fail("An iOS-only XCFramework cannot be combined with --macos-minimum.");
+    if (!toolchain.minimum.empty() && !o.macos_minimum.empty() &&
+        normalize_macos_deployment_target(o.macos_minimum) != toolchain.minimum)
+        fail("--macos-minimum conflicts with CMAKE_OSX_DEPLOYMENT_TARGET.");
+    const auto &macos_minimum = toolchain.minimum.empty() ? o.macos_minimum : toolchain.minimum;
     std::map<fs::path, BinarySlice> binary_slices;
     struct ArchivePackInput { fs::path archive, headers; };
     std::map<fs::path, ArchivePackInput> archives_to_pack;
@@ -668,6 +672,8 @@ void convert(const Options &o) {
                 else if (added) {
                     if (exists_any(bundle)) fail("archiveHeaders will not overwrite an existing XCFramework.");
                     if (ios) verify_thin_apple_archive(archive, apple_platform, ios->minimum);
+                    else if (!binary.linux_artifact && !toolchain.sdk_root.empty())
+                        verify_thin_apple_archive(archive, apple_platform, macos_minimum);
                     else if (!binary.linux_artifact && detect_thin_apple_archive_platform(archive) != AppleBinaryPlatform::macos)
                         fail("Mach-O platform does not match the CMake macOS destination.");
                 }
@@ -681,9 +687,8 @@ void convert(const Options &o) {
                 slice = binary_slices.emplace(bundle, read_macos_binary_slice(bundle, binary_arch)).first;
             if (slice->second.archive.extension() != ".a" || !archives_match(archive, slice->second.archive))
                 fail("The raw archive differs from the selected XCFramework slice.");
-            if (!verified_toolchain_sdk.empty() &&
-                detect_thin_apple_archive_platform(archive) != AppleBinaryPlatform::macos)
-                fail("Mach-O platform does not match the evaluated macOS toolchain.");
+            if (!toolchain.sdk_root.empty())
+                verify_thin_apple_archive(archive, apple_platform, macos_minimum);
             if (inserted && !binary.url.empty())
                 verify_binary_zip(binary.verification_zip, bundle, binary.checksum);
             for (const auto &snapshot : fetched)
@@ -921,9 +926,8 @@ void convert(const Options &o) {
                                     (within(bundle, archive) && slice->second.archive != archive) ||
                                     !archives_match(archive, slice->second.archive))
                                     fail("CMake archive does not match the selected XCFramework slice: " + name);
-                                if (!verified_toolchain_sdk.empty() &&
-                                    detect_thin_apple_archive_platform(archive) != AppleBinaryPlatform::macos)
-                                    fail("Mach-O platform does not match the evaluated macOS toolchain: " + name);
+                                if (!toolchain.sdk_root.empty())
+                                    verify_thin_apple_archive(archive, apple_platform, macos_minimum);
                                 for (const auto &include : imported.value("interfaceIncludes", Json::array())) {
                                     const fs::path path = include.at("path").get<std::string>();
                                     if (path != slice->second.headers || path != fs::weakly_canonical(path) ||
@@ -1186,7 +1190,8 @@ void convert(const Options &o) {
                 flags.insert(flags.end(), tokens.begin(), tokens.end());
             }
             if (ios) strip_verified_ios_flags(flags, ios->sdk_root, ios->minimum, ios->simulator);
-            else if (!verified_toolchain_sdk.empty()) strip_verified_macos_toolchain_flags(flags, verified_toolchain_sdk);
+            else if (!toolchain.sdk_root.empty())
+                strip_verified_macos_toolchain_flags(flags, toolchain.sdk_root, toolchain.minimum);
             else strip_native_arch(flags);
             if (is_cxx) {
                 // Preserve the explicit dialect instead of silently treating GNU C++ as ISO C++.
@@ -1630,7 +1635,7 @@ void convert(const Options &o) {
     for (const auto &[id, target] : converted)
         reject_exclusion(target.headers, "public header directory");
     const auto output = render_manifest(root, package_name, converted, primary, c_dialect, cxx_standard,
-                                        mappings, o.resources, o.macos_minimum, !o.configured_resources.empty(),
+                                        mappings, o.resources, macos_minimum, !o.configured_resources.empty(),
                                         product_ids, target_excludes, ios ? ios->minimum : std::string{});
     for (const auto &[bundle, inputs] : archives_to_pack) {
         fs::create_directories(bundle.parent_path());
