@@ -18,6 +18,7 @@ struct Options {
     Strings product_targets;
     bool auto_headers = false;
     bool auto_xcframework = false;
+    bool ios_device_and_simulator = false;
     std::string artifact_triple, artifact_version;
     bool private_interfaces = false;
     bool forward_private_interfaces = false;

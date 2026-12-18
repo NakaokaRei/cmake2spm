@@ -142,6 +142,27 @@ let package = Package(name: "Smoke", dependencies: [.package(path: "../stage")],
     print("PASS: inferred XCFramework builds without a mapping file in Debug and Release", flush=True)
 
 
+def link_ios_consumer(work, sdk, triple, consumer_env, package_path="../generated"):
+    consumer = work / "consumer"
+    src = consumer / "Sources" / "Smoke"
+    src.mkdir(parents=True)
+    (consumer / "Package.swift").write_text('''// swift-tools-version: 5.9
+import PackageDescription
+let package = Package(name: "Smoke", platforms: [.iOS("16.0")],
+    dependencies: [.package(path: "PACKAGE_PATH")],
+    targets: [.executableTarget(name: "Smoke",
+        dependencies: [.product(name: "Wrapper", package: "generated")])])
+'''.replace("PACKAGE_PATH", package_path))
+    (src / "main.swift").write_text("import Wrapper\nprecondition(wrapper_value() == 42)\n")
+    sdk_root = run("xcrun", "--sdk", sdk, "--show-sdk-path", capture_output=True).stdout.strip()
+    for mode in ("debug", "release"):
+        sw = ["swift", "build", "--package-path", consumer, "-c", mode, "--sdk", sdk_root,
+              "--triple", triple]
+        run(*sw, env=consumer_env)
+        output = Path(run(*sw, "--show-bin-path", env=consumer_env, capture_output=True).stdout.strip()) / "Smoke"
+        assert output.is_file() and output.read_bytes()[:4] == b"\xcf\xfa\xed\xfe", output
+
+
 def verify_ios(work):
     work.mkdir()
     fixture = work / "fixture"
@@ -217,26 +238,80 @@ target_link_libraries(Wrapper PRIVATE Dependency::Archive)
         (stage / "libArchive.a").unlink()
         shutil.rmtree(stage / "archive-headers")
 
-        consumer = slot / "consumer"
-        src = consumer / "Sources" / "Smoke"
-        src.mkdir(parents=True)
-        (consumer / "Package.swift").write_text('''// swift-tools-version: 5.9
-import PackageDescription
-let package = Package(name: "Smoke", platforms: [.iOS("16.0")],
-    dependencies: [.package(path: "../generated")],
-    targets: [.executableTarget(name: "Smoke",
-        dependencies: [.product(name: "Wrapper", package: "generated")])])
-''')
-        (src / "main.swift").write_text("import Wrapper\nprecondition(wrapper_value() == 42)\n")
-        sdk_root = run("xcrun", "--sdk", sdk, "--show-sdk-path", capture_output=True).stdout.strip()
-        for mode in ("debug", "release"):
-            sw = ["swift", "build", "--package-path", consumer, "-c", mode, "--sdk", sdk_root,
-                  "--triple", triple]
-            run(*sw, env=consumer_env)
-            output = Path(run(*sw, "--show-bin-path", env=consumer_env, capture_output=True).stdout.strip()) / "Smoke"
-            assert output.is_file() and output.read_bytes()[:4] == b"\xcf\xfa\xed\xfe", output
+        link_ios_consumer(slot, sdk, triple, consumer_env)
         print(f"PASS: inferred {sdk} XCFramework without a map; SwiftPM consumer linked in Debug and Release",
               flush=True)
+
+    # Both thin archives reside in one source tree. CMake chooses the real
+    # archive separately for each SDK; the converter must not guess the slice.
+    (fixture / "libArchive.a").unlink()
+    for sdk, archive in archives.items():
+        path = fixture / "prebuilt" / sdk
+        path.mkdir(parents=True)
+        shutil.copyfile(archive, path / "libArchive.a")
+    spec = fixture / "CMakeLists.txt"
+    cmake = spec.read_text().replace(
+        'set_target_properties(Dependency::Archive PROPERTIES',
+        '''string(TOLOWER "${CMAKE_OSX_SYSROOT}" active_sdk)
+if(active_sdk MATCHES "iphonesimulator")
+    set(archive_sdk iphonesimulator)
+else()
+    set(archive_sdk iphoneos)
+endif()
+set_target_properties(Dependency::Archive PROPERTIES''').replace(
+        '${CMAKE_CURRENT_SOURCE_DIR}/libArchive.a',
+        '${CMAKE_CURRENT_SOURCE_DIR}/prebuilt/${archive_sdk}/libArchive.a')
+    cmake += """
+if(TEST_SDK_MISMATCH AND archive_sdk STREQUAL "iphoneos")
+    target_compile_definitions(Wrapper PRIVATE SDK_DIFFERENCE=1)
+endif()
+"""
+    spec.write_text(cmake)
+    dual = work / "dual"
+    dual.mkdir()
+    stage = dual / "generated"
+    args = [BIN, fixture, "Wrapper", "--headers", "include", "--auto-xcframework",
+            "--ios-device-and-simulator", "--stage-dir", stage,
+            "-DCMAKE_OSX_DEPLOYMENT_TARGET=16.0", "-DCMAKE_BUILD_TYPE=Release",
+            "-DCMAKE_C_FLAGS_RELEASE="]
+
+    def reject_dual(fragment, *overrides):
+        result = subprocess.run([*args, *overrides], capture_output=True, text=True, env=configure_env)
+        assert result.returncode and fragment in result.stderr, result.stdout + result.stderr
+        assert not list(dual.glob("cmake2spm-*")), list(dual.iterdir())
+
+    reject_dual("sets CMAKE_OSX_SYSROOT automatically", "-DCMAKE_OSX_SYSROOT=iphoneos")
+    reject_dual("differ outside the XCFramework: Package.swift", "-DTEST_SDK_MISMATCH=ON")
+    assert not stage.exists()
+    staged_sim = fixture / "prebuilt" / "iphonesimulator" / "libArchive.a"
+    shutil.copyfile(archives["iphoneos"], staged_sim)
+    reject_dual("Mach-O platform does not match")
+    assert not stage.exists()
+    shutil.copyfile(archives["iphonesimulator"], staged_sim)
+    stage.mkdir()
+    keep = stage / "keep"
+    keep.write_text("existing")
+    reject_dual("must be a new directory outside")
+    assert keep.read_text() == "existing"
+    shutil.rmtree(stage)
+    run(*args, env=configure_env)
+    bundle = stage / relative
+    info = plistlib.loads((bundle / "Info.plist").read_bytes())["AvailableLibraries"]
+    found = {entry["LibraryIdentifier"]: entry for entry in info}
+    assert set(found) == {"ios-arm64", "ios-arm64-simulator"}, found
+    assert not list(dual.glob("cmake2spm-*")) and not (fixture / "SwiftPMBinaryArtifacts").exists()
+    shutil.rmtree(stage / "prebuilt")
+    shutil.rmtree(stage / "archive-headers")
+    (stage / "CMakeLists.txt").unlink()
+    for sdk, triple, identifier in destinations:
+        archive = bundle / identifier / found[identifier]["LibraryPath"]
+        assert archive.read_bytes() == archives[sdk].read_bytes()
+        # Use a distinct consumer directory for each destination.
+        packet = dual / sdk
+        packet.mkdir()
+        link_ios_consumer(packet, sdk, triple, consumer_env, "../../generated")
+    print("PASS: one inferred XCFramework with separate iOS device and Simulator slices linked in Debug and Release",
+          flush=True)
 
 
 with tempfile.TemporaryDirectory(prefix="cmake2spm-inferred-archive-") as directory:

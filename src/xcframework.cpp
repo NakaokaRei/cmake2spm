@@ -192,3 +192,33 @@ void cmake2spm::pack_static_xcframework(const fs::path &output, const fs::path &
         fail("Output must not be inside an input header directory.");
     pack_slices(requested, {std::move(slice)});
 }
+
+void cmake2spm::combine_single_slice_ios_xcframeworks(const fs::path &output, const fs::path &device,
+                                                     const fs::path &simulator) {
+    const auto requested = canonical_input(output.parent_path()) / output.filename();
+    const auto device_input = canonical_input(device), simulator_input = canonical_input(simulator);
+    if (requested.extension() != ".xcframework" || !fs::is_directory(requested.parent_path()) ||
+        exists_any(requested) || within(device_input, requested) || within(simulator_input, requested) ||
+        device_input == simulator_input || device_input.filename() != simulator_input.filename() ||
+        requested.filename() != device_input.filename())
+        fail("Expected matching iOS XCFramework names and a separate, new output path.");
+    const auto read_slice = [&](const fs::path &input, AppleBinaryPlatform platform) {
+        const auto plist = read_plist_json(input / "Info.plist");
+        const auto &libraries = plist.at("AvailableLibraries");
+        if (!libraries.is_array() || libraries.size() != 1)
+            fail("Each input XCFramework must contain exactly one iOS slice.");
+        const auto slice = read_apple_binary_slice(input, platform, "arm64");
+        return Slice{platform, canonical_input(slice.archive), canonical_input(slice.headers)};
+    };
+    const auto device_slice = read_slice(device_input, AppleBinaryPlatform::ios_device);
+    const auto simulator_slice = read_slice(simulator_input, AppleBinaryPlatform::ios_simulator);
+    if (device_slice.archive.filename() != simulator_slice.archive.filename())
+        fail("The device and Simulator archive filenames differ.");
+    const auto public_headers = header_files(device_slice.headers);
+    if (public_headers != header_files(simulator_slice.headers))
+        fail("The device and Simulator XCFramework header sets differ.");
+    for (const auto &path : public_headers)
+        if (!archives_match(device_slice.headers / path, simulator_slice.headers / path))
+            fail("The device and Simulator XCFramework headers differ: " + path.generic_string());
+    pack_slices(requested, {device_slice, simulator_slice});
+}

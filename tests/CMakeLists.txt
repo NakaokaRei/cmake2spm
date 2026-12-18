@@ -25,6 +25,7 @@ foreach(case IN ITEMS git_package local_binaries remote_metadata invalid_maps)
     add_test(NAME package_map.${case} COMMAND cmake2spm_package_map_tests ${case})
 endforeach()
 add_test(NAME cmake.ios_compile_flags COMMAND cmake2spm_package_map_tests ios_compile_flags)
+add_test(NAME packaging.ios_package_snapshots COMMAND cmake2spm_package_map_tests ios_package_snapshots)
 
 add_executable(cmake2spm_apple_slice_probe unit/apple_slice_probe.cpp ../src/package_map.cpp ../src/cmake.cpp ../src/files.cpp)
 set_target_properties(cmake2spm_apple_slice_probe PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
