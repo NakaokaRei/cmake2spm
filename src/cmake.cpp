@@ -470,7 +470,7 @@ endforeach()
     int compilers = 0;
     for (const auto *lang : {"C", "CXX"}) {
         const std::string key = std::string("CMAKE_") + lang;
-        const auto metadata = system_directory / (key + "Compiler.cmake");
+        const auto metadata = system_directory / (std::string("CMake") + lang + "Compiler.cmake");
         std::ifstream compiler(metadata);
         if (!compiler) continue;
         std::string path;
