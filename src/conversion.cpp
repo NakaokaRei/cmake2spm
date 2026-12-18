@@ -947,10 +947,13 @@ void convert(const Options &o) {
                                 for (const auto &include : imported.value("interfaceIncludes", Json::array())) {
                                     const fs::path path = include.at("path").get<std::string>();
                                     if (path != slice->second.headers || path != fs::weakly_canonical(path) ||
-                                        !fs::is_regular_file(path / "module.modulemap") || include.contains("languages") ||
-                                        (path / "module.modulemap") != fs::weakly_canonical(path / "module.modulemap") ||
-                                        !binary_includes.emplace(path, std::make_pair(site, include.value("isSystem", false))).second)
+                                        include.contains("languages"))
                                         fail("Binary mapping requires the archive slice's Headers directory: " + name);
+                                    const auto module_map = path / "module.modulemap";
+                                    if (!fs::is_regular_file(module_map) || module_map != fs::weakly_canonical(module_map))
+                                        fail("Binary mapping requires a regular Headers/module.modulemap in the selected XCFramework slice: " + name);
+                                    if (!binary_includes.emplace(path, std::make_pair(site, include.value("isSystem", false))).second)
+                                        fail("Duplicate archive slice Headers directory in binary mapping: " + name);
                                     if (publishes_binary_headers(dependency_id, site)) outward_binary_includes.insert(path);
                                 }
                                 const auto [used, inserted] = used_binaries.emplace(name, dependency_id);
