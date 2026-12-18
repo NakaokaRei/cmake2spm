@@ -125,6 +125,15 @@ cmake2spm input Example --headers include --stage-dir /tmp/ExamplePackage \
   --resource assets/defaults.json --resource assets/rules/table.csv
 ```
 
+Use `--resource-dir assets` instead to select every file recursively under that
+project-relative directory. Paths are preserved, so `assets/rules/table.csv`
+is still available at that path in the bundle. You can repeat the option and
+combine it with individual files, but selecting the same file twice is an error.
+A directory must contain at least one file, and the entire selection fails if
+it contains a symlink, unsupported file, or a file removed by a staging exclusion.
+Empty subdirectories are not copied.
+
+
 For an explicitly named runtime data file with another suffix, repeat `--resource-extension .onnx` or `--resource-extension .gz` as needed. This adds accepted suffixes without discovering files automatically. Compound names such as `model.yml.gz` use their last suffix (`.gz`). Files are copied byte for byte, not opened or decompressed. Symlinks, paths outside the selected root, CMake metadata, and files used as compile sources, headers, or module maps remain unsupported.
 
 The generated manifest adds an `ExampleResources` Swift library product,

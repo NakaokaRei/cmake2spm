@@ -89,6 +89,7 @@ single-product behavior.
 | `--prebuilt-header UTILITY=HEADER` | Use a [previously generated source-tree header](generated-inputs.md#use-a-previously-generated-header-from-the-source-tree) in place of a validated build-order utility. |
 | `--resource FILE` | Explicitly [bundle an existing runtime data file](generated-inputs.md#bundle-explicitly-selected-runtime-resources); repeat per file. |
 | `--configured-resource BUILD_FILE` | [Bundle an explicit configure-time output](generated-inputs.md#bundle-data-produced-by-cmake-configure), relative to the top-level CMake build directory; repeat per file. |
+| `--resource-dir DIR` | Recursively [bundle existing runtime data files](generated-inputs.md#bundle-explicitly-selected-runtime-resources) from a project subdirectory. |
 | `--resource-extension EXT` | Allows an extra final extension for explicitly named `--resource` or `--configured-resource` files. Use a leading dot, for example `.onnx` or `.gz`. Repeat to add more extensions. |
 
 

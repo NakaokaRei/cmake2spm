@@ -51,7 +51,8 @@ target_include_directories(JsonWrapper PUBLIC include PRIVATE "${{json_vendor_SO
 target_link_libraries(JsonWrapper PRIVATE cjson)
 """)
     (parent / "include" / "wrapper.h").write_text("int wrapper_answer(void);\n")
-    (parent / "defaults.json").write_text("{\"value\":42}\n")
+    (parent / "assets").mkdir()
+    (parent / "assets/defaults.json").write_text("{\"value\":42}\n")
     (parent / "wrapper.c").write_text(r"""#include "wrapper.h"
 #include "cJSON.h"
 
@@ -69,7 +70,7 @@ int wrapper_answer(void) {
     command = [converter, str(parent), "JsonWrapper", "--headers", "include",
                "-DBUILD_SHARED_LIBS=OFF", "-DENABLE_CJSON_TEST=OFF", "-DENABLE_CUSTOM_COMPILER_FLAGS=OFF",
                "-DCMAKE_BUILD_TYPE=SwiftPM", "-DCMAKE_POLICY_VERSION_MINIMUM=3.5", "--omit-flag=-fvisibility=hidden",
-               "--resource", "defaults.json"]
+               "--resource-dir", "assets"]
     spec = "json_vendor=vendor/cJSON-1.7.19"
 
     def reject(specification, expected, *extra):
@@ -153,7 +154,7 @@ let package = Package(name: "Smoke",
 import JsonWrapper
 import JsonWrapperResources
 precondition(wrapper_answer() == 42)
-let defaults = Resources.directory!.appendingPathComponent("defaults.json")
+let defaults = Resources.directory!.appendingPathComponent("assets/defaults.json")
 let config = try String(contentsOf: defaults, encoding: .utf8)
 precondition(config == "{\"value\":42}\n")
 ''')

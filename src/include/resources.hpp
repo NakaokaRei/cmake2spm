@@ -6,6 +6,8 @@ namespace cmake2spm {
 
 inline constexpr const char *resource_target_directory = "SwiftPMResources";
 
+Strings expand_resource_directories(const fs::path &project, const Strings &directories);
+
 class ResourcePlan {
 public:
     ResourcePlan(const fs::path &root, const Strings &paths, const Strings &extensions);
