@@ -265,6 +265,13 @@ static library can be replaced by the corresponding local iOS
 `Headers` directory explicitly. Public wrappers, bare archives, and
 additional usage requirements remain unsupported in this mode.
 
+For one explicitly selected static library with an existing local iOS
+XCFramework, use `--resource` or `--resource-dir` to add project resources.
+They are published in a separate SwiftPM product, `<Module>Resources`.
+Files inside a mapped XCFramework must not be copied as resources.
+Configure-generated resources and packing bare archives are not enabled
+by this combination.
+
 Omit `Reader Writer` to discover the project-owned CMake libraries and
 executables. With `--auto-xcframework`, this currently requires every
 discovered product to be an ordinary static library and at least one to

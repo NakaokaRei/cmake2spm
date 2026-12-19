@@ -112,7 +112,7 @@ target_link_libraries(Wrapper PRIVATE XXHash::Binary)
 
 
 def exercise_consumer(work, sdk, options, *, public_binary=False, multiple=False,
-                      all_products=False, distinct_binary=False):
+                      all_products=False, distinct_binary=False, resources=None):
     ios = sdk in ("iphoneos", "iphonesimulator")
     consumer = work / "consumer"
     src = consumer / "Sources/Smoke"
@@ -122,6 +122,8 @@ def exercise_consumer(work, sdk, options, *, public_binary=False, multiple=False
     extra_product = ', .product(name: "Other", package: "generated")' if multiple else ""
     if all_products:
         extra_product += ', .product(name: "Unselected", package: "generated")'
+    if resources:
+        extra_product += ', .product(name: "WrapperResources", package: "generated")'
     (consumer / "Package.swift").write_text(f"""// swift-tools-version: 6.2
 import PackageDescription
 let package = Package(name: "Smoke", {platforms}dependencies: [.package(path: "../generated")],
@@ -136,6 +138,9 @@ let package = Package(name: "Smoke", {platforms}dependencies: [.package(path: ".
     if all_products:
         extra_import += "import Unselected\n"
         extra_call += "precondition(unused_value() == 42)\n"
+    if resources:
+        extra_import += "import WrapperResources\n"
+        extra_call += "precondition(Resources.directory != nil)\n"
     (src / "main.swift").write_text(f'import Wrapper\n{extra_import}{call}\n{extra_call}print("xxHash OK")\n')
     shim = work / "no-cmake" / "cmake"
     shim.parent.mkdir()
@@ -149,6 +154,12 @@ let package = Package(name: "Smoke", {platforms}dependencies: [.package(path: ".
             output = Path(run(*command, "--show-bin-path", env=env).strip()) / "Smoke"
             with output.open("rb") as stream:
                 assert stream.read(4) == b"\xcf\xfa\xed\xfe", output
+            if resources:
+                bundles = list(output.parent.glob("*_WrapperResources.bundle"))
+                assert len(bundles) == 1, bundles
+                for relative, expected in resources.items():
+                    file, = bundles[0].rglob("Data/" + relative)
+                    assert file.read_bytes() == expected
         else:
             assert run("swift", "run", "--package-path", consumer, "-c", config, "Smoke", env=env).strip() == "xxHash OK"
 
@@ -280,8 +291,9 @@ target_link_libraries(probe PRIVATE XXHash::Binary)
 
 def verify_mapped_ios(work, source, binary, *, nested=False, public_binary=False,
                       folder_location=False, forwarded=False, auto_existing=False, multiple=False,
-                      all_products=False, distinct_binary=False, auto_graph=False):
+                      all_products=False, distinct_binary=False, auto_graph=False, auto_resources=False):
     auto_folder = auto_graph and folder_location
+    assert not auto_resources or (auto_existing and folder_location and not nested and not multiple)
     assert not auto_graph or (auto_existing and nested and not public_binary)
     assert not distinct_binary or (multiple and not all_products)
     assert not public_binary or nested
@@ -298,6 +310,7 @@ def verify_mapped_ios(work, source, binary, *, nested=False, public_binary=False
     suffix = ("-distinct-binaries" if distinct_binary else "-all-products" if all_products else
               "-multiple" if multiple else "-auto-folder-graph" if auto_folder else "-auto-graph" if auto_graph else
               "-auto-public" if auto_public else "-auto-forward" if auto_forward else
+              "-auto-resources" if auto_resources else
               "-auto-existing" if auto_existing else
               "-forwarded" if forwarded else "-folder" if folder_location else
               "-public" if public_binary else "-graph" if nested else "")
@@ -444,6 +457,12 @@ add_library(Unselected STATIC unused.c)
         (project / "unused.c").write_text('#include "Plain.h"\nint unused_value(void) { return 42; }\n')
         cmake.write_text(cmake.read_text() +
                          "target_include_directories(Unselected PUBLIC plain/include)\n")
+    resources = {"settings.json": b'{"level": 1}\n',
+                 "assets/models/config.txt": b"model fixture\n"} if auto_resources else {}
+    for relative_file, contents in resources.items():
+        path = project / relative_file
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(contents)
     mapping = work / f"ios-binary-map{suffix}.json"
     if not auto_existing:
         mapping.write_text(json.dumps({"XXHash::Binary": {"binaryTarget": {"path": relative}}}))
@@ -461,7 +480,8 @@ add_library(Unselected STATIC unused.c)
         products = (["Wrapper", "--headers", "include"] if wrapper_only else
                     [] if all_products else ["Wrapper", "Other"] if multiple else
                     ["Wrapper", "--headers", "include"])
-        return [binary, project, *products, *binary_options,
+        resource_options = ["--resource", "settings.json", "--resource-dir", "assets"] if auto_resources else []
+        return [binary, project, *products, *binary_options, *resource_options,
                 *headers_option, "--stage-dir", output, "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_C_FLAGS_RELEASE=",
                 "-DCMAKE_SYSTEM_NAME=iOS", f"-DCMAKE_OSX_SYSROOT={sdk}",
                 "-DCMAKE_OSX_ARCHITECTURES=arm64", "-DCMAKE_OSX_DEPLOYMENT_TARGET=16.0",
@@ -511,7 +531,7 @@ add_library(Unselected STATIC unused.c)
         options = ["--sdk", run("xcrun", "--sdk", sdk, "--show-sdk-path").strip(), "--triple", triple]
         try:
             exercise_consumer(client, sdk, options, public_binary=public_binary, multiple=multiple,
-                              all_products=all_products, distinct_binary=distinct_binary)
+                              all_products=all_products, distinct_binary=distinct_binary, resources=resources)
         except subprocess.CalledProcessError:
             if auto_graph or auto_public:
                 print(f"Generated manifest for {sdk}:\n{text}", flush=True)
@@ -523,6 +543,7 @@ add_library(Unselected STATIC unused.c)
                 "through a private source dependency without a package map " if auto_graph else
                 "through public source and binary headers without a package map " if auto_public else
                 "through a PRIVATE INTERFACE wrapper without a package map " if auto_forward else
+                "with bundled runtime resources without a package map " if auto_resources else
                 "from a CMake folder import without a package map " if auto_existing else
                 "through a PRIVATE INTERFACE wrapper " if forwarded else
                 "from a CMake folder import " if folder_location else
@@ -538,6 +559,23 @@ add_library(Unselected STATIC unused.c)
                                 env=env, check=False)
         assert result.returncode != 0 and diagnostic in result.stdout, result.stdout
         assert not (output / "Package.swift").exists()
+
+    if auto_resources:
+        marker = bundle / "not-a-runtime-resource.txt"
+        marker.write_text("inside XCFramework\n")
+        overlap = work / "auto-resource-with-overlap"
+        expect_failure(overlap, [*command("iphonesimulator", overlap),
+                                 "--resource", marker.relative_to(project)],
+                       "Runtime resource overlaps an XCFramework mapping")
+        bare_archive = project / "libBareXXHash.a"
+        shutil.copyfile(slices["iphonesimulator"][0], bare_archive)
+        bare = work / "auto-resources-with-bare-archive"
+        expect_failure(bare, [
+            "-DXXHASH_ARCHIVE=libBareXXHash.a" if str(arg).startswith("-DXXHASH_ARCHIVE=") else arg
+            for arg in command("iphonesimulator", bare)
+        ], "--auto-xcframework with runtime resources requires an existing local iOS XCFramework.")
+        print("PASS: runtime resources reject XCFramework overlap and bare archive packaging", flush=True)
+        return
 
     if auto_folder:
         _, headers = slices["iphonesimulator"]
@@ -717,6 +755,8 @@ def main():
                               auto_existing=True, nested=True, auto_graph=True)
             verify_mapped_ios(work, source, args.bin.resolve(strict=True),
                               auto_existing=True, forwarded=True)
+            verify_mapped_ios(work, source, args.bin.resolve(strict=True), folder_location=True,
+                              auto_existing=True, auto_resources=True)
         elif platform.system() == "Linux":
             verify(work / "linux", source, args.bin.resolve(strict=True))
         else:

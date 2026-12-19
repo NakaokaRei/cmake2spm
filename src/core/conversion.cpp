@@ -283,6 +283,12 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true) {
         return name;
     };
     std::set<std::string> local_resource_paths;
+    const auto reject_resource_bundle = [&](const fs::path &bundle) {
+        const auto prefix = resource_path_key(bundle) + "/";
+        const auto entry = local_resource_paths.lower_bound(prefix);
+        if (entry != local_resource_paths.end() && entry->rfind(prefix, 0) == 0)
+            fail("Runtime resource overlaps an XCFramework mapping: " + *entry);
+    };
     if (resource_plan) {
         if (package_map)
             fail("Resources with --package-map require binaryTarget mappings, not Swift package products.");
@@ -291,10 +297,7 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true) {
         for (const auto &[key, binary] : binaries) {
             if (!binary.url.empty())
                 fail("Resources require a local XCFramework binaryTarget mapping.");
-            const auto prefix = resource_path_key(binary.path) + "/";
-            const auto entry = local_resource_paths.lower_bound(prefix);
-            if (entry != local_resource_paths.end() && entry->rfind(prefix, 0) == 0)
-                fail("Runtime resource overlaps an XCFramework mapping: " + *entry);
+            reject_resource_bundle(binary.path);
         }
     }
     const auto reject_resource_archive = [&](const fs::path &archive) {
@@ -463,6 +466,7 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true) {
             for (const auto &[name, binary] : infer_existing_ios_bundles(root, owner, reply, abstract_entries,
                                                                           o.forward_private_interfaces)) {
                 reject_exclusion(root / binary.path, "inferred existing XCFramework");
+                reject_resource_bundle(binary.path);
                 bind_import(import_by_bundle, binary.path, name);
                 bind_import(import_by_module, fs::path(binary.name), name);
                 // The named mapping checks each selected archive, module map and include path.
@@ -479,12 +483,14 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true) {
         fail("--auto-xcframework with --export-dependency-headers requires an existing local iOS XCFramework.");
     if (o.auto_xcframework && o.forward_private_interfaces && !reused_ios_bundle)
         fail("--auto-xcframework with --forward-private-interfaces requires an existing local iOS XCFramework.");
+    if (o.auto_xcframework && resource_plan && !reused_ios_bundle)
+        fail("--auto-xcframework with runtime resources requires an existing local iOS XCFramework.");
     const bool mapped_ios = ios.has_value() && !binaries.empty() && (!o.auto_xcframework || reused_ios_bundle);
     if (mapped_ios) {
         if ((!reused_ios_bundle && binaries.size() != 1) || package_map || has_fetch ||
             o.private_interfaces || o.public_interface_headers ||
             !o.prebuilt_headers.empty() || !o.generated_headers.empty() ||
-            !o.generated_sources.empty() || resource_plan || o.executable ||
+            !o.generated_sources.empty() || (resource_plan && !reused_ios_bundle) || o.executable ||
             (o.multiple_products && !reused_ios_bundle))
             fail("iOS binaryTarget mappings require one direct local imported archive in an ordinary static source graph.");
         for (const auto &[key, binary] : binaries)
