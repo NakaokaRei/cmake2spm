@@ -480,6 +480,13 @@ add_library(Unselected STATIC unused.c)
         path = project / relative_file
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(contents)
+    configured_file = "configured/model.cfg"
+    if auto_prebuilt and auto_resources:
+        (project / "model.cfg.in").write_text("schema=@MODEL_SCHEMA@\n")
+        with cmake.open("a") as handle:
+            handle.write("set(MODEL_SCHEMA 42)\n"
+                         "configure_file(model.cfg.in configured/model.cfg @ONLY)\n")
+        resources[configured_file] = b"schema=42\n"
     mapping = work / f"ios-binary-map{suffix}.json"
     if not auto_existing:
         mapping.write_text(json.dumps({"XXHash::Binary": {"binaryTarget": {"path": relative}}}))
@@ -499,6 +506,8 @@ add_library(Unselected STATIC unused.c)
                     ["Wrapper"] if auto_prebuilt and auto_resources else
                     ["Wrapper", "--headers", "include"])
         resource_options = ["--resource", "settings.json", "--resource-dir", "assets"] if auto_resources else []
+        if auto_prebuilt and auto_resources:
+            resource_options.extend(("--configured-resource", configured_file))
         prebuilt_options = (["--prebuilt-header", f"wrapper-definitions={prebuilt_header}"]
                             if auto_prebuilt and with_prebuilt else [])
         return [binary, project, *products, *binary_options, *resource_options, *prebuilt_options,
@@ -576,6 +585,9 @@ add_library(Unselected STATIC unused.c)
                 "through public headers " if public_binary else
                 "through a source target " if nested else "")
         print(f"PASS: mapped existing xxHash iOS XCFramework linked {case}for {sdk} in Debug and Release", flush=True)
+        if auto_prebuilt and auto_resources:
+            print(f"PASS: inferred XCFramework stages the evaluated configured resource for {sdk} in Debug and Release",
+                  flush=True)
 
     if nested and not public_binary and not auto_folder:
         return
@@ -618,6 +630,12 @@ add_library(Unselected STATIC unused.c)
                 *command(sdk, header_as_resource), "--resource-extension", ".h", "--resource", prebuilt_header,
             ], "Runtime resource must not be a header or module map")
             print("PASS: combined runtime resources reject XCFramework overlap and prebuilt headers", flush=True)
+            absent = work / "auto-configured-resource-absent"
+            expect_failure(absent, [
+                "configured/missing.cfg" if arg == configured_file else arg
+                for arg in command(sdk, absent)
+            ], "Configured resource was not produced as a regular file by CMake configure")
+            print("PASS: inferred XCFramework requires configured resources to be produced by CMake", flush=True)
             (project / "extra-include").mkdir()
             with cmake.open("a") as handle:
                 handle.write("target_include_directories(Wrapper PUBLIC extra-include)\n")

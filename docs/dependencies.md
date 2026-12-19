@@ -269,8 +269,10 @@ For one explicitly selected static library with an existing local iOS
 XCFramework, use `--resource` or `--resource-dir` to add project resources.
 They are published in a separate SwiftPM product, `<Module>Resources`.
 Files inside a mapped XCFramework must not be copied as resources.
-Configure-generated resources and packing bare archives are not enabled
-by this combination.
+Use `--configured-resource FILE` to include an existing regular output
+from CMake configure, named relative to CMake’s build directory. This
+does not run a build-time generator. Packing bare archives is not
+enabled with resources.
 
 A selected static library can also use `--prebuilt-header UTILITY=HEADER`
 when reusing an existing local iOS XCFramework. The header must already
