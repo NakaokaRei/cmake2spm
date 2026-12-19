@@ -214,6 +214,7 @@ target_link_libraries(probe PRIVATE XXHash::Binary)
         (query / "codemodel-v2").touch()
         run("cmake", "-S", source, "-B", build, "-G", "Ninja",
             "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_SYSTEM_NAME=iOS",
+            "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON",
             f"-DCMAKE_OSX_SYSROOT={sdk}", "-DCMAKE_OSX_ARCHITECTURES=arm64",
             "-DCMAKE_OSX_DEPLOYMENT_TARGET=16.0", f"-DBUNDLE={bundle}", env=env)
         reply = build / ".cmake/api/v1/reply"
@@ -224,7 +225,19 @@ target_link_libraries(probe PRIVATE XXHash::Binary)
         result = json.loads((reply / target["jsonFile"]).read_text())
         include_dirs = {(build / i["path"]).resolve() for group in result["compileGroups"]
                         for i in group.get("includes", [])}
-        assert headers.resolve() in include_dirs, include_dirs
+        # Bundle-selected headers are not necessarily present in codemodel.
+        # Verify them in the exact generated compiler command instead.
+        commands = json.loads((build / "compile_commands.json").read_text())
+        compile_entry, = (entry for entry in commands if Path(entry["file"]).name == "main.c")
+        compile_args = shlex.split(compile_entry["command"])
+        compile_dir = Path(compile_entry["directory"])
+        actual_includes = set()
+        for idx, arg in enumerate(compile_args):
+            for flag in ("-I", "-isystem"):
+                if arg.startswith(flag):
+                    directory = arg[len(flag):] or compile_args[idx + 1]
+                    actual_includes.add((compile_dir / directory).resolve())
+        assert headers.resolve() in actual_includes, compile_entry["command"]
         fragments = [item["fragment"] for item in result["link"]["commandFragments"]
                      if item["role"] == "libraries"]
         api_paths = {(build / arg).resolve() for part in fragments for arg in shlex.split(part)
@@ -233,7 +246,11 @@ target_link_libraries(probe PRIVATE XXHash::Binary)
             if entry["name"] == "XXHash::Binary":
                 imported = json.loads((reply / entry["jsonFile"]).read_text())
                 print(f"PROBE: CMake {sdk} imported artifacts = {imported.get('artifacts', [])!r}", flush=True)
-        actual = run("cmake", "--build", build, "--target", "probe", "--verbose", env=env)
+        completed = subprocess.run(
+            ["cmake", "--build", build, "--target", "probe", "--verbose"],
+            text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, check=False)
+        actual = completed.stdout
+        assert completed.returncode == 0, actual
         actual_paths = {(build / arg).resolve() for line in actual.splitlines()
                         for arg in shlex.split(line) if arg.endswith(".a")}
         assert archive.resolve() in actual_paths, actual
@@ -242,7 +259,8 @@ target_link_libraries(probe PRIVATE XXHash::Binary)
                                        if other_sdk != sdk), actual
         expect_in_api = archive.resolve() in api_paths
         print(f"PASS: CMake folder import selected the {sdk} archive and headers"
-              f" (archive present in File API link fragments: {expect_in_api})", flush=True)
+              f" (File API headers: {headers.resolve() in include_dirs};"
+              f" File API link archive: {expect_in_api})", flush=True)
 
 
 def verify_mapped_ios(work, source, binary, *, nested=False, public_binary=False):
