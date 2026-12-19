@@ -293,7 +293,7 @@ def verify_mapped_ios(work, source, binary, *, nested=False, public_binary=False
                       folder_location=False, forwarded=False, auto_existing=False, multiple=False,
                       all_products=False, distinct_binary=False, auto_graph=False, auto_resources=False,
                       auto_prebuilt=False):
-    assert not auto_prebuilt or (auto_existing and folder_location and not nested and not multiple and not auto_resources)
+    assert not auto_prebuilt or (auto_existing and folder_location and not nested and not multiple)
     auto_folder = auto_graph and folder_location
     assert not auto_resources or (auto_existing and folder_location and not nested and not multiple)
     assert not auto_graph or (auto_existing and nested and not public_binary)
@@ -312,6 +312,7 @@ def verify_mapped_ios(work, source, binary, *, nested=False, public_binary=False
     suffix = ("-distinct-binaries" if distinct_binary else "-all-products" if all_products else
               "-multiple" if multiple else "-auto-folder-graph" if auto_folder else "-auto-graph" if auto_graph else
               "-auto-public" if auto_public else "-auto-forward" if auto_forward else
+              "-auto-prebuilt-resources" if auto_prebuilt and auto_resources else
               "-auto-prebuilt" if auto_prebuilt else
               "-auto-resources" if auto_resources else
               "-auto-existing" if auto_existing else
@@ -554,7 +555,7 @@ add_library(Unselected STATIC unused.c)
             exercise_consumer(client, sdk, options, public_binary=public_binary, multiple=multiple,
                               all_products=all_products, distinct_binary=distinct_binary, resources=resources)
         except subprocess.CalledProcessError:
-            if auto_graph or auto_public or auto_prebuilt:
+            if auto_graph or auto_public or auto_prebuilt or auto_resources:
                 print(f"Generated manifest for {sdk}:\n{text}", flush=True)
             raise
         case = ("through two products using distinct named XCFrameworks without a package map "
@@ -564,6 +565,8 @@ add_library(Unselected STATIC unused.c)
                 "through a private source dependency without a package map " if auto_graph else
                 "through public source and binary headers without a package map " if auto_public else
                 "through a PRIVATE INTERFACE wrapper without a package map " if auto_forward else
+                "with a prebuilt utility header and runtime resources without a package map "
+                if auto_prebuilt and auto_resources else
                 "with a prebuilt utility header without a package map " if auto_prebuilt else
                 "with bundled runtime resources without a package map " if auto_resources else
                 "from a CMake folder import without a package map " if auto_existing else
@@ -601,9 +604,22 @@ add_library(Unselected STATIC unused.c)
         expect_failure(bare, [
             "-DXXHASH_ARCHIVE=libBareXXHash.a" if str(arg).startswith("-DXXHASH_ARCHIVE=") else arg
             for arg in command(sdk, bare)
-        ], "--auto-xcframework with --prebuilt-header requires an existing local iOS XCFramework.")
-        print("PASS: inferred XCFramework prebuilt headers require an explicit utility mapping and a consumer include root",
-              flush=True)
+        ], "--auto-xcframework with runtime resources requires an existing local iOS XCFramework."
+           if auto_resources else "--auto-xcframework with --prebuilt-header requires an existing local iOS XCFramework.")
+        if auto_resources:
+            overlap_file = bundle / "not-a-runtime-resource.txt"
+            overlap_file.write_text("inside XCFramework\n")
+            overlap = work / "auto-prebuilt-resources-overlap"
+            expect_failure(overlap, [*command(sdk, overlap), "--resource", overlap_file.relative_to(project)],
+                           "Runtime resource overlaps an XCFramework mapping")
+            header_as_resource = work / "auto-prebuilt-header-as-resource"
+            expect_failure(header_as_resource, [
+                *command(sdk, header_as_resource), "--resource-extension", ".h", "--resource", prebuilt_header,
+            ], "Runtime resource must not be a header or module map")
+            print("PASS: combined runtime resources reject XCFramework overlap and prebuilt headers", flush=True)
+        else:
+            print("PASS: inferred XCFramework prebuilt headers require an explicit utility mapping and a consumer include root",
+                  flush=True)
         return
 
     if auto_resources:
@@ -805,6 +821,8 @@ def main():
                               auto_existing=True, auto_resources=True)
             verify_mapped_ios(work, source, args.bin.resolve(strict=True), folder_location=True,
                               auto_existing=True, auto_prebuilt=True)
+            verify_mapped_ios(work, source, args.bin.resolve(strict=True), folder_location=True,
+                              auto_existing=True, auto_prebuilt=True, auto_resources=True)
         elif platform.system() == "Linux":
             verify(work / "linux", source, args.bin.resolve(strict=True))
         else:
