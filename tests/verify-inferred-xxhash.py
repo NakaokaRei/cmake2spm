@@ -291,7 +291,9 @@ target_link_libraries(probe PRIVATE XXHash::Binary)
 
 def verify_mapped_ios(work, source, binary, *, nested=False, public_binary=False,
                       folder_location=False, forwarded=False, auto_existing=False, multiple=False,
-                      all_products=False, distinct_binary=False, auto_graph=False, auto_resources=False):
+                      all_products=False, distinct_binary=False, auto_graph=False, auto_resources=False,
+                      auto_prebuilt=False):
+    assert not auto_prebuilt or (auto_existing and folder_location and not nested and not multiple and not auto_resources)
     auto_folder = auto_graph and folder_location
     assert not auto_resources or (auto_existing and folder_location and not nested and not multiple)
     assert not auto_graph or (auto_existing and nested and not public_binary)
@@ -310,6 +312,7 @@ def verify_mapped_ios(work, source, binary, *, nested=False, public_binary=False
     suffix = ("-distinct-binaries" if distinct_binary else "-all-products" if all_products else
               "-multiple" if multiple else "-auto-folder-graph" if auto_folder else "-auto-graph" if auto_graph else
               "-auto-public" if auto_public else "-auto-forward" if auto_forward else
+              "-auto-prebuilt" if auto_prebuilt else
               "-auto-resources" if auto_resources else
               "-auto-existing" if auto_existing else
               "-forwarded" if forwarded else "-folder" if folder_location else
@@ -457,6 +460,19 @@ add_library(Unselected STATIC unused.c)
         (project / "unused.c").write_text('#include "Plain.h"\nint unused_value(void) { return 42; }\n')
         cmake.write_text(cmake.read_text() +
                          "target_include_directories(Unselected PUBLIC plain/include)\n")
+    prebuilt_header = "definitions/version.h"
+    if auto_prebuilt:
+        (project / "definitions").mkdir()
+        (project / prebuilt_header).write_text("#define WRAPPER_VERSION 42\n")
+        with cmake.open("a") as handle:
+            handle.write('target_include_directories(Wrapper PRIVATE definitions)\n'
+                         'add_custom_target(wrapper-definitions COMMAND false)\n'
+                         'add_dependencies(Wrapper wrapper-definitions)\n')
+        wrapper = project / "wrapper.c"
+        wrapper.write_text("#include <version.h>\n"
+                           "#if WRAPPER_VERSION != 42\n"
+                           "#error Unexpected version header\n"
+                           "#endif\n" + wrapper.read_text())
     resources = {"settings.json": b'{"level": 1}\n',
                  "assets/models/config.txt": b"model fixture\n"} if auto_resources else {}
     for relative_file, contents in resources.items():
@@ -468,7 +484,7 @@ add_library(Unselected STATIC unused.c)
         mapping.write_text(json.dumps({"XXHash::Binary": {"binaryTarget": {"path": relative}}}))
     env = {**os.environ, "CMAKE_GENERATOR": "Ninja"}
 
-    def command(sdk, output, archive_sdk=None, *, wrapper_only=False):
+    def command(sdk, output, archive_sdk=None, *, wrapper_only=False, with_prebuilt=True):
         archive, _ = slices[archive_sdk or sdk]
         library = bundle if folder_location else archive
         _, headers = slices[sdk]
@@ -481,7 +497,9 @@ add_library(Unselected STATIC unused.c)
                     [] if all_products else ["Wrapper", "Other"] if multiple else
                     ["Wrapper", "--headers", "include"])
         resource_options = ["--resource", "settings.json", "--resource-dir", "assets"] if auto_resources else []
-        return [binary, project, *products, *binary_options, *resource_options,
+        prebuilt_options = (["--prebuilt-header", f"wrapper-definitions={prebuilt_header}"]
+                            if auto_prebuilt and with_prebuilt else [])
+        return [binary, project, *products, *binary_options, *resource_options, *prebuilt_options,
                 *headers_option, "--stage-dir", output, "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_C_FLAGS_RELEASE=",
                 "-DCMAKE_SYSTEM_NAME=iOS", f"-DCMAKE_OSX_SYSROOT={sdk}",
                 "-DCMAKE_OSX_ARCHITECTURES=arm64", "-DCMAKE_OSX_DEPLOYMENT_TARGET=16.0",
@@ -497,6 +515,9 @@ add_library(Unselected STATIC unused.c)
         assert f'.binaryTarget(name: "XXHashBinary", path: "{relative}")' in text
         assert 'dependencies: ["XXHashBinary"]' in text
         assert not forwarded or "XXHashInterface" not in text
+        if auto_prebuilt:
+            assert "wrapper-definitions" not in text
+            assert (generated / prebuilt_header).read_bytes() == (project / prebuilt_header).read_bytes()
         if multiple:
             assert text.count('.binaryTarget(name: "XXHashBinary"') == 1
             assert text.count('dependencies: ["XXHashBinary"]') == (1 if distinct_binary else 2)
@@ -533,7 +554,7 @@ add_library(Unselected STATIC unused.c)
             exercise_consumer(client, sdk, options, public_binary=public_binary, multiple=multiple,
                               all_products=all_products, distinct_binary=distinct_binary, resources=resources)
         except subprocess.CalledProcessError:
-            if auto_graph or auto_public:
+            if auto_graph or auto_public or auto_prebuilt:
                 print(f"Generated manifest for {sdk}:\n{text}", flush=True)
             raise
         case = ("through two products using distinct named XCFrameworks without a package map "
@@ -543,6 +564,7 @@ add_library(Unselected STATIC unused.c)
                 "through a private source dependency without a package map " if auto_graph else
                 "through public source and binary headers without a package map " if auto_public else
                 "through a PRIVATE INTERFACE wrapper without a package map " if auto_forward else
+                "with a prebuilt utility header without a package map " if auto_prebuilt else
                 "with bundled runtime resources without a package map " if auto_resources else
                 "from a CMake folder import without a package map " if auto_existing else
                 "through a PRIVATE INTERFACE wrapper " if forwarded else
@@ -559,6 +581,30 @@ add_library(Unselected STATIC unused.c)
                                 env=env, check=False)
         assert result.returncode != 0 and diagnostic in result.stdout, result.stdout
         assert not (output / "Package.swift").exists()
+
+    if auto_prebuilt:
+        sdk = "iphonesimulator"
+        unmapped = work / "auto-prebuilt-without-option"
+        expect_failure(unmapped, command(sdk, unmapped, with_prebuilt=False),
+                       "Unsupported non-link build dependency:")
+        decoy = project / "other" / "version.h"
+        decoy.parent.mkdir()
+        decoy.write_bytes((project / prebuilt_header).read_bytes())
+        outside = work / "auto-prebuilt-outside-includes"
+        expect_failure(outside, [
+            "wrapper-definitions=other/version.h" if arg == f"wrapper-definitions={prebuilt_header}" else arg
+            for arg in command(sdk, outside)
+        ], "Prebuilt header must remain in an evaluated include directory")
+        bare_archive = project / "libBareXXHash.a"
+        shutil.copyfile(slices[sdk][0], bare_archive)
+        bare = work / "auto-prebuilt-with-bare-archive"
+        expect_failure(bare, [
+            "-DXXHASH_ARCHIVE=libBareXXHash.a" if str(arg).startswith("-DXXHASH_ARCHIVE=") else arg
+            for arg in command(sdk, bare)
+        ], "--auto-xcframework with --prebuilt-header requires an existing local iOS XCFramework.")
+        print("PASS: inferred XCFramework prebuilt headers require an explicit utility mapping and a consumer include root",
+              flush=True)
+        return
 
     if auto_resources:
         marker = bundle / "not-a-runtime-resource.txt"
@@ -757,6 +803,8 @@ def main():
                               auto_existing=True, forwarded=True)
             verify_mapped_ios(work, source, args.bin.resolve(strict=True), folder_location=True,
                               auto_existing=True, auto_resources=True)
+            verify_mapped_ios(work, source, args.bin.resolve(strict=True), folder_location=True,
+                              auto_existing=True, auto_prebuilt=True)
         elif platform.system() == "Linux":
             verify(work / "linux", source, args.bin.resolve(strict=True))
         else:

@@ -158,11 +158,13 @@ Options parse(int argc, char **argv) {
           (auto_artifact || o.ios_device_and_simulator)) ||
          o.system_zlib || o.system_sqlite3 || !o.extra_libraries.empty() ||
          !o.generated_sources.empty() || !o.generated_headers.empty() ||
-         !o.prebuilt_headers.empty() ||
-         (has_local_resources && (auto_artifact || o.ios_device_and_simulator)) ||
+         ((!o.prebuilt_headers.empty() || has_local_resources) &&
+          (auto_artifact || o.ios_device_and_simulator)) ||
          !o.configured_resources.empty()))
         fail(std::string(auto_artifact ? "--auto-artifactbundle" : "--auto-xcframework") +
              " requires one staged local static library without other mapping modes.");
+    if (o.auto_xcframework && !o.prebuilt_headers.empty() && has_local_resources)
+        fail("--auto-xcframework does not yet combine --prebuilt-header with runtime resources.");
     if (o.list_targets) {
         if (positional.size() != 1 || header_modes != 0 || o.executable || o.private_interfaces || o.public_interface_headers || o.export_dependency_headers || o.forward_private_interfaces || o.print_manifest || !o.module_name.empty() || !o.macos_minimum.empty() ||
             !o.extra_libraries.empty() || o.system_zlib || o.system_sqlite3 || !o.package_map.empty() || !o.stage_dir.empty() ||

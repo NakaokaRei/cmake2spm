@@ -485,12 +485,14 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true) {
         fail("--auto-xcframework with --forward-private-interfaces requires an existing local iOS XCFramework.");
     if (o.auto_xcframework && resource_plan && !reused_ios_bundle)
         fail("--auto-xcframework with runtime resources requires an existing local iOS XCFramework.");
+    if (o.auto_xcframework && !o.prebuilt_headers.empty() && !reused_ios_bundle)
+        fail("--auto-xcframework with --prebuilt-header requires an existing local iOS XCFramework.");
     const bool mapped_ios = ios.has_value() && !binaries.empty() && (!o.auto_xcframework || reused_ios_bundle);
     if (mapped_ios) {
         if ((!reused_ios_bundle && binaries.size() != 1) || package_map || has_fetch ||
             o.private_interfaces || o.public_interface_headers ||
-            !o.prebuilt_headers.empty() || !o.generated_headers.empty() ||
-            !o.generated_sources.empty() || (resource_plan && !reused_ios_bundle) || o.executable ||
+            ((!o.prebuilt_headers.empty() || resource_plan) && !reused_ios_bundle) ||
+            !o.generated_headers.empty() || !o.generated_sources.empty() || o.executable ||
             (o.multiple_products && !reused_ios_bundle))
             fail("iOS binaryTarget mappings require one direct local imported archive in an ordinary static source graph.");
         for (const auto &[key, binary] : binaries)
