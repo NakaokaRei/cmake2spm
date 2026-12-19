@@ -272,6 +272,13 @@ Files inside a mapped XCFramework must not be copied as resources.
 Configure-generated resources and packing bare archives are not enabled
 by this combination.
 
+A selected static library can also use `--prebuilt-header UTILITY=HEADER`
+when reusing an existing local iOS XCFramework. The header must already
+be in the source tree and in the utility's direct consumer's include
+paths. cmake2spm verifies the order-only dependency and does not run the
+utility. Automatic repackaging of bare archives and combining these headers
+with runtime resources are not supported in this mode.
+
 Omit `Reader Writer` to discover the project-owned CMake libraries and
 executables. With `--auto-xcframework`, this currently requires every
 discovered product to be an ordinary static library and at least one to
