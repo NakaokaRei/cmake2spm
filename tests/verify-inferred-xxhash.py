@@ -18,7 +18,12 @@ SHA256 = "aae608dfe8213dfd05d909a57718ef82f30722c392344583d3f39050c7f29a80"
 
 
 def run(*args, env=None):
-    return subprocess.check_output(args, text=True, env=env)
+    try:
+        return subprocess.check_output(args, text=True, env=env)
+    except subprocess.CalledProcessError as error:
+        if error.output:
+            print(error.output, flush=True)
+        raise
 
 
 def checkout(archive, work):
@@ -491,8 +496,13 @@ add_library(Unselected STATIC unused.c)
         (generated / "CMakeLists.txt").unlink()
         triple = "arm64-apple-ios16.0" + ("-simulator" if sdk == "iphonesimulator" else "")
         options = ["--sdk", run("xcrun", "--sdk", sdk, "--show-sdk-path").strip(), "--triple", triple]
-        exercise_consumer(client, sdk, options, public_binary=public_binary, multiple=multiple,
-                          all_products=all_products, distinct_binary=distinct_binary)
+        try:
+            exercise_consumer(client, sdk, options, public_binary=public_binary, multiple=multiple,
+                              all_products=all_products, distinct_binary=distinct_binary)
+        except subprocess.CalledProcessError:
+            if auto_graph:
+                print(f"Generated manifest for {sdk}:\n{text}", flush=True)
+            raise
         case = ("through two products using distinct named XCFrameworks without a package map "
                 if distinct_binary else "through automatically discovered products sharing one binary without a package map "
                 if all_products else "through two products sharing one binary without a package map " if multiple else
