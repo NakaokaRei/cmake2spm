@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import platform
 import plistlib
+import shlex
 import shutil
 import subprocess
 import tarfile
@@ -189,6 +190,61 @@ target_link_libraries(Wrapper PRIVATE XXHashInterface)
     print("PASS: forwarded xxHash v0.8.3 XCFramework built and ran in Debug and Release", flush=True)
 
 
+def probe_xcframework_location(work, bundle, slices, env):
+    """Check CMake's actual link for a folder-valued imported location."""
+    source = work / "probe-xcframework-location"
+    source.mkdir()
+    (source / "main.c").write_text(
+        '#include <xxhash.h>\nint main(void) { return XXH32("", 0, 0) != 0x02CC5D05; }\n')
+    (source / "CMakeLists.txt").write_text(r"""
+cmake_minimum_required(VERSION 4.5)
+project(ProbeBundleLocation LANGUAGES C)
+add_library(XXHash::Binary STATIC IMPORTED)
+set_target_properties(XXHash::Binary PROPERTIES
+    IMPORTED_CONFIGURATIONS RELEASE
+    IMPORTED_LOCATION_RELEASE "${BUNDLE}"
+    SYSTEM FALSE)
+add_executable(probe main.c)
+target_link_libraries(probe PRIVATE XXHash::Binary)
+""")
+    for sdk, (archive, headers) in slices.items():
+        build = work / f"probe-xcframework-{sdk}"
+        query = build / ".cmake/api/v1/query"
+        query.mkdir(parents=True)
+        (query / "codemodel-v2").touch()
+        run("cmake", "-S", source, "-B", build, "-G", "Ninja",
+            "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_SYSTEM_NAME=iOS",
+            f"-DCMAKE_OSX_SYSROOT={sdk}", "-DCMAKE_OSX_ARCHITECTURES=arm64",
+            "-DCMAKE_OSX_DEPLOYMENT_TARGET=16.0", f"-DBUNDLE={bundle}", env=env)
+        reply = build / ".cmake/api/v1/reply"
+        index, = sorted(reply.glob("index-*.json"))
+        codemodel = json.loads(index.read_text())["reply"]["codemodel-v2"]["jsonFile"]
+        config, = json.loads((reply / codemodel).read_text())["configurations"]
+        target, = (t for t in config["targets"] if t["name"] == "probe")
+        result = json.loads((reply / target["jsonFile"]).read_text())
+        include_dirs = {(build / i["path"]).resolve() for group in result["compileGroups"]
+                        for i in group.get("includes", [])}
+        assert headers.resolve() in include_dirs, include_dirs
+        fragments = [item["fragment"] for item in result["link"]["commandFragments"]
+                     if item["role"] == "libraries"]
+        api_paths = {(build / arg).resolve() for part in fragments for arg in shlex.split(part)
+                     if arg.endswith(".a")}
+        for entry in config.get("abstractTargets", []):
+            if entry["name"] == "XXHash::Binary":
+                imported = json.loads((reply / entry["jsonFile"]).read_text())
+                print(f"PROBE: CMake {sdk} imported artifacts = {imported.get('artifacts', [])!r}", flush=True)
+        actual = run("cmake", "--build", build, "--target", "probe", "--verbose", env=env)
+        actual_paths = {(build / arg).resolve() for line in actual.splitlines()
+                        for arg in shlex.split(line) if arg.endswith(".a")}
+        assert archive.resolve() in actual_paths, actual
+        assert actual_paths.isdisjoint(other_archive.resolve()
+                                       for other_sdk, (other_archive, _) in slices.items()
+                                       if other_sdk != sdk), actual
+        expect_in_api = archive.resolve() in api_paths
+        print(f"PASS: CMake folder import selected the {sdk} archive and headers"
+              f" (archive present in File API link fragments: {expect_in_api})", flush=True)
+
+
 def verify_mapped_ios(work, source, binary, *, nested=False, public_binary=False):
     assert not public_binary or nested
     suffix = "-public" if public_binary else "-graph" if nested else ""
@@ -258,6 +314,8 @@ target_link_libraries(Wrapper PRIVATE XXHash::Binary)
     }
     assert len(info["AvailableLibraries"]) == 2
     assert set(slices) == {"iphoneos", "iphonesimulator"}
+    if not nested:
+        probe_xcframework_location(work, bundle, slices, os.environ.copy())
     mapping = work / f"ios-binary-map{suffix}.json"
     mapping.write_text(json.dumps({"XXHash::Binary": {"binaryTarget": {"path": relative}}}))
     env = {**os.environ, "CMAKE_GENERATOR": "Ninja"}
