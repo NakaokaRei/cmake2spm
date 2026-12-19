@@ -415,6 +415,7 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true) {
     }
     bool reused_ios_bundle = false;
     if (allow_existing_ios_bundle && ios && o.auto_xcframework) {
+        std::map<fs::path, std::string> import_by_bundle, import_by_module;
         Strings owners{selected_id};
         if (o.multiple_products) owners.assign(selected_products.begin(), selected_products.end());
         for (const auto &id : owners) {
@@ -423,11 +424,17 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true) {
             if (!existing) continue;
             const auto &[name, binary] = *existing;
             reject_exclusion(root / binary.path, "inferred existing XCFramework");
-            if (!binaries.empty() && (binaries.begin()->first != name ||
-                                      binaries.begin()->second.path != binary.path))
-                fail("--auto-xcframework requires one shared existing iOS XCFramework for the selected products.");
-            // The named mapping checks the selected archive, module map and CMake include path.
-            binaries.emplace(name, binary);
+            auto bind_import = [&](auto &identities, const fs::path &key) {
+                const auto [found, inserted] = identities.emplace(portable_key(key), name);
+                if (!inserted && found->second != name)
+                    fail("Conflicting automatic iOS XCFramework imports for " + key.generic_string());
+            };
+            bind_import(import_by_bundle, binary.path);
+            bind_import(import_by_module, fs::path(binary.name));
+            // The named mapping checks each selected archive, module map and include path.
+            const auto [found, inserted] = binaries.emplace(name, binary);
+            if (!inserted && found->second.path != binary.path)
+                fail("CMake import refers to more than one iOS XCFramework: " + name);
             reused_ios_bundle = true;
         }
     }
@@ -435,15 +442,15 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true) {
         fail("--auto-xcframework with product selection or discovery requires one existing iOS XCFramework directly linked by a selected product.");
     const bool mapped_ios = ios.has_value() && !binaries.empty() && (!o.auto_xcframework || reused_ios_bundle);
     if (mapped_ios) {
-        if (binaries.size() != 1 || package_map || has_fetch ||
+        if ((!reused_ios_bundle && binaries.size() != 1) || package_map || has_fetch ||
             o.private_interfaces || o.public_interface_headers ||
             !o.prebuilt_headers.empty() || !o.generated_headers.empty() ||
             !o.generated_sources.empty() || resource_plan || o.executable ||
             (o.multiple_products && !reused_ios_bundle))
             fail("iOS binaryTarget mappings require one direct local imported archive in an ordinary static source graph.");
-        const auto &[key, binary] = *binaries.begin();
-        if (key.rfind("file:", 0) == 0 || !binary.url.empty() || !binary.archive_headers.empty())
-            fail("iOS binaryTarget mappings require a named CMake import and an existing local XCFramework.");
+        for (const auto &[key, binary] : binaries)
+            if (key.rfind("file:", 0) == 0 || !binary.url.empty() || !binary.archive_headers.empty())
+                fail("iOS binaryTarget mappings require a named CMake import and an existing local XCFramework.");
     }
     std::optional<InferredArchive> inferred_archive;
     std::string inferred_id, inferred_key;

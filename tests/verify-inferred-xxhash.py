@@ -107,7 +107,7 @@ target_link_libraries(Wrapper PRIVATE XXHash::Binary)
 
 
 def exercise_consumer(work, sdk, options, *, public_binary=False, multiple=False,
-                      all_products=False):
+                      all_products=False, distinct_binary=False):
     ios = sdk in ("iphoneos", "iphonesimulator")
     consumer = work / "consumer"
     src = consumer / "Sources/Smoke"
@@ -126,7 +126,8 @@ let package = Package(name: "Smoke", {platforms}dependencies: [.package(path: ".
     call = ('let hash: XXH32_hash_t = hash_empty()\nprecondition(hash == 0x02CC5D05)' if public_binary
             else 'precondition(hash_empty() == 0x02CC5D05)')
     extra_import = "import Other\n" if multiple else ""
-    extra_call = "precondition(other_hash() == 0x02CC5D05)\n" if multiple else ""
+    extra_call = ("precondition(other_hash() == 73)\n" if distinct_binary else
+                  "precondition(other_hash() == 0x02CC5D05)\n" if multiple else "")
     if all_products:
         extra_import += "import Unselected\n"
         extra_call += "precondition(unused_value() == 42)\n"
@@ -274,14 +275,16 @@ target_link_libraries(probe PRIVATE XXHash::Binary)
 
 def verify_mapped_ios(work, source, binary, *, nested=False, public_binary=False,
                       folder_location=False, forwarded=False, auto_existing=False, multiple=False,
-                      all_products=False):
+                      all_products=False, distinct_binary=False):
+    assert not distinct_binary or (multiple and not all_products)
     assert not public_binary or nested
     assert not folder_location or public_binary or auto_existing
     assert not auto_existing or (folder_location and not nested and not forwarded)
     assert not forwarded or not nested
     assert not multiple or auto_existing
     assert not all_products or multiple
-    suffix = ("-all-products" if all_products else "-multiple" if multiple else
+    suffix = ("-distinct-binaries" if distinct_binary else "-all-products" if all_products else
+              "-multiple" if multiple else
               "-auto-existing" if auto_existing else
               "-forwarded" if forwarded else "-folder" if folder_location else
               "-public" if public_binary else "-graph" if nested else "")
@@ -383,6 +386,36 @@ target_include_directories(Other PUBLIC other/include)
 target_link_libraries(Other PRIVATE XXHash::Binary)
 add_library(Unselected STATIC unused.c)
 ''')
+    if distinct_binary:
+        fixture = work / "second-binary-fixture"
+        fixture_headers = fixture / "Headers"
+        fixture_headers.mkdir(parents=True)
+        (fixture_headers / "second_binary.h").write_text("unsigned int second_binary(void);\n")
+        (fixture_headers / "module.modulemap").write_text(
+            'module SecondBinary { header "second_binary.h" export * }\n')
+        fixture_source = fixture / "second.c"
+        fixture_source.write_text('#include "second_binary.h"\nunsigned int second_binary(void) { return 73; }\n')
+        second_inputs = []
+        for sdk in slices:
+            triple = "arm64-apple-ios16.0" + ("-simulator" if sdk == "iphonesimulator" else "")
+            sdk_dir = fixture / sdk
+            sdk_dir.mkdir()
+            obj, archive = sdk_dir / "second.o", sdk_dir / "libsecond.a"
+            run("xcrun", "--sdk", sdk, "clang", "-target", triple, "-I", fixture_headers,
+                "-c", fixture_source, "-o", obj)
+            run("xcrun", "--sdk", sdk, "ar", "rcs", archive, obj)
+            second_inputs += ["-library", archive, "-headers", fixture_headers]
+        second_bundle = bundle.parent / "SecondBinary.xcframework"
+        run("xcodebuild", "-create-xcframework", *second_inputs, "-output", second_bundle)
+        cmake.write_text(cmake.read_text().replace(
+            "target_link_libraries(Other PRIVATE XXHash::Binary)",
+            "add_library(Second::Binary STATIC IMPORTED)\n"
+            'set_target_properties(Second::Binary PROPERTIES IMPORTED_LOCATION '
+            '"${CMAKE_CURRENT_SOURCE_DIR}/Vendor/SecondBinary.xcframework" SYSTEM FALSE)\n'
+            "target_link_libraries(Other PRIVATE Second::Binary)",
+        ))
+        (project / "other.c").write_text(
+            '#include <second_binary.h>\nunsigned int other_hash(void) { return second_binary(); }\n')
     if all_products:
         plain_headers = project / "plain" / "include"
         plain_headers.mkdir(parents=True)
@@ -424,7 +457,12 @@ add_library(Unselected STATIC unused.c)
         assert not forwarded or "XXHashInterface" not in text
         if multiple:
             assert text.count('.binaryTarget(name: "XXHashBinary"') == 1
-            assert text.count('dependencies: ["XXHashBinary"]') == 2
+            assert text.count('dependencies: ["XXHashBinary"]') == (1 if distinct_binary else 2)
+            if distinct_binary:
+                assert '.binaryTarget(name: "SecondBinary", path: "Vendor/SecondBinary.xcframework")' in text
+                assert text.count('dependencies: ["SecondBinary"]') == 1
+                for member in second_bundle.rglob("*.a"):
+                    assert (generated / member.relative_to(project)).read_bytes() == member.read_bytes()
             assert '.library(name: "Other", targets: ["Other"])' in text
             if all_products:
                 assert '.library(name: "Unselected", targets: ["Unselected"])' in text
@@ -446,8 +484,9 @@ add_library(Unselected STATIC unused.c)
         triple = "arm64-apple-ios16.0" + ("-simulator" if sdk == "iphonesimulator" else "")
         options = ["--sdk", run("xcrun", "--sdk", sdk, "--show-sdk-path").strip(), "--triple", triple]
         exercise_consumer(client, sdk, options, public_binary=public_binary, multiple=multiple,
-                          all_products=all_products)
-        case = ("through automatically discovered products sharing one binary without a package map "
+                          all_products=all_products, distinct_binary=distinct_binary)
+        case = ("through two products using distinct named XCFrameworks without a package map "
+                if distinct_binary else "through automatically discovered products sharing one binary without a package map "
                 if all_products else "through two products sharing one binary without a package map " if multiple else
                 "from a CMake folder import without a package map " if auto_existing else
                 "through a PRIVATE INTERFACE wrapper " if forwarded else
@@ -474,19 +513,27 @@ add_library(Unselected STATIC unused.c)
                        "Cannot convert product Unsupported: iOS XCFramework mappings require ordinary static")
         return
 
+    if distinct_binary:
+        cmake.write_text(cmake.read_text() + "\ntarget_link_libraries(Wrapper PRIVATE Second::Binary)\n")
+        too_many = work / "distinct-bundles-one-owner"
+        expect_failure(too_many, command("iphonesimulator", too_many),
+                       "--auto-xcframework found more than one imported XCFramework.")
+        print("PASS: automatic iOS XCFramework reuse rejects two direct imports on one product", flush=True)
+        return
     if multiple:
-        conflicting = bundle.parent / "OtherBinary.xcframework"
+        conflicting = bundle.parent / "Conflict" / bundle.name
         shutil.copytree(bundle, conflicting)
         cmake.write_text(cmake.read_text().replace(
             "target_link_libraries(Other PRIVATE XXHash::Binary)",
             "add_library(Second::Binary STATIC IMPORTED)\n"
             'set_target_properties(Second::Binary PROPERTIES IMPORTED_LOCATION '
-            '"${CMAKE_CURRENT_SOURCE_DIR}/Vendor/OtherBinary.xcframework" SYSTEM FALSE)\n'
+            '"${CMAKE_CURRENT_SOURCE_DIR}/Vendor/Conflict/XXHashBinary.xcframework" SYSTEM FALSE)\n'
             "target_link_libraries(Other PRIVATE Second::Binary)",
         ))
         conflict = work / "multiple-conflicting-bundles"
         expect_failure(conflict, command("iphonesimulator", conflict),
-                       "requires one shared existing iOS XCFramework")
+                       "Conflicting automatic iOS XCFramework imports for XXHashBinary")
+        print("PASS: automatic iOS XCFramework reuse rejects two bundles sharing a module name", flush=True)
         return
 
     if forwarded:
@@ -575,6 +622,8 @@ def main():
                               folder_location=True, auto_existing=True, multiple=True)
             verify_mapped_ios(work, source, args.bin.resolve(strict=True),
                               folder_location=True, auto_existing=True, multiple=True, all_products=True)
+            verify_mapped_ios(work, source, args.bin.resolve(strict=True),
+                              folder_location=True, auto_existing=True, multiple=True, distinct_binary=True)
         elif platform.system() == "Linux":
             verify(work / "linux", source, args.bin.resolve(strict=True))
         else:
