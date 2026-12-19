@@ -263,9 +263,10 @@ target_link_libraries(probe PRIVATE XXHash::Binary)
               f" File API link archive: {expect_in_api})", flush=True)
 
 
-def verify_mapped_ios(work, source, binary, *, nested=False, public_binary=False):
+def verify_mapped_ios(work, source, binary, *, nested=False, public_binary=False, folder_location=False):
     assert not public_binary or nested
-    suffix = "-public" if public_binary else "-graph" if nested else ""
+    assert not folder_location or public_binary
+    suffix = "-folder" if folder_location else "-public" if public_binary else "-graph" if nested else ""
     project = work / f"prebuilt-ios{suffix}"
     include = project / "include"
     include.mkdir(parents=True)
@@ -334,20 +335,30 @@ target_link_libraries(Wrapper PRIVATE XXHash::Binary)
     assert set(slices) == {"iphoneos", "iphonesimulator"}
     if not nested:
         probe_xcframework_location(work, bundle, slices, os.environ.copy())
+    if folder_location:
+        cmake.write_text(cmake.read_text().replace(
+            'IMPORTED_LOCATION "${CMAKE_CURRENT_SOURCE_DIR}/${XXHASH_ARCHIVE}" SYSTEM FALSE)\n'
+            'target_include_directories(XXHash::Binary INTERFACE\n'
+            '    "${CMAKE_CURRENT_SOURCE_DIR}/${XXHASH_HEADERS}")',
+            'IMPORTED_CONFIGURATIONS RELEASE\n'
+            '    IMPORTED_LOCATION_RELEASE "${CMAKE_CURRENT_SOURCE_DIR}/${XXHASH_ARCHIVE}" SYSTEM FALSE)',
+        ))
+        assert "target_include_directories(XXHash::Binary" not in cmake.read_text()
     mapping = work / f"ios-binary-map{suffix}.json"
     mapping.write_text(json.dumps({"XXHash::Binary": {"binaryTarget": {"path": relative}}}))
     env = {**os.environ, "CMAKE_GENERATOR": "Ninja"}
 
     def command(sdk, output, archive_sdk=None):
         archive, _ = slices[archive_sdk or sdk]
+        library = bundle if folder_location else archive
         _, headers = slices[sdk]
         headers_option = ["--export-dependency-headers"] if nested else []
+        cmake_headers = [] if folder_location else [f"-DXXHASH_HEADERS={headers.relative_to(project)}"]
         return [binary, project, "Wrapper", "--headers", "include", "--package-map", mapping,
                 *headers_option, "--stage-dir", output, "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_C_FLAGS_RELEASE=",
                 "-DCMAKE_SYSTEM_NAME=iOS", f"-DCMAKE_OSX_SYSROOT={sdk}",
                 "-DCMAKE_OSX_ARCHITECTURES=arm64", "-DCMAKE_OSX_DEPLOYMENT_TARGET=16.0",
-                f"-DXXHASH_ARCHIVE={archive.relative_to(project)}",
-                f"-DXXHASH_HEADERS={headers.relative_to(project)}"]
+                f"-DXXHASH_ARCHIVE={library.relative_to(project)}", *cmake_headers]
 
     for sdk in slices:
         client = work / f"mapped-{sdk}{suffix}"
@@ -369,7 +380,8 @@ target_link_libraries(Wrapper PRIVATE XXHash::Binary)
         triple = "arm64-apple-ios16.0" + ("-simulator" if sdk == "iphonesimulator" else "")
         options = ["--sdk", run("xcrun", "--sdk", sdk, "--show-sdk-path").strip(), "--triple", triple]
         exercise_consumer(client, sdk, options, public_binary=public_binary)
-        case = ("through public headers " if public_binary else
+        case = ("from a CMake folder import " if folder_location else
+                "through public headers " if public_binary else
                 "through a source target " if nested else "")
         print(f"PASS: mapped existing xxHash iOS XCFramework linked {case}for {sdk} in Debug and Release", flush=True)
 
@@ -406,6 +418,8 @@ def main():
             verify_mapped_ios(work, source, args.bin.resolve(strict=True))
             verify_mapped_ios(work, source, args.bin.resolve(strict=True), nested=True)
             verify_mapped_ios(work, source, args.bin.resolve(strict=True), nested=True, public_binary=True)
+            verify_mapped_ios(work, source, args.bin.resolve(strict=True),
+                              nested=True, public_binary=True, folder_location=True)
         elif platform.system() == "Linux":
             verify(work / "linux", source, args.bin.resolve(strict=True))
         else:
