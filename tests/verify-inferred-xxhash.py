@@ -496,6 +496,7 @@ add_library(Unselected STATIC unused.c)
         binary_options = ["--auto-xcframework"] if auto_existing else ["--package-map", mapping]
         products = (["Wrapper", "--headers", "include"] if wrapper_only else
                     [] if all_products else ["Wrapper", "Other"] if multiple else
+                    ["Wrapper"] if auto_prebuilt and auto_resources else
                     ["Wrapper", "--headers", "include"])
         resource_options = ["--resource", "settings.json", "--resource-dir", "assets"] if auto_resources else []
         prebuilt_options = (["--prebuilt-header", f"wrapper-definitions={prebuilt_header}"]
@@ -617,6 +618,13 @@ add_library(Unselected STATIC unused.c)
                 *command(sdk, header_as_resource), "--resource-extension", ".h", "--resource", prebuilt_header,
             ], "Runtime resource must not be a header or module map")
             print("PASS: combined runtime resources reject XCFramework overlap and prebuilt headers", flush=True)
+            (project / "extra-include").mkdir()
+            with cmake.open("a") as handle:
+                handle.write("target_include_directories(Wrapper PUBLIC extra-include)\n")
+            ambiguous = work / "auto-prebuilt-resources-ambiguous-headers"
+            expect_failure(ambiguous, command(sdk, ambiguous),
+                           "--auto-headers found multiple public include directories. Use an explicit header option.")
+            print("PASS: combined iOS conversion does not guess between public include directories", flush=True)
         else:
             print("PASS: inferred XCFramework prebuilt headers require an explicit utility mapping and a consumer include root",
                   flush=True)

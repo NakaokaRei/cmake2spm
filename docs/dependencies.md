@@ -284,13 +284,15 @@ of bare archives is not supported in this mode.
 For example, when `Wrapper` already links a local iOS XCFramework:
 
 ```sh
-cmake2spm . Wrapper --headers include --auto-xcframework \
+cmake2spm . Wrapper --auto-xcframework \
   --prebuilt-header wrapper-definitions=definitions/version.h \
   --resource-dir assets --stage-dir ../WrapperSPM \
   -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphoneos \
   -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=16.0
 ```
 
+One public include directory can be inferred from the CMake target;
+use `--headers DIR` to select it explicitly if the layout is ambiguous.
 Use the project’s existing iOS configure options if they differ. This
 example selects the device slice during conversion; it does not create or
 modify the XCFramework.
