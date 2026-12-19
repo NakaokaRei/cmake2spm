@@ -287,15 +287,18 @@ def verify_mapped_ios(work, source, binary, *, nested=False, public_binary=False
     assert not public_binary or nested
     assert not folder_location or public_binary or auto_existing
     auto_public = auto_existing and public_binary
+    auto_forward = auto_existing and forwarded
     assert not auto_public or (nested and not folder_location and not multiple)
-    assert not auto_existing or ((folder_location or auto_graph or auto_public) and
-                                 (not nested or auto_graph or auto_public) and not forwarded)
+    assert not auto_forward or (not nested and not folder_location and not multiple)
+    assert not auto_existing or ((folder_location or auto_graph or auto_public or auto_forward) and
+                                 (not nested or auto_graph or auto_public))
     assert not forwarded or not nested
     assert not multiple or auto_existing
     assert not all_products or multiple
     suffix = ("-distinct-binaries" if distinct_binary else "-all-products" if all_products else
               "-multiple" if multiple else "-auto-folder-graph" if auto_folder else "-auto-graph" if auto_graph else
-              "-auto-public" if auto_public else "-auto-existing" if auto_existing else
+              "-auto-public" if auto_public else "-auto-forward" if auto_forward else
+              "-auto-existing" if auto_existing else
               "-forwarded" if forwarded else "-folder" if folder_location else
               "-public" if public_binary else "-graph" if nested else "")
     project = work / f"prebuilt-ios{suffix}"
@@ -519,6 +522,7 @@ add_library(Unselected STATIC unused.c)
                 "from a folder import through a private source dependency without a package map " if auto_folder else
                 "through a private source dependency without a package map " if auto_graph else
                 "through public source and binary headers without a package map " if auto_public else
+                "through a PRIVATE INTERFACE wrapper without a package map " if auto_forward else
                 "from a CMake folder import without a package map " if auto_existing else
                 "through a PRIVATE INTERFACE wrapper " if forwarded else
                 "from a CMake folder import " if folder_location else
@@ -622,6 +626,9 @@ add_library(Unselected STATIC unused.c)
         expect_failure(public_wrapper, command("iphonesimulator", public_wrapper),
                        "Unsupported PRIVATE INTERFACE static forwarding")
         cmake.write_text(original)
+    if auto_forward:
+        print("PASS: automatic forwarding rejects a PUBLIC INTERFACE edge", flush=True)
+        return
     if not public_binary and not forwarded and not folder_location:
         mismatched = work / "mapped-wrong-slice"
         expect_failure(mismatched, command("iphonesimulator", mismatched, "iphoneos"),
@@ -708,6 +715,8 @@ def main():
                               auto_existing=True, nested=True, public_binary=True)
             verify_mapped_ios(work, source, args.bin.resolve(strict=True), folder_location=True,
                               auto_existing=True, nested=True, auto_graph=True)
+            verify_mapped_ios(work, source, args.bin.resolve(strict=True),
+                              auto_existing=True, forwarded=True)
         elif platform.system() == "Linux":
             verify(work / "linux", source, args.bin.resolve(strict=True))
         else:

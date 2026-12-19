@@ -153,8 +153,9 @@ Options parse(int argc, char **argv) {
          o.list_targets || o.executable ||
          (o.stage_dir.empty() && !o.print_manifest) || !o.package_map.empty() ||
          o.auto_fetchcontent || !o.fetchcontent_sources.empty() || o.private_interfaces ||
-         o.forward_private_interfaces || o.public_interface_headers ||
-         (o.export_dependency_headers && (auto_artifact || o.ios_device_and_simulator)) ||
+         o.public_interface_headers ||
+         ((o.export_dependency_headers || o.forward_private_interfaces) &&
+          (auto_artifact || o.ios_device_and_simulator)) ||
          o.system_zlib || o.system_sqlite3 || !o.extra_libraries.empty() ||
          !o.generated_sources.empty() || !o.generated_headers.empty() ||
          !o.prebuilt_headers.empty() || has_local_resources || !o.configured_resources.empty()))
