@@ -321,7 +321,10 @@ target_link_libraries(Wrapper PRIVATE XXHash::Binary)
         lower_headers.mkdir(parents=True)
         (lower_headers / "low.h").write_text("unsigned int low_hash(void);\n")
         (project / "low.c").write_text('#include <xxhash.h>\nunsigned int low_hash(void) { return XXH32("", 0, 0); }\n')
-        (project / "wrapper.c").write_text('#include "HashWrapper.h"\nunsigned int hash_empty(void) { return low_hash(); }\n')
+        private_include = '#include <low.h>\n' if auto_graph else ''
+        (project / "wrapper.c").write_text(
+            '#include "HashWrapper.h"\n' + private_include +
+            'unsigned int hash_empty(void) { return low_hash(); }\n')
         cmake = project / "CMakeLists.txt"
         original = cmake.read_text()
         cmake.write_text(original.replace(
