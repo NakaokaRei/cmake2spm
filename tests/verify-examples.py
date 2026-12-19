@@ -86,6 +86,16 @@ def verify(case, work, converter, manifest_only):
         print(f"PASS: {case} generated a readable SwiftPM manifest at {staged / 'Package.swift'}")
         return
 
+    if case == "c-adder":
+        # Exercise the README quick start against the real bundled CAdder input.
+        # Keep running the explicit conversion above for the independent consumer.
+        quick = work / "quick-start"
+        quick.mkdir()
+        output = quick / "CAdder"
+        run(converter, EXAMPLES / example, "--stage-dir", output)
+        run("swift", "build", "--package-path", output)
+        print("PASS: README CAdder quick start builds without targeting or header flags", flush=True)
+
     # Prove that the consumer needs neither CMake nor the raw archive it linked.
     (staged / "CMakeLists.txt").unlink()
     if case in MIXED_CASES:
