@@ -428,7 +428,7 @@ add_library(Unselected STATIC unused.c)
         mapping.write_text(json.dumps({"XXHash::Binary": {"binaryTarget": {"path": relative}}}))
     env = {**os.environ, "CMAKE_GENERATOR": "Ninja"}
 
-    def command(sdk, output, archive_sdk=None):
+    def command(sdk, output, archive_sdk=None, *, wrapper_only=False):
         archive, _ = slices[archive_sdk or sdk]
         library = bundle if folder_location else archive
         _, headers = slices[sdk]
@@ -437,7 +437,8 @@ add_library(Unselected STATIC unused.c)
             headers_option.append("--forward-private-interfaces")
         cmake_headers = [] if folder_location else [f"-DXXHASH_HEADERS={headers.relative_to(project)}"]
         binary_options = ["--auto-xcframework"] if auto_existing else ["--package-map", mapping]
-        products = ([] if all_products else ["Wrapper", "Other"] if multiple else
+        products = (["Wrapper", "--headers", "include"] if wrapper_only else
+                    [] if all_products else ["Wrapper", "Other"] if multiple else
                     ["Wrapper", "--headers", "include"])
         return [binary, project, *products, *binary_options,
                 *headers_option, "--stage-dir", output, "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_C_FLAGS_RELEASE=",
@@ -515,10 +516,35 @@ add_library(Unselected STATIC unused.c)
 
     if distinct_binary:
         cmake.write_text(cmake.read_text() + "\ntarget_link_libraries(Wrapper PRIVATE Second::Binary)\n")
-        too_many = work / "distinct-bundles-one-owner"
-        expect_failure(too_many, command("iphonesimulator", too_many),
-                       "--auto-xcframework found more than one imported XCFramework.")
-        print("PASS: automatic iOS XCFramework reuse rejects two direct imports on one product", flush=True)
+        (project / "wrapper.c").write_text(
+            '#include <xxhash.h>\n#include <second_binary.h>\n'
+            'unsigned int hash_empty(void) { return second_binary() == 73 ? XXH32("", 0, 0) : 0; }\n')
+        for sdk in slices:
+            client = work / f"two-binaries-one-product-{sdk}"
+            client.mkdir()
+            generated = client / "generated"
+            run(*command(sdk, generated, wrapper_only=True), env=env)
+            manifest = (generated / "Package.swift").read_text()
+            assert manifest.count(".binaryTarget(") == 2
+            assert ('dependencies: ["XXHashBinary", "SecondBinary"]' in manifest or
+                    'dependencies: ["SecondBinary", "XXHashBinary"]' in manifest)
+            assert '.library(name: "Other"' not in manifest
+            (generated / "CMakeLists.txt").unlink()
+            triple = "arm64-apple-ios16.0" + ("-simulator" if sdk == "iphonesimulator" else "")
+            options = ["--sdk", run("xcrun", "--sdk", sdk, "--show-sdk-path").strip(), "--triple", triple]
+            exercise_consumer(client, sdk, options)
+            print(f"PASS: one SwiftPM product linked two distinct existing XCFrameworks for {sdk} in Debug and Release",
+                  flush=True)
+        shutil.copyfile(fixture / "iphonesimulator" / "libsecond.a", project / "Bare.a")
+        cmake.write_text(cmake.read_text() +
+                         "\nadd_library(Bare::Binary STATIC IMPORTED)\n"
+                         'set_target_properties(Bare::Binary PROPERTIES IMPORTED_LOCATION '
+                         '"${CMAKE_CURRENT_SOURCE_DIR}/Bare.a" SYSTEM FALSE)\n'
+                         "target_link_libraries(Wrapper PRIVATE Bare::Binary)\n")
+        mixed = work / "existing-bundles-with-unresolved-static-import"
+        expect_failure(mixed, command("iphonesimulator", mixed, wrapper_only=True),
+                       "cannot mix existing iOS XCFrameworks with unresolved imported static libraries")
+        print("PASS: automatic iOS reuse rejects a bare archive mixed with existing XCFrameworks", flush=True)
         return
     if multiple:
         conflicting = bundle.parent / "Conflict" / bundle.name
