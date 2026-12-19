@@ -120,7 +120,53 @@ std::set<fs::path> validate_public_interface_exports(const std::vector<Json> &no
     return roots;
 }
 
-void convert(const Options &o) {
+// A File API archive inside an XCFramework is stronger evidence than a name
+// search: validate this precise folder/slice, then use normal named mapping.
+std::optional<std::pair<std::string, BinaryMapping>> infer_existing_ios_bundle(
+    const fs::path &root, const Json &owner, const fs::path &reply,
+    const std::map<std::string, Json> &abstract_entries) {
+    std::optional<std::pair<std::string, BinaryMapping>> result;
+    std::size_t imports = 0;
+    for (const auto &edge : owner.value("linkLibraries", Json::array())) {
+        const auto found = abstract_entries.find(edge.value("id", ""));
+        if (found == abstract_entries.end()) continue;
+        const auto imported = read_reply(reply_file(reply, found->second));
+        if (!imported.value("imported", false) || imported.value("type", "") != "STATIC_LIBRARY") continue;
+        ++imports;
+        const auto artifacts = imported.value("artifacts", Json::array());
+        if (artifacts.size() != 1) continue;
+        const fs::path archive = artifacts.front().at("path").get<std::string>();
+        if (!archive.is_absolute() || archive.extension() != ".a") continue;
+        fs::path bundle;
+        for (auto dir = archive.parent_path(); !dir.empty() && dir != dir.root_path();
+             dir = dir.parent_path()) {
+            if (dir.extension() != ".xcframework") continue;
+            if (!bundle.empty()) fail("An imported archive has multiple XCFramework parent directories.");
+            bundle = dir;
+        }
+        if (bundle.empty()) continue;
+        const auto name = imported.at("name").get<std::string>();
+        if (edge.contains("fragment") || !is_direct_link(owner, edge) ||
+            !within(root, bundle) || !within(bundle, archive) ||
+            archive != fs::weakly_canonical(archive) || !fs::is_regular_file(archive))
+            fail("An existing XCFramework requires a direct named import and a canonical local archive: " + name);
+        const auto relative = bundle.lexically_relative(root);
+        const auto module = bundle.stem().string();
+        if (!std::regex_match(module, std::regex("[A-Za-z][A-Za-z0-9_]*")) ||
+            !std::regex_match(name, std::regex("[A-Za-z0-9_.+-]+(::[A-Za-z0-9_.+-]+)*")))
+            fail("An existing XCFramework requires a valid module and CMake target name.");
+        for (const auto &part : relative)
+            if (part == "." || part == ".." || !std::regex_match(part.string(), std::regex("[A-Za-z0-9_. -]+")))
+                fail("An existing XCFramework requires a canonical package-relative path.");
+        if (result) fail("--auto-xcframework found more than one imported XCFramework.");
+        result = std::make_pair(name, BinaryMapping{module, relative, {}, {}, {}, {}});
+    }
+    if (result && imports != 1)
+        fail("--auto-xcframework only reuses a bundle for one directly linked imported static library.");
+    return result;
+}
+
+void convert(const Options &o, bool allow_existing_ios_bundle = true) {
     const auto root = fs::weakly_canonical(o.project);
     Strings target_excludes;
     std::vector<fs::path> folded_target_excludes;
@@ -293,17 +339,6 @@ void convert(const Options &o) {
     const bool auto_artifact = !o.artifact_triple.empty();
     const auto ios = (o.auto_xcframework || !binaries.empty())
         ? read_inferred_ios_destination(build_root) : std::nullopt;
-    const bool mapped_ios = ios.has_value() && !binaries.empty() && !o.auto_xcframework;
-    if (mapped_ios) {
-        if (binaries.size() != 1 || package_map || has_fetch ||
-            o.private_interfaces || o.public_interface_headers ||
-            !o.prebuilt_headers.empty() || !o.generated_headers.empty() ||
-            !o.generated_sources.empty() || resource_plan || o.executable || o.multiple_products)
-            fail("iOS binaryTarget mappings require one direct local imported archive in an ordinary static source graph.");
-        const auto &[key, binary] = *binaries.begin();
-        if (key.rfind("file:", 0) == 0 || !binary.url.empty() || !binary.archive_headers.empty())
-            fail("iOS binaryTarget mappings require a named CMake import and an existing local XCFramework.");
-    }
     VerifiedMacosToolchain toolchain;
     const auto binary_arch = ios ? std::string("arm64") :
         (binaries.empty() && !o.auto_xcframework ? std::string{} : macos_binary_architecture(build_root, &toolchain));
@@ -378,9 +413,30 @@ void convert(const Options &o) {
         if (entries.count(id) || !abstract_entries.emplace(id, entry).second)
             fail("Duplicate CMake target ID: " + id);
     }
+    bool reused_ios_bundle = false;
+    if (allow_existing_ios_bundle && ios && o.auto_xcframework) {
+        const auto owner = read_reply(reply_file(reply, entries.at(selected_id)));
+        if (auto existing = infer_existing_ios_bundle(root, owner, reply, abstract_entries)) {
+            reject_exclusion(root / existing->second.path, "inferred existing XCFramework");
+            // The named mapping checks the selected archive, module map and CMake include path.
+            binaries.emplace(std::move(existing->first), std::move(existing->second));
+            reused_ios_bundle = true;
+        }
+    }
+    const bool mapped_ios = ios.has_value() && !binaries.empty() && (!o.auto_xcframework || reused_ios_bundle);
+    if (mapped_ios) {
+        if (binaries.size() != 1 || package_map || has_fetch ||
+            o.private_interfaces || o.public_interface_headers ||
+            !o.prebuilt_headers.empty() || !o.generated_headers.empty() ||
+            !o.generated_sources.empty() || resource_plan || o.executable || o.multiple_products)
+            fail("iOS binaryTarget mappings require one direct local imported archive in an ordinary static source graph.");
+        const auto &[key, binary] = *binaries.begin();
+        if (key.rfind("file:", 0) == 0 || !binary.url.empty() || !binary.archive_headers.empty())
+            fail("iOS binaryTarget mappings require a named CMake import and an existing local XCFramework.");
+    }
     std::optional<InferredArchive> inferred_archive;
     std::string inferred_id, inferred_key;
-    if (o.auto_xcframework || auto_artifact) {
+    if ((o.auto_xcframework && !reused_ios_bundle) || auto_artifact) {
         const std::string opt = auto_artifact ? "--auto-artifactbundle" : "--auto-xcframework";
         if (cmake_root != root) fail(opt + " requires a top-level CMake project.");
         if (auto_artifact) require_native_linux_destination(build_root, o.artifact_triple);
@@ -1774,7 +1830,7 @@ void convert(const Options &o) {
     }
 }
 
-void convert_staged(Options options) {
+void convert_staged(Options options, bool allow_existing_ios_bundle = true) {
     const auto source = fs::canonical(options.project);
     options.cmake_source = relative_cmake_source(source, options.cmake_source).generic_string();
     const auto requested = fs::absolute(options.stage_dir).lexically_normal();
@@ -1786,7 +1842,7 @@ void convert_staged(Options options) {
     try {
         copy_checkout(source, staged, options.stage_excludes);
         options.project = staged;
-        convert(options);
+        convert(options, allow_existing_ios_bundle);
     } catch (...) {
         std::error_code ignored;
         fs::remove_all(staged, ignored);
@@ -1810,7 +1866,7 @@ void convert_dual_ios(Options options) {
         auto next = options;
         next.stage_dir = scratch.path / name;
         next.defines.push_back(std::string("CMAKE_OSX_SYSROOT=") + sdk);
-        convert_staged(next);
+        convert_staged(next, false);
         return next.stage_dir;
     };
     const auto device = configure("iphoneos", "device");

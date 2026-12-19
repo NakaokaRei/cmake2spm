@@ -264,11 +264,12 @@ target_link_libraries(probe PRIVATE XXHash::Binary)
 
 
 def verify_mapped_ios(work, source, binary, *, nested=False, public_binary=False,
-                      folder_location=False, forwarded=False):
+                      folder_location=False, forwarded=False, auto_existing=False):
     assert not public_binary or nested
-    assert not folder_location or public_binary
+    assert not folder_location or public_binary or auto_existing
+    assert not auto_existing or (folder_location and not nested and not forwarded)
     assert not forwarded or not nested
-    suffix = ("-forwarded" if forwarded else "-folder" if folder_location else
+    suffix = ("-auto-existing" if auto_existing else "-forwarded" if forwarded else "-folder" if folder_location else
               "-public" if public_binary else "-graph" if nested else "")
     project = work / f"prebuilt-ios{suffix}"
     include = project / "include"
@@ -336,7 +337,7 @@ target_link_libraries(Wrapper PRIVATE XXHash::Binary)
     }
     assert len(info["AvailableLibraries"]) == 2
     assert set(slices) == {"iphoneos", "iphonesimulator"}
-    if not nested and not forwarded:
+    if not nested and not forwarded and not folder_location:
         probe_xcframework_location(work, bundle, slices, os.environ.copy())
     cmake = project / "CMakeLists.txt"
     if forwarded:
@@ -356,7 +357,8 @@ target_link_libraries(Wrapper PRIVATE XXHash::Binary)
         ))
         assert "target_include_directories(XXHash::Binary" not in cmake.read_text()
     mapping = work / f"ios-binary-map{suffix}.json"
-    mapping.write_text(json.dumps({"XXHash::Binary": {"binaryTarget": {"path": relative}}}))
+    if not auto_existing:
+        mapping.write_text(json.dumps({"XXHash::Binary": {"binaryTarget": {"path": relative}}}))
     env = {**os.environ, "CMAKE_GENERATOR": "Ninja"}
 
     def command(sdk, output, archive_sdk=None):
@@ -367,7 +369,8 @@ target_link_libraries(Wrapper PRIVATE XXHash::Binary)
         if forwarded:
             headers_option.append("--forward-private-interfaces")
         cmake_headers = [] if folder_location else [f"-DXXHASH_HEADERS={headers.relative_to(project)}"]
-        return [binary, project, "Wrapper", "--headers", "include", "--package-map", mapping,
+        binary_options = ["--auto-xcframework"] if auto_existing else ["--package-map", mapping]
+        return [binary, project, "Wrapper", "--headers", "include", *binary_options,
                 *headers_option, "--stage-dir", output, "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_C_FLAGS_RELEASE=",
                 "-DCMAKE_SYSTEM_NAME=iOS", f"-DCMAKE_OSX_SYSROOT={sdk}",
                 "-DCMAKE_OSX_ARCHITECTURES=arm64", "-DCMAKE_OSX_DEPLOYMENT_TARGET=16.0",
@@ -383,6 +386,10 @@ target_link_libraries(Wrapper PRIVATE XXHash::Binary)
         assert f'.binaryTarget(name: "XXHashBinary", path: "{relative}")' in text
         assert 'dependencies: ["XXHashBinary"]' in text
         assert not forwarded or "XXHashInterface" not in text
+        if auto_existing:
+            assert not mapping.exists()
+            assert not (generated / "SwiftPMBinaryArtifacts").exists()
+            assert (generated / relative / "Info.plist").read_bytes() == (bundle / "Info.plist").read_bytes()
         if nested:
             assert 'dependencies: ["Lower"]' in text
             assert (generated / "SwiftPMHeaders/Lower/low.h").is_file()
@@ -394,7 +401,8 @@ target_link_libraries(Wrapper PRIVATE XXHash::Binary)
         triple = "arm64-apple-ios16.0" + ("-simulator" if sdk == "iphonesimulator" else "")
         options = ["--sdk", run("xcrun", "--sdk", sdk, "--show-sdk-path").strip(), "--triple", triple]
         exercise_consumer(client, sdk, options, public_binary=public_binary)
-        case = ("through a PRIVATE INTERFACE wrapper " if forwarded else
+        case = ("from a CMake folder import without a package map " if auto_existing else
+                "through a PRIVATE INTERFACE wrapper " if forwarded else
                 "from a CMake folder import " if folder_location else
                 "through public headers " if public_binary else
                 "through a source target " if nested else "")
@@ -417,7 +425,7 @@ target_link_libraries(Wrapper PRIVATE XXHash::Binary)
         expect_failure(public_wrapper, command("iphonesimulator", public_wrapper),
                        "Unsupported PRIVATE INTERFACE static forwarding")
         cmake.write_text(original)
-    if not public_binary and not forwarded:
+    if not public_binary and not forwarded and not folder_location:
         mismatched = work / "mapped-wrong-slice"
         expect_failure(mismatched, command("iphonesimulator", mismatched, "iphoneos"),
                        "CMake archive does not match the selected XCFramework slice")
@@ -426,17 +434,46 @@ target_link_libraries(Wrapper PRIVATE XXHash::Binary)
         _, wrong_headers = slices["iphoneos"]
         # This is a valid directory and contains matching ARM64 API headers,
         # but it must not be consumed for a Simulator conversion.
+        target = "Wrapper" if auto_existing else "Lower"
         cmake.write_text(original + '''
 if(DEFINED WRONG_SLICE_HEADERS)
-    target_compile_options(Lower PRIVATE "-I${CMAKE_CURRENT_SOURCE_DIR}/${WRONG_SLICE_HEADERS}")
+    target_compile_options(CMAKE_TARGET_PLACEHOLDER PRIVATE "-I${CMAKE_CURRENT_SOURCE_DIR}/${WRONG_SLICE_HEADERS}")
 endif()
-''')
-        wrong_include = work / "mapped-wrong-slice-header"
+'''.replace("CMAKE_TARGET_PLACEHOLDER", target))
+        wrong_include = work / f"mapped-wrong-slice-header{suffix}"
         expect_failure(wrong_include,
                        [*command("iphonesimulator", wrong_include),
                         f"-DWRONG_SLICE_HEADERS={wrong_headers.relative_to(project)}"],
                        "Unmapped compiler flags:")
         cmake.write_text(original)
+    if auto_existing:
+        outer = bundle.parent / "Outer.xcframework"
+        outer.mkdir()
+        inner = outer / bundle.name
+        shutil.copytree(bundle, inner)
+        ambiguous = work / "auto-ambiguous-existing-bundle"
+        archive, headers = slices["iphonesimulator"]
+        nested_archive = inner / archive.relative_to(bundle)
+        nested_headers = inner / headers.relative_to(bundle)
+        original = cmake.read_text()
+        # Point CMake straight at the archive so Xcode does not interpret the
+        # deliberately nested fixture before the converter can reject it.
+        cmake.write_text(original.replace(
+            'IMPORTED_CONFIGURATIONS RELEASE\n'
+            '    IMPORTED_LOCATION_RELEASE "${CMAKE_CURRENT_SOURCE_DIR}/${XXHASH_ARCHIVE}" SYSTEM FALSE)',
+            'IMPORTED_LOCATION "${CMAKE_CURRENT_SOURCE_DIR}/${XXHASH_ARCHIVE}" SYSTEM FALSE)\n'
+            'target_include_directories(XXHash::Binary INTERFACE\n'
+            '    "${CMAKE_CURRENT_SOURCE_DIR}/${XXHASH_HEADERS}")',
+        ))
+        alternate = [
+            f"-DXXHASH_ARCHIVE={nested_archive.relative_to(project)}"
+            if isinstance(arg, str) and arg.startswith("-DXXHASH_ARCHIVE=") else arg
+            for arg in command("iphonesimulator", ambiguous)
+        ]
+        expect_failure(ambiguous, [*alternate, f"-DXXHASH_HEADERS={nested_headers.relative_to(project)}"],
+                       "multiple XCFramework parent directories")
+        cmake.write_text(original)
+        shutil.rmtree(outer)
     missing_map = work / f"mapped-no-module{suffix}"
     (slices["iphonesimulator"][1] / "module.modulemap").unlink()
     expect_failure(missing_map, command("iphonesimulator", missing_map),
@@ -460,6 +497,8 @@ def main():
             verify_mapped_ios(work, source, args.bin.resolve(strict=True),
                               nested=True, public_binary=True, folder_location=True)
             verify_mapped_ios(work, source, args.bin.resolve(strict=True), forwarded=True)
+            verify_mapped_ios(work, source, args.bin.resolve(strict=True),
+                              folder_location=True, auto_existing=True)
         elif platform.system() == "Linux":
             verify(work / "linux", source, args.bin.resolve(strict=True))
         else:

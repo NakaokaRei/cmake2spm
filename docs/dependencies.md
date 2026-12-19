@@ -105,8 +105,9 @@ that use the binary's C API over a proven `PUBLIC` dependency path.
 Set the imported target's `IMPORTED_LOCATION` to the actual static archive,
 or to the XCFramework directory when CMake resolves it to a concrete static
 archive for the selected configuration. For example, a Release configuration
-may use `IMPORTED_LOCATION_RELEASE` to name the directory. Keep the
-`binaryTarget` entry in `--package-map` in both cases.
+may use `IMPORTED_LOCATION_RELEASE` to name the directory. Keep the entry in
+`--package-map` when using explicit mapping. A direct folder import also supports
+[automatic reuse without a map](#infer-a-local-xcframework-without-a-package-map).
 The selected XCFramework slice must ship `Headers/module.modulemap`. The
 converter checks the archive's platform, architecture, minimum version and
 byte-for-byte identity with the selected slice. It emits the local
@@ -181,8 +182,7 @@ that normalize to the same SwiftPM name still fail.
 Pass `--auto-xcframework` with `--stage-dir` (or `--print-manifest`) to opt in.
 This experimental mode requires CMake 4.5+, Apple Silicon with Xcode to stage
 the bundle, and a selected static source library with one direct PRIVATE
-imported static archive.
-CMake must expose one public HEADERS file set and a canonical project-local archive
+imported static archive. To package a bare archive, CMake must expose one public HEADERS file set and a canonical project-local archive
 for the selected configuration. The archive's header root must contain an explicit
 `module.modulemap` that names exactly those headers. The converter copies only those
 declared headers into the XCFramework, without rewriting the archive.
@@ -211,6 +211,14 @@ the SDK and architecture that CMake used, verifies the archive's platform and
 minimum OS, and emits the CMake deployment minimum in `Package.swift`. This
 iOS mode supports one static source target and its imported static archive;
 custom toolchains and extra source targets are not supported.
+
+For an existing local iOS XCFramework, use the same single-SDK command. If
+CMake resolves a direct named `STATIC IMPORTED` target to an archive inside one
+project-local XCFramework, the converter reuses that bundle rather than creating
+another one. The selected slice must supply `Headers/module.modulemap`, and the
+archive, SDK, architecture and include path must all match. The bare archive's
+CMake HEADERS file set is not required for reuse. The converter preserves all
+existing slices; this invocation verifies only the configured destination.
 
 To put both arm64 slices in one XCFramework, add `--ios-device-and-simulator`
 instead of passing `CMAKE_SYSTEM_NAME`, `CMAKE_OSX_SYSROOT`, or
