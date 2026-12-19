@@ -276,8 +276,24 @@ A selected static library can also use `--prebuilt-header UTILITY=HEADER`
 when reusing an existing local iOS XCFramework. The header must already
 be in the source tree and in the utility's direct consumer's include
 paths. cmake2spm verifies the order-only dependency and does not run the
-utility. Automatic repackaging of bare archives and combining these headers
-with runtime resources are not supported in this mode.
+utility. The same selected library may use `--resource` or `--resource-dir`
+to add runtime data to the separate `<Module>Resources` product. The files
+must be distinct from headers and binary artifacts. Automatic repackaging
+of bare archives is not supported in this mode.
+
+For example, when `Wrapper` already links a local iOS XCFramework:
+
+```sh
+cmake2spm . Wrapper --headers include --auto-xcframework \
+  --prebuilt-header wrapper-definitions=definitions/version.h \
+  --resource-dir assets --stage-dir ../WrapperSPM \
+  -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphoneos \
+  -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=16.0
+```
+
+Use the project’s existing iOS configure options if they differ. This
+example selects the device slice during conversion; it does not create or
+modify the XCFramework.
 
 Omit `Reader Writer` to discover the project-owned CMake libraries and
 executables. With `--auto-xcframework`, this currently requires every
