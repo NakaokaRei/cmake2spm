@@ -432,7 +432,7 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true) {
         }
     }
     if (o.multiple_products && o.auto_xcframework && !reused_ios_bundle)
-        fail("--auto-xcframework with a product list requires one existing iOS XCFramework directly linked by a selected product.");
+        fail("--auto-xcframework with product selection or discovery requires one existing iOS XCFramework directly linked by a selected product.");
     const bool mapped_ios = ios.has_value() && !binaries.empty() && (!o.auto_xcframework || reused_ios_bundle);
     if (mapped_ios) {
         if (binaries.size() != 1 || package_map || has_fetch ||

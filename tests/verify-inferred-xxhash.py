@@ -106,7 +106,8 @@ target_link_libraries(Wrapper PRIVATE XXHash::Binary)
     print(f'PASS: xxHash v0.8.3 {result} for {sdk or "native GNU/Linux"} in Debug and Release', flush=True)
 
 
-def exercise_consumer(work, sdk, options, *, public_binary=False, multiple=False):
+def exercise_consumer(work, sdk, options, *, public_binary=False, multiple=False,
+                      all_products=False):
     ios = sdk in ("iphoneos", "iphonesimulator")
     consumer = work / "consumer"
     src = consumer / "Sources/Smoke"
@@ -114,6 +115,8 @@ def exercise_consumer(work, sdk, options, *, public_binary=False, multiple=False
     platforms = ('platforms: [.iOS("16.0")], ' if ios else
                  'platforms: [.macOS("13.0")], ' if sdk == "macosx" else "")
     extra_product = ', .product(name: "Other", package: "generated")' if multiple else ""
+    if all_products:
+        extra_product += ', .product(name: "Unselected", package: "generated")'
     (consumer / "Package.swift").write_text(f"""// swift-tools-version: 6.2
 import PackageDescription
 let package = Package(name: "Smoke", {platforms}dependencies: [.package(path: "../generated")],
@@ -124,6 +127,9 @@ let package = Package(name: "Smoke", {platforms}dependencies: [.package(path: ".
             else 'precondition(hash_empty() == 0x02CC5D05)')
     extra_import = "import Other\n" if multiple else ""
     extra_call = "precondition(other_hash() == 0x02CC5D05)\n" if multiple else ""
+    if all_products:
+        extra_import += "import Unselected\n"
+        extra_call += "precondition(unused_value() == 42)\n"
     (src / "main.swift").write_text(f'import Wrapper\n{extra_import}{call}\n{extra_call}print("xxHash OK")\n')
     shim = work / "no-cmake" / "cmake"
     shim.parent.mkdir()
@@ -267,13 +273,16 @@ target_link_libraries(probe PRIVATE XXHash::Binary)
 
 
 def verify_mapped_ios(work, source, binary, *, nested=False, public_binary=False,
-                      folder_location=False, forwarded=False, auto_existing=False, multiple=False):
+                      folder_location=False, forwarded=False, auto_existing=False, multiple=False,
+                      all_products=False):
     assert not public_binary or nested
     assert not folder_location or public_binary or auto_existing
     assert not auto_existing or (folder_location and not nested and not forwarded)
     assert not forwarded or not nested
     assert not multiple or auto_existing
-    suffix = ("-multiple" if multiple else "-auto-existing" if auto_existing else
+    assert not all_products or multiple
+    suffix = ("-all-products" if all_products else "-multiple" if multiple else
+              "-auto-existing" if auto_existing else
               "-forwarded" if forwarded else "-folder" if folder_location else
               "-public" if public_binary else "-graph" if nested else "")
     project = work / f"prebuilt-ios{suffix}"
@@ -374,6 +383,13 @@ target_include_directories(Other PUBLIC other/include)
 target_link_libraries(Other PRIVATE XXHash::Binary)
 add_library(Unselected STATIC unused.c)
 ''')
+    if all_products:
+        plain_headers = project / "plain" / "include"
+        plain_headers.mkdir(parents=True)
+        (plain_headers / "Plain.h").write_text("int unused_value(void);\n")
+        (project / "unused.c").write_text('#include "Plain.h"\nint unused_value(void) { return 42; }\n')
+        cmake.write_text(cmake.read_text() +
+                         "target_include_directories(Unselected PUBLIC plain/include)\n")
     mapping = work / f"ios-binary-map{suffix}.json"
     if not auto_existing:
         mapping.write_text(json.dumps({"XXHash::Binary": {"binaryTarget": {"path": relative}}}))
@@ -388,7 +404,8 @@ add_library(Unselected STATIC unused.c)
             headers_option.append("--forward-private-interfaces")
         cmake_headers = [] if folder_location else [f"-DXXHASH_HEADERS={headers.relative_to(project)}"]
         binary_options = ["--auto-xcframework"] if auto_existing else ["--package-map", mapping]
-        products = ["Wrapper", "Other"] if multiple else ["Wrapper", "--headers", "include"]
+        products = ([] if all_products else ["Wrapper", "Other"] if multiple else
+                    ["Wrapper", "--headers", "include"])
         return [binary, project, *products, *binary_options,
                 *headers_option, "--stage-dir", output, "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_C_FLAGS_RELEASE=",
                 "-DCMAKE_SYSTEM_NAME=iOS", f"-DCMAKE_OSX_SYSROOT={sdk}",
@@ -409,7 +426,11 @@ add_library(Unselected STATIC unused.c)
             assert text.count('.binaryTarget(name: "XXHashBinary"') == 1
             assert text.count('dependencies: ["XXHashBinary"]') == 2
             assert '.library(name: "Other", targets: ["Other"])' in text
-            assert "Unselected" not in text
+            if all_products:
+                assert '.library(name: "Unselected", targets: ["Unselected"])' in text
+                assert text.count('"unused.c"') == 1
+            else:
+                assert "Unselected" not in text
         if auto_existing:
             assert not mapping.exists()
             assert not (generated / "SwiftPMBinaryArtifacts").exists()
@@ -424,8 +445,10 @@ add_library(Unselected STATIC unused.c)
         (generated / "CMakeLists.txt").unlink()
         triple = "arm64-apple-ios16.0" + ("-simulator" if sdk == "iphonesimulator" else "")
         options = ["--sdk", run("xcrun", "--sdk", sdk, "--show-sdk-path").strip(), "--triple", triple]
-        exercise_consumer(client, sdk, options, public_binary=public_binary, multiple=multiple)
-        case = ("through two products sharing one binary without a package map " if multiple else
+        exercise_consumer(client, sdk, options, public_binary=public_binary, multiple=multiple,
+                          all_products=all_products)
+        case = ("through automatically discovered products sharing one binary without a package map "
+                if all_products else "through two products sharing one binary without a package map " if multiple else
                 "from a CMake folder import without a package map " if auto_existing else
                 "through a PRIVATE INTERFACE wrapper " if forwarded else
                 "from a CMake folder import " if folder_location else
@@ -441,6 +464,15 @@ add_library(Unselected STATIC unused.c)
                                 env=env, check=False)
         assert result.returncode != 0 and diagnostic in result.stdout, result.stdout
         assert not (output / "Package.swift").exists()
+
+    if all_products:
+        # Product discovery must not ignore a found but unsupported executable.
+        cmake.write_text(cmake.read_text() + '\nadd_executable(Unsupported unsupported.c)\n')
+        (project / "unsupported.c").write_text("int main(void) { return 0; }\n")
+        unsupported = work / "auto-all-with-unsupported-executable"
+        expect_failure(unsupported, command("iphonesimulator", unsupported),
+                       "Cannot convert product Unsupported: iOS XCFramework mappings require ordinary static")
+        return
 
     if multiple:
         conflicting = bundle.parent / "OtherBinary.xcframework"
@@ -541,6 +573,8 @@ def main():
                               folder_location=True, auto_existing=True)
             verify_mapped_ios(work, source, args.bin.resolve(strict=True),
                               folder_location=True, auto_existing=True, multiple=True)
+            verify_mapped_ios(work, source, args.bin.resolve(strict=True),
+                              folder_location=True, auto_existing=True, multiple=True, all_products=True)
         elif platform.system() == "Linux":
             verify(work / "linux", source, args.bin.resolve(strict=True))
         else:
