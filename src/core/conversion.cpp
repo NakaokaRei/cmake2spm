@@ -295,7 +295,7 @@ void convert(const Options &o) {
         ? read_inferred_ios_destination(build_root) : std::nullopt;
     const bool mapped_ios = ios.has_value() && !binaries.empty() && !o.auto_xcframework;
     if (mapped_ios) {
-        if (binaries.size() != 1 || package_map || has_fetch || o.forward_private_interfaces ||
+        if (binaries.size() != 1 || package_map || has_fetch ||
             o.private_interfaces || o.public_interface_headers ||
             !o.prebuilt_headers.empty() || !o.generated_headers.empty() ||
             !o.generated_sources.empty() || resource_plan || o.executable || o.multiple_products)
@@ -809,11 +809,15 @@ void convert(const Options &o) {
                     public_compile.begin(), public_compile.end(), [&](const Json &edge) {
                         return edge.value("id", "") == dependency_id;
                     });
-                if (imported.at("type") != "STATIC_LIBRARY" || forwarded ||
-                    !one_edge_at("compileDependencies", dependency_id, site) ||
-                    !one_edge_at("interfaceLinkLibraries", dependency_id, site) ||
-                    (has_public_compile_edge && !publishes_binary_headers(dependency_id, site)))
-                    fail("iOS binaryTarget mappings require a proven direct PRIVATE or PUBLIC static import: " + name);
+                const bool direct_import =
+                    one_edge_at("compileDependencies", dependency_id, site) &&
+                    one_edge_at("interfaceLinkLibraries", dependency_id, site) &&
+                    (!has_public_compile_edge || publishes_binary_headers(dependency_id, site));
+                // Forwarded links are proved by the PRIVATE INTERFACE classifier.
+                // In this mode require an explicit include path from the leaf.
+                if (imported.at("type") != "STATIC_LIBRARY" ||
+                    (forwarded ? !populated(imported, "interfaceIncludes") : !direct_import))
+                    fail("iOS binaryTarget mapping requires a proven static import with supported headers: " + name);
                 verify_thin_apple_archive(archive, apple_platform, ios->minimum);
                 const auto module_map = slice->second.headers / "module.modulemap";
                 if (slice->second.headers.empty() || !fs::is_regular_file(module_map) ||
@@ -930,6 +934,7 @@ void convert(const Options &o) {
                                 if (links.size() != 1 || !is_direct_link(imported, links.front()))
                                     reject();
                                 if (links.front().contains("fragment") && !links.front().contains("id")) {
+                                    if (mapped_ios) reject();
                                     const fs::path archive = links.front().at("fragment").get<std::string>();
                                     const auto raw = raw_binary_paths.find(archive);
                                     const auto includes = imported.value("interfaceIncludes", Json::array());
@@ -967,7 +972,7 @@ void convert(const Options &o) {
                                     processed_forwarder = true;
                                     continue;
                                 }
-                                if (!entries.count(leaf)) reject();
+                                if (mapped_ios || !entries.count(leaf)) reject();
                                 const auto actual = read_reply(reply_file(reply, entries.at(leaf)));
                                 const auto &paths = actual.at("paths");
                                 const auto owner = fs::weakly_canonical(cmake_root / paths.at("source").get<std::string>());

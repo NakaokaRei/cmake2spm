@@ -114,9 +114,16 @@ byte-for-byte identity with the selected slice. It emits the local
 is preserved; only the configured destination is verified by that conversion.
 Run conversion for each destination you need to verify.
 
+With `--forward-private-interfaces`, an ordinary static source library may
+instead link one project-owned `INTERFACE` wrapper `PRIVATE`. That wrapper
+must forward exactly one named local `STATIC IMPORTED` target with explicit
+include directories for the selected slice's `Headers`. The archive and
+module map checks above still apply. SwiftPM links the binary target directly;
+no SwiftPM target is emitted for the wrapper.
+
 This mode does not package a new XCFramework. Raw archive mappings, remote
-binary targets, custom toolchains, forwarded binary links, and
-combining this mode with resource or generated-source staging are not supported.
+binary targets, custom toolchains, other wrapper shapes (including `PUBLIC`
+wrappers), and resource or generated-source staging are not supported.
 
 To emit a remote binary target on macOS, add `url` (an HTTPS ZIP URL), `checksum`
 (the ZIP's SHA256), and `verificationZip` (a local copy of that ZIP, relative

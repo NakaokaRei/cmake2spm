@@ -263,10 +263,13 @@ target_link_libraries(probe PRIVATE XXHash::Binary)
               f" File API link archive: {expect_in_api})", flush=True)
 
 
-def verify_mapped_ios(work, source, binary, *, nested=False, public_binary=False, folder_location=False):
+def verify_mapped_ios(work, source, binary, *, nested=False, public_binary=False,
+                      folder_location=False, forwarded=False):
     assert not public_binary or nested
     assert not folder_location or public_binary
-    suffix = "-folder" if folder_location else "-public" if public_binary else "-graph" if nested else ""
+    assert not forwarded or not nested
+    suffix = ("-forwarded" if forwarded else "-folder" if folder_location else
+              "-public" if public_binary else "-graph" if nested else "")
     project = work / f"prebuilt-ios{suffix}"
     include = project / "include"
     include.mkdir(parents=True)
@@ -333,8 +336,16 @@ target_link_libraries(Wrapper PRIVATE XXHash::Binary)
     }
     assert len(info["AvailableLibraries"]) == 2
     assert set(slices) == {"iphoneos", "iphonesimulator"}
-    if not nested:
+    if not nested and not forwarded:
         probe_xcframework_location(work, bundle, slices, os.environ.copy())
+    cmake = project / "CMakeLists.txt"
+    if forwarded:
+        cmake.write_text(cmake.read_text().replace(
+            "target_link_libraries(Wrapper PRIVATE XXHash::Binary)",
+            "add_library(XXHashInterface INTERFACE)\n"
+            "target_link_libraries(XXHashInterface INTERFACE XXHash::Binary)\n"
+            "target_link_libraries(Wrapper PRIVATE XXHashInterface)",
+        ))
     if folder_location:
         cmake.write_text(cmake.read_text().replace(
             'IMPORTED_LOCATION "${CMAKE_CURRENT_SOURCE_DIR}/${XXHASH_ARCHIVE}" SYSTEM FALSE)\n'
@@ -353,6 +364,8 @@ target_link_libraries(Wrapper PRIVATE XXHash::Binary)
         library = bundle if folder_location else archive
         _, headers = slices[sdk]
         headers_option = ["--export-dependency-headers"] if nested else []
+        if forwarded:
+            headers_option.append("--forward-private-interfaces")
         cmake_headers = [] if folder_location else [f"-DXXHASH_HEADERS={headers.relative_to(project)}"]
         return [binary, project, "Wrapper", "--headers", "include", "--package-map", mapping,
                 *headers_option, "--stage-dir", output, "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_C_FLAGS_RELEASE=",
@@ -369,6 +382,7 @@ target_link_libraries(Wrapper PRIVATE XXHash::Binary)
         assert '.iOS("16.0")' in text
         assert f'.binaryTarget(name: "XXHashBinary", path: "{relative}")' in text
         assert 'dependencies: ["XXHashBinary"]' in text
+        assert not forwarded or "XXHashInterface" not in text
         if nested:
             assert 'dependencies: ["Lower"]' in text
             assert (generated / "SwiftPMHeaders/Lower/low.h").is_file()
@@ -380,7 +394,8 @@ target_link_libraries(Wrapper PRIVATE XXHash::Binary)
         triple = "arm64-apple-ios16.0" + ("-simulator" if sdk == "iphonesimulator" else "")
         options = ["--sdk", run("xcrun", "--sdk", sdk, "--show-sdk-path").strip(), "--triple", triple]
         exercise_consumer(client, sdk, options, public_binary=public_binary)
-        case = ("from a CMake folder import " if folder_location else
+        case = ("through a PRIVATE INTERFACE wrapper " if forwarded else
+                "from a CMake folder import " if folder_location else
                 "through public headers " if public_binary else
                 "through a source target " if nested else "")
         print(f"PASS: mapped existing xxHash iOS XCFramework linked {case}for {sdk} in Debug and Release", flush=True)
@@ -394,7 +409,15 @@ target_link_libraries(Wrapper PRIVATE XXHash::Binary)
         assert result.returncode != 0 and diagnostic in result.stdout, result.stdout
         assert not (output / "Package.swift").exists()
 
-    if not public_binary:
+    if forwarded:
+        original = cmake.read_text()
+        cmake.write_text(original.replace("Wrapper PRIVATE XXHashInterface",
+                                          "Wrapper PUBLIC XXHashInterface"))
+        public_wrapper = work / "forwarded-public-wrapper"
+        expect_failure(public_wrapper, command("iphonesimulator", public_wrapper),
+                       "Unsupported PRIVATE INTERFACE static forwarding")
+        cmake.write_text(original)
+    if not public_binary and not forwarded:
         mismatched = work / "mapped-wrong-slice"
         expect_failure(mismatched, command("iphonesimulator", mismatched, "iphoneos"),
                        "CMake archive does not match the selected XCFramework slice")
@@ -436,6 +459,7 @@ def main():
             verify_mapped_ios(work, source, args.bin.resolve(strict=True), nested=True, public_binary=True)
             verify_mapped_ios(work, source, args.bin.resolve(strict=True),
                               nested=True, public_binary=True, folder_location=True)
+            verify_mapped_ios(work, source, args.bin.resolve(strict=True), forwarded=True)
         elif platform.system() == "Linux":
             verify(work / "linux", source, args.bin.resolve(strict=True))
         else:
