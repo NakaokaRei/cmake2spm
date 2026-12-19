@@ -121,11 +121,12 @@ std::set<fs::path> validate_public_interface_exports(const std::vector<Json> &no
 }
 
 // A File API archive inside an XCFramework is stronger evidence than a name
-// search: validate this precise folder/slice, then use normal named mapping.
-std::optional<std::pair<std::string, BinaryMapping>> infer_existing_ios_bundle(
+// search: validate each precise folder and slice before named mapping.
+std::vector<std::pair<std::string, BinaryMapping>> infer_existing_ios_bundles(
     const fs::path &root, const Json &owner, const fs::path &reply,
     const std::map<std::string, Json> &abstract_entries) {
-    std::optional<std::pair<std::string, BinaryMapping>> result;
+    std::vector<std::pair<std::string, BinaryMapping>> result;
+    std::set<std::string> observed_imports;
     std::size_t imports = 0;
     for (const auto &edge : owner.value("linkLibraries", Json::array())) {
         const auto found = abstract_entries.find(edge.value("id", ""));
@@ -158,11 +159,12 @@ std::optional<std::pair<std::string, BinaryMapping>> infer_existing_ios_bundle(
         for (const auto &part : relative)
             if (part == "." || part == ".." || !std::regex_match(part.string(), std::regex("[A-Za-z0-9_. -]+")))
                 fail("An existing XCFramework requires a canonical package-relative path.");
-        if (result) fail("--auto-xcframework found more than one imported XCFramework.");
-        result = std::make_pair(name, BinaryMapping{module, relative, {}, {}, {}, {}});
+        if (!observed_imports.insert(name).second)
+            fail("An existing XCFramework has a repeated direct CMake link: " + name);
+        result.emplace_back(name, BinaryMapping{module, relative, {}, {}, {}, {}});
     }
-    if (result && imports != 1)
-        fail("--auto-xcframework only reuses a bundle for one directly linked imported static library.");
+    if (!result.empty() && imports != result.size())
+        fail("--auto-xcframework cannot mix existing iOS XCFrameworks with unresolved imported static libraries.");
     return result;
 }
 
@@ -418,28 +420,27 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true) {
         std::map<fs::path, std::string> import_by_bundle, import_by_module;
         Strings owners{selected_id};
         if (o.multiple_products) owners.assign(selected_products.begin(), selected_products.end());
+        auto bind_import = [&](auto &identities, const fs::path &key, const std::string &name) {
+            const auto [found, inserted] = identities.emplace(portable_key(key), name);
+            if (!inserted && found->second != name)
+                fail("Conflicting automatic iOS XCFramework imports for " + key.generic_string());
+        };
         for (const auto &id : owners) {
             const auto owner = read_reply(reply_file(reply, entries.at(id)));
-            auto existing = infer_existing_ios_bundle(root, owner, reply, abstract_entries);
-            if (!existing) continue;
-            const auto &[name, binary] = *existing;
-            reject_exclusion(root / binary.path, "inferred existing XCFramework");
-            auto bind_import = [&](auto &identities, const fs::path &key) {
-                const auto [found, inserted] = identities.emplace(portable_key(key), name);
-                if (!inserted && found->second != name)
-                    fail("Conflicting automatic iOS XCFramework imports for " + key.generic_string());
-            };
-            bind_import(import_by_bundle, binary.path);
-            bind_import(import_by_module, fs::path(binary.name));
-            // The named mapping checks each selected archive, module map and include path.
-            const auto [found, inserted] = binaries.emplace(name, binary);
-            if (!inserted && found->second.path != binary.path)
-                fail("CMake import refers to more than one iOS XCFramework: " + name);
-            reused_ios_bundle = true;
+            for (const auto &[name, binary] : infer_existing_ios_bundles(root, owner, reply, abstract_entries)) {
+                reject_exclusion(root / binary.path, "inferred existing XCFramework");
+                bind_import(import_by_bundle, binary.path, name);
+                bind_import(import_by_module, fs::path(binary.name), name);
+                // The named mapping checks each selected archive, module map and include path.
+                const auto [found, inserted] = binaries.emplace(name, binary);
+                if (!inserted && found->second.path != binary.path)
+                    fail("CMake import refers to more than one iOS XCFramework: " + name);
+                reused_ios_bundle = true;
+            }
         }
     }
     if (o.multiple_products && o.auto_xcframework && !reused_ios_bundle)
-        fail("--auto-xcframework with product selection or discovery requires one existing iOS XCFramework directly linked by a selected product.");
+        fail("--auto-xcframework with product selection or discovery requires at least one existing iOS XCFramework directly linked by a selected product.");
     const bool mapped_ios = ios.has_value() && !binaries.empty() && (!o.auto_xcframework || reused_ios_bundle);
     if (mapped_ios) {
         if ((!reused_ios_bundle && binaries.size() != 1) || package_map || has_fetch ||
@@ -614,7 +615,7 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true) {
         if (o.multiple_products || id != selected_id)
             std::replace(result.name.begin(), result.name.end(), '-', '_');
         auto comparable_name = result.name;
-        if (o.multiple_products)
+        if (o.multiple_products || reused_ios_bundle)
             std::transform(comparable_name.begin(), comparable_name.end(), comparable_name.begin(),
                            [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
         if (!std::regex_match(result.name, std::regex("[A-Za-z][A-Za-z0-9_]*")) ||
@@ -940,7 +941,7 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true) {
             }
             const auto [used, inserted] = used_binaries.emplace(name, dependency_id);
             auto comparable_binary_name = binary.name;
-            if (o.multiple_products)
+            if (o.multiple_products || reused_ios_bundle)
                 std::transform(comparable_binary_name.begin(), comparable_binary_name.end(),
                                comparable_binary_name.begin(),
                                [](unsigned char c) { return static_cast<char>(std::tolower(c)); });

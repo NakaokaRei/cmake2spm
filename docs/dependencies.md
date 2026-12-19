@@ -233,9 +233,11 @@ CMAKE_GENERATOR=Ninja cmake2spm . Reader Writer --auto-xcframework \
 If two products directly link the same named local import, the manifest uses
 one SwiftPM binary target. If different products directly link different local
 XCFrameworks, each bundle gets its own binary target, and only the source
-targets that need it depend on it. Each product can directly link at most one
-such import. Bundle paths and module names must not collide, including when
-compared without regard to case. This mode does not pack bare archives.
+targets that need it depend on it. A static product can directly link multiple
+existing bundles if every imported static library resolves to a verified local
+XCFramework. Bundle paths and module names must not collide, including when
+compared without regard to case. This mode does not pack bare archives or mix
+them with existing bundles.
 
 Omit `Reader Writer` to discover the project-owned CMake libraries and
 executables. With `--auto-xcframework`, this currently requires every
