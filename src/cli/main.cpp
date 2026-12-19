@@ -124,7 +124,8 @@ Options parse(int argc, char **argv) {
     // Per-target staging options need a single-library conversion even
     // when the public include directory is inferred rather than supplied.
     if (o.auto_xcframework && !o.ios_device_and_simulator && !o.executable &&
-        positional.size() == 2 && (has_local_resources || !o.prebuilt_headers.empty()) &&
+        positional.size() == 2 &&
+        (has_local_resources || !o.configured_resources.empty() || !o.prebuilt_headers.empty()) &&
         o.headers.empty() && o.header.empty() && o.exported_headers.empty())
         o.auto_headers = true;
     const int header_modes = o.auto_headers + !o.headers.empty() + !o.header.empty() + !o.exported_headers.empty();
@@ -165,9 +166,8 @@ Options parse(int argc, char **argv) {
           (auto_artifact || o.ios_device_and_simulator)) ||
          o.system_zlib || o.system_sqlite3 || !o.extra_libraries.empty() ||
          !o.generated_sources.empty() || !o.generated_headers.empty() ||
-         ((!o.prebuilt_headers.empty() || has_local_resources) &&
-          (auto_artifact || o.ios_device_and_simulator)) ||
-         !o.configured_resources.empty()))
+         ((!o.prebuilt_headers.empty() || has_local_resources || !o.configured_resources.empty()) &&
+          (auto_artifact || o.ios_device_and_simulator))))
         fail(std::string(auto_artifact ? "--auto-artifactbundle" : "--auto-xcframework") +
              " requires one staged local static library without other mapping modes.");
     if (o.list_targets) {
