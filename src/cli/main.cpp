@@ -144,8 +144,13 @@ Options parse(int argc, char **argv) {
 #if !defined(__linux__)
     if (auto_artifact) fail("--auto-artifactbundle requires Linux.");
 #endif
+    // With inferred headers, an explicit product list may reuse a single
+    // existing iOS XCFramework. Packaging a bare archive stays single-target.
+    const bool auto_existing_products = o.auto_xcframework && !o.ios_device_and_simulator &&
+        positional.size() >= 2 && header_modes == 0;
     if ((o.auto_xcframework || auto_artifact) &&
-        (positional.size() != 2 || o.list_targets || o.executable || header_modes != 1 ||
+        ((!auto_existing_products && (positional.size() != 2 || header_modes != 1)) ||
+         o.list_targets || o.executable ||
          (o.stage_dir.empty() && !o.print_manifest) || !o.package_map.empty() ||
          o.auto_fetchcontent || !o.fetchcontent_sources.empty() || o.private_interfaces ||
          o.forward_private_interfaces || o.public_interface_headers || o.export_dependency_headers ||

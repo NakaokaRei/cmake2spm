@@ -415,20 +415,31 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true) {
     }
     bool reused_ios_bundle = false;
     if (allow_existing_ios_bundle && ios && o.auto_xcframework) {
-        const auto owner = read_reply(reply_file(reply, entries.at(selected_id)));
-        if (auto existing = infer_existing_ios_bundle(root, owner, reply, abstract_entries)) {
-            reject_exclusion(root / existing->second.path, "inferred existing XCFramework");
+        Strings owners{selected_id};
+        if (o.multiple_products) owners.assign(selected_products.begin(), selected_products.end());
+        for (const auto &id : owners) {
+            const auto owner = read_reply(reply_file(reply, entries.at(id)));
+            auto existing = infer_existing_ios_bundle(root, owner, reply, abstract_entries);
+            if (!existing) continue;
+            const auto &[name, binary] = *existing;
+            reject_exclusion(root / binary.path, "inferred existing XCFramework");
+            if (!binaries.empty() && (binaries.begin()->first != name ||
+                                      binaries.begin()->second.path != binary.path))
+                fail("--auto-xcframework requires one shared existing iOS XCFramework for the selected products.");
             // The named mapping checks the selected archive, module map and CMake include path.
-            binaries.emplace(std::move(existing->first), std::move(existing->second));
+            binaries.emplace(name, binary);
             reused_ios_bundle = true;
         }
     }
+    if (o.multiple_products && o.auto_xcframework && !reused_ios_bundle)
+        fail("--auto-xcframework with a product list requires one existing iOS XCFramework directly linked by a selected product.");
     const bool mapped_ios = ios.has_value() && !binaries.empty() && (!o.auto_xcframework || reused_ios_bundle);
     if (mapped_ios) {
         if (binaries.size() != 1 || package_map || has_fetch ||
             o.private_interfaces || o.public_interface_headers ||
             !o.prebuilt_headers.empty() || !o.generated_headers.empty() ||
-            !o.generated_sources.empty() || resource_plan || o.executable || o.multiple_products)
+            !o.generated_sources.empty() || resource_plan || o.executable ||
+            (o.multiple_products && !reused_ios_bundle))
             fail("iOS binaryTarget mappings require one direct local imported archive in an ordinary static source graph.");
         const auto &[key, binary] = *binaries.begin();
         if (key.rfind("file:", 0) == 0 || !binary.url.empty() || !binary.archive_headers.empty())
@@ -921,7 +932,12 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true) {
                 if (!forwarded && publishes_binary_headers(dependency_id, site)) outward_binary_includes.insert(path);
             }
             const auto [used, inserted] = used_binaries.emplace(name, dependency_id);
-            if ((inserted && !names.insert(binary.name).second) ||
+            auto comparable_binary_name = binary.name;
+            if (o.multiple_products)
+                std::transform(comparable_binary_name.begin(), comparable_binary_name.end(),
+                               comparable_binary_name.begin(),
+                               [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            if ((inserted && !names.insert(comparable_binary_name).second) ||
                 (!inserted && used->second != dependency_id))
                 fail("Ambiguous or duplicate binary module: " + binary.name);
             if (inserted && !binary.url.empty())
