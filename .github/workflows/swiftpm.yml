@@ -107,6 +107,10 @@ jobs:
         run: python3 tests/verify-inferred-linux-artifact.py
       - name: Verify inferred binary packaging with xxHash
         run: python tests/verify-inferred-xxhash.py --bin build/cmake2spm
+
+      - name: Verify public C++ headers of an iOS XCFramework with pugixml
+        if: runner.os == 'macOS'
+        run: python tests/verify-ios-pugixml.py --bin build/cmake2spm
       - name: Pack and consume a generated static XCFramework
         if: runner.os == 'macOS'
         run: python tests/verify-xcframework-pack.py
