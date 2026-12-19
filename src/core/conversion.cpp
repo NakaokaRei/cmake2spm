@@ -464,6 +464,8 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true) {
     }
     if (o.multiple_products && o.auto_xcframework && !reused_ios_bundle)
         fail("--auto-xcframework with product selection or discovery requires an existing iOS XCFramework directly linked by a selected source target or its in-tree static dependency.");
+    if (o.auto_xcframework && o.export_dependency_headers && !reused_ios_bundle)
+        fail("--auto-xcframework with --export-dependency-headers requires an existing local iOS XCFramework.");
     const bool mapped_ios = ios.has_value() && !binaries.empty() && (!o.auto_xcframework || reused_ios_bundle);
     if (mapped_ios) {
         if ((!reused_ios_bundle && binaries.size() != 1) || package_map || has_fetch ||
