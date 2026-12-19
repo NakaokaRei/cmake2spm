@@ -124,7 +124,7 @@ std::set<fs::path> validate_public_interface_exports(const std::vector<Json> &no
 // search: validate each precise folder and slice before named mapping.
 std::vector<std::pair<std::string, BinaryMapping>> infer_existing_ios_bundles(
     const fs::path &root, const Json &owner, const fs::path &reply,
-    const std::map<std::string, Json> &abstract_entries) {
+    const std::map<std::string, Json> &abstract_entries, bool forward_private_interfaces) {
     std::vector<std::pair<std::string, BinaryMapping>> result;
     std::set<std::string> observed_imports;
     std::size_t imports = 0;
@@ -134,7 +134,17 @@ std::vector<std::pair<std::string, BinaryMapping>> infer_existing_ios_bundles(
         if (edge.contains("fromDependency")) continue;
         const auto found = abstract_entries.find(edge.value("id", ""));
         if (found == abstract_entries.end()) continue;
-        const auto imported = read_reply(reply_file(reply, found->second));
+        auto imported = read_reply(reply_file(reply, found->second));
+        if (forward_private_interfaces && !imported.value("imported", false) &&
+            imported.value("type", "") == "INTERFACE_LIBRARY") {
+            // Discover a candidate only. The PRIVATE INTERFACE analysis below
+            // still proves scope, ownership, and all usage requirements.
+            const auto links = imported.value("interfaceLinkLibraries", Json::array());
+            if (links.size() != 1 || !is_direct_link(imported, links.front())) continue;
+            const auto leaf = abstract_entries.find(links.front().value("id", ""));
+            if (leaf == abstract_entries.end()) continue;
+            imported = read_reply(reply_file(reply, leaf->second));
+        }
         if (!imported.value("imported", false) || imported.value("type", "") != "STATIC_LIBRARY") continue;
         ++imports;
         const auto artifacts = imported.value("artifacts", Json::array());
@@ -450,7 +460,8 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true) {
                         owners.push_back(child->first);
                 }
             }
-            for (const auto &[name, binary] : infer_existing_ios_bundles(root, owner, reply, abstract_entries)) {
+            for (const auto &[name, binary] : infer_existing_ios_bundles(root, owner, reply, abstract_entries,
+                                                                          o.forward_private_interfaces)) {
                 reject_exclusion(root / binary.path, "inferred existing XCFramework");
                 bind_import(import_by_bundle, binary.path, name);
                 bind_import(import_by_module, fs::path(binary.name), name);
@@ -466,6 +477,8 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true) {
         fail("--auto-xcframework with product selection or discovery requires an existing iOS XCFramework directly linked by a selected source target or its in-tree static dependency.");
     if (o.auto_xcframework && o.export_dependency_headers && !reused_ios_bundle)
         fail("--auto-xcframework with --export-dependency-headers requires an existing local iOS XCFramework.");
+    if (o.auto_xcframework && o.forward_private_interfaces && !reused_ios_bundle)
+        fail("--auto-xcframework with --forward-private-interfaces requires an existing local iOS XCFramework.");
     const bool mapped_ios = ios.has_value() && !binaries.empty() && (!o.auto_xcframework || reused_ios_bundle);
     if (mapped_ios) {
         if ((!reused_ios_bundle && binaries.size() != 1) || package_map || has_fetch ||

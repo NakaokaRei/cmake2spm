@@ -257,6 +257,14 @@ With `--auto-xcframework`, this requires an existing local iOS XCFramework
 and preserves the CMake `PUBLIC` chain to the binary's Clang module. It does
 not package bare archives or infer public headers without the explicit option.
 
+For a single selected static library that links an in-tree `INTERFACE`
+wrapper privately, combine `--auto-xcframework` with
+`--forward-private-interfaces`. A wrapper that forwards one named imported
+static library can be replaced by the corresponding local iOS
+`binaryTarget`. The import must expose the selected archive's
+`Headers` directory explicitly. Public wrappers, bare archives, and
+additional usage requirements remain unsupported in this mode.
+
 Omit `Reader Writer` to discover the project-owned CMake libraries and
 executables. With `--auto-xcframework`, this currently requires every
 discovered product to be an ordinary static library and at least one to
