@@ -569,6 +569,7 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true) {
     // can be carried to its PUBLIC consumers.
     std::map<std::string, std::map<fs::path, bool>> public_binary_headers;
     std::map<std::string, std::set<fs::path>> public_implicit_xcframework_headers;
+    std::map<std::string, std::set<fs::path>> verified_implicit_xcframework_headers;
     std::string cxx_standard;
     std::set<std::string> c_dialects;
     std::set<std::string> active, names, converted_sources;
@@ -834,6 +835,7 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true) {
         std::set<fs::path> outward_binary_includes;
         std::map<fs::path, std::pair<std::size_t, bool>> inherited_binary_includes;
         std::map<fs::path, bool> implicit_xcframework_headers;
+        std::set<fs::path> inherited_implicit_xcframework_headers;
         const auto one_edge_at = [&](const char *key, const std::string &dependency, std::size_t site) {
             const auto edges = target.value(key, Json::array());
             return std::count_if(edges.begin(), edges.end(), [&](const Json &edge) {
@@ -1238,6 +1240,23 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true) {
                                                 publishes_binary_headers(dependency_id, site)).second)
                                             fail("Ambiguous implicit XCFramework headers: " + headers.string());
                                 }
+                                if (reused_ios_bundle) {
+                                    // CMake can emit XCFramework headers from the effective
+                                    // link implementation even for a PRIVATE static edge.
+                                    // Preserve only paths actually validated in the child.
+                                    const auto verified = verified_implicit_xcframework_headers.find(dependency_id);
+                                    const auto published = public_implicit_xcframework_headers.find(dependency_id);
+                                    if (verified != verified_implicit_xcframework_headers.end()) {
+                                        for (const auto &headers : verified->second) {
+                                            if (published != public_implicit_xcframework_headers.end() &&
+                                                published->second.count(headers))
+                                                continue;
+                                            if (!implicit_xcframework_headers.emplace(headers, false).second)
+                                                fail("Ambiguous implicit XCFramework headers: " + headers.string());
+                                            inherited_implicit_xcframework_headers.insert(headers);
+                                        }
+                                    }
+                                }
                             }
                         }
                         if (has_fetch && std::string_view(key) == "linkLibraries") {
@@ -1394,8 +1413,13 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true) {
             const auto standard = group.value("languageStandard", Json::object()).value("standard", "");
             validate_compile_standard(is_cxx, standard, result.name);
             Strings flags;
+            std::map<std::string, std::size_t> implicit_header_tokens;
             for (const auto &fragment : group.value("compileCommandFragments", Json::array())) {
                 auto tokens = split_flags(fragment.at("fragment").get<std::string>());
+                if (!fragment.contains("backtrace") && !inherited_implicit_xcframework_headers.empty()) {
+                    for (const auto &token : tokens)
+                        if (token.rfind("-I/", 0) == 0) ++implicit_header_tokens[token];
+                }
                 flags.insert(flags.end(), tokens.begin(), tokens.end());
             }
             if (ios) strip_verified_ios_flags(flags, ios->sdk_root, ios->minimum, ios->simulator);
@@ -1430,13 +1454,18 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true) {
                     if (!used_headers.insert(headers).second || binary_includes.count(headers) ||
                         inherited_binary_includes.count(headers))
                         fail("Ambiguous implicit XCFramework headers: " + headers.string());
+                    if (inherited_implicit_xcframework_headers.count(headers) &&
+                        implicit_header_tokens[flag] != 1)
+                        fail("Cannot prove inherited XCFramework compiler flag for " + result.name + ": " + flag);
+                    if (reused_ios_bundle) verified_implicit_xcframework_headers[id].insert(headers);
                     if (proven->second) public_implicit_xcframework_headers[id].insert(headers);
                     // SwiftPM supplies these same headers through the verified binaryTarget.
                     return true;
                 }), flags.end());
             }
             const auto unsupported = unmapped_compile_flags(flags, o.omit, o.omit_standard_flags);
-            if (!unsupported.empty()) fail("Unmapped compiler flags: " + join(unsupported));
+            if (!unsupported.empty())
+                fail("Unmapped compiler flags: " + join(unsupported) + " (target " + result.name + ")");
             if (!flags.empty()) std::cerr << "Explicitly omitted compiler flags: " << join(flags) << '\n';
 
             auto &sources = result.sources;

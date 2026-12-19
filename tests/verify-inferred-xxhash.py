@@ -281,7 +281,8 @@ target_link_libraries(probe PRIVATE XXHash::Binary)
 def verify_mapped_ios(work, source, binary, *, nested=False, public_binary=False,
                       folder_location=False, forwarded=False, auto_existing=False, multiple=False,
                       all_products=False, distinct_binary=False, auto_graph=False):
-    assert not auto_graph or (auto_existing and not folder_location and nested and not public_binary)
+    auto_folder = auto_graph and folder_location
+    assert not auto_graph or (auto_existing and nested and not public_binary)
     assert not distinct_binary or (multiple and not all_products)
     assert not public_binary or nested
     assert not folder_location or public_binary or auto_existing
@@ -293,7 +294,7 @@ def verify_mapped_ios(work, source, binary, *, nested=False, public_binary=False
     assert not multiple or auto_existing
     assert not all_products or multiple
     suffix = ("-distinct-binaries" if distinct_binary else "-all-products" if all_products else
-              "-multiple" if multiple else "-auto-graph" if auto_graph else
+              "-multiple" if multiple else "-auto-folder-graph" if auto_folder else "-auto-graph" if auto_graph else
               "-auto-public" if auto_public else "-auto-existing" if auto_existing else
               "-forwarded" if forwarded else "-folder" if folder_location else
               "-public" if public_binary else "-graph" if nested else "")
@@ -325,9 +326,12 @@ target_link_libraries(Wrapper PRIVATE XXHash::Binary)
         (lower_headers / "low.h").write_text("unsigned int low_hash(void);\n")
         (project / "low.c").write_text('#include <xxhash.h>\nunsigned int low_hash(void) { return XXH32("", 0, 0); }\n')
         private_include = '#include <low.h>\n' if auto_graph else ''
+        if auto_folder:
+            private_include += '#include <xxhash.h>\n'
+        body = "return XXH32(\"\", 0, 0) == low_hash() ? low_hash() : 0;" if auto_folder else "return low_hash();"
         (project / "wrapper.c").write_text(
             '#include "HashWrapper.h"\n' + private_include +
-            'unsigned int hash_empty(void) { return low_hash(); }\n')
+            f'unsigned int hash_empty(void) {{ {body} }}\n')
         cmake = project / "CMakeLists.txt"
         original = cmake.read_text()
         cmake.write_text(original.replace(
@@ -512,6 +516,7 @@ add_library(Unselected STATIC unused.c)
         case = ("through two products using distinct named XCFrameworks without a package map "
                 if distinct_binary else "through automatically discovered products sharing one binary without a package map "
                 if all_products else "through two products sharing one binary without a package map " if multiple else
+                "from a folder import through a private source dependency without a package map " if auto_folder else
                 "through a private source dependency without a package map " if auto_graph else
                 "through public source and binary headers without a package map " if auto_public else
                 "from a CMake folder import without a package map " if auto_existing else
@@ -521,7 +526,7 @@ add_library(Unselected STATIC unused.c)
                 "through a source target " if nested else "")
         print(f"PASS: mapped existing xxHash iOS XCFramework linked {case}for {sdk} in Debug and Release", flush=True)
 
-    if nested and not public_binary:
+    if nested and not public_binary and not auto_folder:
         return
 
     def expect_failure(output, arguments, diagnostic):
@@ -529,6 +534,17 @@ add_library(Unselected STATIC unused.c)
                                 env=env, check=False)
         assert result.returncode != 0 and diagnostic in result.stdout, result.stdout
         assert not (output / "Package.swift").exists()
+
+    if auto_folder:
+        _, headers = slices["iphonesimulator"]
+        with cmake.open("a") as handle:
+            handle.write('\ntarget_compile_options(Wrapper PRIVATE "-I${CMAKE_CURRENT_SOURCE_DIR}/'
+                         + headers.relative_to(project).as_posix() + '")\n')
+        output = work / "auto-folder-graph-duplicate-include"
+        expect_failure(output, command("iphonesimulator", output),
+                       "Ambiguous implicit XCFramework headers")
+        print("PASS: automatic inherited XCFramework headers reject a duplicate compile option", flush=True)
+        return
 
     if auto_public:
         bare_archive = project / "libBareXXHash.a"
@@ -690,6 +706,8 @@ def main():
                               auto_existing=True, nested=True, auto_graph=True)
             verify_mapped_ios(work, source, args.bin.resolve(strict=True),
                               auto_existing=True, nested=True, public_binary=True)
+            verify_mapped_ios(work, source, args.bin.resolve(strict=True), folder_location=True,
+                              auto_existing=True, nested=True, auto_graph=True)
         elif platform.system() == "Linux":
             verify(work / "linux", source, args.bin.resolve(strict=True))
         else:

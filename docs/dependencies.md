@@ -244,10 +244,12 @@ in the same CMake source tree. For example, if `Reader` privately links
 `ReaderCore` and only `ReaderCore` directly links a named local XCFramework,
 SwiftPM preserves `Reader → ReaderCore → binaryTarget`. For this pattern, use
 an imported target whose location is the selected slice's static archive and
-whose include directory is that slice's `Headers` directory. A folder-valued
-import that injects unproven header flags into a consumer remains unsupported.
-This inference does not export C++ headers from the dependency or replace
-INTERFACE forwarding.
+whose include directory is that slice's `Headers` directory, or the
+XCFramework directory itself. For a folder import, a generated search path
+is accepted only when its exact SDK slice was already verified in the
+dependency and the same include flag appears unambiguously in CMake's
+evaluated command. This inference does not export C++ headers from the
+dependency or replace INTERFACE forwarding.
 
 For one explicitly selected static library, add `--export-dependency-headers`
 when its public headers include headers from a `PUBLIC` source dependency.
