@@ -235,6 +235,12 @@ manifest uses one SwiftPM binary target and preserves the links of the source
 targets that need it. This mode reuses only one existing iOS XCFramework; it
 rejects different bundles and does not pack a new binary from a bare archive.
 
+Omit `Reader Writer` to discover the project-owned CMake libraries and
+executables. With `--auto-xcframework`, this currently requires every
+discovered product to be an ordinary static library and at least one to
+directly link the existing iOS bundle. Unsupported products are reported,
+not skipped; name the supported targets explicitly to convert a subset.
+
 To put both arm64 slices in one XCFramework, add `--ios-device-and-simulator`
 instead of passing `CMAKE_SYSTEM_NAME`, `CMAKE_OSX_SYSROOT`, or
 `CMAKE_OSX_ARCHITECTURES`:
