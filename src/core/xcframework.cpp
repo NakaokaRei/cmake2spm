@@ -1,4 +1,5 @@
 #include "xcframework.hpp"
+#include "xcframework_discovery.hpp"
 #include "package_map.hpp"
 #include "cmake.hpp"
 #include "files.hpp"

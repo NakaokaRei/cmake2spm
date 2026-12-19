@@ -1,5 +1,5 @@
 #include "files.hpp"
-#include "xcframework.hpp"
+#include "xcframework_discovery.hpp"
 
 #include <iostream>
 #include <stdexcept>

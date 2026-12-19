@@ -8,6 +8,7 @@
 #include "manifest.hpp"
 #include "resources.hpp"
 #include "xcframework.hpp"
+#include "xcframework_discovery.hpp"
 
 #include <algorithm>
 #include <cctype>
