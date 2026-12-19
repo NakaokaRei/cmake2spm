@@ -276,11 +276,11 @@ target_link_libraries(probe PRIVATE XXHash::Binary)
 def verify_mapped_ios(work, source, binary, *, nested=False, public_binary=False,
                       folder_location=False, forwarded=False, auto_existing=False, multiple=False,
                       all_products=False, distinct_binary=False, auto_graph=False):
-    assert not auto_graph or (auto_existing and folder_location and nested and not public_binary)
+    assert not auto_graph or (auto_existing and not folder_location and nested and not public_binary)
     assert not distinct_binary or (multiple and not all_products)
     assert not public_binary or nested
     assert not folder_location or public_binary or auto_existing
-    assert not auto_existing or (folder_location and (not nested or auto_graph) and not forwarded)
+    assert not auto_existing or ((folder_location or auto_graph) and (not nested or auto_graph) and not forwarded)
     assert not forwarded or not nested
     assert not multiple or auto_existing
     assert not all_products or multiple
@@ -658,7 +658,7 @@ def main():
                               folder_location=True, auto_existing=True, multiple=True, all_products=True)
             verify_mapped_ios(work, source, args.bin.resolve(strict=True),
                               folder_location=True, auto_existing=True, multiple=True, distinct_binary=True)
-            verify_mapped_ios(work, source, args.bin.resolve(strict=True), folder_location=True,
+            verify_mapped_ios(work, source, args.bin.resolve(strict=True),
                               auto_existing=True, nested=True, auto_graph=True)
         elif platform.system() == "Linux":
             verify(work / "linux", source, args.bin.resolve(strict=True))

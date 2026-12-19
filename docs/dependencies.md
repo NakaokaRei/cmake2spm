@@ -242,8 +242,12 @@ them with existing bundles.
 A selected product can also use a binary through an ordinary static library
 in the same CMake source tree. For example, if `Reader` privately links
 `ReaderCore` and only `ReaderCore` directly links a named local XCFramework,
-SwiftPM preserves `Reader → ReaderCore → binaryTarget`. This inference does
-not export C++ headers from the dependency or replace INTERFACE forwarding.
+SwiftPM preserves `Reader → ReaderCore → binaryTarget`. For this pattern, use
+an imported target whose location is the selected slice's static archive and
+whose include directory is that slice's `Headers` directory. A folder-valued
+import that injects unproven header flags into a consumer remains unsupported.
+This inference does not export C++ headers from the dependency or replace
+INTERFACE forwarding.
 
 Omit `Reader Writer` to discover the project-owned CMake libraries and
 executables. With `--auto-xcframework`, this currently requires every
