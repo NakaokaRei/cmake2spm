@@ -239,10 +239,16 @@ XCFramework. Bundle paths and module names must not collide, including when
 compared without regard to case. This mode does not pack bare archives or mix
 them with existing bundles.
 
+A selected product can also use a binary through an ordinary static library
+in the same CMake source tree. For example, if `Reader` privately links
+`ReaderCore` and only `ReaderCore` directly links a named local XCFramework,
+SwiftPM preserves `Reader → ReaderCore → binaryTarget`. This inference does
+not export C++ headers from the dependency or replace INTERFACE forwarding.
+
 Omit `Reader Writer` to discover the project-owned CMake libraries and
 executables. With `--auto-xcframework`, this currently requires every
 discovered product to be an ordinary static library and at least one to
-directly link an existing iOS bundle. Unsupported products are reported,
+directly or through its in-tree static dependency use an existing iOS bundle. Unsupported products are reported,
 not skipped; name the supported targets explicitly to convert a subset.
 
 To put both arm64 slices in one XCFramework, add `--ios-device-and-simulator`

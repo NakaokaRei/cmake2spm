@@ -275,16 +275,17 @@ target_link_libraries(probe PRIVATE XXHash::Binary)
 
 def verify_mapped_ios(work, source, binary, *, nested=False, public_binary=False,
                       folder_location=False, forwarded=False, auto_existing=False, multiple=False,
-                      all_products=False, distinct_binary=False):
+                      all_products=False, distinct_binary=False, auto_graph=False):
+    assert not auto_graph or (auto_existing and folder_location and nested and not public_binary)
     assert not distinct_binary or (multiple and not all_products)
     assert not public_binary or nested
     assert not folder_location or public_binary or auto_existing
-    assert not auto_existing or (folder_location and not nested and not forwarded)
+    assert not auto_existing or (folder_location and (not nested or auto_graph) and not forwarded)
     assert not forwarded or not nested
     assert not multiple or auto_existing
     assert not all_products or multiple
     suffix = ("-distinct-binaries" if distinct_binary else "-all-products" if all_products else
-              "-multiple" if multiple else
+              "-multiple" if multiple else "-auto-graph" if auto_graph else
               "-auto-existing" if auto_existing else
               "-forwarded" if forwarded else "-folder" if folder_location else
               "-public" if public_binary else "-graph" if nested else "")
@@ -309,7 +310,8 @@ target_link_libraries(Wrapper PRIVATE XXHash::Binary)
     if nested:
         # Wrapper publishes its own dependency's C header, but the XCFramework
         # belongs to Lower's implementation and must not be exposed by Wrapper.
-        (include / "HashWrapper.h").write_text('#include <low.h>\nunsigned int hash_empty(void);\n')
+        if not auto_graph:
+            (include / "HashWrapper.h").write_text('#include <low.h>\nunsigned int hash_empty(void);\n')
         lower_headers = project / "lower" / "include"
         lower_headers.mkdir(parents=True)
         (lower_headers / "low.h").write_text("unsigned int low_hash(void);\n")
@@ -322,7 +324,8 @@ target_link_libraries(Wrapper PRIVATE XXHash::Binary)
             "add_library(Lower STATIC low.c)\n"
             "target_include_directories(Lower PUBLIC lower/include)\n"
             "target_link_libraries(Lower PRIVATE XXHash::Binary)\n"
-            "target_link_libraries(Wrapper PUBLIC Lower)"
+            + ("target_link_libraries(Wrapper PRIVATE Lower)" if auto_graph else
+               "target_link_libraries(Wrapper PUBLIC Lower)")
         ))
     if public_binary:
         # Make the public C API require the binary's Clang module. Merely
@@ -432,7 +435,7 @@ add_library(Unselected STATIC unused.c)
         archive, _ = slices[archive_sdk or sdk]
         library = bundle if folder_location else archive
         _, headers = slices[sdk]
-        headers_option = ["--export-dependency-headers"] if nested else []
+        headers_option = ["--export-dependency-headers"] if nested and not auto_graph else []
         if forwarded:
             headers_option.append("--forward-private-interfaces")
         cmake_headers = [] if folder_location else [f"-DXXHASH_HEADERS={headers.relative_to(project)}"]
@@ -476,7 +479,11 @@ add_library(Unselected STATIC unused.c)
             assert (generated / relative / "Info.plist").read_bytes() == (bundle / "Info.plist").read_bytes()
         if nested:
             assert 'dependencies: ["Lower"]' in text
-            assert (generated / "SwiftPMHeaders/Lower/low.h").is_file()
+            if auto_graph:
+                assert text.count('dependencies: ["XXHashBinary"]') == 1
+                assert not (generated / "SwiftPMHeaders/Lower/low.h").exists()
+            else:
+                assert (generated / "SwiftPMHeaders/Lower/low.h").is_file()
         assert str(work) not in text
         for archive, _ in slices.values():
             assert (generated / archive.relative_to(project)).read_bytes() == archive.read_bytes()
@@ -489,6 +496,7 @@ add_library(Unselected STATIC unused.c)
         case = ("through two products using distinct named XCFrameworks without a package map "
                 if distinct_binary else "through automatically discovered products sharing one binary without a package map "
                 if all_products else "through two products sharing one binary without a package map " if multiple else
+                "through a private source dependency without a package map " if auto_graph else
                 "from a CMake folder import without a package map " if auto_existing else
                 "through a PRIVATE INTERFACE wrapper " if forwarded else
                 "from a CMake folder import " if folder_location else
@@ -650,6 +658,8 @@ def main():
                               folder_location=True, auto_existing=True, multiple=True, all_products=True)
             verify_mapped_ios(work, source, args.bin.resolve(strict=True),
                               folder_location=True, auto_existing=True, multiple=True, distinct_binary=True)
+            verify_mapped_ios(work, source, args.bin.resolve(strict=True), folder_location=True,
+                              auto_existing=True, nested=True, auto_graph=True)
         elif platform.system() == "Linux":
             verify(work / "linux", source, args.bin.resolve(strict=True))
         else:

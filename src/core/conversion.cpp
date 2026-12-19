@@ -129,6 +129,9 @@ std::vector<std::pair<std::string, BinaryMapping>> infer_existing_ios_bundles(
     std::set<std::string> observed_imports;
     std::size_t imports = 0;
     for (const auto &edge : owner.value("linkLibraries", Json::array())) {
+        // Discovery does not claim inherited edges; the ordinary graph checks
+        // still have to validate any propagated link or include metadata.
+        if (edge.contains("fromDependency")) continue;
         const auto found = abstract_entries.find(edge.value("id", ""));
         if (found == abstract_entries.end()) continue;
         const auto imported = read_reply(reply_file(reply, found->second));
@@ -425,8 +428,28 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true) {
             if (!inserted && found->second != name)
                 fail("Conflicting automatic iOS XCFramework imports for " + key.generic_string());
         };
-        for (const auto &id : owners) {
+        std::set<std::string> visited;
+        while (!owners.empty()) {
+            const auto id = std::move(owners.back());
+            owners.pop_back();
+            if (!visited.insert(id).second) continue;
             const auto owner = read_reply(reply_file(reply, entries.at(id)));
+            if (owner.value("type", "") == "STATIC_LIBRARY") {
+                for (const auto &edge : owner.value("linkLibraries", Json::array())) {
+                    const auto child = entries.find(edge.value("id", ""));
+                    if (child == entries.end() || edge.contains("fragment") || !is_direct_link(owner, edge))
+                        continue;
+                    const auto node = read_reply(reply_file(reply, child->second));
+                    if (node.value("type", "") != "STATIC_LIBRARY" || node.value("imported", false) ||
+                        populated(node, "objectDependencies") || populated(node, "archive"))
+                        continue;
+                    const auto &paths = node.at("paths");
+                    const auto source = fs::weakly_canonical(cmake_root / paths.at("source").get<std::string>());
+                    const auto binary = fs::weakly_canonical(build_root / paths.at("build").get<std::string>());
+                    if (within(cmake_root, source) && within(build_root, binary) && !within(build_root / "_deps", binary))
+                        owners.push_back(child->first);
+                }
+            }
             for (const auto &[name, binary] : infer_existing_ios_bundles(root, owner, reply, abstract_entries)) {
                 reject_exclusion(root / binary.path, "inferred existing XCFramework");
                 bind_import(import_by_bundle, binary.path, name);
@@ -440,7 +463,7 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true) {
         }
     }
     if (o.multiple_products && o.auto_xcframework && !reused_ios_bundle)
-        fail("--auto-xcframework with product selection or discovery requires at least one existing iOS XCFramework directly linked by a selected product.");
+        fail("--auto-xcframework with product selection or discovery requires an existing iOS XCFramework directly linked by a selected source target or its in-tree static dependency.");
     const bool mapped_ios = ios.has_value() && !binaries.empty() && (!o.auto_xcframework || reused_ios_bundle);
     if (mapped_ios) {
         if ((!reused_ios_bundle && binaries.size() != 1) || package_map || has_fetch ||
