@@ -102,8 +102,11 @@ dependencies before it propagates the selected slice's header path.
 With `--export-dependency-headers`, an upper source target can also
 expose a lower source target's supported C headers, including headers
 that use the binary's C API over a proven `PUBLIC` dependency path.
-Set the imported target's `IMPORTED_LOCATION` to the actual
-static archive selected for that destination, not the XCFramework directory.
+Set the imported target's `IMPORTED_LOCATION` to the actual static archive,
+or to the XCFramework directory when CMake resolves it to a concrete static
+archive for the selected configuration. For example, a Release configuration
+may use `IMPORTED_LOCATION_RELEASE` to name the directory. Keep the
+`binaryTarget` entry in `--package-map` in both cases.
 The selected XCFramework slice must ship `Headers/module.modulemap`. The
 converter checks the archive's platform, architecture, minimum version and
 byte-for-byte identity with the selected slice. It emits the local

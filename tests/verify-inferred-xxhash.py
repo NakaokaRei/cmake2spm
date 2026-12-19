@@ -398,6 +398,22 @@ target_link_libraries(Wrapper PRIVATE XXHash::Binary)
         mismatched = work / "mapped-wrong-slice"
         expect_failure(mismatched, command("iphonesimulator", mismatched, "iphoneos"),
                        "CMake archive does not match the selected XCFramework slice")
+    if folder_location:
+        original = cmake.read_text()
+        _, wrong_headers = slices["iphoneos"]
+        # This is a valid directory and contains matching ARM64 API headers,
+        # but it must not be consumed for a Simulator conversion.
+        cmake.write_text(original + '''
+if(DEFINED WRONG_SLICE_HEADERS)
+    target_compile_options(Lower PRIVATE "-I${CMAKE_CURRENT_SOURCE_DIR}/${WRONG_SLICE_HEADERS}")
+endif()
+''')
+        wrong_include = work / "mapped-wrong-slice-header"
+        expect_failure(wrong_include,
+                       [*command("iphonesimulator", wrong_include),
+                        f"-DWRONG_SLICE_HEADERS={wrong_headers.relative_to(project)}"],
+                       "Unmapped compiler flags:")
+        cmake.write_text(original)
     missing_map = work / f"mapped-no-module{suffix}"
     (slices["iphonesimulator"][1] / "module.modulemap").unlink()
     expect_failure(missing_map, command("iphonesimulator", missing_map),
