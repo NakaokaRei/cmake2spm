@@ -8,6 +8,7 @@
 #include "manifest.hpp"
 #include "resources.hpp"
 #include "xcframework.hpp"
+#include "xcframework_discovery.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -118,67 +119,6 @@ std::set<fs::path> validate_public_interface_exports(const std::vector<Json> &no
     if (expected != exports)
         fail("--public-interface-headers requires every header in the public include roots to be explicitly exported at its original relative path.");
     return roots;
-}
-
-// A File API archive inside an XCFramework is stronger evidence than a name
-// search: validate each precise folder and slice before named mapping.
-std::vector<std::pair<std::string, BinaryMapping>> infer_existing_ios_bundles(
-    const fs::path &root, const Json &owner, const fs::path &reply,
-    const std::map<std::string, Json> &abstract_entries, bool forward_private_interfaces) {
-    std::vector<std::pair<std::string, BinaryMapping>> result;
-    std::set<std::string> observed_imports;
-    std::size_t imports = 0;
-    for (const auto &edge : owner.value("linkLibraries", Json::array())) {
-        // Discovery does not claim inherited edges; the ordinary graph checks
-        // still have to validate any propagated link or include metadata.
-        if (edge.contains("fromDependency")) continue;
-        const auto found = abstract_entries.find(edge.value("id", ""));
-        if (found == abstract_entries.end()) continue;
-        auto imported = read_reply(reply_file(reply, found->second));
-        if (forward_private_interfaces && !imported.value("imported", false) &&
-            imported.value("type", "") == "INTERFACE_LIBRARY") {
-            // Discover a candidate only. The PRIVATE INTERFACE analysis below
-            // still proves scope, ownership, and all usage requirements.
-            const auto links = imported.value("interfaceLinkLibraries", Json::array());
-            if (links.size() != 1 || !is_direct_link(imported, links.front())) continue;
-            const auto leaf = abstract_entries.find(links.front().value("id", ""));
-            if (leaf == abstract_entries.end()) continue;
-            imported = read_reply(reply_file(reply, leaf->second));
-        }
-        if (!imported.value("imported", false) || imported.value("type", "") != "STATIC_LIBRARY") continue;
-        ++imports;
-        const auto artifacts = imported.value("artifacts", Json::array());
-        if (artifacts.size() != 1) continue;
-        const fs::path archive = artifacts.front().at("path").get<std::string>();
-        if (!archive.is_absolute() || archive.extension() != ".a") continue;
-        fs::path bundle;
-        for (auto dir = archive.parent_path(); !dir.empty() && dir != dir.root_path();
-             dir = dir.parent_path()) {
-            if (dir.extension() != ".xcframework") continue;
-            if (!bundle.empty()) fail("An imported archive has multiple XCFramework parent directories.");
-            bundle = dir;
-        }
-        if (bundle.empty()) continue;
-        const auto name = imported.at("name").get<std::string>();
-        if (edge.contains("fragment") || !is_direct_link(owner, edge) ||
-            !within(root, bundle) || !within(bundle, archive) ||
-            archive != fs::weakly_canonical(archive) || !fs::is_regular_file(archive))
-            fail("An existing XCFramework requires a direct named import and a canonical local archive: " + name);
-        const auto relative = bundle.lexically_relative(root);
-        const auto module = bundle.stem().string();
-        if (!std::regex_match(module, std::regex("[A-Za-z][A-Za-z0-9_]*")) ||
-            !std::regex_match(name, std::regex("[A-Za-z0-9_.+-]+(::[A-Za-z0-9_.+-]+)*")))
-            fail("An existing XCFramework requires a valid module and CMake target name.");
-        for (const auto &part : relative)
-            if (part == "." || part == ".." || !std::regex_match(part.string(), std::regex("[A-Za-z0-9_. -]+")))
-                fail("An existing XCFramework requires a canonical package-relative path.");
-        if (!observed_imports.insert(name).second)
-            fail("An existing XCFramework has a repeated direct CMake link: " + name);
-        result.emplace_back(name, BinaryMapping{module, relative, {}, {}, {}, {}});
-    }
-    if (!result.empty() && imports != result.size())
-        fail("--auto-xcframework cannot mix existing iOS XCFrameworks with unresolved imported static libraries.");
-    return result;
 }
 
 void convert(const Options &o, bool allow_existing_ios_bundle = true) {

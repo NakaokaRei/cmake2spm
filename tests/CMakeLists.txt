@@ -39,3 +39,13 @@ target_link_libraries(cmake2spm_compile_settings_tests PRIVATE cmake2spm_core)
 foreach(case IN ITEMS dialects rejected_dialects flag_filtering definitions rejected_definitions)
     add_test(NAME compile_settings.${case} COMMAND cmake2spm_compile_settings_tests ${case})
 endforeach()
+
+add_executable(cmake2spm_xcframework_discovery_tests unit/xcframework_discovery_test.cpp)
+set_target_properties(cmake2spm_xcframework_discovery_tests PROPERTIES
+    CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+target_include_directories(cmake2spm_xcframework_discovery_tests PRIVATE ../src/core/include)
+target_link_libraries(cmake2spm_xcframework_discovery_tests PRIVATE cmake2spm_core nlohmann_json::nlohmann_json)
+
+foreach(case IN ITEMS direct not_an_existing_bundle forwarded)
+    add_test(NAME xcframework_discovery.${case} COMMAND cmake2spm_xcframework_discovery_tests ${case})
+endforeach()
