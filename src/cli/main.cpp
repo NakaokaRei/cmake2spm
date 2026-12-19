@@ -22,6 +22,7 @@ const char *usage =
     "       cmake2spm PROJECT --list-targets [--cmake-source DIR] [--configuration NAME] [--stage-exclude DIR ...] [-DNAME=VALUE ...]\n"
     "       cmake2spm xcframework --check|--create OUTPUT.xcframework SDK ARCHIVE.a HEADERS [...]\n"
     "       cmake2spm artifactbundle --create OUTPUT.artifactbundle TRIPLE ARCHIVE.a HEADERS VERSION [LICENSE]\n"
+    "With --auto-xcframework and per-target resources or prebuilt headers, a single named target can infer public headers.\n"
     "FetchContent modes can be combined with binaryTarget mappings only; --system-zlib is incompatible.";
 
 Options parse(int argc, char **argv) {
@@ -120,6 +121,12 @@ Options parse(int argc, char **argv) {
         else positional.push_back(arg);
     }
     const bool has_local_resources = !o.resources.empty() || !o.resource_dirs.empty();
+    // Per-target staging options need a single-library conversion even
+    // when the public include directory is inferred rather than supplied.
+    if (o.auto_xcframework && !o.ios_device_and_simulator && !o.executable &&
+        positional.size() == 2 && (has_local_resources || !o.prebuilt_headers.empty()) &&
+        o.headers.empty() && o.header.empty() && o.exported_headers.empty())
+        o.auto_headers = true;
     const int header_modes = o.auto_headers + !o.headers.empty() + !o.header.empty() + !o.exported_headers.empty();
     for (const auto &d : o.defines)
         if (d.empty() || d.find('=') == std::string::npos) fail("Expected -DNAME=VALUE");
