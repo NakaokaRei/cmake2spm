@@ -220,6 +220,21 @@ archive, SDK, architecture and include path must all match. The bare archive's
 CMake HEADERS file set is not required for reuse. The converter preserves all
 existing slices; this invocation verifies only the configured destination.
 
+For multiple static library products, name the CMake targets and omit
+`--headers` so each product's public include directory is inferred:
+
+```sh
+CMAKE_GENERATOR=Ninja cmake2spm . Reader Writer --auto-xcframework \
+  --stage-dir ../SDK-iOS \
+  -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphoneos \
+  -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=16.0
+```
+
+When the selected products directly link the same named local import, the
+manifest uses one SwiftPM binary target and preserves the links of the source
+targets that need it. This mode reuses only one existing iOS XCFramework; it
+rejects different bundles and does not pack a new binary from a bare archive.
+
 To put both arm64 slices in one XCFramework, add `--ios-device-and-simulator`
 instead of passing `CMAKE_SYSTEM_NAME`, `CMAKE_OSX_SYSROOT`, or
 `CMAKE_OSX_ARCHITECTURES`:
