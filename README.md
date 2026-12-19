@@ -42,15 +42,24 @@ cmake --build build --target cmake2spm
 tool=./build/cmake2spm
 ```
 
-With either binary, use CMake 4.2+ to convert the bundled CAdder example.
-Then build the generated package with SwiftPM:
+With either binary and **CMake 4.5+**, generate and build the bundled CAdder
+package without naming the target or its public headers:
 
 ```sh
 out="$(mktemp -d)/CAdder"
-"$tool" examples/01-c-adder/CAdder --list-targets
+"$tool" examples/01-c-adder/CAdder --stage-dir "$out"
+swift build --package-path "$out"
+```
+
+With **CMake 4.2–4.4**, select the target and headers explicitly instead:
+
+```sh
+out="$(mktemp -d)/CAdder"
 "$tool" examples/01-c-adder/CAdder CAdder --headers include --stage-dir "$out"
 swift build --package-path "$out"
 ```
+
+To see the names CMake configured for a project, use `--list-targets`.
 
 Only convert CMake projects you trust: CMake runs project code during
 configuration. The converter handles a [supported subset](docs/conversion.md#supported-subset),
