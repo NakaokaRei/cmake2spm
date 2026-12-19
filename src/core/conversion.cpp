@@ -468,6 +468,7 @@ void convert(const Options &o) {
     // Only headers already verified in a target's evaluated compile command
     // can be carried to its PUBLIC consumers.
     std::map<std::string, std::map<fs::path, bool>> public_binary_headers;
+    std::map<std::string, std::set<fs::path>> public_implicit_xcframework_headers;
     std::string cxx_standard;
     std::set<std::string> c_dialects;
     std::set<std::string> active, names, converted_sources;
@@ -732,6 +733,7 @@ void convert(const Options &o) {
         std::map<fs::path, std::pair<std::size_t, bool>> binary_includes;
         std::set<fs::path> outward_binary_includes;
         std::map<fs::path, std::pair<std::size_t, bool>> inherited_binary_includes;
+        std::map<fs::path, bool> implicit_xcframework_headers;
         const auto one_edge_at = [&](const char *key, const std::string &dependency, std::size_t site) {
             const auto edges = target.value(key, Json::array());
             return std::count_if(edges.begin(), edges.end(), [&](const Json &edge) {
@@ -817,6 +819,15 @@ void convert(const Options &o) {
                 if (slice->second.headers.empty() || !fs::is_regular_file(module_map) ||
                     module_map != fs::weakly_canonical(module_map))
                     fail("iOS binaryTarget mappings require a regular Headers/module.modulemap: " + name);
+                const auto &headers = slice->second.headers;
+                // For a bundle-valued CMake import, the File API reports the
+                // selected .a, but can put its Headers search path into a
+                // compiler fragment rather than interfaceIncludes.
+                if (archive == slice->second.archive && within(bundle, headers) &&
+                    headers == fs::weakly_canonical(headers) && !populated(imported, "interfaceIncludes") &&
+                    !implicit_xcframework_headers.emplace(headers,
+                        publishes_binary_headers(dependency_id, site)).second)
+                    fail("Ambiguous implicit XCFramework headers: " + headers.string());
             } else if (!toolchain.sdk_root.empty()) {
                 verify_thin_apple_archive(archive, apple_platform, macos_minimum);
             }
@@ -1109,6 +1120,15 @@ void convert(const Options &o) {
                                     if (publishes_binary_headers(dependency_id, site)) outward_binary_includes.insert(path);
                                 }
                             }
+                            if (mapped_ios && one_edge_at("compileDependencies", dependency_id, site)) {
+                                if (const auto exported = public_implicit_xcframework_headers.find(dependency_id);
+                                    exported != public_implicit_xcframework_headers.end()) {
+                                    for (const auto &headers : exported->second)
+                                        if (!implicit_xcframework_headers.emplace(headers,
+                                                publishes_binary_headers(dependency_id, site)).second)
+                                            fail("Ambiguous implicit XCFramework headers: " + headers.string());
+                                }
+                            }
                         }
                         if (has_fetch && std::string_view(key) == "linkLibraries") {
                             if (!is_direct_link(target, link))
@@ -1288,6 +1308,23 @@ void convert(const Options &o) {
             consume_definition_flags(flags, definitions);
             if (o.public_interface_headers && !definitions.empty())
                 fail("--public-interface-headers cannot translate compile definitions.");
+            if (!implicit_xcframework_headers.empty()) {
+                std::set<fs::path> used_headers;
+                flags.erase(std::remove_if(flags.begin(), flags.end(), [&](const std::string &flag) {
+                    if (flag.rfind("-I/", 0) != 0) return false;
+                    const fs::path headers = flag.substr(2);
+                    const auto proven = implicit_xcframework_headers.find(headers);
+                    if (proven == implicit_xcframework_headers.end() || flag != "-I" + proven->first.string())
+                        return false;
+                    reject_exclusion(headers, "XCFramework header search directory");
+                    if (!used_headers.insert(headers).second || binary_includes.count(headers) ||
+                        inherited_binary_includes.count(headers))
+                        fail("Ambiguous implicit XCFramework headers: " + headers.string());
+                    if (proven->second) public_implicit_xcframework_headers[id].insert(headers);
+                    // SwiftPM supplies these same headers through the verified binaryTarget.
+                    return true;
+                }), flags.end());
+            }
             const auto unsupported = unmapped_compile_flags(flags, o.omit, o.omit_standard_flags);
             if (!unsupported.empty()) fail("Unmapped compiler flags: " + join(unsupported));
             if (!flags.empty()) std::cerr << "Explicitly omitted compiler flags: " << join(flags) << '\n';
