@@ -285,13 +285,16 @@ def verify_mapped_ios(work, source, binary, *, nested=False, public_binary=False
     assert not distinct_binary or (multiple and not all_products)
     assert not public_binary or nested
     assert not folder_location or public_binary or auto_existing
-    assert not auto_existing or ((folder_location or auto_graph) and (not nested or auto_graph) and not forwarded)
+    auto_public = auto_existing and public_binary
+    assert not auto_public or (nested and not folder_location and not multiple)
+    assert not auto_existing or ((folder_location or auto_graph or auto_public) and
+                                 (not nested or auto_graph or auto_public) and not forwarded)
     assert not forwarded or not nested
     assert not multiple or auto_existing
     assert not all_products or multiple
     suffix = ("-distinct-binaries" if distinct_binary else "-all-products" if all_products else
               "-multiple" if multiple else "-auto-graph" if auto_graph else
-              "-auto-existing" if auto_existing else
+              "-auto-public" if auto_public else "-auto-existing" if auto_existing else
               "-forwarded" if forwarded else "-folder" if folder_location else
               "-public" if public_binary else "-graph" if nested else "")
     project = work / f"prebuilt-ios{suffix}"
@@ -503,13 +506,14 @@ add_library(Unselected STATIC unused.c)
             exercise_consumer(client, sdk, options, public_binary=public_binary, multiple=multiple,
                               all_products=all_products, distinct_binary=distinct_binary)
         except subprocess.CalledProcessError:
-            if auto_graph:
+            if auto_graph or auto_public:
                 print(f"Generated manifest for {sdk}:\n{text}", flush=True)
             raise
         case = ("through two products using distinct named XCFrameworks without a package map "
                 if distinct_binary else "through automatically discovered products sharing one binary without a package map "
                 if all_products else "through two products sharing one binary without a package map " if multiple else
                 "through a private source dependency without a package map " if auto_graph else
+                "through public source and binary headers without a package map " if auto_public else
                 "from a CMake folder import without a package map " if auto_existing else
                 "through a PRIVATE INTERFACE wrapper " if forwarded else
                 "from a CMake folder import " if folder_location else
@@ -525,6 +529,17 @@ add_library(Unselected STATIC unused.c)
                                 env=env, check=False)
         assert result.returncode != 0 and diagnostic in result.stdout, result.stdout
         assert not (output / "Package.swift").exists()
+
+    if auto_public:
+        bare_archive = project / "libBareXXHash.a"
+        shutil.copyfile(slices["iphonesimulator"][0], bare_archive)
+        output = work / "auto-public-with-bare-archive"
+        expect_failure(output, [
+            "-DXXHASH_ARCHIVE=libBareXXHash.a" if str(arg).startswith("-DXXHASH_ARCHIVE=") else arg
+            for arg in command("iphonesimulator", output)
+        ], "--auto-xcframework with --export-dependency-headers requires an existing local iOS XCFramework")
+        print("PASS: automatic public header export rejects a bare iOS archive", flush=True)
+        return
 
     if all_products:
         # Product discovery must not ignore a found but unsupported executable.
@@ -673,6 +688,8 @@ def main():
                               folder_location=True, auto_existing=True, multiple=True, distinct_binary=True)
             verify_mapped_ios(work, source, args.bin.resolve(strict=True),
                               auto_existing=True, nested=True, auto_graph=True)
+            verify_mapped_ios(work, source, args.bin.resolve(strict=True),
+                              auto_existing=True, nested=True, public_binary=True)
         elif platform.system() == "Linux":
             verify(work / "linux", source, args.bin.resolve(strict=True))
         else:

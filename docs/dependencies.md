@@ -249,6 +249,12 @@ import that injects unproven header flags into a consumer remains unsupported.
 This inference does not export C++ headers from the dependency or replace
 INTERFACE forwarding.
 
+For one explicitly selected static library, add `--export-dependency-headers`
+when its public headers include headers from a `PUBLIC` source dependency.
+With `--auto-xcframework`, this requires an existing local iOS XCFramework
+and preserves the CMake `PUBLIC` chain to the binary's Clang module. It does
+not package bare archives or infer public headers without the explicit option.
+
 Omit `Reader Writer` to discover the project-owned CMake libraries and
 executables. With `--auto-xcframework`, this currently requires every
 discovered product to be an ordinary static library and at least one to
