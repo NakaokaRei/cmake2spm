@@ -469,6 +469,88 @@ def prepare_mapped_zlib(work, converter):
     return mapping, revision
 
 
+def verify_narrow_pugixml_private_link(work, original, saved_cmakelists, converter, args, env):
+    project = work / "pugi-private-project"
+    pugi = project / "sdk" / "vendor" / "pugixml"
+    # The earlier Swift smoke hides the upstream CMakeLists and writes its own package.
+    shutil.copytree(original, pugi, ignore=shutil.ignore_patterns("Package.swift", ".build", ".swiftpm"))
+    shutil.copy2(saved_cmakelists, pugi / "CMakeLists.txt")
+    (project / "CMakeLists.txt").write_text("""cmake_minimum_required(VERSION 4.5)
+project(PugiPrivate LANGUAGES CXX)
+add_subdirectory(sdk/vendor/pugixml)
+add_library(XmlReader STATIC sdk/reader/src/XmlReader.cpp)
+target_include_directories(XmlReader PUBLIC sdk/reader/include)
+target_link_libraries(XmlReader PRIVATE pugixml-static)
+# Pugixml's XPath implementation (in the same translation unit) needs libm on Linux.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_link_libraries(XmlReader PRIVATE m)
+endif()
+""")
+    include = project / "sdk" / "reader" / "include"
+    include.mkdir(parents=True)
+    (include / "XmlReader.h").write_text("""#pragma once
+#ifdef __cplusplus
+extern "C" {
+#endif
+int xml_root_value(const char *xml);
+#ifdef __cplusplus
+}
+#endif
+""")
+    cpp = include.parent / "src"
+    cpp.mkdir()
+    (cpp / "XmlReader.cpp").write_text("""#include "XmlReader.h"
+#include "pugixml.hpp"
+int xml_root_value(const char *xml) {
+    pugi::xml_document doc;
+    if (!doc.load_string(xml)) return -1;
+    return doc.child("root").text().as_int();
+}
+""")
+    unrelated = Path("docs/fr.lproj/Localizable.strings")
+    (project / unrelated).parent.mkdir(parents=True)
+    (project / unrelated).write_text('"hello" = "Bonjour";\n')
+    options = [arg for arg in args if arg.startswith(("-D", "--omit-flag="))]
+    stage = work / "pugi-private-package"
+    command = [converter, str(project), "--narrow-target-path",
+               "-DPUGIXML_INSTALL=OFF", *options]
+    subprocess.run([*command, "--stage-dir", str(stage)], check=True)
+    manifest = (stage / "Package.swift").read_text()
+    expected = ('name: "XmlReader"', 'dependencies: ["pugixml_static"]',
+                'path: "sdk"', 'sources: ["reader/src/XmlReader.cpp"]',
+                'publicHeadersPath: "reader/include"', '.headerSearchPath("vendor/pugixml/src")',
+                'path: "sdk/vendor/pugixml/src"', 'sources: ["pugixml.cpp"]', "cxxLanguageStandard: .cxx17")
+    if not all(marker in manifest for marker in expected) or 'path: "."' in manifest:
+        raise RuntimeError(f"Unexpected pugixml PRIVATE-linked paths:\n{manifest}")
+    if ('.linkedLibrary("m")' in manifest) != sys.platform.startswith("linux"):
+        raise RuntimeError("Generated linker settings must match the fixture's native libm dependency")
+    if ".binaryTarget(" in manifest or (stage / "SwiftPMHeaders").exists():
+        raise RuntimeError("Pugixml regression must build local sources without an auxiliary header tree")
+    if (stage / unrelated).read_bytes() != (project / unrelated).read_bytes():
+        raise RuntimeError("Narrow target paths must leave untouched localization in the staged tree")
+    for file in (stage / "CMakeLists.txt", stage / "sdk" / "vendor" / "pugixml" / "CMakeLists.txt"):
+        file.unlink()
+    consumer = work / "pugi-private-consumer"
+    (consumer / "Sources" / "Smoke").mkdir(parents=True)
+    (consumer / "Package.swift").write_text("""// swift-tools-version: 5.9
+import PackageDescription
+let package = Package(name: "Consumer",
+    dependencies: [.package(name: "Fixture", path: "../pugi-private-package")],
+    targets: [.executableTarget(name: "Smoke", dependencies: [
+        .product(name: "XmlReader", package: "Fixture")
+    ])])
+""")
+    (consumer / "Sources" / "Smoke" / "main.swift").write_text("""import XmlReader
+precondition(xml_root_value("<root>42</root>") == 42)
+precondition(xml_root_value("<root") == -1)
+""")
+    for configuration in ("debug", "release"):
+        subprocess.run(["swift", "run", "--package-path", str(consumer), "-c", configuration, "Smoke"],
+                       env=env, check=True)
+    print("PASS: independently linked Swift consumer parses XML through a narrow pugixml PRIVATE dependency",
+          flush=True)
+
+
 def verify(key):
     repo, tag, digest, module, (cmake_source, *args), body = CASES[key]
     with tempfile.TemporaryDirectory(prefix=key + "-spm-") as tmp:
@@ -687,7 +769,7 @@ def verify(key):
             if "cxxLanguageStandard: .gnucxx11" not in manifest:
                 raise RuntimeError("yaml-cpp must retain the upstream GNU C++11 mode")
         cmakelists = source / cmake_source / "CMakeLists.txt"
-        cmakelists.rename(work / "original-CMakeLists.txt")
+        saved_cmakelists = cmakelists.rename(work / "original-CMakeLists.txt")
         block = work / "bin"
         block.mkdir()
         (block / "cmake").write_text("#!/bin/sh\necho 'Unexpected CMake invocation' >&2\nexit 99\n")
@@ -782,6 +864,7 @@ let package = Package(
                                 "-c", configuration, "Smoke"], env=env, check=True)
             print("PASS: pugixml narrows the target to its shared source and public header directory",
                   flush=True)
+            verify_narrow_pugixml_private_link(work, original, saved_cmakelists, converter, args, env)
         if key == "zziplib-package":
             check_zlib_pin(consumer, mapped_revision)
             print("PASS: ZZIPlib resolved and used the mapped zlib source package", flush=True)
