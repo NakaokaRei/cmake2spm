@@ -200,3 +200,15 @@ cmake2spm . Reader --headers include --stage-dir ../Reader-SPM \
 This changes the macro only; it does not copy data or resolve the path relative
 to a resource bundle. Use a resource option separately when the files need to
 be packaged.
+
+### Diagnose unexpected localized resources
+
+SwiftPM can find localized resources in a `.lproj` folder even when the
+manifest lists compiled sources explicitly. In a staged package with one
+local static library, cmake2spm reports unclaimed `.lproj` directories with
+direct `.strings` files that may trigger a `defaultLocalization` error.
+If a reported directory is not meant to be a SwiftPM resource, pass its
+path to `--target-exclude` and choose a new staging destination. This keeps
+the directory in the staged checkout and only excludes it from SwiftPM's
+scan. The diagnostic does not pick a default language, exclude files, or
+change the manifest.

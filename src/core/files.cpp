@@ -92,6 +92,37 @@ void copy_checkout(const fs::path &source, const fs::path &staged, const Strings
     }
 }
 
+std::set<fs::path> localized_strings_directories(const fs::path &root) {
+    using Type = fs::file_type;
+    const auto mode = fs::directory_options::skip_permission_denied;
+    std::set<fs::path> result;
+    std::error_code ec;
+    fs::recursive_directory_iterator it(root, mode, ec), end;
+    for (; !ec && it != end; it.increment(ec)) {
+        if (it->symlink_status(ec).type() != Type::directory || ec) continue;
+        const auto &path = it->path();
+        const auto name = path.filename().string();
+        const auto extension = path.extension();
+        if (name.front() == '.' || extension == ".xcodeproj" || extension == ".playground" ||
+            extension == ".xcframework" || extension == ".artifactbundle") {
+            it.disable_recursion_pending();
+            continue;
+        }
+        if (extension != ".lproj") continue;
+        it.disable_recursion_pending();
+        std::error_code child_error;
+        fs::directory_iterator child(path, mode, child_error), child_end;
+        for (; !child_error && child != child_end; child.increment(child_error)) {
+            if (child->path().extension() == ".strings" && child->path().filename().string().front() != '.' &&
+                child->symlink_status(child_error).type() == Type::regular) {
+                result.insert(path.lexically_relative(root));
+                break;
+            }
+        }
+    }
+    return result;
+}
+
 void require_matching_staged_packages(const fs::path &left, const fs::path &right) {
     const fs::path binary_dir = "SwiftPMBinaryArtifacts";
     const auto snapshot = [&](const fs::path &root) {
