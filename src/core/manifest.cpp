@@ -70,7 +70,7 @@ std::string render_manifest(const fs::path &root, const std::string &module_name
                << "            name: " << swift(target.name) << ",\n";
         if (!target.dependencies.empty())
             output << "            dependencies: [" << join(target.dependencies) << "],\n";
-        output << "            path: \".\",\n";
+        output << "            path: " << swift(target.directory.generic_string()) << ",\n";
         Strings excluded;
         if (has_resources) {
             excluded.push_back(swift(resource_target_directory));
@@ -80,7 +80,7 @@ std::string render_manifest(const fs::path &root, const std::string &module_name
         if (!excluded.empty()) output << "            exclude: [" << join(excluded) << "],\n";
         output << "            sources: [" << join(target.sources) << "],\n";
         if (!target.executable)
-            output << "            publicHeadersPath: " << swift(target.headers.lexically_relative(root).generic_string()) << ",\n";
+            output << "            publicHeadersPath: " << swift(target.headers.lexically_relative(root / target.directory).generic_string()) << ",\n";
         output << (target.cxx ? "            cxxSettings: [" : "            cSettings: [") << join(target.settings) << "],\n"
                << "            linkerSettings: [" << join(target.libraries) << "]\n"
                << "        )";

@@ -14,6 +14,9 @@ struct Target {
     bool dynamic = false;
     bool executable = false;
     fs::path headers;
+    fs::path directory = ".";
+    std::vector<fs::path> source_inputs;
+    std::map<std::string, fs::path> include_settings;
     Strings sources, settings, libraries, dependencies;
     std::set<std::string> reachable;
     std::set<fs::path> object_artifacts;
