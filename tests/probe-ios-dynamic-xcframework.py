@@ -68,6 +68,7 @@ project(Probe LANGUAGES C)
 add_library(Probe::Dynamic SHARED IMPORTED)
 set_target_properties(Probe::Dynamic PROPERTIES IMPORTED_LOCATION "{bundle}")
 add_executable(CMakeSmoke main.c)
+set_target_properties(CMakeSmoke PROPERTIES MACOSX_BUNDLE FALSE)
 target_link_libraries(CMakeSmoke PRIVATE Probe::Dynamic)
 ''')
     write(project, "main.c", f'#include <{NAME}/{NAME}.h>\n'
@@ -79,10 +80,13 @@ target_link_libraries(CMakeSmoke PRIVATE Probe::Dynamic)
         "-DCMAKE_OSX_ARCHITECTURES=arm64", "-DCMAKE_OSX_DEPLOYMENT_TARGET=15.0",
         "-DCMAKE_BUILD_TYPE=Release")
     output = run("cmake", "--build", out, "--verbose")
-    linked_dependency(sdk, out / "CMakeSmoke")
     reply = out / ".cmake/api/v1/reply"
     target = json.loads(next(reply.glob("target-CMakeSmoke-*.json")).read_text())
     print(f"CMake File API link fragments ({sdk}): {target['link']['commandFragments']}", flush=True)
+    artifact, = target["artifacts"]
+    executable = (out / artifact["path"]).resolve()
+    assert executable.is_relative_to(out) and executable.is_file(), (target["artifacts"], output)
+    linked_dependency(sdk, executable)
     libraries = plistlib.loads((bundle / "Info.plist").read_bytes())["AvailableLibraries"]
     selected, = [row for row in libraries if row["SupportedPlatform"] == "ios"
                  and row.get("SupportedPlatformVariant") == variant
