@@ -1897,27 +1897,29 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true,
     for (const auto &[id, target] : converted)
         reject_exclusion(target.headers, "public header directory");
     if (o.narrow_target_path) {
-        if (converted.size() != 1 || primary.dynamic || primary.executable ||
-            !primary.object_artifacts.empty() || !primary.dependencies.empty() ||
-            has_fetch || !binaries.empty() || package_map || needs_auxiliary ||
+        if (has_fetch || !binaries.empty() || package_map || needs_auxiliary ||
             resource_plan || !o.target_excludes.empty() || !o.generated_headers.empty() ||
             !o.generated_sources.empty() || !o.prebuilt_headers.empty() ||
             o.private_interfaces || o.forward_private_interfaces || o.public_interface_headers)
-            fail("--narrow-target-path requires a standalone static source library without staged auxiliary inputs.");
-        auto &target = converted.at(selected_id);
-        std::vector<fs::path> directories{target.headers.lexically_relative(root)};
-        for (const auto &source : target.source_inputs) directories.push_back(source.parent_path());
-        for (const auto &[setting, include] : target.include_settings) directories.push_back(include);
-        if (const auto directory = common_target_directory(directories)) {
-            target.directory = *directory;
-            target.sources.clear();
-            for (const auto &source : target.source_inputs)
-                target.sources.push_back(swift(source.lexically_relative(*directory).generic_string()));
-            std::sort(target.sources.begin(), target.sources.end());
-            for (auto &setting : target.settings)
-                if (const auto include = target.include_settings.find(setting); include != target.include_settings.end())
-                    setting = ".headerSearchPath(" +
-                              swift(include->second.lexically_relative(*directory).generic_string()) + ")";
+            fail("--narrow-target-path requires a standalone static source library per selected target without staged auxiliary inputs.");
+        for (auto &[id, target] : converted) {
+            if (target.dynamic || target.executable || !target.object_artifacts.empty() ||
+                !target.dependencies.empty())
+                fail("--narrow-target-path requires standalone static source libraries: " + target.name);
+            std::vector<fs::path> directories{target.headers.lexically_relative(root)};
+            for (const auto &source : target.source_inputs) directories.push_back(source.parent_path());
+            for (const auto &[setting, include] : target.include_settings) directories.push_back(include);
+            if (const auto directory = common_target_directory(directories)) {
+                target.directory = *directory;
+                target.sources.clear();
+                for (const auto &source : target.source_inputs)
+                    target.sources.push_back(swift(source.lexically_relative(*directory).generic_string()));
+                std::sort(target.sources.begin(), target.sources.end());
+                for (auto &setting : target.settings)
+                    if (const auto include = target.include_settings.find(setting); include != target.include_settings.end())
+                        setting = ".headerSearchPath(" +
+                                  swift(include->second.lexically_relative(*directory).generic_string()) + ")";
+            }
         }
     }
     if (staged_output && converted.size() == 1 && !primary.executable && !primary.dynamic &&

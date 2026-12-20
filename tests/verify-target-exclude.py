@@ -144,6 +144,70 @@ let package = Package(name: "Consumer",
     print('PASS: narrower target path avoids unrelated localization and preserves public and private headers')
 
 
+def verify_discovered_narrow_paths(work):
+    source = work / 'AutoNarrowSource'
+    cmake = write(source, 'CMakeLists.txt', """cmake_minimum_required(VERSION 4.5)
+project(AutoNarrow LANGUAGES C)
+add_library(Left STATIC left/src/left.c)
+add_library(Right STATIC right/src/right.c)
+target_include_directories(Left PUBLIC left/include PRIVATE left/internal)
+target_include_directories(Right PUBLIC right/include PRIVATE right/internal)
+""")
+    for product, value in (('Left', 17), ('Right', 25)):
+        key = product.lower()
+        write(source, f'{key}/include/{product}.h', f'int {key}_value(void);\n')
+        write(source, f'{key}/internal/value.h', f'#define SENTINEL {value}\n')
+        write(source, f'{key}/src/{key}.c',
+              f'#include "{product}.h"\n#include <value.h>\nint {key}_value(void) {{ return SENTINEL; }}\n')
+    relative = 'docs/fr.lproj/Localizable.strings'
+    localized = '"hello" = "Bonjour";\n'
+    write(source, relative, localized)
+    opts = [ROOT / 'build/cmake2spm', source, '--narrow-target-path']
+    preview = run(*opts, '--print-manifest')
+    for product in ('Left', 'Right'):
+        key = product.lower()
+        for snippet in (f'.library(name: "{product}", targets: ["{product}"])',
+                        f'path: "{key}"', f'sources: ["src/{key}.c"]'):
+            assert snippet in preview, preview
+    assert preview.count('.headerSearchPath("internal")') == 2, preview
+    assert preview.count('publicHeadersPath: "include"') == 2, preview
+    assert 'path: "."' not in preview, preview
+    assert run(ROOT / 'build/cmake2spm', source, 'Left', 'Right',
+               '--narrow-target-path', '--print-manifest') == preview
+    stage = work / 'AutoNarrowStaged'
+    run(*opts, '--stage-dir', stage)
+    assert (stage / 'Package.swift').read_text() == preview
+    assert (stage / relative).read_text() == localized
+    (stage / 'CMakeLists.txt').unlink()
+    consumer = work / 'AutoNarrowConsumer'
+    write(consumer, 'Package.swift', """// swift-tools-version: 5.9
+import PackageDescription
+let package = Package(name: "Consumer",
+    dependencies: [.package(name: "Generated", path: "../AutoNarrowStaged")],
+    targets: [.executableTarget(name: "Smoke", dependencies: [
+        .product(name: "Left", package: "Generated"), .product(name: "Right", package: "Generated")
+    ])])
+""")
+    write(consumer, 'Sources/Smoke/main.swift',
+          'import Left\nimport Right\nprecondition(left_value() == 17 && right_value() == 25)\n')
+    for mode in ('debug', 'release'):
+        run('swift', 'run', '--package-path', consumer, '-c', mode, 'Smoke')
+    # A root-level shared include keeps only that target rooted at the package.
+    write(source, 'shared/extra.h', '\n')
+    with cmake.open('a') as stream:
+        stream.write('target_include_directories(Right PRIVATE shared)\n')
+    fallback = run(*opts, '--print-manifest')
+    assert fallback.count('path: "."') == 1 and 'path: "left"' in fallback, fallback
+    assert 'sources: ["right/src/right.c"]' in fallback, fallback
+    with cmake.open('a') as stream:
+        stream.write('target_link_libraries(Right PRIVATE Left)\n')
+    rejected = work / 'AutoNarrowRejected'
+    reject('requires standalone static source libraries: Right', *opts, '--stage-dir', rejected)
+    assert not rejected.exists()
+    print('PASS: automatically discovered static products use separate SwiftPM target paths and private headers')
+
+
 with tempfile.TemporaryDirectory(prefix='cmake2spm-target-exclude-') as scratch:
     verify(Path(scratch).resolve())
     verify_narrow_path(Path(scratch).resolve())
+    verify_discovered_narrow_paths(Path(scratch).resolve())

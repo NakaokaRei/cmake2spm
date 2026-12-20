@@ -136,9 +136,9 @@ Options parse(int argc, char **argv) {
         fail("--resource-extension requires --resource, --resource-dir or --configured-resource.");
     if (!o.target_excludes.empty() && (o.list_targets || (o.stage_dir.empty() && !o.print_manifest)))
         fail("--target-exclude requires staged conversion or --print-manifest.");
-    if (o.narrow_target_path && (positional.size() != 2 || o.list_targets || o.executable ||
-        (o.stage_dir.empty() && !o.print_manifest) || (!o.auto_headers && o.headers.empty())))
-        fail("--narrow-target-path requires one named static library with --headers or --auto-headers and staged conversion or preview.");
+    if (o.narrow_target_path && (o.list_targets || o.executable ||
+        (o.stage_dir.empty() && !o.print_manifest) || !o.header.empty() || !o.exported_headers.empty()))
+        fail("--narrow-target-path requires staged conversion or preview of local static libraries with public include directories.");
     const bool auto_artifact = !o.artifact_triple.empty();
     if (o.ios_device_and_simulator) {
         if (!o.auto_xcframework || o.stage_dir.empty() || o.print_manifest || !o.macos_minimum.empty())
