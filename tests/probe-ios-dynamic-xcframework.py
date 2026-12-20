@@ -1,0 +1,129 @@
+"""Probe an existing dynamic iOS XCFramework without converting it."""
+import json
+from pathlib import Path
+import plistlib
+import subprocess
+import tempfile
+
+
+DESTINATIONS = (
+    ("iphoneos", "arm64-apple-ios15.0", None),
+    ("iphonesimulator", "arm64-apple-ios15.0-simulator", "simulator"),
+)
+NAME = "CMakeDynamicProbe"
+
+
+def run(*args):
+    command = [str(arg) for arg in args]
+    result = subprocess.run(command, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    if result.returncode:
+        raise RuntimeError(f"{command}\n{result.stdout}")
+    return result.stdout
+
+
+def write(root, relative, payload):
+    path = root / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(payload)
+    return path
+
+
+def linked_dependency(sdk, executable):
+    linkage = run("xcrun", "--sdk", sdk, "otool", "-L", executable)
+    expected = f"@rpath/{NAME}.framework/{NAME}"
+    assert any(line.strip().split(" ", 1)[0] == expected for line in linkage.splitlines()[1:]), linkage
+
+
+def fixture(work):
+    inputs = []
+    source = write(work, "probe.c", "int probe_number(void) { return 42; }\n")
+    for sdk, triple, _ in DESTINATIONS:
+        frame = work / sdk / (NAME + ".framework")
+        write(frame, f"Headers/{NAME}.h", "int probe_number(void);\n")
+        write(frame, "Modules/module.modulemap", f'framework module {NAME} {{\n'
+              f'  umbrella header "{NAME}.h"\n  export *\n}}\n')
+        (frame / "Info.plist").write_bytes(plistlib.dumps({
+            "CFBundleIdentifier": "org.example.cmake2spm.dynamic-probe",
+            "CFBundleName": NAME,
+            "CFBundleExecutable": NAME,
+            "CFBundlePackageType": "FMWK",
+            "CFBundleVersion": "1",
+            "CFBundleShortVersionString": "1.0",
+            "MinimumOSVersion": "15.0",
+        }))
+        sysroot = run("xcrun", "--sdk", sdk, "--show-sdk-path").strip()
+        run("xcrun", "--sdk", sdk, "clang", "-target", triple, "-isysroot", sysroot,
+            "-dynamiclib", "-install_name", f"@rpath/{NAME}.framework/{NAME}",
+            source, "-o", frame / NAME)
+        inputs += ["-framework", frame]
+    bundle = work / (NAME + ".xcframework")
+    run("xcodebuild", "-create-xcframework", *inputs, "-output", bundle)
+    return bundle
+
+
+def probe_cmake(work, bundle, sdk, variant):
+    project = work / "cmake-src"
+    write(project, "CMakeLists.txt", f'''cmake_minimum_required(VERSION 4.5)
+project(Probe LANGUAGES C)
+add_library(Probe::Dynamic SHARED IMPORTED)
+set_target_properties(Probe::Dynamic PROPERTIES IMPORTED_LOCATION "{bundle}")
+add_executable(CMakeSmoke main.c)
+set_target_properties(CMakeSmoke PROPERTIES MACOSX_BUNDLE FALSE)
+target_link_libraries(CMakeSmoke PRIVATE Probe::Dynamic)
+''')
+    write(project, "main.c", f'#include <{NAME}/{NAME}.h>\n'
+          'int main(void) { return probe_number() == 42 ? 0 : 1; }\n')
+    out = work / ("cmake-" + sdk)
+    write(out, ".cmake/api/v1/query/codemodel-v2", "")
+    run("cmake", "-S", project, "-B", out, "-G", "Ninja",
+        "-DCMAKE_SYSTEM_NAME=iOS", f"-DCMAKE_OSX_SYSROOT={sdk}",
+        "-DCMAKE_OSX_ARCHITECTURES=arm64", "-DCMAKE_OSX_DEPLOYMENT_TARGET=15.0",
+        "-DCMAKE_BUILD_TYPE=Release")
+    output = run("cmake", "--build", out, "--verbose")
+    reply = out / ".cmake/api/v1/reply"
+    target = json.loads(next(reply.glob("target-CMakeSmoke-*.json")).read_text())
+    print(f"CMake File API link fragments ({sdk}): {target['link']['commandFragments']}", flush=True)
+    artifact, = target["artifacts"]
+    executable = (out / artifact["path"]).resolve()
+    assert executable.is_relative_to(out) and executable.is_file(), (target["artifacts"], output)
+    linked_dependency(sdk, executable)
+    libraries = plistlib.loads((bundle / "Info.plist").read_bytes())["AvailableLibraries"]
+    selected, = [row for row in libraries if row["SupportedPlatform"] == "ios"
+                 and row.get("SupportedPlatformVariant") == variant
+                 and row["SupportedArchitectures"] == ["arm64"]]
+    selected_root = bundle / selected["LibraryIdentifier"]
+    assert str(selected_root) in output, output
+    assert selected["LibraryPath"] == NAME + ".framework", selected
+    print(f"PASS: CMake links selected dynamic XCFramework slice for {sdk}", flush=True)
+
+
+def probe_swiftpm(work, bundle, sdk, triple):
+    write(work, "Package.swift", f'''// swift-tools-version: 6.2
+import PackageDescription
+let package = Package(
+    name: "DynamicProbe",
+    platforms: [.iOS(.v15)],
+    targets: [
+        .binaryTarget(name: "{NAME}", path: "{bundle.name}"),
+        .executableTarget(name: "Smoke", dependencies: ["{NAME}"]),
+    ]
+)
+''')
+    write(work, "Sources/Smoke/main.swift", f"import {NAME}\nprecondition(probe_number() == 42)\n")
+    sysroot = run("xcrun", "--sdk", sdk, "--show-sdk-path").strip()
+    for config in ("debug", "release"):
+        command = ["swift", "build", "--package-path", work, "--scratch-path",
+                   work / (".build-" + sdk), "--sdk", sysroot, "--triple", triple, "-c", config]
+        run(*command)
+        executable = Path(run(*command, "--show-bin-path").strip()) / "Smoke"
+        linked_dependency(sdk, executable)
+    print(f"PASS: SwiftPM links dynamic XCFramework for {sdk} in Debug and Release", flush=True)
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory(prefix="cmake2spm-dynamic-xcframework-") as scratch:
+        work = Path(scratch).resolve()
+        bundle = fixture(work)
+        for sdk, triple, variant in DESTINATIONS:
+            probe_cmake(work, bundle, sdk, variant)
+            probe_swiftpm(work, bundle, sdk, triple)
