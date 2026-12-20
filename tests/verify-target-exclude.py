@@ -1,5 +1,6 @@
 """Keep CMake-only directories while excluding them from SwiftPM's scan."""
 from pathlib import Path
+import json
 import subprocess
 import tempfile
 
@@ -379,9 +380,85 @@ let package = Package(name: "Consumer",
     print('PASS: narrowed target paths preserve three unpublished PRIVATE static libraries')
 
 
+def probe_private_static_diamond(work):
+    source = work / 'PrivateDiamondProbe'
+    write(source, 'CMakeLists.txt', """cmake_minimum_required(VERSION 4.5)
+project(PrivateDiamond LANGUAGES C)
+foreach(node IN ITEMS Owner Left Right Leaf)
+    add_library(${node} STATIC sdk/${node}/source.c)
+    target_include_directories(${node} PUBLIC sdk/${node}/include)
+endforeach()
+target_link_libraries(Owner PRIVATE Left Right)
+target_link_libraries(Left PRIVATE Leaf)
+target_link_libraries(Right PRIVATE Leaf)
+add_executable(probe main.c)
+target_link_libraries(probe PRIVATE Owner)
+""")
+    for node in ('Owner', 'Left', 'Right', 'Leaf'):
+        write(source, f'sdk/{node}/include/{node}.h', f'int {node.lower()}_value(void);\n')
+    for node in ('Left', 'Right'):
+        write(source, f'sdk/{node}/source.c',
+              f'#include <Leaf.h>\nint {node.lower()}_value(void) {{ return leaf_value() + 1; }}\n')
+    write(source, 'sdk/Owner/source.c',
+          '#include <Left.h>\n#include <Right.h>\n'
+          'int owner_value(void) { return left_value() + right_value(); }\n')
+    write(source, 'sdk/Leaf/source.c', 'int leaf_value(void) { return 20; }\n')
+    write(source, 'main.c', '#include <Owner.h>\nint main(void) { return owner_value() != 42; }\n')
+
+    build = work / 'PrivateDiamondBuild'
+    write(build, '.cmake/api/v1/query/codemodel-v2', '')
+    run('cmake', '-S', source, '-B', build, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release')
+    reply = build / '.cmake/api/v1/reply'
+    (index_file,) = sorted(reply.glob('index-*.json'))
+    index = json.loads(index_file.read_text())
+    model = json.loads((reply / index['reply']['codemodel-v2']['jsonFile']).read_text())
+    (config,) = [entry for entry in model['configurations'] if entry['name'] == 'Release']
+    targets = {entry['name']: json.loads((reply / entry['jsonFile']).read_text())
+               for entry in config['targets']}
+    names = {target['id']: name for name, target in targets.items()}
+    direct_expected = {'Owner': {'Left', 'Right'}, 'Left': {'Leaf'}, 'Right': {'Leaf'},
+                       'Leaf': set(), 'probe': {'Owner'}}
+    for name, target in sorted(targets.items()):
+        graph = target['backtraceGraph']
+
+        def link_command(edge):
+            if 'backtrace' not in edge:
+                return None
+            site = graph['nodes'][edge['backtrace']]
+            return graph['commands'][site['command']] if 'command' in site else None
+
+        direct = {names[edge['id']] for edge in target.get('linkLibraries', [])
+                  if 'id' in edge and 'fromDependency' not in edge
+                  and link_command(edge) == 'target_link_libraries'}
+        assert direct == direct_expected[name], (name, direct)
+        for field in ('linkLibraries', 'interfaceLinkLibraries', 'compileDependencies',
+                      'interfaceCompileDependencies', 'dependencies'):
+            evidence = []
+            for edge in target.get(field, []):
+                if 'id' not in edge:
+                    continue
+                evidence.append({
+                    'target': names.get(edge['id'], edge['id']),
+                    'via': edge.get('fromDependency'),
+                    'site': link_command(edge),
+                    'keys': sorted(edge),
+                })
+            print(f'PRIVATE diamond {name} {field}: {json.dumps(evidence, sort_keys=True)}')
+    owner = targets['Owner']
+    owner_includes = {Path(entry['path']).resolve() for group in owner['compileGroups']
+                      for entry in group.get('includes', [])}
+    assert source / 'sdk/Left/include' in owner_includes
+    assert source / 'sdk/Right/include' in owner_includes
+    assert source / 'sdk/Leaf/include' not in owner_includes
+    run('cmake', '--build', build, '--target', 'probe')
+    run(build / 'probe')
+    print('PASS: CMake File API and native linkage preserve a private static diamond')
+
+
 with tempfile.TemporaryDirectory(prefix='cmake2spm-target-exclude-') as scratch:
     verify(Path(scratch).resolve())
     verify_narrow_path(Path(scratch).resolve())
     verify_discovered_narrow_paths(Path(scratch).resolve())
     verify_hidden_narrow_path(Path(scratch).resolve())
     verify_multiple_hidden_narrow_paths(Path(scratch).resolve())
+    probe_private_static_diamond(Path(scratch).resolve())
