@@ -274,6 +274,16 @@ from CMake configure, named relative to CMake’s build directory. This
 does not run a build-time generator. Packing bare archives is not
 enabled with resources.
 
+For one named local static CMake library with a direct `PRIVATE` imported
+`SHARED` dependency, this mode can also reuse an existing dynamic iOS
+XCFramework. The bundle must have one thin arm64 device slice and one thin
+arm64 Simulator slice, each a flat framework. The converter verifies the
+CMake-selected framework and search path, platform and minimum version,
+and relocatable install name. This first mode does not support additional
+binary dependencies, bare dylibs, automatic product selection, resource
+staging, or embedding a framework into an app. The existing bundle is copied
+unchanged and SwiftPM receives a local `.binaryTarget`.
+
 A selected static library can also use `--prebuilt-header UTILITY=HEADER`
 when reusing an existing local iOS XCFramework. The header must already
 be in the source tree and in the utility's direct consumer's include

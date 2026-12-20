@@ -17,6 +17,7 @@ struct BinaryMapping {
     std::string url, checksum;
     fs::path verification_zip, archive_headers;
     bool linux_artifact = false;
+    bool ios_dynamic_framework = false;
 };
 struct PackageMappings {
     std::optional<PackageMapping> package;
@@ -32,6 +33,11 @@ BinarySlice read_apple_binary_slice(const fs::path &bundle, AppleBinaryPlatform 
 AppleBinaryPlatform detect_thin_apple_archive_platform(const fs::path &archive);
 void verify_thin_apple_archive(const fs::path &archive, AppleBinaryPlatform platform,
                                const std::string &deployment_minimum = {});
+void verify_thin_ios_framework_binary(const fs::path &binary, AppleBinaryPlatform platform,
+                                      const std::string &deployment_minimum,
+                                      const std::string &framework_name);
+fs::path verify_ios_dynamic_bundle(const fs::path &bundle, AppleBinaryPlatform destination,
+                                  const std::string &deployment_minimum, const std::string &name);
 PackageMappings read_package_map(const fs::path &path);
 
 } // namespace cmake2spm
