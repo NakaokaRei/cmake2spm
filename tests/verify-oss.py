@@ -550,6 +550,37 @@ precondition(xml_root_value("<root") == -1)
     print("PASS: independently linked Swift consumer parses XML through a narrow pugixml PRIVATE dependency",
           flush=True)
 
+    hidden_stage = work / "pugi-hidden-package"
+    subprocess.run([converter, str(project), "XmlReader", "--headers", "sdk/reader/include",
+                    "--narrow-target-path", "-DPUGIXML_INSTALL=OFF", *options,
+                    "--stage-dir", str(hidden_stage)], check=True)
+    manifest = (hidden_stage / "Package.swift").read_text()
+    if (not all(marker in manifest for marker in (*expected, 'publicHeadersPath: "SwiftPMHeaders"'))
+            or 'path: "."' in manifest or '.library(name: "pugixml_static"' in manifest
+            or '.binaryTarget(' in manifest or (hidden_stage / "SwiftPMHeaders").exists()):
+        raise RuntimeError(f"Unexpected package with an unpublished pugixml target:\n{manifest}")
+    if ('.linkedLibrary("m")' in manifest) != sys.platform.startswith("linux"):
+        raise RuntimeError("The single product must retain the fixture's native libm setting")
+    hidden_headers = hidden_stage / "sdk/vendor/pugixml/src/SwiftPMHeaders"
+    if (tuple(sorted(path.name for path in hidden_headers.iterdir())) != ("module.modulemap",)
+            or (hidden_headers / "module.modulemap").read_text() != "module pugixml_static {}\n"):
+        raise RuntimeError("The hidden pugixml target must not copy any public headers")
+    if (hidden_stage / unrelated).read_bytes() != (project / unrelated).read_bytes():
+        raise RuntimeError("Choosing a single product must keep unrelated staged files")
+    for file in (hidden_stage / "CMakeLists.txt",
+                 hidden_stage / "sdk" / "vendor" / "pugixml" / "CMakeLists.txt"):
+        file.unlink()
+    hidden_consumer = work / "pugi-hidden-consumer"
+    shutil.copytree(consumer, hidden_consumer, ignore=shutil.ignore_patterns(".build", ".swiftpm"))
+    consumer_manifest = hidden_consumer / "Package.swift"
+    consumer_manifest.write_text(consumer_manifest.read_text().replace(
+        'path: "../pugi-private-package"', 'path: "../pugi-hidden-package"'))
+    for configuration in ("debug", "release"):
+        subprocess.run(["swift", "run", "--package-path", str(hidden_consumer), "-c", configuration, "Smoke"],
+                       env=env, check=True)
+    print("PASS: Swift parses XML with real pugixml kept as an unpublished narrow target", flush=True)
+
+
 
 def verify(key):
     repo, tag, digest, module, (cmake_source, *args), body = CASES[key]
