@@ -314,8 +314,74 @@ let package = Package(name: "Consumer",
     print('PASS: narrowed targets retain an unpublished direct PRIVATE source dependency')
 
 
+def verify_multiple_hidden_narrow_paths(work):
+    source = work / 'PrivateLeavesSource'
+    cmake = write(source, 'CMakeLists.txt', """cmake_minimum_required(VERSION 4.5)
+project(PrivateLeaves LANGUAGES C)
+foreach(dependency IN ITEMS First Second Third)
+    add_library(${dependency} STATIC sdk/leaves/src/${dependency}.c)
+    target_include_directories(${dependency} PUBLIC sdk/leaves/include)
+endforeach()
+add_library(PublicSum STATIC sdk/sum/src/sum.c)
+target_include_directories(PublicSum PUBLIC sdk/sum/include)
+target_link_libraries(PublicSum PRIVATE First Second Third)
+""")
+    for leaf, value in (('First', 11), ('Second', 20), ('Third', 11)):
+        write(source, f'sdk/leaves/include/{leaf}.h', f'int {leaf.lower()}_number(void);\n')
+        write(source, f'sdk/leaves/src/{leaf}.c',
+              f'#include <{leaf}.h>\nint {leaf.lower()}_number(void) {{ return {value}; }}\n')
+    write(source, 'sdk/sum/include/PublicSum.h', 'int total_value(void);\n')
+    write(source, 'sdk/sum/src/sum.c',
+          '#include <First.h>\n#include <Second.h>\n#include <Third.h>\n#include <PublicSum.h>\n'
+          'int total_value(void) { return first_number() + second_number() + third_number(); }\n')
+    locale = 'docs/fr.lproj/Localizable.strings'
+    write(source, locale, '"total" = "total";\n')
+
+    command = [ROOT / 'build/cmake2spm', source, 'PublicSum', '--headers', 'sdk/sum/include',
+               '--narrow-target-path']
+    stage = work / 'PrivateLeavesStaged'
+    preview = run(*command, '--print-manifest')
+    run(*command, '--stage-dir', stage)
+    assert (stage / 'Package.swift').read_text() == preview
+    assert preview.count('path: "sdk/leaves"') == 3 and 'path: "sdk"' in preview, preview
+    assert '.library(name: "PublicSum"' in preview and 'path: "."' not in preview, preview
+    reserved = stage / 'sdk/leaves/SwiftPMHeaders'
+    assert {path.name for path in reserved.iterdir()} == {'First', 'Second', 'Third'}
+    for leaf in ('First', 'Second', 'Third'):
+        assert f'.library(name: "{leaf}"' not in preview, preview
+        assert f'publicHeadersPath: "SwiftPMHeaders/{leaf}"' in preview, preview
+        assert (reserved / leaf / 'module.modulemap').read_text() == f'module {leaf} {{}}\n'
+    assert (stage / locale).read_bytes() == (source / locale).read_bytes()
+    assert not (source / 'sdk/leaves/SwiftPMHeaders').exists()
+    (stage / 'CMakeLists.txt').unlink()
+    consumer = work / 'PrivateLeavesConsumer'
+    write(consumer, 'Package.swift', """// swift-tools-version: 5.9
+import PackageDescription
+let package = Package(name: "Consumer",
+    dependencies: [.package(name: "Generated", path: "../PrivateLeavesStaged")],
+    targets: [.executableTarget(name: "Smoke", dependencies: [
+        .product(name: "PublicSum", package: "Generated")
+    ])])
+""")
+    write(consumer, 'Sources/Smoke/main.swift', 'import PublicSum\nprecondition(total_value() == 42)\n')
+    for configuration in ('debug', 'release'):
+        run('swift', 'run', '--package-path', consumer, '-c', configuration, 'Smoke')
+
+    original = cmake.read_text()
+    for label, overlay in (
+        ('Public', original.replace('PRIVATE First Second Third', 'PRIVATE First Second PUBLIC Third')),
+        ('Nested', original + 'target_link_libraries(Second PRIVATE Third)\n'),
+    ):
+        cmake.write_text(overlay)
+        rejected = work / f'PrivateLeaves{label}Rejected'
+        reject('--narrow-target-path requires', *command, '--stage-dir', rejected)
+        assert not rejected.exists() and not (source / 'Package.swift').exists()
+    print('PASS: narrowed target paths preserve three unpublished PRIVATE static libraries')
+
+
 with tempfile.TemporaryDirectory(prefix='cmake2spm-target-exclude-') as scratch:
     verify(Path(scratch).resolve())
     verify_narrow_path(Path(scratch).resolve())
     verify_discovered_narrow_paths(Path(scratch).resolve())
     verify_hidden_narrow_path(Path(scratch).resolve())
+    verify_multiple_hidden_narrow_paths(Path(scratch).resolve())
