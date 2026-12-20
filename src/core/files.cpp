@@ -92,6 +92,58 @@ void copy_checkout(const fs::path &source, const fs::path &staged, const Strings
     }
 }
 
+// Only the public aliases of a conventional versioned macOS framework are
+// accepted. All actual contents live in one real Versions directory.
+std::map<fs::path, fs::path> checked_macos_framework_aliases(const fs::path &framework) {
+    using Type = fs::file_type;
+    const auto type = [](const fs::path &p) { return fs::symlink_status(p).type(); };
+    const auto name = framework.stem().string();
+    if (!framework.is_absolute() || framework.extension() != ".framework" || name.empty() ||
+        type(framework) != Type::directory || framework != fs::canonical(framework))
+        fail("Expected a canonical versioned macOS framework directory.");
+    const auto versions = framework / "Versions";
+    if (type(versions) != Type::directory || type(versions / "Current") != Type::symlink)
+        fail("Expected a versioned macOS framework with a Versions/Current link.");
+    const auto current = fs::read_symlink(versions / "Current");
+    if (current.empty() || current.filename() != current || current == "." ||
+        current == ".." || current == "Current" || type(versions / current) != Type::directory)
+        fail("Invalid Versions/Current target in macOS framework.");
+    const auto actual = versions / current;
+    std::map<fs::path, fs::path> links{{"Versions/Current", current}};
+    for (const auto &entry : fs::directory_iterator(versions)) {
+        if (entry.path() != actual && entry.path() != versions / "Current")
+            fail("Multiple or unexpected versions in macOS framework.");
+    }
+    const auto require = [&](const fs::path &relative, Type wanted) {
+        if (type(actual / relative) != wanted)
+            fail("Missing regular versioned macOS framework entry: " + relative.generic_string());
+    };
+    require(name, Type::regular);
+    require("Headers", Type::directory);
+    require("Modules", Type::directory);
+    require("Resources", Type::directory);
+    require(fs::path("Headers") / (name + ".h"), Type::regular);
+    require("Modules/module.modulemap", Type::regular);
+    require("Resources/Info.plist", Type::regular);
+    for (const auto &label : {name, std::string("Headers"), std::string("Modules"), std::string("Resources")}) {
+        const auto expected = fs::path("Versions/Current") / label;
+        if (type(framework / label) != Type::symlink || fs::read_symlink(framework / label) != expected)
+            fail("Unexpected public alias in versioned macOS framework: " + label);
+        links.emplace(label, expected);
+    }
+    for (const auto &item : fs::directory_iterator(framework)) {
+        const auto relative = item.path().filename();
+        if (relative != "Versions" && !links.count(relative))
+            fail("Unexpected top-level entry in versioned macOS framework: " + relative.generic_string());
+    }
+    for (const auto &item : fs::recursive_directory_iterator(actual)) {
+        const auto kind = item.symlink_status().type();
+        if (kind != Type::directory && kind != Type::regular)
+            fail("Unsupported entry in versioned macOS framework contents: " + item.path().string());
+    }
+    return links;
+}
+
 std::set<fs::path> localized_strings_directories(const fs::path &root) {
     using Type = fs::file_type;
     const auto mode = fs::directory_options::skip_permission_denied;

@@ -49,3 +49,12 @@ target_link_libraries(cmake2spm_xcframework_discovery_tests PRIVATE cmake2spm_co
 foreach(case IN ITEMS direct not_an_existing_bundle forwarded)
     add_test(NAME xcframework_discovery.${case} COMMAND cmake2spm_xcframework_discovery_tests ${case})
 endforeach()
+
+add_executable(cmake2spm_framework_alias_tests unit/framework_alias_test.cpp)
+set_target_properties(cmake2spm_framework_alias_tests PROPERTIES
+    CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+target_include_directories(cmake2spm_framework_alias_tests PRIVATE ../src/core/include)
+target_link_libraries(cmake2spm_framework_alias_tests PRIVATE cmake2spm_core)
+foreach(case IN ITEMS public_aliases invalid_version_or_alias unexpected_entries)
+    add_test(NAME framework_alias.${case} COMMAND cmake2spm_framework_alias_tests ${case})
+endforeach()
