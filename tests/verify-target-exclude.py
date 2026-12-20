@@ -230,7 +230,7 @@ let package = Package(name: "Consumer",
           'import Right\nprecondition(right_value() == 42)\n')
     for mode in ('debug', 'release'):
         run('swift', 'run', '--package-path', linked_consumer, '-c', mode, 'Smoke')
-    # A PRIVATE link alone is insufficient when only its owner is exported.
+    # The owner must also have a common directory below the package root.
     hidden = work / 'HiddenDepNarrowRejected'
     reject('--narrow-target-path requires', ROOT / 'build/cmake2spm', source, 'Right', '--auto-headers',
            '--narrow-target-path', '--stage-dir', hidden)
@@ -243,7 +243,79 @@ let package = Package(name: "Consumer",
     print('PASS: narrower target paths preserve direct PRIVATE links between selected products')
 
 
+def verify_hidden_narrow_path(work):
+    source = work / 'PrivateLeafSource'
+    cmake = write(source, 'CMakeLists.txt', """cmake_minimum_required(VERSION 4.5)
+project(PrivateLeaf LANGUAGES C)
+add_library(Inner STATIC sdk/inner/src/inner.c)
+target_include_directories(Inner PUBLIC sdk/inner/internal)
+add_library(PublicApi STATIC sdk/outer/src/outer.c)
+target_include_directories(PublicApi PUBLIC sdk/outer/include)
+target_link_libraries(PublicApi PRIVATE Inner)
+""")
+    write(source, 'sdk/inner/internal/Inner.h', 'int inner_number(void);\n')
+    write(source, 'sdk/inner/src/inner.c', '#include <Inner.h>\nint inner_number(void) { return 41; }\n')
+    write(source, 'sdk/outer/include/PublicApi.h', 'int public_number(void);\n')
+    write(source, 'sdk/outer/src/outer.c',
+          '#include <Inner.h>\n#include <PublicApi.h>\nint public_number(void) { return inner_number() + 1; }\n')
+    localization = 'docs/fr.lproj/Localizable.strings'
+    localized = '"answer" = "réponse";\n'
+    write(source, localization, localized)
+
+    opts = [ROOT / 'build/cmake2spm', source, 'PublicApi', '--headers', 'sdk/outer/include']
+    legacy = run(*opts, '--print-manifest')
+    assert legacy.count('path: "."') == 2 and 'publicHeadersPath: "SwiftPMHeaders/Inner"' in legacy, legacy
+    narrow = [*opts, '--narrow-target-path']
+    preview = run(*narrow, '--print-manifest')
+    for snippet in ('path: "sdk"', 'path: "sdk/inner"', 'dependencies: ["Inner"]',
+                    '.headerSearchPath("inner/internal")', '.headerSearchPath("internal")',
+                    'publicHeadersPath: "SwiftPMHeaders"'):
+        assert snippet in preview, preview
+    assert 'path: "."' not in preview and '.library(name: "Inner"' not in preview, preview
+    assert '.library(name: "PublicApi"' in preview, preview
+    assert not (source / 'sdk/inner/SwiftPMHeaders').exists()
+    reject('--narrow-target-path requires staged conversion', *narrow)
+    assert not (source / 'Package.swift').exists()
+
+    stage = work / 'PrivateLeafStaged'
+    run(*narrow, '--stage-dir', stage)
+    assert (stage / 'Package.swift').read_text() == preview
+    assert (stage / localization).read_text() == localized
+    assert (stage / 'sdk/inner/SwiftPMHeaders/module.modulemap').read_text() == 'module Inner {}\n'
+    assert not (stage / 'SwiftPMHeaders').exists()
+    assert not (source / 'sdk/inner/SwiftPMHeaders').exists()
+    (stage / 'CMakeLists.txt').unlink()
+    consumer = work / 'PrivateLeafConsumer'
+    write(consumer, 'Package.swift', """// swift-tools-version: 5.9
+import PackageDescription
+let package = Package(name: "Consumer",
+    dependencies: [.package(name: "Generated", path: "../PrivateLeafStaged")],
+    targets: [.executableTarget(name: "Smoke", dependencies: [
+        .product(name: "PublicApi", package: "Generated")
+    ])])
+""")
+    write(consumer, 'Sources/Smoke/main.swift',
+          'import PublicApi\nprecondition(public_number() == 42)\n')
+    for mode in ('debug', 'release'):
+        run('swift', 'run', '--package-path', consumer, '-c', mode, 'Smoke')
+    assert run(*opts, '--print-manifest') == legacy
+
+    colliding_file = write(source, 'sdk/inner/swiftpmheaders/keep.txt', 'keep\n')
+    collision = work / 'PrivateLeafCollision'
+    reject('header directory already exists', *narrow, '--stage-dir', collision)
+    assert not collision.exists() and colliding_file.read_text() == 'keep\n'
+    colliding_file.unlink()
+    colliding_file.parent.rmdir()
+
+    cmake.write_text(cmake.read_text().replace('PRIVATE Inner', 'PUBLIC Inner'))
+    unsupported = work / 'PrivateLeafPublicRejected'
+    reject('--narrow-target-path requires', *narrow, '--stage-dir', unsupported)
+    assert not unsupported.exists()
+    print('PASS: narrowed targets retain an unpublished direct PRIVATE source dependency')
+
+
 with tempfile.TemporaryDirectory(prefix='cmake2spm-target-exclude-') as scratch:
     verify(Path(scratch).resolve())
     verify_narrow_path(Path(scratch).resolve())
     verify_discovered_narrow_paths(Path(scratch).resolve())
+    verify_hidden_narrow_path(Path(scratch).resolve())
