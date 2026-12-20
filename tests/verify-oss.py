@@ -481,6 +481,10 @@ add_subdirectory(sdk/vendor/pugixml)
 add_library(XmlReader STATIC sdk/reader/src/XmlReader.cpp)
 target_include_directories(XmlReader PUBLIC sdk/reader/include)
 target_link_libraries(XmlReader PRIVATE pugixml-static)
+# Pugixml's XPath implementation (in the same translation unit) needs libm on Linux.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_link_libraries(XmlReader PRIVATE m)
+endif()
 """)
     include = project / "sdk" / "reader" / "include"
     include.mkdir(parents=True)
@@ -518,6 +522,8 @@ int xml_root_value(const char *xml) {
                 'path: "sdk/vendor/pugixml/src"', 'sources: ["pugixml.cpp"]', "cxxLanguageStandard: .cxx17")
     if not all(marker in manifest for marker in expected) or 'path: "."' in manifest:
         raise RuntimeError(f"Unexpected pugixml PRIVATE-linked paths:\n{manifest}")
+    if ('.linkedLibrary("m")' in manifest) != sys.platform.startswith("linux"):
+        raise RuntimeError("Generated linker settings must match the fixture's native libm dependency")
     if ".binaryTarget(" in manifest or (stage / "SwiftPMHeaders").exists():
         raise RuntimeError("Pugixml regression must build local sources without an auxiliary header tree")
     if (stage / unrelated).read_bytes() != (project / unrelated).read_bytes():
