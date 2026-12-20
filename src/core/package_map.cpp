@@ -187,16 +187,12 @@ void verify_thin_apple_archive(const fs::path &archive, AppleBinaryPlatform plat
     (void)archive_platform(archive, id, ceiling);
 }
 
-void verify_thin_ios_framework_binary(const fs::path &binary, AppleBinaryPlatform platform,
-                                      const std::string &deployment_minimum,
-                                      const std::string &framework_name) {
-    if (platform != AppleBinaryPlatform::ios_device && platform != AppleBinaryPlatform::ios_simulator)
-        fail("Expected an iOS destination for a dynamic framework.");
-    static const std::regex name_pattern("[A-Za-z_][A-Za-z0-9_]*");
-    if (!std::regex_match(framework_name, name_pattern) || binary.filename() != framework_name ||
-        binary.parent_path().filename() != framework_name + ".framework" ||
-        !binary.is_absolute() || !fs::is_regular_file(binary) || binary != fs::weakly_canonical(binary))
-        fail("Expected the canonical executable in a flat iOS framework.");
+static void verify_thin_framework_binary(const fs::path &binary, unsigned desired,
+                                        const std::string &deployment_minimum,
+                                        const std::string &expected_id,
+                                        const std::string &destination) {
+    if (!binary.is_absolute() || !fs::is_regular_file(binary) || binary != fs::weakly_canonical(binary))
+        fail("Expected a canonical dynamic framework executable.");
     const auto size = fs::file_size(binary);
     if (size > static_cast<Offset>(std::numeric_limits<std::streamoff>::max()) || size < 32)
         fail("Invalid dynamic framework binary size.");
@@ -214,10 +210,8 @@ void verify_thin_ios_framework_binary(const fs::path &binary, AppleBinaryPlatfor
     if (field32(header, 0) != 0xfeedfacf || field32(header, 12) != 6 ||
         field32(header, 4) != 0x0100000c || (field32(header, 8) & 0x00ffffff) != 0)
         fail("Expected a thin standard arm64 Mach-O dynamic library.");
-    const auto desired = platform == AppleBinaryPlatform::ios_device ? 2u : 7u;
     const auto maximum = apple_deployment_ceiling(deployment_minimum);
-    if (!maximum) fail("Dynamic iOS frameworks require an explicit deployment target.");
-    const auto expected_id = "@rpath/" + framework_name + ".framework/" + framework_name;
+    if (!maximum) fail("Dynamic frameworks require an explicit deployment target.");
     const Offset end = field32(header, 20);
     const auto count = field32(header, 16);
     if (end > size - 32 || count > end / 8)
@@ -238,7 +232,7 @@ void verify_thin_ios_framework_binary(const fs::path &binary, AppleBinaryPlatfor
             if (24 + 8 * Offset(field32(version, 20)) != bytes ||
                 field32(version, 8) != desired || field32(version, 12) == 0 ||
                 field32(version, 12) > *maximum)
-                fail("Dynamic framework platform or deployment target does not match the selected iOS SDK.");
+                fail("Dynamic framework platform or deployment target does not match the selected " + destination + ".");
         } else if (kind == 0x0d || kind == 0x0c) { // LC_ID_DYLIB / LC_LOAD_DYLIB
             if (bytes < 25 || bytes > 4096) fail("Invalid dynamic framework library name command.");
             const auto record = read(32 + cursor, static_cast<std::size_t>(bytes));
@@ -257,12 +251,27 @@ void verify_thin_ios_framework_binary(const fs::path &binary, AppleBinaryPlatfor
                    kind == 0x80000018u || kind == 0x8000001fu || kind == 0x20u ||
                    kind == 0x80000023u || kind == 0x8000001cu || kind == 0x27u ||
                    kind == 0x06u || kind == 0x07u || kind == 0x10u) {
-            fail("Unsupported legacy deployment or dynamic loader command in iOS framework.");
+            fail("Unsupported legacy deployment or dynamic loader command in dynamic framework.");
         }
         cursor += bytes;
     }
     if (cursor != end || !saw_id || !saw_build)
         fail("Dynamic framework is missing its install name or build version.");
+}
+
+void verify_thin_ios_framework_binary(const fs::path &binary, AppleBinaryPlatform platform,
+                                      const std::string &deployment_minimum,
+                                      const std::string &framework_name) {
+    if (platform != AppleBinaryPlatform::ios_device && platform != AppleBinaryPlatform::ios_simulator)
+        fail("Expected an iOS destination for a dynamic framework.");
+    static const std::regex name_pattern("[A-Za-z_][A-Za-z0-9_]*");
+    if (!std::regex_match(framework_name, name_pattern) || binary.filename() != framework_name ||
+        binary.parent_path().filename() != framework_name + ".framework" ||
+        !binary.is_absolute() || !fs::is_regular_file(binary) || binary != fs::weakly_canonical(binary))
+        fail("Expected the canonical executable in a flat iOS framework.");
+    const auto desired = platform == AppleBinaryPlatform::ios_device ? 2u : 7u;
+    verify_thin_framework_binary(binary, desired, deployment_minimum,
+                                 "@rpath/" + framework_name + ".framework/" + framework_name, "iOS SDK");
 }
 
 std::string macos_binary_architecture(const fs::path &build, VerifiedMacosToolchain *toolchain) {
@@ -391,6 +400,36 @@ fs::path verify_ios_dynamic_bundle(const fs::path &bundle, AppleBinaryPlatform d
         if (destination == platform) selected = framework;
     }
     return selected;
+}
+
+fs::path verify_macos_dynamic_bundle(const fs::path &bundle, const std::string &deployment_minimum,
+                                    const std::string &name) {
+    static const std::regex name_pattern("[A-Za-z_][A-Za-z0-9_]*");
+    if (!std::regex_match(name, name_pattern) || bundle.filename() != name + ".xcframework" ||
+        !bundle.is_absolute() || !fs::is_directory(bundle) || bundle != fs::weakly_canonical(bundle))
+        fail("Expected a canonical macOS XCFramework for the dynamic framework.");
+    const auto info_path = bundle / "Info.plist";
+    if (!fs::is_regular_file(info_path) || info_path != fs::weakly_canonical(info_path))
+        fail("Missing regular macOS XCFramework Info.plist.");
+    const auto plist = read_plist_json(info_path);
+    const auto &libraries = plist.at("AvailableLibraries");
+    if (!libraries.is_array() || libraries.size() != 1 ||
+        libraries.front().at("SupportedArchitectures") != Json::array({"arm64"}))
+        fail("Expected one thin arm64 macOS dynamic XCFramework slice.");
+    const auto slice = select_apple_binary_slice(bundle, AppleBinaryPlatform::macos, "arm64");
+    const auto &framework = slice.archive;
+    if (!slice.headers.empty() || framework.filename() != name + ".framework" || !within(bundle, framework))
+        fail("Expected a versioned framework in the macOS XCFramework slice.");
+    const auto aliases = checked_macos_framework_aliases(framework);
+    const auto version = aliases.at("Versions/Current");
+    const auto physical = framework / "Versions" / version;
+    const auto info = read_plist_json(physical / "Resources/Info.plist");
+    if (info.value("CFBundleExecutable", "") != name || info.value("CFBundlePackageType", "") != "FMWK")
+        fail("Unexpected executable metadata in a dynamic macOS framework.");
+    verify_thin_framework_binary(physical / name, 1u, deployment_minimum,
+                                 "@rpath/" + name + ".framework/Versions/" + version.string() + "/" + name,
+                                 "macOS SDK");
+    return framework;
 }
 
 PackageMappings read_package_map(const fs::path &path) {

@@ -40,4 +40,7 @@ fs::path verify_ios_dynamic_bundle(const fs::path &bundle, AppleBinaryPlatform d
                                   const std::string &deployment_minimum, const std::string &name);
 PackageMappings read_package_map(const fs::path &path);
 
+fs::path verify_macos_dynamic_bundle(const fs::path &bundle, const std::string &deployment_minimum,
+                                    const std::string &name);
+
 } // namespace cmake2spm

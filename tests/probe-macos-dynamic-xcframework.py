@@ -10,6 +10,7 @@ import tempfile
 NAME = "CMakeMacDynamicProbe"
 SDK = "macosx"
 DEPLOYMENT = "13.0"
+PROBE = Path(__file__).resolve().parents[1] / "build/tests/cmake2spm_apple_slice_probe"
 
 
 def run(*args, env=None):
@@ -58,6 +59,15 @@ def bundle(work):
     assert (staged / "Versions/Current").readlink() == Path("A")
     assert (staged / NAME).resolve() == staged / "Versions/A" / NAME
     return output, slice_root
+
+
+def check_converter_verifier(artifact, slice_root):
+    selected = run(PROBE, "macos-dynamic", artifact, DEPLOYMENT, NAME).strip()
+    assert Path(selected) == slice_root / (NAME + ".framework"), selected
+    rejected = subprocess.run([str(PROBE), "macos-dynamic", str(artifact), "12.0", NAME],
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    assert rejected.returncode and "platform or deployment target" in rejected.stdout, rejected.stdout
+    print("PASS: validates a versioned macOS framework and rejects a higher deployment minimum", flush=True)
 
 
 def verify_link(exe, framework_search):
@@ -133,5 +143,6 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="cmake2spm-mac-dynamic-xcframework-") as scratch:
         work = Path(scratch).resolve()
         artifact, slice_root = bundle(work)
+        check_converter_verifier(artifact, slice_root)
         check_cmake(work, artifact, slice_root)
         check_swiftpm(work, artifact, slice_root)
