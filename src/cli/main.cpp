@@ -16,7 +16,7 @@ using cmake2spm::Strings;
 const char *usage =
     "Usage: cmake2spm PROJECT TARGET (--auto-headers | --headers DIR | --header FILE... | --export-header FILE[=DEST]... | --executable) "
     "[--system-zlib | --system-sqlite3 | --package-map FILE | --auto-xcframework [--ios-device-and-simulator] | --auto-artifactbundle TRIPLE --artifact-version VERSION] [--auto-fetchcontent | --fetchcontent-source NAME=DIR ...] [--cmake-source DIR] [--configuration NAME] [--module-name NAME] [--macos-minimum VERSION] [--link-library NAME[@linux|@macos] ...] "
-    "[--stage-dir NEW_DIR --stage-exclude DIR ... --target-exclude DIR ... --generated-header BUILD_HEADER[=STAGED_ALIAS] ... --generated-source BUILD_C_FILE ...] "
+    "[--stage-dir NEW_DIR --stage-exclude DIR ... --target-exclude DIR ... --narrow-target-path --generated-header BUILD_HEADER[=STAGED_ALIAS] ... --generated-source BUILD_C_FILE ...] "
     "[--private-interfaces | --public-interface-headers] [--forward-private-interfaces] [--export-dependency-headers] [--fetch-generated-header NAME ...] [--prebuilt-header UTILITY=HEADER ...] [--resource FILE ...] [--resource-dir DIR ...] [--resource-extension EXT ...] [--configured-resource BUILD_FILE ...] [-DNAME=VALUE ...] [--omit-flag=FLAG ...] [--omit-standard-flags] [--omit-define NAME ...] [--define NAME=VALUE ...] [--print-manifest]\n"
     "       cmake2spm PROJECT [TARGET ...] [--stage-dir NEW_DIR | --print-manifest] [CMake options]\n"
     "       cmake2spm PROJECT --list-targets [--cmake-source DIR] [--configuration NAME] [--stage-exclude DIR ...] [-DNAME=VALUE ...]\n"
@@ -45,6 +45,7 @@ Options parse(int argc, char **argv) {
         else if (arg == "--public-interface-headers") o.public_interface_headers = true;
         else if (arg == "--export-dependency-headers") o.export_dependency_headers = true;
         else if (arg == "--auto-headers") o.auto_headers = true;
+        else if (arg == "--narrow-target-path") o.narrow_target_path = true;
         else if (arg == "--system-zlib") o.system_zlib = true;
         else if (arg == "--system-sqlite3") o.system_sqlite3 = true;
         else if (arg == "--auto-fetchcontent") o.auto_fetchcontent = true;
@@ -135,6 +136,9 @@ Options parse(int argc, char **argv) {
         fail("--resource-extension requires --resource, --resource-dir or --configured-resource.");
     if (!o.target_excludes.empty() && (o.list_targets || (o.stage_dir.empty() && !o.print_manifest)))
         fail("--target-exclude requires staged conversion or --print-manifest.");
+    if (o.narrow_target_path && (positional.size() != 2 || o.list_targets || o.executable ||
+        (o.stage_dir.empty() && !o.print_manifest) || (!o.auto_headers && o.headers.empty())))
+        fail("--narrow-target-path requires one named static library with --headers or --auto-headers and staged conversion or preview.");
     const bool auto_artifact = !o.artifact_triple.empty();
     if (o.ios_device_and_simulator) {
         if (!o.auto_xcframework || o.stage_dir.empty() || o.print_manifest || !o.macos_minimum.empty())

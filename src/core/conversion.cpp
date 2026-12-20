@@ -7,6 +7,7 @@
 #include "inferred_archive.hpp"
 #include "manifest.hpp"
 #include "resources.hpp"
+#include "target_path.hpp"
 #include "xcframework.hpp"
 #include "xcframework_discovery.hpp"
 
@@ -1544,6 +1545,7 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true,
                 if (!converted_sources.insert(source).second)
                     fail("Overlapping source files across linked targets: " + source);
                 sources.push_back(swift(source));
+                if (o.narrow_target_path) result.source_inputs.emplace_back(source);
             }
             if (o.public_interface_headers) {
                 std::set<fs::path> includes;
@@ -1665,6 +1667,7 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true,
                     fail("Include path is not a directory for " + result.name + ": " + relative_include);
                 if (result.executable || path != result.headers) {
                     const auto setting = ".headerSearchPath(" + swift(relative_include) + ")";
+                    if (o.narrow_target_path) result.include_settings.emplace(setting, relative_include);
                     if (std::find(settings.begin(), settings.end(), setting) == settings.end())
                         settings.push_back(setting);
                 }
@@ -1893,10 +1896,35 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true,
     }
     for (const auto &[id, target] : converted)
         reject_exclusion(target.headers, "public header directory");
+    if (o.narrow_target_path) {
+        if (converted.size() != 1 || primary.dynamic || primary.executable ||
+            !primary.object_artifacts.empty() || !primary.dependencies.empty() ||
+            has_fetch || !binaries.empty() || package_map || needs_auxiliary ||
+            resource_plan || !o.target_excludes.empty() || !o.generated_headers.empty() ||
+            !o.generated_sources.empty() || !o.prebuilt_headers.empty() ||
+            o.private_interfaces || o.forward_private_interfaces || o.public_interface_headers)
+            fail("--narrow-target-path requires a standalone static source library without staged auxiliary inputs.");
+        auto &target = converted.at(selected_id);
+        std::vector<fs::path> directories{target.headers.lexically_relative(root)};
+        for (const auto &source : target.source_inputs) directories.push_back(source.parent_path());
+        for (const auto &[setting, include] : target.include_settings) directories.push_back(include);
+        if (const auto directory = common_target_directory(directories)) {
+            target.directory = *directory;
+            target.sources.clear();
+            for (const auto &source : target.source_inputs)
+                target.sources.push_back(swift(source.lexically_relative(*directory).generic_string()));
+            std::sort(target.sources.begin(), target.sources.end());
+            for (auto &setting : target.settings)
+                if (const auto include = target.include_settings.find(setting); include != target.include_settings.end())
+                    setting = ".headerSearchPath(" +
+                              swift(include->second.lexically_relative(*directory).generic_string()) + ")";
+        }
+    }
     if (staged_output && converted.size() == 1 && !primary.executable && !primary.dynamic &&
         !has_fetch && binaries.empty()) {
         for (const auto &path : localized_strings_directories(root)) {
             const auto key = portable_key(path);
+            if (primary.directory != "." && !within(portable_key(primary.directory), key)) continue;
             if (within("swiftpmresources", key) ||
                 std::any_of(folded_target_excludes.begin(), folded_target_excludes.end(),
                             [&](const auto &excluded) { return within(excluded, key) || within(key, excluded); }) ||

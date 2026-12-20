@@ -84,6 +84,7 @@ single-product behavior.
 | Argument | What it does |
 | --- | --- |
 | `--stage-dir NEW_DIR` | Generate a standalone staging copy in a directory that does not already exist. |
+| `--narrow-target-path` | Opt in to a narrower SwiftPM target `path` for one named standalone static library with `--headers DIR` or `--auto-headers`. Uses the common project directory of its sources and include roots, falling back to `.` when there is no narrower directory. Requires `--stage-dir` or `--print-manifest`. Keeps all staged files; does not combine with `--target-exclude` or staged auxiliary inputs. |
 | `--target-exclude DIR` | Keep an existing project-relative directory in the staged copy, but put it in the generated SwiftPM targets’ `exclude` lists; repeat as needed. Use when CMake needs the path but SwiftPM should not scan it. Requires `--stage-dir` or `--print-manifest`. |
 | `--stage-exclude DIR` | Exclude an existing directory inside the source root from the copy; repeat as needed. Useful for local CMake build directories. |
 | `--generated-header BUILD_HEADER[=STAGED_ALIAS]` | [Stage a configure-generated header](generated-inputs.md#staged-packages-with-generated-headers). |
