@@ -26,7 +26,8 @@ def run(*args):
 
 def reject(expected, *args):
     result = subprocess.run(args, text=True, capture_output=True)
-    assert result.returncode != 0 and expected in result.stderr, result.stdout + result.stderr
+    choices = (expected,) if isinstance(expected, str) else expected
+    assert result.returncode != 0 and any(choice in result.stderr for choice in choices), result.stdout + result.stderr
 
 
 def verify(work):
@@ -199,12 +200,47 @@ let package = Package(name: "Consumer",
     fallback = run(*opts, '--print-manifest')
     assert fallback.count('path: "."') == 1 and 'path: "left"' in fallback, fallback
     assert 'sources: ["right/src/right.c"]' in fallback, fallback
-    with cmake.open('a') as stream:
-        stream.write('target_link_libraries(Right PRIVATE Left)\n')
-    rejected = work / 'AutoNarrowRejected'
-    reject('requires standalone static source libraries: Right', *opts, '--stage-dir', rejected)
-    assert not rejected.exists()
     print('PASS: automatically discovered static products use separate SwiftPM target paths and private headers')
+    write(source, 'right/src/right.c',
+          '#include "Right.h"\n#include "Left.h"\n#include <value.h>\n'
+          'int right_value(void) { return left_value() + SENTINEL; }\n')
+    # The linking target falls back to the project root, so this case intentionally
+    # removes the unrelated localization before testing the consumer.
+    (source / relative).unlink()
+    (source / relative).parent.rmdir()
+    without_link = cmake.read_text().replace('target_include_directories(Right PRIVATE shared)\n', '')
+    cmake.write_text(without_link + 'target_link_libraries(Right PRIVATE Left)\n')
+    preview = run(*opts, '--print-manifest')
+    assert preview.count('path: "."') == 1 and 'path: "left"' in preview, preview
+    assert 'dependencies: ["Left"]' in preview, preview
+    assert '.headerSearchPath("left/include")' in preview, preview
+    assert preview.count('.target(\n            name: "Left",') == 1, preview
+    assert run(ROOT / 'build/cmake2spm', source, 'Right', 'Left',
+               '--narrow-target-path', '--print-manifest') == preview
+    linked_stage = work / 'LinkedNarrowStaged'
+    run(*opts, '--stage-dir', linked_stage)
+    assert (linked_stage / 'Package.swift').read_text() == preview
+    (linked_stage / 'CMakeLists.txt').unlink()
+    linked_consumer = work / 'LinkedNarrowConsumer'
+    write(linked_consumer, 'Package.swift',
+          (consumer / 'Package.swift').read_text()
+          .replace('AutoNarrowStaged', 'LinkedNarrowStaged')
+          .replace('.product(name: "Left", package: "Generated"), ', ''))
+    write(linked_consumer, 'Sources/Smoke/main.swift',
+          'import Right\nprecondition(right_value() == 42)\n')
+    for mode in ('debug', 'release'):
+        run('swift', 'run', '--package-path', linked_consumer, '-c', mode, 'Smoke')
+    # A PRIVATE link alone is insufficient when only its owner is exported.
+    hidden = work / 'HiddenDepNarrowRejected'
+    reject('--narrow-target-path requires', ROOT / 'build/cmake2spm', source, 'Right', '--auto-headers',
+           '--narrow-target-path', '--stage-dir', hidden)
+    assert not hidden.exists()
+    cmake.write_text(without_link + 'target_link_libraries(Right PUBLIC Left)\n')
+    public = work / 'PublicDepNarrowRejected'
+    reject(('--narrow-target-path requires', '--auto-headers found multiple public include directories'),
+           *opts, '--stage-dir', public)
+    assert not public.exists()
+    print('PASS: narrower target paths preserve direct PRIVATE links between selected products')
 
 
 with tempfile.TemporaryDirectory(prefix='cmake2spm-target-exclude-') as scratch:
