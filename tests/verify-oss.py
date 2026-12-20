@@ -502,6 +502,17 @@ def verify(key):
             mapping, mapped_revision = prepare_mapped_zlib(work, converter)
             args = [arg for arg in args if arg != "--system-zlib"] + ["--package-map", str(mapping)]
         original = source
+        if key == "pugixml":
+            narrow = work / "narrow-pugixml"
+            subprocess.run(
+                [converter, str(original), target, "--cmake-source", cmake_source,
+                 *args, "--narrow-target-path", "--stage-dir", str(narrow)],
+                check=True)
+            manifest = (narrow / "Package.swift").read_text()
+            for marker in ('path: "src"', 'sources: ["pugixml.cpp"]', 'publicHeadersPath: "."'):
+                if marker not in manifest:
+                    raise RuntimeError(f"Narrow pugixml is missing {marker}:\n{manifest}")
+            (narrow / "CMakeLists.txt").unlink()
         if key in STAGED_CASES:
             before = {path.relative_to(original): path.read_bytes()
                       for path in original.rglob("*") if path.is_file()}
@@ -755,6 +766,22 @@ let package = Package(
                 if not (bin_path / f"libmd4c.{suffix}").is_file():
                     raise RuntimeError("SwiftPM did not build the expected shared library")
             print(f"PASS: {repo} {tag} ({configuration})", flush=True)
+        if key == "pugixml":
+            narrow_consumer = work / "narrow-consumer"
+            (narrow_consumer / "Sources" / "Smoke").mkdir(parents=True)
+            dependency_path = f'path: "../{source.name}"'
+            consumer_manifest = (consumer / "Package.swift").read_text()
+            if consumer_manifest.count(dependency_path) != 1:
+                raise RuntimeError("Expected one pugixml fixture dependency")
+            (narrow_consumer / "Package.swift").write_text(
+                consumer_manifest.replace(dependency_path, f'path: "../{narrow.name}"'))
+            (narrow_consumer / "Sources" / "Smoke" / "main.swift").write_text(
+                (source_dir / "main.swift").read_text())
+            for configuration in ("debug", "release"):
+                subprocess.run(["swift", "run", "--package-path", str(narrow_consumer),
+                                "-c", configuration, "Smoke"], env=env, check=True)
+            print("PASS: pugixml narrows the target to its shared source and public header directory",
+                  flush=True)
         if key == "zziplib-package":
             check_zlib_pin(consumer, mapped_revision)
             print("PASS: ZZIPlib resolved and used the mapped zlib source package", flush=True)
