@@ -584,7 +584,7 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true,
     std::string cxx_standard;
     std::set<std::string> c_dialects;
     std::set<std::string> active, names, converted_sources;
-    std::map<std::string, std::set<std::string>> direct_dependencies;
+    std::map<std::string, std::set<std::string>> direct_dependencies, narrow_private_links;
     std::set<fs::path> product_header_roots;
     std::set<std::string> edited_definitions;
     std::function<const Target &(const std::string &, bool)> analyze;
@@ -1256,6 +1256,14 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true,
                             [&](const auto &source) { return source.second == dependency_id; }))
                             fail("A FetchContent library may not link back into project-owned code.");
                         add_dependency(dependency_id, source_dep);
+                        if (o.narrow_target_path && o.multiple_products &&
+                            selected_products.count(id) && selected_products.count(dependency_id) &&
+                            std::string_view(key) == "linkLibraries" && is_direct_link(target, link) &&
+                            one_edge_at("compileDependencies", dependency_id, link.at("backtrace").get<std::size_t>()) &&
+                            std::none_of(public_compile.begin(), public_compile.end(), [&](const Json &edge) {
+                                return edge.value("id", "") == dependency_id;
+                            }))
+                            narrow_private_links[id].insert(dependency_id);
                         if (!binaries.empty() && std::string_view(key) == "linkLibraries" &&
                             is_direct_link(target, link)) {
                             const auto site = link.at("backtrace").get<std::size_t>();
@@ -1904,8 +1912,11 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true,
             fail("--narrow-target-path requires a standalone static source library per selected target without staged auxiliary inputs.");
         for (auto &[id, target] : converted) {
             if (target.dynamic || target.executable || !target.object_artifacts.empty() ||
-                !target.dependencies.empty())
-                fail("--narrow-target-path requires standalone static source libraries: " + target.name);
+                (!target.dependencies.empty() &&
+                 (!o.multiple_products || narrow_private_links[id] != direct_dependencies.at(id) ||
+                  target.dependencies.size() != narrow_private_links[id].size())))
+                fail("--narrow-target-path requires static source libraries with only direct PRIVATE links between selected products: " +
+                     target.name);
             std::vector<fs::path> directories{target.headers.lexically_relative(root)};
             for (const auto &source : target.source_inputs) directories.push_back(source.parent_path());
             for (const auto &[setting, include] : target.include_settings) directories.push_back(include);
