@@ -52,6 +52,28 @@ int main(int argc, char **argv) {
             expect(aliases.at("Headers") == "Versions/Current/Headers", "Wrong headers target.");
             expect(aliases.at("Modules") == "Versions/Current/Modules", "Wrong modules target.");
             expect(aliases.at("Resources") == "Versions/Current/Resources", "Wrong resources target.");
+            const auto bundle = fs::path("Probe.xcframework");
+            const auto relative_framework = bundle / "macos-arm64/Probe.framework";
+            const auto source = root / "source";
+            const auto stage = root / "stage";
+            fixture(source / relative_framework);
+            fs::create_directory(stage);
+            fs::path approved;
+            copy_checkout(source, stage, {}, &approved);
+            expect(approved == bundle, "Staging must report the exact bundle.");
+            expect(checked_macos_framework_aliases(stage / relative_framework) == aliases,
+                   "Staged bundle aliases must match the original exactly.");
+            const auto strict_stage = root / "strict-stage";
+            fs::create_directory(strict_stage);
+            bool strict_rejected = false;
+            try {
+                copy_checkout(source, strict_stage, {});
+            } catch (const std::runtime_error &error) {
+                if (std::string(error.what()).find("only copies regular files and directories") == std::string::npos)
+                    throw;
+                strict_rejected = true;
+            }
+            expect(strict_rejected, "Ordinary staging must still reject framework aliases.");
         } else if (test == "invalid_version_or_alias") {
             const auto current = framework / "Versions/Current";
             fs::remove(current);

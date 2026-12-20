@@ -121,7 +121,8 @@ std::set<fs::path> validate_public_interface_exports(const std::vector<Json> &no
     return roots;
 }
 
-void convert(const Options &o, bool allow_existing_ios_bundle = true) {
+void convert(const Options &o, bool allow_existing_ios_bundle = true,
+             const fs::path &staged_macos_bundle = {}) {
     const auto root = fs::weakly_canonical(o.project);
     Strings target_excludes;
     std::vector<fs::path> folded_target_excludes;
@@ -303,7 +304,7 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true) {
         ? read_inferred_ios_destination(build_root) : std::nullopt;
     VerifiedMacosToolchain toolchain;
     const auto binary_arch = ios ? std::string("arm64") :
-        (binaries.empty() && !o.auto_xcframework ? std::string{} : macos_binary_architecture(build_root, &toolchain));
+        (binaries.empty() && !o.auto_xcframework ? std::string{} : macos_binary_architecture(build_root, &toolchain, !staged_macos_bundle.empty()));
     const auto apple_platform = !ios ? AppleBinaryPlatform::macos :
         ios->simulator ? AppleBinaryPlatform::ios_simulator : AppleBinaryPlatform::ios_device;
     if (ios && !o.macos_minimum.empty())
@@ -374,6 +375,43 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true) {
         const auto id = entry.at("id").get<std::string>();
         if (entries.count(id) || !abstract_entries.emplace(id, entry).second)
             fail("Duplicate CMake target ID: " + id);
+    }
+    const bool uses_dynamic_macos_bundle = !staged_macos_bundle.empty();
+    if (uses_dynamic_macos_bundle) {
+        if (!o.auto_xcframework || !staged_output || ios || !allow_existing_ios_bundle ||
+            binary_arch != "arm64" || toolchain.sdk_root.empty() || toolchain.minimum.empty() ||
+            o.multiple_products || o.executable || package_map || !binaries.empty() || has_fetch ||
+            o.private_interfaces || o.public_interface_headers || o.forward_private_interfaces ||
+            o.export_dependency_headers || resource_plan || !o.prebuilt_headers.empty() ||
+            !o.generated_headers.empty() || !o.generated_sources.empty() || cmake_root != root)
+            fail("Versioned macOS XCFramework reuse requires one explicitly selected local static library "
+                 "and a verified native arm64 macOS deployment target.");
+        const auto owner = read_reply(reply_file(reply, entries.at(selected_id)));
+        if (owner.value("type", "") != "STATIC_LIBRARY")
+            fail("Versioned macOS XCFramework reuse requires a static source library.");
+        const auto module = staged_macos_bundle.stem().string();
+        const auto expected = verify_macos_dynamic_bundle(root / staged_macos_bundle, toolchain.minimum, module);
+        const auto links = owner.value("linkLibraries", Json::array());
+        for (const auto &edge : links) {
+            if (edge.contains("fragment") || !is_direct_link(owner, edge)) continue;
+            const auto found = abstract_entries.find(edge.value("id", ""));
+            if (found == abstract_entries.end()) continue;
+            const auto imported = read_reply(reply_file(reply, found->second));
+            const auto artifacts = imported.value("artifacts", Json::array());
+            if (!imported.value("imported", false) || imported.value("type", "") != "SHARED_LIBRARY" ||
+                !plain_imported_library(imported) || artifacts.size() != 1 ||
+                artifacts.front().value("path", "") != expected.string())
+                continue;
+            if (!binaries.empty()) fail("Multiple direct imports refer to the same dynamic macOS framework.");
+            BinaryMapping mapping;
+            mapping.name = module;
+            mapping.path = staged_macos_bundle;
+            mapping.macos_dynamic_framework = true;
+            binaries.emplace(imported.at("name").get<std::string>(), std::move(mapping));
+        }
+        if (binaries.empty())
+            fail("The staged versioned macOS framework must be used by a directly linked imported SHARED target.");
+        reject_exclusion(root / staged_macos_bundle, "inferred dynamic macOS XCFramework");
     }
     bool reused_ios_bundle = false;
     if (allow_existing_ios_bundle && ios && o.auto_xcframework) {
@@ -452,7 +490,7 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true) {
     }
     std::optional<InferredArchive> inferred_archive;
     std::string inferred_id, inferred_key;
-    if ((o.auto_xcframework && !reused_ios_bundle) || auto_artifact) {
+    if ((o.auto_xcframework && !reused_ios_bundle && !uses_dynamic_macos_bundle) || auto_artifact) {
         const std::string opt = auto_artifact ? "--auto-artifactbundle" : "--auto-xcframework";
         if (cmake_root != root) fail(opt + " requires a top-level CMake project.");
         if (auto_artifact) require_native_linux_destination(build_root, o.artifact_triple);
@@ -613,7 +651,7 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true) {
         if (o.multiple_products || id != selected_id)
             std::replace(result.name.begin(), result.name.end(), '-', '_');
         auto comparable_name = result.name;
-        if (o.multiple_products || reused_ios_bundle)
+        if (o.multiple_products || reused_ios_bundle || uses_dynamic_macos_bundle)
             std::transform(comparable_name.begin(), comparable_name.end(), comparable_name.begin(),
                            [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
         if (!std::regex_match(result.name, std::regex("[A-Za-z][A-Za-z0-9_]*")) ||
@@ -862,16 +900,20 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true) {
                 fail("Duplicate mapped binary link: " + name);
             const auto bundle = root / binary.path;
             const auto artifacts = imported.value("artifacts", Json::array());
-            if (binary.ios_dynamic_framework) {
+            if (binary.ios_dynamic_framework || binary.macos_dynamic_framework) {
                 const bool public_usage = std::any_of(public_compile.begin(), public_compile.end(),
                     [&](const Json &edge) { return edge.value("id", "") == dependency_id; });
-                if (!mapped_ios || id != selected_id || type != "STATIC_LIBRARY" || forwarded || public_usage ||
+                if ((!mapped_ios && !binary.macos_dynamic_framework) || id != selected_id ||
+                    type != "STATIC_LIBRARY" || forwarded || public_usage ||
                     !implicit_dynamic_framework.empty() || artifacts.size() != 1 ||
                     populated(imported, "interfaceIncludes") ||
                     !one_edge_at("compileDependencies", dependency_id, site) ||
                     !one_edge_at("interfaceLinkLibraries", dependency_id, site))
-                    fail("Dynamic XCFramework reuse requires one direct PRIVATE iOS framework import: " + name);
-                const auto framework = verify_ios_dynamic_bundle(bundle, apple_platform, ios->minimum, binary.name);
+                    fail(std::string("Dynamic XCFramework reuse requires one direct PRIVATE ") +
+                         (binary.macos_dynamic_framework ? "macOS" : "iOS") + " framework import: " + name);
+                const auto framework = binary.macos_dynamic_framework
+                    ? verify_macos_dynamic_bundle(bundle, toolchain.minimum, binary.name)
+                    : verify_ios_dynamic_bundle(bundle, apple_platform, ios->minimum, binary.name);
                 const fs::path cmake_artifact = artifacts.front().at("path").get<std::string>();
                 if (framework != cmake_artifact)
                     fail("CMake framework does not match the selected dynamic XCFramework slice: " + name);
@@ -957,7 +999,7 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true) {
             }
             const auto [used, inserted] = used_binaries.emplace(name, dependency_id);
             auto comparable_binary_name = binary.name;
-            if (o.multiple_products || reused_ios_bundle)
+            if (o.multiple_products || reused_ios_bundle || uses_dynamic_macos_bundle)
                 std::transform(comparable_binary_name.begin(), comparable_binary_name.end(),
                                comparable_binary_name.begin(),
                                [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
@@ -1132,7 +1174,8 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true) {
                             const auto name = imported.at("name").get<std::string>();
                             if (const auto mapping = binaries.find(name); mapping != binaries.end()) {
                                 if (!plain_imported_library(imported) ||
-                                    (mapping->second.ios_dynamic_framework ? imported.at("type") != "SHARED_LIBRARY"
+                                    ((mapping->second.ios_dynamic_framework || mapping->second.macos_dynamic_framework)
+                                         ? imported.at("type") != "SHARED_LIBRARY"
                                       : (imported.at("type") != "STATIC_LIBRARY" && imported.at("type") != "UNKNOWN_LIBRARY")))
                                     fail("A binary-mapped dependency must be a leaf imported static library: " + name);
                                 if (std::string_view(key) != "linkLibraries") {
@@ -1774,8 +1817,8 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true) {
         fail("No proven PRIVATE INTERFACE static forwarding target was used.");
     if (used_header_utilities.size() != supplied_headers.size())
         fail("An explicitly named prebuilt-header utility has no verified order-only dependency.");
-    if (uses_dynamic_ios_bundle && converted.size() != 1)
-        fail("Automatic dynamic iOS XCFramework reuse currently supports one static source target.");
+    if ((uses_dynamic_ios_bundle || uses_dynamic_macos_bundle) && converted.size() != 1)
+        fail("Automatic dynamic XCFramework reuse currently supports one static source target.");
     if (used_binaries.size() != binaries.size()) fail("--package-map contains an unused binaryTarget mapping.");
     if (!o.fetch_generated_headers.empty() && !fetch_generated_used_by_owner)
         fail("The FetchContent target does not compile with its generated header directory.");
@@ -1947,9 +1990,16 @@ void convert_staged(Options options, bool allow_existing_ios_bundle = true) {
         fail("--stage-dir must be a new directory outside the input project.");
     if (!fs::create_directory(staged)) fail("Cannot reserve the staging directory.");
     try {
-        copy_checkout(source, staged, options.stage_excludes);
+        fs::path versioned_macos_bundle;
+        bool allow_versioned_macos = false;
+#if defined(__APPLE__) && defined(__aarch64__)
+        allow_versioned_macos = allow_existing_ios_bundle && options.auto_xcframework &&
+                               !options.print_manifest && !options.target.empty() && !options.multiple_products;
+#endif
+        copy_checkout(source, staged, options.stage_excludes,
+                      allow_versioned_macos ? &versioned_macos_bundle : nullptr);
         options.project = staged;
-        convert(options, allow_existing_ios_bundle);
+        convert(options, allow_existing_ios_bundle, versioned_macos_bundle);
     } catch (...) {
         std::error_code ignored;
         fs::remove_all(staged, ignored);
