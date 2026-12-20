@@ -265,6 +265,25 @@ static library can be replaced by the corresponding local iOS
 `Headers` directory explicitly. Public wrappers, bare archives, and
 additional usage requirements remain unsupported in this mode.
 
+For one explicitly selected static library, an existing local **versioned macOS** dynamic
+XCFramework can also be reused. Use `--stage-dir` (not `--print-manifest`),
+an explicit `CMAKE_OSX_DEPLOYMENT_TARGET`, and the Apple Silicon Xcode toolchain.
+The CMake target must directly link one named `PRIVATE` imported `SHARED`
+dependency. The evaluated `.framework` path and implicit framework search path
+must match the staged bundle. The bundle must contain just the arm64 macOS slice
+and one verified framework version with the standard relative aliases and a
+module map. The generated manifest references the existing bundle as a local
+`binaryTarget`; it does not repack, rewrite, or sign the executable.
+
+```sh
+CMAKE_GENERATOR=Ninja cmake2spm . Wrapper --auto-xcframework \
+  --stage-dir ../Wrapper-SwiftPM -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0
+```
+
+Only the selected bundle's verified aliases are copied. Other source symlinks,
+bare dynamic libraries, transitive or `PUBLIC` dynamic imports, multiple slices
+or framework versions, and application embedding are out of scope.
+
 For one explicitly selected static library with an existing local iOS
 XCFramework, use `--resource` or `--resource-dir` to add project resources.
 They are published in a separate SwiftPM product, `<Module>Resources`.

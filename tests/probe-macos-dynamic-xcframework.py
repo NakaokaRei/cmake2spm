@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import shutil
 import subprocess
 import tempfile
 
@@ -11,6 +12,7 @@ NAME = "CMakeMacDynamicProbe"
 SDK = "macosx"
 DEPLOYMENT = "13.0"
 PROBE = Path(__file__).resolve().parents[1] / "build/tests/cmake2spm_apple_slice_probe"
+BINARY = Path(__file__).resolve().parents[1] / "build/cmake2spm"
 
 
 def run(*args, env=None):
@@ -139,6 +141,80 @@ let package = Package(
           flush=True)
 
 
+def check_generated_package(work, artifact, slice_root):
+    source = work / "generated-input"
+    source.mkdir()
+    shutil.copytree(artifact, source / artifact.name, symlinks=True)
+    write(source, "CMakeLists.txt", f'''cmake_minimum_required(VERSION 4.5)
+project(MacDynamicConverted LANGUAGES C)
+add_library(Probe::Dynamic SHARED IMPORTED)
+set_target_properties(Probe::Dynamic PROPERTIES
+    IMPORTED_LOCATION "${{CMAKE_CURRENT_SOURCE_DIR}}/{artifact.name}")
+add_library(Wrapper STATIC wrapper.c)
+target_include_directories(Wrapper PUBLIC include)
+target_link_libraries(Wrapper PRIVATE Probe::Dynamic)
+''')
+    write(source, "include/Wrapper.h", "int wrapper_value(void);\n")
+    write(source, "wrapper.c", f"#include <{NAME}/{NAME}.h>\n"
+          "int wrapper_value(void) { return mac_probe_number(); }\n")
+    flags = [BINARY, source, "Wrapper", "--headers", "include", "--auto-xcframework",
+             "-DCMAKE_OSX_ARCHITECTURES=arm64", f"-DCMAKE_OSX_DEPLOYMENT_TARGET={DEPLOYMENT}"]
+    cmake_env = {**os.environ, "CMAKE_GENERATOR": "Ninja"}
+    stage = work / "generated"
+    run(*flags, "--stage-dir", stage, env=cmake_env)
+    manifest = (stage / "Package.swift").read_text()
+    assert f'.binaryTarget(name: "{NAME}", path: "{artifact.name}")' in manifest, manifest
+    assert "-iframework" not in manifest, manifest
+    (stage / "CMakeLists.txt").unlink()
+    staged_slice = stage / artifact.name / slice_root.name
+    staged_frame = staged_slice / (NAME + ".framework")
+    original_frame = slice_root / (NAME + ".framework")
+    for name in [NAME, "Headers", "Modules", "Resources", "Versions/Current"]:
+        assert (staged_frame / name).readlink() == (original_frame / name).readlink()
+    assert (staged_frame / NAME).read_bytes() == (original_frame / NAME).read_bytes()
+    consumer = work / "generated-consumer"
+    write(consumer, "Package.swift", f'''// swift-tools-version: 6.2
+import PackageDescription
+let package = Package(
+    name: "GeneratedMacConsumer",
+    platforms: [.macOS("{DEPLOYMENT}")],
+    dependencies: [.package(name: "Generated", path: "{stage}")],
+    targets: [.executableTarget(name: "Smoke", dependencies: [
+        .product(name: "Wrapper", package: "Generated")
+    ])]
+)
+''')
+    write(consumer, "Sources/Smoke/main.swift", "import Wrapper\nprecondition(wrapper_value() == 42)\n")
+    for configuration in ("debug", "release"):
+        command = ["swift", "build", "--package-path", consumer, "-c", configuration]
+        run(*command)
+        exe = Path(run(*command, "--show-bin-path").strip()) / "Smoke"
+        verify_link(exe, staged_slice)
+    cmake = source / "CMakeLists.txt"
+    original = cmake.read_text()
+    unused = work / "unused-macos-framework"
+    cmake.write_text(original.replace("target_link_libraries(Wrapper PRIVATE Probe::Dynamic)", ""))
+    failure = subprocess.run([str(x) for x in [*flags, "--stage-dir", unused]], env=cmake_env,
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    assert failure.returncode and "must be used by a directly linked imported SHARED target" in failure.stdout, failure.stdout
+    assert not unused.exists(), unused
+    cmake.write_text(original)
+    # The standalone directory is a harmless fixture outside the source tree.
+    decoy = work / "AlternateHeaders"
+    decoy.mkdir()
+    header_link = source / artifact.name / slice_root.name / (NAME + ".framework") / "Headers"
+    header_link.unlink()
+    header_link.symlink_to(decoy, target_is_directory=True)
+    escaped = work / "escaped-macos-framework"
+    failure = subprocess.run([str(x) for x in [*flags, "--stage-dir", escaped]], env=cmake_env,
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    assert failure.returncode and "Unexpected public alias" in failure.stdout, failure.stdout
+    assert not escaped.exists(), escaped
+    print("PASS: automatic macOS XCFramework reuse rejects unused bundles and nonstandard aliases", flush=True)
+    print("PASS: generated SwiftPM package runs with a versioned macOS XCFramework in Debug and Release",
+          flush=True)
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="cmake2spm-mac-dynamic-xcframework-") as scratch:
         work = Path(scratch).resolve()
@@ -146,3 +222,4 @@ if __name__ == "__main__":
         check_converter_verifier(artifact, slice_root)
         check_cmake(work, artifact, slice_root)
         check_swiftpm(work, artifact, slice_root)
+        check_generated_package(work, artifact, slice_root)

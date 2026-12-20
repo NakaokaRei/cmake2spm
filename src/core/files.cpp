@@ -67,7 +67,12 @@ bool header_extension(const fs::path &path) {
     return extension == ".h" || extension == ".hpp" || extension == ".hh" || extension == ".hxx";
 }
 
-void copy_checkout(const fs::path &source, const fs::path &staged, const Strings &excluded_dirs) {
+void copy_checkout(const fs::path &source, const fs::path &staged, const Strings &excluded_dirs,
+                   fs::path *versioned_macos_bundle) {
+    fs::path versioned_framework;
+    std::map<fs::path, fs::path> permitted_aliases;
+    if (versioned_macos_bundle && !versioned_macos_bundle->empty())
+        fail("Expected an empty macOS framework staging result.");
     std::set<fs::path> excludes;
     for (const fs::path dir : excluded_dirs) {
         auto path = (source / dir).lexically_normal();
@@ -88,7 +93,33 @@ void copy_checkout(const fs::path &source, const fs::path &staged, const Strings
         const auto destination = staged / entry->path().lexically_relative(source);
         if (fs::is_directory(status)) fs::create_directory(destination);
         else if (fs::is_regular_file(status)) fs::copy_file(entry->path(), destination);
-        else fail("Staged mode only copies regular files and directories: " + entry->path().string());
+        else if (versioned_macos_bundle && fs::is_symlink(status)) {
+            auto framework = entry->path().parent_path();
+            while (framework != source && framework.extension() != ".framework")
+                framework = framework.parent_path();
+            const auto slice = framework.parent_path();
+            const auto bundle = slice.parent_path();
+            if (framework == source || slice.filename() != "macos-arm64" ||
+                bundle.extension() != ".xcframework" || !within(source, bundle) ||
+                bundle.stem() != framework.stem())
+                fail("Expected an alias of a staged versioned macOS XCFramework.");
+            if (versioned_framework.empty()) {
+                // Never follow symlinks during traversal; allow only this verified
+                // framework's ordinary aliases, and preserve their relative spelling.
+                for (const auto &excluded : excludes)
+                    if (within(framework, excluded))
+                        fail("--stage-exclude cannot remove part of a versioned macOS framework.");
+                permitted_aliases = checked_macos_framework_aliases(framework);
+                versioned_framework = framework;
+                *versioned_macos_bundle = bundle.lexically_relative(source);
+            }
+            const auto link = permitted_aliases.find(entry->path().lexically_relative(framework));
+            if (framework != versioned_framework || link == permitted_aliases.end() ||
+                fs::read_symlink(entry->path()) != link->second)
+                fail("Unexpected additional alias in staged macOS XCFramework.");
+            if (entry->path().filename() == framework.stem()) fs::create_symlink(link->second, destination);
+            else fs::create_directory_symlink(link->second, destination);
+        } else fail("Staged mode only copies regular files and directories: " + entry->path().string());
     }
 }
 

@@ -24,7 +24,8 @@ bool within(const fs::path &root, const fs::path &path);
 bool exists_any(const fs::path &path);
 fs::path relative_cmake_source(const fs::path &source, const fs::path &requested);
 bool header_extension(const fs::path &path);
-void copy_checkout(const fs::path &source, const fs::path &staged, const Strings &excluded_dirs);
+void copy_checkout(const fs::path &source, const fs::path &staged, const Strings &excluded_dirs,
+                   fs::path *versioned_macos_bundle = nullptr);
 
 std::map<fs::path, fs::path> checked_macos_framework_aliases(const fs::path &framework);
 

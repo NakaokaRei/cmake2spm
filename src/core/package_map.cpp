@@ -274,7 +274,8 @@ void verify_thin_ios_framework_binary(const fs::path &binary, AppleBinaryPlatfor
                                  "@rpath/" + framework_name + ".framework/" + framework_name, "iOS SDK");
 }
 
-std::string macos_binary_architecture(const fs::path &build, VerifiedMacosToolchain *toolchain) {
+std::string macos_binary_architecture(const fs::path &build, VerifiedMacosToolchain *toolchain,
+                                     bool require_verified_toolchain) {
     std::ifstream cache(build / "CMakeCache.txt");
     if (!cache) fail("Missing CMake cache for XCFramework destination.");
     std::map<std::string, std::string> values;
@@ -301,7 +302,7 @@ std::string macos_binary_architecture(const fs::path &build, VerifiedMacosToolch
 #endif
     if (architecture != "arm64" && architecture != "x86_64")
         fail("XCFramework mappings require one macOS architecture (arm64 or x86_64).");
-    if (!values["CMAKE_TOOLCHAIN_FILE"].empty()) {
+    if (require_verified_toolchain || !values["CMAKE_TOOLCHAIN_FILE"].empty()) {
         if (!toolchain || architecture != "arm64")
             fail("XCFramework toolchain files require a verified arm64 macOS destination.");
         for (const auto *key : {"CMAKE_SYSROOT", "CMAKE_SYSROOT_COMPILE", "CMAKE_SYSROOT_LINK"})
