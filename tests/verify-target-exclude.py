@@ -46,7 +46,11 @@ target_include_directories(Reader PUBLIC include)
     write(source, 'data/cfg.txt', 'unchanged\n')
     opts = [ROOT / 'build/cmake2spm', source, 'Reader', '--headers', 'include']
     unusable = work / 'Unusable'
-    run(*opts, '--stage-dir', unusable)
+    staged_result = subprocess.run([*opts, '--stage-dir', unusable], text=True, capture_output=True)
+    assert staged_result.returncode == 0, staged_result.stderr
+    assert '--target-exclude "vendor/locales/en.lproj"' in staged_result.stderr
+    assert '--target-exclude' not in staged_result.stdout
+    assert (unusable / relative).read_text() == contents
     result = swift_build(unusable)
     assert result.returncode != 0 and 'defaultLocalization' in result.stderr, result.stderr
     reject('add_subdirectory', *opts, '--stage-exclude', 'vendor', '--print-manifest')
@@ -54,7 +58,9 @@ target_include_directories(Reader PUBLIC include)
     staged = work / 'Staged'
     extra = ['--target-exclude', 'vendor', '--resource', 'data/cfg.txt']
     preview = run(*opts, *extra, '--print-manifest')
-    run(*opts, *extra, '--stage-dir', staged)
+    excluded_result = subprocess.run([*opts, *extra, '--stage-dir', staged], text=True, capture_output=True)
+    assert excluded_result.returncode == 0, excluded_result.stderr
+    assert 'SwiftPM may scan localized strings' not in excluded_result.stderr
     assert (staged / 'Package.swift').read_text() == preview
     assert '"vendor"' in preview and 'defaultLocalization' not in preview
     assert (staged / relative).read_text() == contents
@@ -75,7 +81,15 @@ target_include_directories(Reader PUBLIC include)
     reject('target exclusion', *opts, '--target-exclude', 'vendor',
            '--target-exclude', 'vendor/locales', '--print-manifest')
     reject('requires staged conversion', *opts, '--target-exclude', 'vendor')
+    # Do not recommend excluding a path used during C/C++ compilation.
+    cmake = source / 'CMakeLists.txt'
+    with cmake.open('a') as stream:
+        stream.write('target_include_directories(Reader PRIVATE vendor/locales)\n')
+    protected = subprocess.run([*opts, '--stage-dir', work / 'Protected'], text=True, capture_output=True)
+    assert protected.returncode == 0, protected.stderr
+    assert 'SwiftPM may scan localized strings' not in protected.stderr
     print('PASS: SwiftPM target exclusions retain CMake inputs and reject overlapping build files')
+    print('PASS: staged localization advice names the directory without changing the manifest')
 
 
 with tempfile.TemporaryDirectory(prefix='cmake2spm-target-exclude-') as scratch:

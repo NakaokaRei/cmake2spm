@@ -125,6 +125,8 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true) {
     const auto root = fs::weakly_canonical(o.project);
     Strings target_excludes;
     std::vector<fs::path> folded_target_excludes;
+    std::set<fs::path> exclusion_protected_paths;
+    const bool staged_output = !o.print_manifest && !o.stage_dir.empty();
     const auto portable_key = [](const fs::path &path) {
         auto key = path.lexically_normal().generic_string();
         std::transform(key.begin(), key.end(), key.begin(),
@@ -132,8 +134,10 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true) {
         return fs::path(key);
     };
     const auto reject_exclusion = [&](const fs::path &path, const char *kind) {
-        if (folded_target_excludes.empty() || path.empty() || !within(root, path)) return;
+        if ((!staged_output && folded_target_excludes.empty()) || path.empty() || !within(root, path)) return;
         const auto relative = portable_key(path.lexically_relative(root));
+        if (staged_output && std::string_view(kind) != "target exclusion")
+            exclusion_protected_paths.insert(relative);
         for (std::size_t i = 0; i < folded_target_excludes.size(); ++i) {
             const auto &excluded = folded_target_excludes[i];
             if (within(excluded, relative) || (std::string_view(kind) != "compiled source" && within(relative, excluded)))
@@ -1799,6 +1803,23 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true) {
     }
     for (const auto &[id, target] : converted)
         reject_exclusion(target.headers, "public header directory");
+    if (staged_output && converted.size() == 1 && !primary.executable && !primary.dynamic &&
+        !has_fetch && binaries.empty()) {
+        for (const auto &path : localized_strings_directories(root)) {
+            const auto key = portable_key(path);
+            if (within("swiftpmresources", key) ||
+                std::any_of(folded_target_excludes.begin(), folded_target_excludes.end(),
+                            [&](const auto &excluded) { return within(excluded, key) || within(key, excluded); }) ||
+                std::any_of(exclusion_protected_paths.begin(), exclusion_protected_paths.end(),
+                            [&](const auto &input) { return within(input, key) || within(key, input); }))
+                continue;
+            const auto name = path.generic_string();
+            if (!std::regex_match(name, std::regex("[A-Za-z0-9_./+ -]+"))) continue;
+            std::cerr << "SwiftPM may scan localized strings in " << swift(name)
+                      << " and require defaultLocalization. If they are not SwiftPM resources, rerun with "
+                      << "--target-exclude " << swift(name) << " to keep the files without scanning them.\n";
+        }
+    }
     const auto output = render_manifest(root, package_name, converted, primary, c_dialect, cxx_standard,
                                         mappings, o.resources, macos_minimum, !o.configured_resources.empty(),
                                         product_ids, target_excludes, ios ? ios->minimum : std::string{});
