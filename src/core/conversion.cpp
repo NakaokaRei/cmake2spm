@@ -1257,9 +1257,8 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true,
                             fail("A FetchContent library may not link back into project-owned code.");
                         add_dependency(dependency_id, source_dep);
                         if (o.narrow_target_path &&
-                            (o.multiple_products
-                                 ? selected_products.count(id) && selected_products.count(dependency_id)
-                                 : id == selected_id) &&
+                            (!o.multiple_products ||
+                             (selected_products.count(id) && selected_products.count(dependency_id))) &&
                             std::string_view(key) == "linkLibraries" && is_direct_link(target, link) &&
                             one_edge_at("compileDependencies", dependency_id, link.at("backtrace").get<std::size_t>()) &&
                             std::none_of(public_compile.begin(), public_compile.end(), [&](const Json &edge) {
@@ -1873,16 +1872,23 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true,
         fail("--system-sqlite3 requires a standalone C library that links SQLite3 privately.");
     if (o.system_zlib && system_zlib_id.empty())
         fail("--system-zlib was specified but the selected library does not link an imported ZLIB::ZLIB.");
-    std::set<std::string> narrow_hidden_leaves;
+    std::set<std::string> narrow_hidden_targets;
     if (o.narrow_target_path && !o.multiple_products && converted.size() > 1) {
-        const auto &links = narrow_private_links[selected_id];
-        if (direct_dependencies.at(selected_id) == links && links.size() + 1 == converted.size() &&
-            primary.dependencies.size() == links.size() &&
-            std::all_of(links.begin(), links.end(), [&](const auto &id) {
-                return direct_dependencies.at(id).empty() && converted.at(id).dependencies.empty();
-            })) narrow_hidden_leaves = links;
+        // analyze() already rejects cycles and evaluates one target per dependency ID.
+        // Generic CMake build dependencies can include the transitive link closure.
+        // Narrow only when each emitted SwiftPM edge matches a proven PRIVATE link.
+        const bool proven = primary.reachable.size() + 1 == converted.size() &&
+            std::all_of(converted.begin(), converted.end(), [&](const auto &entry) {
+                const auto &[id, target] = entry;
+                const auto &links = narrow_private_links[id];
+                return direct_dependencies.at(id) == links && target.dependencies.size() == links.size() &&
+                    std::all_of(links.begin(), links.end(), [&](const auto &dependency) {
+                        return dependency != selected_id && converted.count(dependency) != 0;
+                    });
+            });
+        if (proven) narrow_hidden_targets = primary.reachable;
     }
-    const bool narrow_hidden_graph = !narrow_hidden_leaves.empty();
+    const bool narrow_hidden_graph = !narrow_hidden_targets.empty();
     if (narrow_hidden_graph) {
         std::set<fs::path> module_names;
         for (const auto &[id, target] : converted)
@@ -1940,7 +1946,7 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true,
                   target.dependencies.size() != narrow_private_links[id].size())))
                 fail("--narrow-target-path requires static source libraries with only direct PRIVATE links between selected products: " +
                      target.name);
-            const bool hidden = narrow_hidden_leaves.count(id) != 0;
+            const bool hidden = narrow_hidden_targets.count(id) != 0;
             std::vector<fs::path> directories;
             if (!hidden) directories.push_back(target.headers.lexically_relative(root));
             for (const auto &source : target.source_inputs) directories.push_back(source.parent_path());
@@ -1960,7 +1966,7 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true,
                         for (const auto &entry : fs::directory_iterator(parent.parent_path()))
                             if (portable_key(entry.path().filename()) == portable_key(parent.filename()))
                                 fail("Narrow PRIVATE dependency header directory already exists: " + target.name);
-                    target.headers = narrow_hidden_leaves.size() == 1 ? parent : parent / target.name;
+                    target.headers = narrow_hidden_targets.size() == 1 ? parent : parent / target.name;
                     if (!narrow_module_maps.emplace(target.headers / "module.modulemap", target.name).second)
                         fail("Duplicate narrow PRIVATE dependency module map: " + target.name);
                 }
@@ -2026,7 +2032,7 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true,
             if (!fs::create_directory(parent))
                 fail("Cannot reserve the narrow PRIVATE dependency header directory.");
         for (const auto &[map, name] : narrow_module_maps) {
-            if (narrow_hidden_leaves.size() > 1 && !fs::create_directory(map.parent_path()))
+            if (narrow_hidden_targets.size() > 1 && !fs::create_directory(map.parent_path()))
                 fail("Cannot reserve the narrow PRIVATE dependency module map directory.");
             create_file(map, "module " + name + " {}\n");
         }

@@ -1,6 +1,7 @@
 """Keep CMake-only directories while excluding them from SwiftPM's scan."""
 from pathlib import Path
 import json
+import re
 import subprocess
 import tempfile
 
@@ -371,11 +372,12 @@ let package = Package(name: "Consumer",
     original = cmake.read_text()
     for label, overlay in (
         ('Public', original.replace('PRIVATE First Second Third', 'PRIVATE First Second PUBLIC Third')),
-        ('Nested', original + 'target_link_libraries(Second PRIVATE Third)\n'),
+        ('OrderOnly', original + 'add_dependencies(Second Third)\n'),
     ):
         cmake.write_text(overlay)
         rejected = work / f'PrivateLeaves{label}Rejected'
-        reject('--narrow-target-path requires', *command, '--stage-dir', rejected)
+        reject(('--narrow-target-path requires', 'Unsupported non-link build dependency'),
+               *command, '--stage-dir', rejected)
         assert not rejected.exists() and not (source / 'Package.swift').exists()
     print('PASS: narrowed target paths preserve three unpublished PRIVATE static libraries')
 
@@ -453,6 +455,44 @@ target_link_libraries(probe PRIVATE Owner)
     run('cmake', '--build', build, '--target', 'probe')
     run(build / 'probe')
     print('PASS: CMake File API and native linkage preserve a private static diamond')
+
+    locale = 'docs/de.lproj/Localizable.strings'
+    write(source, locale, '"total" = "Summe";\n')
+    stage = work / 'PrivateDiamondStaged'
+    command = [ROOT / 'build/cmake2spm', source, 'Owner', '--headers', 'sdk/Owner/include',
+               '--narrow-target-path']
+    preview = run(*command, '--print-manifest')
+    run(*command, '--stage-dir', stage)
+    assert (stage / 'Package.swift').read_text() == preview
+    assert preview.count('name: "Leaf",') == 1 and 'path: "."' not in preview, preview
+    assert re.search(r'name: "Owner",\s+dependencies: \["Left", "Right"\]', preview), preview
+    for internal in ('Left', 'Right', 'Leaf'):
+        assert f'.library(name: "{internal}"' not in preview, preview
+    for side in ('Left', 'Right'):
+        assert re.search(rf'name: "{side}",\s+dependencies: \["Leaf"\]', preview), preview
+    assert (stage / 'sdk/Leaf/SwiftPMHeaders/Leaf/module.modulemap').read_text() == 'module Leaf {}\n'
+    assert (stage / locale).read_bytes() == (source / locale).read_bytes()
+    (stage / 'CMakeLists.txt').unlink()
+    consumer = work / 'PrivateDiamondConsumer'
+    write(consumer, 'Package.swift', """// swift-tools-version: 5.9
+import PackageDescription
+let package = Package(name: "Consumer",
+    dependencies: [.package(name: "Generated", path: "../PrivateDiamondStaged")],
+    targets: [.executableTarget(name: "Smoke", dependencies: [
+        .product(name: "Owner", package: "Generated")
+    ])])
+""")
+    write(consumer, 'Sources/Smoke/main.swift', 'import Owner\nprecondition(owner_value() == 42)\n')
+    for configuration in ('debug', 'release'):
+        run('swift', 'run', '--package-path', consumer, '-c', configuration, 'Smoke')
+
+    cmake = source / 'CMakeLists.txt'
+    cmake.write_text(cmake.read_text().replace('Left PRIVATE Leaf', 'Left PUBLIC Leaf'))
+    rejected = work / 'PublicInnerDiamondRejected'
+    reject('--narrow-target-path requires', *command, '--stage-dir', rejected)
+    assert not rejected.exists()
+    print('PASS: Swift consumes one product backed by a private static dependency diamond')
+
 
 
 with tempfile.TemporaryDirectory(prefix='cmake2spm-target-exclude-') as scratch:
