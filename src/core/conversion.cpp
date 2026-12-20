@@ -1257,8 +1257,6 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true,
                             fail("A FetchContent library may not link back into project-owned code.");
                         add_dependency(dependency_id, source_dep);
                         if (o.narrow_target_path &&
-                            (!o.multiple_products ||
-                             (selected_products.count(id) && selected_products.count(dependency_id))) &&
                             std::string_view(key) == "linkLibraries" && is_direct_link(target, link) &&
                             one_edge_at("compileDependencies", dependency_id, link.at("backtrace").get<std::size_t>()) &&
                             std::none_of(public_compile.begin(), public_compile.end(), [&](const Json &edge) {
@@ -1873,20 +1871,30 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true,
     if (o.system_zlib && system_zlib_id.empty())
         fail("--system-zlib was specified but the selected library does not link an imported ZLIB::ZLIB.");
     std::set<std::string> narrow_hidden_targets;
-    if (o.narrow_target_path && !o.multiple_products && converted.size() > 1) {
+    if (o.narrow_target_path && converted.size() > (o.multiple_products ? product_ids.size() : 1)) {
         // analyze() already rejects cycles and evaluates one target per dependency ID.
         // Generic CMake build dependencies can include the transitive link closure.
         // Narrow only when each emitted SwiftPM edge matches a proven PRIVATE link.
-        const bool proven = primary.reachable.size() + 1 == converted.size() &&
+        const std::set<std::string> roots = o.multiple_products ? selected_products
+            : std::set<std::string>{selected_id};
+        auto reachable = roots;
+        for (const auto &id : roots) {
+            const auto &published = converted.at(id);
+            reachable.insert(published.reachable.begin(), published.reachable.end());
+        }
+        const bool proven = reachable.size() == converted.size() &&
             std::all_of(converted.begin(), converted.end(), [&](const auto &entry) {
                 const auto &[id, target] = entry;
                 const auto &links = narrow_private_links[id];
-                return direct_dependencies.at(id) == links && target.dependencies.size() == links.size() &&
+                return reachable.count(id) != 0 && direct_dependencies.at(id) == links &&
+                    target.dependencies.size() == links.size() &&
                     std::all_of(links.begin(), links.end(), [&](const auto &dependency) {
-                        return dependency != selected_id && converted.count(dependency) != 0;
+                        return converted.count(dependency) != 0;
                     });
             });
-        if (proven) narrow_hidden_targets = primary.reachable;
+        if (proven)
+            for (const auto &id : reachable)
+                if (roots.count(id) == 0) narrow_hidden_targets.insert(id);
     }
     const bool narrow_hidden_graph = !narrow_hidden_targets.empty();
     if (narrow_hidden_graph) {
@@ -1899,7 +1907,8 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true,
     std::map<fs::path, std::string> narrow_module_maps;
     const bool needs_auxiliary = o.multiple_products
         ? std::any_of(converted.begin(), converted.end(), [&](const auto &entry) {
-              return !entry.second.executable && entry.second.headers.parent_path() == auxiliary;
+              return !entry.second.executable && narrow_hidden_targets.count(entry.first) == 0 &&
+                     entry.second.headers.parent_path() == auxiliary;
           })
         : generate_module || export_headers || (converted.size() > 1 && !narrow_hidden_graph);
     if (!o.print_manifest && needs_auxiliary && exists_any(auxiliary)) fail("SwiftPMHeaders already exists; refusing to overwrite it.");
@@ -1931,6 +1940,11 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true,
     for (const auto &[id, target] : converted)
         reject_exclusion(target.headers, "public header directory");
     if (o.narrow_target_path) {
+        std::vector<fs::path> narrow_public_header_roots;
+        if (narrow_hidden_graph)
+            for (const auto &[id, target] : converted)
+                if (narrow_hidden_targets.count(id) == 0 && !target.executable)
+                    narrow_public_header_roots.push_back(portable_key(target.headers));
         if (has_fetch || !binaries.empty() || package_map || needs_auxiliary ||
             resource_plan || !o.target_excludes.empty() || !o.generated_headers.empty() ||
             !o.generated_sources.empty() || !o.prebuilt_headers.empty() ||
@@ -1956,8 +1970,10 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true,
                 if (hidden) {
                     const auto parent = root / *directory / "SwiftPMHeaders";
                     const auto reserved = portable_key(parent);
-                    const auto owner_headers = portable_key(primary.headers);
-                    if (within(owner_headers, reserved) || within(reserved, owner_headers))
+                    if (std::any_of(narrow_public_header_roots.begin(), narrow_public_header_roots.end(),
+                                    [&](const auto &headers) {
+                                        return within(headers, reserved) || within(reserved, headers);
+                                    }))
                         fail("--narrow-target-path requires separate public and generated PRIVATE header directories.");
                     const auto [site, inserted] = narrow_header_parents.emplace(reserved, parent);
                     if (!inserted && site->second != parent)
