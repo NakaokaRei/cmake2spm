@@ -193,6 +193,27 @@ let package = Package(
         assert result.returncode and "platform or deployment target" in result.stderr, result.stderr
         assert not wrong.exists(), wrong
         print("PASS: inferred dynamic iOS XCFramework rejects the wrong Mach-O platform", flush=True)
+        shutil.copyfile(bundle / "ios-arm64" / (NAME + ".framework") / NAME, device)
+        original = cmake.read_text()
+
+        def reject_mode(label, expected, modified):
+            cmake.write_text(modified)
+            destination = work / ("rejected-dynamic-" + label)
+            result = subprocess.run([str(x) for x in [*flags, "--stage-dir", destination]],
+                                    text=True, capture_output=True)
+            assert result.returncode and expected in result.stderr, result.stdout + result.stderr
+            assert not destination.exists(), destination
+            cmake.write_text(original)
+
+        reject_mode("public", "requires one direct PRIVATE iOS framework import",
+                    original.replace("CMakeWrapper PRIVATE Probe::Dynamic", "CMakeWrapper PUBLIC Probe::Dynamic"))
+        decoy = source / "AlternateFrameworks"
+        decoy.mkdir()
+        reject_mode("extra-search-path", "Unexpected alternate compiler framework path",
+                    original + f'\ntarget_compile_options(CMakeWrapper PRIVATE "-F{decoy}")\n')
+        print("PASS: auto dynamic iOS XCFramework rejects PUBLIC imports and alternate framework searches",
+              flush=True)
+
 
 
 if __name__ == "__main__":
