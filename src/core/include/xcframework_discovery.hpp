@@ -11,6 +11,7 @@ namespace cmake2spm {
 
 std::vector<std::pair<std::string, BinaryMapping>> infer_existing_ios_bundles(
     const fs::path &root, const Json &owner, const fs::path &reply,
-    const std::map<std::string, Json> &abstract_entries, bool forward_private_interfaces);
+    const std::map<std::string, Json> &abstract_entries, bool forward_private_interfaces,
+    bool allow_dynamic = false);
 
 } // namespace cmake2spm

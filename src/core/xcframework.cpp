@@ -230,7 +230,7 @@ namespace cmake2spm {
 // search: validate each precise folder and slice before named mapping.
 std::vector<std::pair<std::string, BinaryMapping>> infer_existing_ios_bundles(
     const fs::path &root, const Json &owner, const fs::path &reply,
-    const std::map<std::string, Json> &abstract_entries, bool forward_private_interfaces) {
+    const std::map<std::string, Json> &abstract_entries, bool forward_private_interfaces, bool allow_dynamic) {
     std::vector<std::pair<std::string, BinaryMapping>> result;
     std::set<std::string> observed_imports;
     std::size_t imports = 0;
@@ -251,12 +251,14 @@ std::vector<std::pair<std::string, BinaryMapping>> infer_existing_ios_bundles(
             if (leaf == abstract_entries.end()) continue;
             imported = read_reply(reply_file(reply, leaf->second));
         }
-        if (!imported.value("imported", false) || imported.value("type", "") != "STATIC_LIBRARY") continue;
+        const auto type = imported.value("type", "");
+        const bool dynamic = allow_dynamic && !forward_private_interfaces && type == "SHARED_LIBRARY";
+        if (!imported.value("imported", false) || (type != "STATIC_LIBRARY" && !dynamic)) continue;
         ++imports;
         const auto artifacts = imported.value("artifacts", Json::array());
         if (artifacts.size() != 1) continue;
         const fs::path archive = artifacts.front().at("path").get<std::string>();
-        if (!archive.is_absolute() || archive.extension() != ".a") continue;
+        if (!archive.is_absolute() || archive.extension() != (dynamic ? ".framework" : ".a")) continue;
         fs::path bundle;
         for (auto dir = archive.parent_path(); !dir.empty() && dir != dir.root_path();
              dir = dir.parent_path()) {
@@ -268,8 +270,10 @@ std::vector<std::pair<std::string, BinaryMapping>> infer_existing_ios_bundles(
         const auto name = imported.at("name").get<std::string>();
         if (edge.contains("fragment") || !is_direct_link(owner, edge) ||
             !within(root, bundle) || !within(bundle, archive) ||
-            archive != fs::weakly_canonical(archive) || !fs::is_regular_file(archive))
-            fail("An existing XCFramework requires a direct named import and a canonical local archive: " + name);
+            archive != fs::weakly_canonical(archive) ||
+            (dynamic ? !fs::is_directory(archive) : !fs::is_regular_file(archive)))
+            fail(std::string(dynamic ? "An existing XCFramework requires a direct named import and a canonical local framework: "
+                                     : "An existing XCFramework requires a direct named import and a canonical local archive: ") + name);
         const auto relative = bundle.lexically_relative(root);
         const auto module = bundle.stem().string();
         if (!std::regex_match(module, std::regex("[A-Za-z][A-Za-z0-9_]*")) ||
@@ -280,7 +284,9 @@ std::vector<std::pair<std::string, BinaryMapping>> infer_existing_ios_bundles(
                 fail("An existing XCFramework requires a canonical package-relative path.");
         if (!observed_imports.insert(name).second)
             fail("An existing XCFramework has a repeated direct CMake link: " + name);
-        result.emplace_back(name, BinaryMapping{module, relative, {}, {}, {}, {}});
+        BinaryMapping mapping{module, relative, {}, {}, {}, {}};
+        mapping.ios_dynamic_framework = dynamic;
+        result.emplace_back(name, std::move(mapping));
     }
     if (!result.empty() && imports != result.size())
         fail("--auto-xcframework cannot mix existing iOS XCFrameworks with unresolved imported static libraries.");

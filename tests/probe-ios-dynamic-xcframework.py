@@ -1,5 +1,6 @@
 """Probe an existing dynamic iOS XCFramework without converting it."""
 import json
+import shutil
 from pathlib import Path
 import plistlib
 import subprocess
@@ -11,6 +12,7 @@ DESTINATIONS = (
     ("iphonesimulator", "arm64-apple-ios15.0-simulator", "simulator"),
 )
 NAME = "CMakeDynamicProbe"
+BINARY = Path(__file__).resolve().parents[1] / 'build/cmake2spm'
 
 
 def run(*args):
@@ -69,10 +71,12 @@ add_library(Probe::Dynamic SHARED IMPORTED)
 set_target_properties(Probe::Dynamic PROPERTIES IMPORTED_LOCATION "{bundle}")
 add_library(CMakeWrapper STATIC wrapper.c)
 target_link_libraries(CMakeWrapper PRIVATE Probe::Dynamic)
+target_include_directories(CMakeWrapper PUBLIC include)
 add_executable(CMakeSmoke main.c)
 set_target_properties(CMakeSmoke PROPERTIES MACOSX_BUNDLE FALSE)
 target_link_libraries(CMakeSmoke PRIVATE CMakeWrapper)
 ''')
+    write(project, 'include/CMakeWrapper.h', 'int checked_probe_number(void);\n')
     write(project, 'wrapper.c', f'#include <{NAME}/{NAME}.h>\n'
           'int checked_probe_number(void) { return probe_number(); }\n')
     write(project, 'main.c', 'int checked_probe_number(void);\n'
@@ -113,6 +117,7 @@ target_link_libraries(CMakeSmoke PRIVATE CMakeWrapper)
     assert str(selected_root) in output, output
     assert selected["LibraryPath"] == NAME + ".framework", selected
     print(f"PASS: CMake links selected dynamic XCFramework slice for {sdk}", flush=True)
+    return project
 
 
 def probe_swiftpm(work, bundle, sdk, triple):
@@ -138,10 +143,63 @@ let package = Package(
     print(f"PASS: SwiftPM links dynamic XCFramework for {sdk} in Debug and Release", flush=True)
 
 
+
+def probe_generated_package(work, bundle, project, sdk, triple):
+    # CMake source and its vendored framework are staged together.
+    source = work / ("source-" + sdk)
+    shutil.copytree(project, source)
+    shutil.copytree(bundle, source / bundle.name)
+    cmake = source / "CMakeLists.txt"
+    cmake.write_text(cmake.read_text().replace(str(bundle), '${CMAKE_CURRENT_SOURCE_DIR}/' + bundle.name))
+    stage = work / ("staged-" + sdk)
+    flags = ["env", "CMAKE_GENERATOR=Ninja", BINARY, source, "CMakeWrapper", "--headers", "include", "--auto-xcframework",
+             "-DCMAKE_SYSTEM_NAME=iOS", f"-DCMAKE_OSX_SYSROOT={sdk}",
+             "-DCMAKE_OSX_ARCHITECTURES=arm64", "-DCMAKE_OSX_DEPLOYMENT_TARGET=15.0"]
+    run(*flags, "--stage-dir", stage)
+    manifest = (stage / "Package.swift").read_text()
+    assert f'.binaryTarget(name: "{NAME}", path: "{bundle.name}")' in manifest, manifest
+    assert "-iframework" not in manifest, manifest
+    assert (stage / bundle.name / "Info.plist").read_bytes() == (bundle / "Info.plist").read_bytes()
+    consumer = work / ("consumer-" + sdk)
+    write(consumer, "Package.swift", f'''// swift-tools-version: 6.2
+import PackageDescription
+let package = Package(
+    name: "GeneratedDynamicConsumer", platforms: [.iOS(.v15)],
+    dependencies: [.package(name: "Generated", path: "{stage}")],
+    targets: [.executableTarget(name: "Smoke", dependencies: [
+        .product(name: "CMakeWrapper", package: "Generated")
+    ])]
+)
+''')
+    write(consumer, "Sources/Smoke/main.swift", "import CMakeWrapper\nprecondition(checked_probe_number() == 42)\n")
+    (stage / "CMakeLists.txt").unlink()
+    sysroot = run("xcrun", "--sdk", sdk, "--show-sdk-path").strip()
+    for config in ("debug", "release"):
+        command = ["swift", "build", "--package-path", consumer, "--sdk", sysroot,
+                   "--triple", triple, "-c", config]
+        run(*command)
+        executable = Path(run(*command, "--show-bin-path").strip()) / "Smoke"
+        linked_dependency(sdk, executable)
+    print(f"PASS: generated package reuses a private dynamic iOS XCFramework for {sdk} in Debug and Release",
+          flush=True)
+    if sdk == "iphoneos":
+        wrong = work / "wrong-dynamic-slice"
+        lib = source / bundle.name
+        simulator = lib / "ios-arm64-simulator" / (NAME + ".framework") / NAME
+        device = lib / "ios-arm64" / (NAME + ".framework") / NAME
+        shutil.copyfile(simulator, device)
+        result = subprocess.run([str(x) for x in [*flags, "--stage-dir", wrong]],
+                                text=True, capture_output=True)
+        assert result.returncode and "platform or deployment target" in result.stderr, result.stderr
+        assert not wrong.exists(), wrong
+        print("PASS: inferred dynamic iOS XCFramework rejects the wrong Mach-O platform", flush=True)
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="cmake2spm-dynamic-xcframework-") as scratch:
         work = Path(scratch).resolve()
         bundle = fixture(work)
         for sdk, triple, variant in DESTINATIONS:
-            probe_cmake(work, bundle, sdk, variant)
+            project = probe_cmake(work, bundle, sdk, variant)
             probe_swiftpm(work, bundle, sdk, triple)
+            probe_generated_package(work, bundle, project, sdk, triple)
