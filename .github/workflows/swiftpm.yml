@@ -114,6 +114,9 @@ jobs:
       - name: Probe existing dynamic iOS XCFramework linkage
         if: runner.os == 'macOS'
         run: python tests/probe-ios-dynamic-xcframework.py
+      - name: Probe a versioned dynamic macOS XCFramework
+        if: runner.os == 'macOS'
+        run: python tests/probe-macos-dynamic-xcframework.py
       - name: Pack and consume a generated static XCFramework
         if: runner.os == 'macOS'
         run: python tests/verify-xcframework-pack.py
