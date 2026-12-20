@@ -67,12 +67,16 @@ def probe_cmake(work, bundle, sdk, variant):
 project(Probe LANGUAGES C)
 add_library(Probe::Dynamic SHARED IMPORTED)
 set_target_properties(Probe::Dynamic PROPERTIES IMPORTED_LOCATION "{bundle}")
+add_library(CMakeWrapper STATIC wrapper.c)
+target_link_libraries(CMakeWrapper PRIVATE Probe::Dynamic)
 add_executable(CMakeSmoke main.c)
 set_target_properties(CMakeSmoke PROPERTIES MACOSX_BUNDLE FALSE)
-target_link_libraries(CMakeSmoke PRIVATE Probe::Dynamic)
+target_link_libraries(CMakeSmoke PRIVATE CMakeWrapper)
 ''')
-    write(project, "main.c", f'#include <{NAME}/{NAME}.h>\n'
-          'int main(void) { return probe_number() == 42 ? 0 : 1; }\n')
+    write(project, 'wrapper.c', f'#include <{NAME}/{NAME}.h>\n'
+          'int checked_probe_number(void) { return probe_number(); }\n')
+    write(project, 'main.c', 'int checked_probe_number(void);\n'
+          'int main(void) { return checked_probe_number() == 42 ? 0 : 1; }\n')
     out = work / ("cmake-" + sdk)
     write(out, ".cmake/api/v1/query/codemodel-v2", "")
     run("cmake", "-S", project, "-B", out, "-G", "Ninja",
@@ -82,6 +86,20 @@ target_link_libraries(CMakeSmoke PRIVATE Probe::Dynamic)
     output = run("cmake", "--build", out, "--verbose")
     reply = out / ".cmake/api/v1/reply"
     target = json.loads(next(reply.glob("target-CMakeSmoke-*.json")).read_text())
+    model = json.loads(next(reply.glob("codemodel-v2-*.json")).read_text())
+    configuration, = model["configurations"]
+    wrapper_ref, = [entry for entry in configuration["targets"] if entry["name"] == "CMakeWrapper"]
+    wrapper = json.loads((reply / wrapper_ref["jsonFile"]).read_text())
+    edge, = wrapper["linkLibraries"]
+    assert "fromDependency" not in edge and "backtrace" in edge, edge
+    reference, = [entry for entry in configuration["abstractTargets"] if entry["id"] == edge["id"]]
+    imported = json.loads((reply / reference["jsonFile"]).read_text())
+    assert imported["name"] == "Probe::Dynamic" and imported["imported"], imported
+    assert imported["type"] == "SHARED_LIBRARY", imported
+    print(f"Static owner dynamic import metadata ({sdk}): artifacts={imported.get('artifacts')!r}; "
+          f"owner include paths={wrapper['compileGroups'][0].get('includes', [])!r}; "
+          f"owner flags={wrapper['compileGroups'][0].get('compileCommandFragments', [])!r}", flush=True)
+    print(f"PASS: CMake exposes the directly linked dynamic import of a static owner for {sdk}", flush=True)
     print(f"CMake File API link fragments ({sdk}): {target['link']['commandFragments']}", flush=True)
     artifact, = target["artifacts"]
     executable = (out / artifact["path"]).resolve()
