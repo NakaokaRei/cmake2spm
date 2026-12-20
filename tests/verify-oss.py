@@ -469,10 +469,12 @@ def prepare_mapped_zlib(work, converter):
     return mapping, revision
 
 
-def verify_narrow_pugixml_private_link(work, original, converter, args, env):
+def verify_narrow_pugixml_private_link(work, original, saved_cmakelists, converter, args, env):
     project = work / "pugi-private-project"
     pugi = project / "sdk" / "vendor" / "pugixml"
-    shutil.copytree(original, pugi)
+    # The earlier Swift smoke hides the upstream CMakeLists and writes its own package.
+    shutil.copytree(original, pugi, ignore=shutil.ignore_patterns("Package.swift", ".build", ".swiftpm"))
+    shutil.copy2(saved_cmakelists, pugi / "CMakeLists.txt")
     (project / "CMakeLists.txt").write_text("""cmake_minimum_required(VERSION 4.5)
 project(PugiPrivate LANGUAGES CXX)
 add_subdirectory(sdk/vendor/pugixml)
@@ -761,7 +763,7 @@ def verify(key):
             if "cxxLanguageStandard: .gnucxx11" not in manifest:
                 raise RuntimeError("yaml-cpp must retain the upstream GNU C++11 mode")
         cmakelists = source / cmake_source / "CMakeLists.txt"
-        cmakelists.rename(work / "original-CMakeLists.txt")
+        saved_cmakelists = cmakelists.rename(work / "original-CMakeLists.txt")
         block = work / "bin"
         block.mkdir()
         (block / "cmake").write_text("#!/bin/sh\necho 'Unexpected CMake invocation' >&2\nexit 99\n")
@@ -856,7 +858,7 @@ let package = Package(
                                 "-c", configuration, "Smoke"], env=env, check=True)
             print("PASS: pugixml narrows the target to its shared source and public header directory",
                   flush=True)
-            verify_narrow_pugixml_private_link(work, original, converter, args, env)
+            verify_narrow_pugixml_private_link(work, original, saved_cmakelists, converter, args, env)
         if key == "zziplib-package":
             check_zlib_pin(consumer, mapped_revision)
             print("PASS: ZZIPlib resolved and used the mapped zlib source package", flush=True)
