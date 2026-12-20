@@ -486,12 +486,49 @@ let package = Package(name: "Consumer",
     for configuration in ('debug', 'release'):
         run('swift', 'run', '--package-path', consumer, '-c', configuration, 'Smoke')
 
+    # Selecting both the owner and one dependency must expose only those products.
+    multi = [ROOT / 'build/cmake2spm', source, 'Owner', 'Right', '--narrow-target-path']
+    multi_stage = work / 'PrivateDiamondMultiStaged'
+    multi_preview = run(*multi, '--print-manifest')
+    run(*multi, '--stage-dir', multi_stage)
+    assert (multi_stage / 'Package.swift').read_text() == multi_preview
+    assert 'path: "."' not in multi_preview, multi_preview
+    assert multi_preview.count('name: "Leaf",') == 1, multi_preview
+    for name in ('Owner', 'Right'):
+        assert f'.library(name: "{name}"' in multi_preview, multi_preview
+    for name in ('Left', 'Leaf'):
+        assert f'.library(name: "{name}"' not in multi_preview, multi_preview
+    for name, links in (('Owner', '"Left", "Right"'), ('Left', '"Leaf"'), ('Right', '"Leaf"')):
+        assert re.search(rf'name: "{name}",\s+dependencies: \[{links}\]', multi_preview), multi_preview
+    assert not (multi_stage / 'SwiftPMHeaders').exists()
+    assert (multi_stage / locale).read_bytes() == (source / locale).read_bytes()
+    (multi_stage / 'CMakeLists.txt').unlink()
+    multi_consumer = work / 'PrivateDiamondMultiConsumer'
+    write(multi_consumer, 'Package.swift', """// swift-tools-version: 5.9
+import PackageDescription
+let package = Package(name: "Consumer",
+    dependencies: [.package(name: "Generated", path: "../PrivateDiamondMultiStaged")],
+    targets: [.executableTarget(name: "Smoke", dependencies: [
+        .product(name: "Owner", package: "Generated"),
+        .product(name: "Right", package: "Generated")
+    ])])
+""")
+    write(multi_consumer, 'Sources/Smoke/main.swift',
+          'import Owner\nimport Right\nprecondition(owner_value() == 42 && right_value() == 21)\n')
+    for configuration in ('debug', 'release'):
+        run('swift', 'run', '--package-path', multi_consumer, '-c', configuration, 'Smoke')
+
     cmake = source / 'CMakeLists.txt'
     cmake.write_text(cmake.read_text().replace('Left PRIVATE Leaf', 'Left PUBLIC Leaf'))
     rejected = work / 'PublicInnerDiamondRejected'
     reject('--narrow-target-path requires', *command, '--stage-dir', rejected)
     assert not rejected.exists()
+    multi_rejected = work / 'PublicInnerMultiDiamondRejected'
+    reject(('--narrow-target-path requires', '--auto-headers found multiple public include directories'),
+           *multi, '--stage-dir', multi_rejected)
+    assert not multi_rejected.exists()
     print('PASS: Swift consumes one product backed by a private static dependency diamond')
+    print('PASS: two selected products share unpublished PRIVATE static dependencies')
 
 
 
