@@ -1256,8 +1256,10 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true,
                             [&](const auto &source) { return source.second == dependency_id; }))
                             fail("A FetchContent library may not link back into project-owned code.");
                         add_dependency(dependency_id, source_dep);
-                        if (o.narrow_target_path && o.multiple_products &&
-                            selected_products.count(id) && selected_products.count(dependency_id) &&
+                        if (o.narrow_target_path &&
+                            (o.multiple_products
+                                 ? selected_products.count(id) && selected_products.count(dependency_id)
+                                 : id == selected_id) &&
                             std::string_view(key) == "linkLibraries" && is_direct_link(target, link) &&
                             one_edge_at("compileDependencies", dependency_id, link.at("backtrace").get<std::size_t>()) &&
                             std::none_of(public_compile.begin(), public_compile.end(), [&](const Json &edge) {
@@ -1701,7 +1703,7 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true,
             fail("Object artifact count does not match its compiled source count: " + result.name);
         std::sort(sources.begin(), sources.end());
 
-        if (o.multiple_products) direct_dependencies.emplace(id, std::move(direct));
+        if (o.multiple_products || o.narrow_target_path) direct_dependencies.emplace(id, std::move(direct));
         active.erase(id);
         return converted.emplace(id, std::move(result)).first->second;
     };
@@ -1871,11 +1873,23 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true,
         fail("--system-sqlite3 requires a standalone C library that links SQLite3 privately.");
     if (o.system_zlib && system_zlib_id.empty())
         fail("--system-zlib was specified but the selected library does not link an imported ZLIB::ZLIB.");
+    const bool narrow_hidden_leaf = o.narrow_target_path && !o.multiple_products &&
+        converted.size() == 2 && narrow_private_links[selected_id].size() == 1 &&
+        direct_dependencies.at(selected_id) == narrow_private_links[selected_id] &&
+        direct_dependencies.at(*narrow_private_links[selected_id].begin()).empty() &&
+        primary.dependencies.size() == 1;
+    if (narrow_hidden_leaf) {
+        const auto &leaf = converted.at(*narrow_private_links.at(selected_id).begin());
+        if (portable_key(leaf.name) == portable_key(primary.name))
+            fail("--narrow-target-path requires distinct target names ignoring case: " + leaf.name);
+    }
+    fs::path narrow_hidden_headers;
+    std::string narrow_hidden_name;
     const bool needs_auxiliary = o.multiple_products
         ? std::any_of(converted.begin(), converted.end(), [&](const auto &entry) {
               return !entry.second.executable && entry.second.headers.parent_path() == auxiliary;
           })
-        : generate_module || export_headers || converted.size() > 1;
+        : generate_module || export_headers || (converted.size() > 1 && !narrow_hidden_leaf);
     if (!o.print_manifest && needs_auxiliary && exists_any(auxiliary)) fail("SwiftPMHeaders already exists; refusing to overwrite it.");
     if (resource_plan) {
         const auto lowercase = [](std::string name) {
@@ -1908,20 +1922,37 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true,
         if (has_fetch || !binaries.empty() || package_map || needs_auxiliary ||
             resource_plan || !o.target_excludes.empty() || !o.generated_headers.empty() ||
             !o.generated_sources.empty() || !o.prebuilt_headers.empty() ||
-            o.private_interfaces || o.forward_private_interfaces || o.public_interface_headers)
+            o.private_interfaces || o.forward_private_interfaces || o.public_interface_headers ||
+            (narrow_hidden_leaf && o.export_dependency_headers))
             fail("--narrow-target-path requires a standalone static source library per selected target without staged auxiliary inputs.");
+        if (narrow_hidden_leaf && !staged_output && !o.print_manifest)
+            fail("--narrow-target-path requires staged conversion or preview of a single PRIVATE source dependency.");
         for (auto &[id, target] : converted) {
             if (target.dynamic || target.executable || !target.object_artifacts.empty() ||
-                (!target.dependencies.empty() &&
+                (!target.dependencies.empty() && !narrow_hidden_leaf &&
                  (!o.multiple_products || narrow_private_links[id] != direct_dependencies.at(id) ||
                   target.dependencies.size() != narrow_private_links[id].size())))
                 fail("--narrow-target-path requires static source libraries with only direct PRIVATE links between selected products: " +
                      target.name);
-            std::vector<fs::path> directories{target.headers.lexically_relative(root)};
+            const bool hidden = narrow_hidden_leaf && id != selected_id;
+            std::vector<fs::path> directories;
+            if (!hidden) directories.push_back(target.headers.lexically_relative(root));
             for (const auto &source : target.source_inputs) directories.push_back(source.parent_path());
             for (const auto &[setting, include] : target.include_settings) directories.push_back(include);
             if (const auto directory = common_target_directory(directories)) {
                 target.directory = *directory;
+                if (hidden) {
+                    narrow_hidden_headers = root / *directory / "SwiftPMHeaders";
+                    const auto reserved = portable_key(narrow_hidden_headers);
+                    const auto owner_headers = portable_key(primary.headers);
+                    if (within(owner_headers, reserved) || within(reserved, owner_headers))
+                        fail("--narrow-target-path requires separate public and generated PRIVATE header directories.");
+                    for (const auto &entry : fs::directory_iterator(narrow_hidden_headers.parent_path()))
+                        if (portable_key(entry.path().filename()) == portable_key(narrow_hidden_headers.filename()))
+                            fail("Narrow PRIVATE dependency header directory already exists: " + target.name);
+                    target.headers = narrow_hidden_headers;
+                    narrow_hidden_name = target.name;
+                }
                 target.sources.clear();
                 for (const auto &source : target.source_inputs)
                     target.sources.push_back(swift(source.lexically_relative(*directory).generic_string()));
@@ -1930,6 +1961,9 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true,
                     if (const auto include = target.include_settings.find(setting); include != target.include_settings.end())
                         setting = ".headerSearchPath(" +
                                   swift(include->second.lexically_relative(*directory).generic_string()) + ")";
+            } else if (narrow_hidden_leaf) {
+                fail("--narrow-target-path requires below-root directories for the selected target and its PRIVATE dependency: " +
+                     target.name);
             }
         }
     }
@@ -1976,6 +2010,12 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true,
     }
     if (resource_plan) resource_plan->write_target(root);
     if (!needs_auxiliary) {
+        // Generated only in the new staging tree, whose transaction handles rollback.
+        if (!narrow_hidden_headers.empty()) {
+            if (!fs::create_directory(narrow_hidden_headers))
+                fail("Cannot reserve the narrow PRIVATE dependency header directory.");
+            create_file(narrow_hidden_headers / "module.modulemap", "module " + narrow_hidden_name + " {}\n");
+        }
         create_file(manifest, output);
         return;
     }
