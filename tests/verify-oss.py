@@ -580,6 +580,64 @@ precondition(xml_root_value("<root") == -1)
                        env=env, check=True)
     print("PASS: Swift parses XML with real pugixml kept as an unpublished narrow target", flush=True)
 
+    # Keep the existing real XML implementation behind an extra PRIVATE source library.
+    parser = project / "sdk" / "parser"
+    (parser / "include").mkdir(parents=True)
+    (parser / "src").mkdir()
+    (parser / "include" / "XmlParser.hpp").write_text("""#pragma once
+int parse_root_value(const char *xml);
+""")
+    reader_source = cpp / "XmlReader.cpp"
+    (parser / "src" / "XmlParser.cpp").write_text(reader_source.read_text()
+        .replace('#include "XmlReader.h"', '#include "XmlParser.hpp"')
+        .replace('int xml_root_value(', 'int parse_root_value('))
+    reader_source.write_text("""#include "XmlReader.h"
+#include "XmlParser.hpp"
+int xml_root_value(const char *xml) { return parse_root_value(xml); }
+""")
+    root_cmake = project / "CMakeLists.txt"
+    root_cmake.write_text(root_cmake.read_text().replace(
+        'target_link_libraries(XmlReader PRIVATE pugixml-static)',
+        '''add_library(XmlParser STATIC sdk/parser/src/XmlParser.cpp)
+target_include_directories(XmlParser PUBLIC sdk/parser/include)
+target_link_libraries(XmlParser PRIVATE pugixml-static)
+target_link_libraries(XmlReader PRIVATE XmlParser)''')
+        .replace('target_link_libraries(XmlReader PRIVATE m)',
+                 'target_link_libraries(XmlParser PRIVATE m)'))
+    nested_stage = work / "pugi-nested-package"
+    subprocess.run([converter, str(project), "XmlReader", "--headers", "sdk/reader/include",
+                    "--narrow-target-path", "-DPUGIXML_INSTALL=OFF", *options,
+                    "--stage-dir", str(nested_stage)], check=True)
+    manifest = (nested_stage / "Package.swift").read_text()
+    for name, uses in (("XmlReader", "XmlParser"), ("XmlParser", "pugixml_static")):
+        if not re.search(rf'name: "{name}",\s+dependencies: \["{uses}"\]', manifest):
+            raise RuntimeError(f"Unexpected direct dependencies for {name}:\n{manifest}")
+    for internal in ("XmlParser", "pugixml_static"):
+        if f'.library(name: "{internal}"' in manifest:
+            raise RuntimeError(f"Internal target unexpectedly exported: {internal}")
+    if 'path: "."' in manifest or '.binaryTarget(' in manifest:
+        raise RuntimeError("The generated package must build each local C++ source target below the root")
+    for internal in ("XmlParser", "pugixml_static"):
+        maps = list(nested_stage.glob(f"**/SwiftPMHeaders/{internal}/module.modulemap"))
+        if len(maps) != 1 or maps[0].read_text() != f"module {internal} {{}}\n":
+            raise RuntimeError(f"Expected one module map without public headers for {internal}")
+    if ('.linkedLibrary("m")' in manifest) != sys.platform.startswith("linux"):
+        raise RuntimeError("The internal parser must retain the native libm setting")
+    if (nested_stage / unrelated).read_bytes() != (project / unrelated).read_bytes():
+        raise RuntimeError("Nested target paths must preserve unrelated staged files")
+    for file in (nested_stage / "CMakeLists.txt",
+                 nested_stage / "sdk" / "vendor" / "pugixml" / "CMakeLists.txt"):
+        file.unlink()
+    nested_consumer = work / "pugi-nested-consumer"
+    shutil.copytree(consumer, nested_consumer, ignore=shutil.ignore_patterns(".build", ".swiftpm"))
+    consumer_manifest = nested_consumer / "Package.swift"
+    consumer_manifest.write_text(consumer_manifest.read_text().replace(
+        'path: "../pugi-private-package"', 'path: "../pugi-nested-package"'))
+    for configuration in ("debug", "release"):
+        subprocess.run(["swift", "run", "--package-path", str(nested_consumer), "-c", configuration, "Smoke"],
+                       env=env, check=True)
+    print("PASS: Swift parses XML through a private C++ chain to real pugixml", flush=True)
+
 
 
 def verify(key):
