@@ -638,6 +638,50 @@ target_link_libraries(XmlReader PRIVATE XmlParser)''')
                        env=env, check=True)
     print("PASS: Swift parses XML through a private C++ chain to real pugixml", flush=True)
 
+    # Add a second independent package product sharing the same C++ parser and pugixml.
+    alt = project / "sdk" / "alternate"
+    (alt / "include").mkdir(parents=True)
+    (alt / "src").mkdir()
+    (alt / "include" / "XmlReaderAlt.h").write_text((include / "XmlReader.h").read_text()
+        .replace("xml_root_value", "alt_xml_root_value"))
+    (alt / "src" / "XmlReaderAlt.cpp").write_text(reader_source.read_text()
+        .replace("XmlReader.h", "XmlReaderAlt.h").replace("xml_root_value", "alt_xml_root_value"))
+    with root_cmake.open("a") as cmake:
+        cmake.write("""add_library(XmlReaderAlt STATIC sdk/alternate/src/XmlReaderAlt.cpp)
+target_include_directories(XmlReaderAlt PUBLIC sdk/alternate/include)
+target_link_libraries(XmlReaderAlt PRIVATE XmlParser)
+""")
+    shared_stage = work / "pugi-shared-package"
+    subprocess.run([converter, str(project), "XmlReader", "XmlReaderAlt", "--narrow-target-path",
+                    "-DPUGIXML_INSTALL=OFF", *options, "--stage-dir", str(shared_stage)], check=True)
+    manifest = (shared_stage / "Package.swift").read_text()
+    if ('path: "."' in manifest or manifest.count('.library(name:') != 2 or
+            manifest.count('name: "XmlParser",') != 1 or manifest.count('name: "pugixml_static",') != 1):
+        raise RuntimeError(f"Expected exactly two products and one copy of each internal target:\n{manifest}")
+    for product in ("XmlReader", "XmlReaderAlt"):
+        if (f'.library(name: "{product}"' not in manifest or
+                not re.search(rf'name: "{product}",\s+dependencies: \["XmlParser"\]', manifest)):
+            raise RuntimeError(f"Expected {product} to link the shared C++ parser:\n{manifest}")
+    if not re.search(r'name: "XmlParser",\s+dependencies: \["pugixml_static"\]', manifest):
+        raise RuntimeError("The shared parser must link upstream pugixml")
+    for file in (shared_stage / "CMakeLists.txt",
+                 shared_stage / "sdk" / "vendor" / "pugixml" / "CMakeLists.txt"):
+        file.unlink()
+    for product, function in (("XmlReader", "xml_root_value"), ("XmlReaderAlt", "alt_xml_root_value")):
+        app = work / f"pugi-consumer-{product}"
+        shutil.copytree(consumer, app, ignore=shutil.ignore_patterns(".build", ".swiftpm"))
+        consumer_manifest = app / "Package.swift"
+        consumer_manifest.write_text(consumer_manifest.read_text()
+            .replace('path: "../pugi-private-package"', 'path: "../pugi-shared-package"')
+            .replace('.product(name: "XmlReader"', f'.product(name: "{product}"'))
+        main = app / "Sources" / "Smoke" / "main.swift"
+        main.write_text(main.read_text().replace("import XmlReader", f"import {product}")
+                        .replace("xml_root_value", function))
+        for configuration in ("debug", "release"):
+            subprocess.run(["swift", "run", "--package-path", str(app), "-c", configuration, "Smoke"],
+                           env=env, check=True)
+    print("PASS: separate Swift consumers choose two products sharing real pugixml", flush=True)
+
 
 
 def verify(key):
