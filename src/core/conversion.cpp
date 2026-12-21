@@ -587,6 +587,7 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true,
     std::set<std::string> active, names, converted_sources;
     Strings active_path;
     std::map<std::string, std::set<std::string>> direct_dependencies, narrow_private_links;
+    SourceHeaderLinkSites narrow_private_sites;
     std::set<fs::path> product_header_roots;
     std::set<std::string> edited_definitions;
     std::function<const Target &(const std::string &, bool)> analyze;
@@ -1273,8 +1274,13 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true,
                             one_edge_at("compileDependencies", dependency_id, link.at("backtrace").get<std::size_t>()) &&
                             std::none_of(public_compile.begin(), public_compile.end(), [&](const Json &edge) {
                                 return edge.value("id", "") == dependency_id;
-                            }))
+                            })) {
                             narrow_private_links[id].insert(dependency_id);
+                            if (o.export_dependency_headers &&
+                                !narrow_private_sites.emplace(std::make_pair(id, dependency_id),
+                                                            link.at("backtrace").get<std::size_t>()).second)
+                                fail("--narrow-target-path requires an unambiguous direct PRIVATE link.");
+                        }
                         if (!binaries.empty() && std::string_view(key) == "linkLibraries" &&
                             is_direct_link(target, link)) {
                             const auto site = link.at("backtrace").get<std::size_t>();
@@ -1756,7 +1762,11 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true,
     std::map<std::string, std::map<fs::path, fs::path>> staged_public_headers;
     const std::string umbrella_name = "_cmake2spm_umbrella.h";
     std::map<std::string, fs::path> original_public_headers;
-    std::map<std::pair<std::string, std::string>, std::size_t> public_source_links;
+    SourceHeaderLinkSites public_source_links;
+    std::map<std::string, ScopedPrivateHeaderLeaf> private_leaves;
+    std::map<std::string, std::map<fs::path, fs::path>> private_headers;
+    std::map<fs::path, fs::path> private_copies;
+    std::set<fs::path> private_parents;
     if (o.export_dependency_headers) {
         if (primary.dynamic || primary.executable || !primary.object_artifacts.empty())
             fail("--export-dependency-headers requires a local static library.");
@@ -1814,14 +1824,10 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true,
         auto public_targets = public_dependency_headers;
         public_targets.insert(selected_id);
         std::map<std::string, fs::path> global_header_paths;
-        for (const auto &id : public_targets) {
-            auto &node = converted.at(id);
-            if (within(auxiliary, node.headers))
-                fail("Public headers cannot use SwiftPMHeaders.");
-            auto &headers = staged_public_headers[id];
-            for (const auto &entry : fs::recursive_directory_iterator(node.headers)) {
+        const auto collect = [&](const fs::path &include, auto &headers) {
+            for (const auto &entry : fs::recursive_directory_iterator(include)) {
                 const auto path = entry.path();
-                const auto rel = path.lexically_relative(node.headers);
+                const auto rel = path.lexically_relative(include);
                 if (entry.is_symlink() || (!entry.is_directory() && !entry.is_regular_file()) ||
                     !std::regex_match(rel.generic_string(), std::regex("[A-Za-z0-9_./+-]+")))
                     fail("Unsupported file in PUBLIC dependency headers: " + path.string());
@@ -1835,9 +1841,42 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true,
                     fail("Conflicting public header path: " + rel.generic_string());
                 headers.emplace(rel, path);
             }
+        };
+        for (const auto &id : public_targets) {
+            auto &node = converted.at(id);
+            if (within(auxiliary, node.headers))
+                fail("Public headers cannot use SwiftPMHeaders.");
+            auto &headers = staged_public_headers[id];
+            collect(node.headers, headers);
             if (headers.empty()) fail("No public headers found for " + node.name);
             if (o.narrow_target_path) original_public_headers.emplace(id, node.headers);
             node.headers = auxiliary / node.name;
+        }
+        if (o.narrow_target_path && !primary.cxx && converted.size() != public_targets.size()) {
+            try {
+                private_leaves = plan_scoped_private_header_leaves(
+                    direct_dependencies, public_source_links, narrow_private_sites, selected_id);
+            } catch (const std::exception &error) {
+                fail(std::string("--narrow-target-path requires a graph of local PUBLIC C source dependencies ") +
+                     "with only proven, separately scoped PRIVATE leaves: " + error.what());
+            }
+            for (const auto &[id, provenance] : private_leaves) {
+                auto &leaf = converted.at(id);
+                if (leaf.cxx || leaf.dynamic || leaf.executable || !leaf.object_artifacts.empty())
+                    fail("A scoped PRIVATE header leaf must be an ordinary local static C library: " + leaf.name);
+                const auto include = read_public_include(read_reply(reply_file(reply, entries.at(id))), root, build_root);
+                if (within(auxiliary, include))
+                    fail("PRIVATE header roots cannot use SwiftPMHeaders.");
+                for (const auto &other : roots)
+                    if (within(other, include) || within(include, other))
+                        fail("PRIVATE header roots must be disjoint: " + include.string());
+                roots.insert(include);
+                auto &headers = private_headers[id];
+                collect(include, headers);
+                if (headers.empty()) fail("No private headers found for " + leaf.name);
+                original_public_headers.emplace(id, include);
+                leaf.headers = include;
+            }
         }
     }
     for (const auto &[name, replacement] : o.compile_definition_edits)
@@ -1980,7 +2019,7 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true,
         if (narrow_public_graph) {
             if (!staged_output && !o.print_manifest)
                 fail("--narrow-target-path requires staging or preview with --export-dependency-headers.");
-            if (converted.size() != public_dependency_headers.size() + 1)
+            if (converted.size() != public_dependency_headers.size() + 1 + private_leaves.size())
                 fail(narrow_public_cxx
                     ? "--narrow-target-path requires a graph of local PUBLIC C++ source dependencies."
                     : "--narrow-target-path requires a graph of local PUBLIC C source dependencies.");
@@ -1990,7 +2029,7 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true,
                 converted, direct_dependencies, public_source_links, original_public_headers,
                 selected_id, narrow_public_cxx ? cxx_standard.substr(3) : std::string{}, root,
                 [&](const std::string &id) { return read_reply(reply_file(reply, entries.at(id))); },
-                portable_key);
+                portable_key, private_leaves);
         }
         for (auto &[id, target] : converted) {
             if (target.dynamic || target.executable || !target.object_artifacts.empty() ||
@@ -2033,6 +2072,27 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true,
                         if (portable_key(entry.path().filename()) == portable_key(parent.filename()))
                             fail("Narrow PUBLIC dependency header directory already exists: " + target.name);
                     target.headers = parent / target.name;
+                    if (private_leaves.count(id))
+                        narrow_module_maps.emplace(target.headers / "module.modulemap", target.name);
+                    std::vector<std::string> scoped;
+                    if (private_leaves.count(id)) scoped.push_back(id);
+                    for (const auto &[leaf, provenance] : private_leaves)
+                        if (provenance.owner == id) scoped.push_back(leaf);
+                    if (!scoped.empty()) {
+                        const auto private_parent = root / *directory / "SwiftPMPrivateHeaders";
+                        for (const auto &entry : fs::directory_iterator(private_parent.parent_path()))
+                            if (portable_key(entry.path().filename()) == portable_key(private_parent.filename()))
+                                fail("Narrow PRIVATE header staging directory already exists: " + target.name);
+                        if (!private_parents.insert(private_parent).second)
+                            fail("Narrow PRIVATE header staging directory collides: " + target.name);
+                        for (const auto &leaf : scoped) {
+                            const auto relative = fs::path("SwiftPMPrivateHeaders") / converted.at(leaf).name;
+                            target.settings.push_back(".headerSearchPath(" + swift(relative.generic_string()) + ")");
+                            for (const auto &[path, source] : private_headers.at(leaf))
+                                if (!private_copies.emplace(root / *directory / relative / path, source).second)
+                                    fail("Narrow PRIVATE header staging path collides: " + path.string());
+                        }
+                    }
                 }
                 target.sources.clear();
                 for (const auto &source : target.source_inputs)
@@ -2130,8 +2190,16 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true,
         if (narrow_public_graph)
             for (const auto &[id, headers] : staged_public_headers)
                 write_public_headers(id, converted.at(id), headers);
+        for (const auto &parent : private_parents)
+            if (!fs::create_directory(parent))
+                fail("Cannot reserve the scoped PRIVATE header staging directory.");
+        for (const auto &[destination, source] : private_copies) {
+            fs::create_directories(destination.parent_path());
+            fs::copy_file(source, destination);
+        }
         for (const auto &[map, name] : narrow_module_maps) {
-            if (narrow_hidden_targets.size() > 1 && !fs::create_directory(map.parent_path()))
+            if ((narrow_hidden_targets.size() > 1 || !private_leaves.empty()) &&
+                !fs::create_directory(map.parent_path()))
                 fail("Cannot reserve the narrow PRIVATE dependency module map directory.");
             create_file(map, "module " + name + " {}\n");
         }

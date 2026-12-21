@@ -65,6 +65,7 @@ set_target_properties(cmake2spm_public_header_tests PROPERTIES
 target_include_directories(cmake2spm_public_header_tests PRIVATE ../src/core/include)
 target_link_libraries(cmake2spm_public_header_tests PRIVATE cmake2spm_core nlohmann_json::nlohmann_json)
 
-foreach(case IN ITEMS proven_local_headers unproven_link_site unproven_cpp_definition)
+foreach(case IN ITEMS proven_local_headers unproven_link_site unproven_cpp_definition
+         plan_private_leaf reject_shared_private_leaf)
     add_test(NAME public_headers.${case} COMMAND cmake2spm_public_header_tests ${case})
 endforeach()
