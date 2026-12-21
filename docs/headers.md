@@ -121,3 +121,23 @@ This does not infer support for arbitrary INTERFACE usage requirements,
 external Swift package products, dynamic binary mappings, generated inputs,
 or FetchContent graphs. A mapped archive must still match the compatible
 XCFramework slice.
+
+### Narrow target paths with one public C dependency
+
+Use `--narrow-target-path` with `--export-dependency-headers` when a named
+static C library links one local static C library `PUBLIC` and CMake reports
+the dependency's public include directory through that direct link. Each target needs its own
+non-overlapping directory below the package root. Extra include paths, C++
+targets, and larger public dependency graphs are not supported by this
+combination.
+
+```sh
+cmake2spm ./sdk Root --headers root/include --export-dependency-headers \
+  --narrow-target-path --stage-dir ./SDKPackage
+swift build --package-path ./SDKPackage
+```
+
+`Root` remains the only product. Each target gets its own staged
+`SwiftPMHeaders/` directory below its target path. This changes where SwiftPM
+looks for sources and headers; it does not remove files from the staging copy.
+
