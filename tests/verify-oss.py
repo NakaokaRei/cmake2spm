@@ -682,6 +682,29 @@ target_link_libraries(XmlReaderAlt PRIVATE XmlParser)
                            env=env, check=True)
     print("PASS: separate Swift consumers choose two products sharing real pugixml", flush=True)
 
+    combined = work / "pugi-combined-consumer"
+    (combined / "Sources" / "Smoke").mkdir(parents=True)
+    (combined / "Package.swift").write_text("""// swift-tools-version: 5.9
+import PackageDescription
+let package = Package(name: "Consumer",
+    dependencies: [.package(name: "Fixture", path: "../pugi-shared-package")],
+    targets: [.executableTarget(name: "Smoke", dependencies: [
+        .product(name: "XmlReader", package: "Fixture"),
+        .product(name: "XmlReaderAlt", package: "Fixture")
+    ])])
+""")
+    (combined / "Sources" / "Smoke" / "main.swift").write_text("""import XmlReader
+import XmlReaderAlt
+precondition(xml_root_value("<root>42</root>") == 42)
+precondition(alt_xml_root_value("<root>17</root>") == 17)
+precondition(xml_root_value("<root") == -1)
+precondition(alt_xml_root_value("<root") == -1)
+""")
+    for configuration in ("debug", "release"):
+        subprocess.run(["swift", "run", "--package-path", str(combined), "-c", configuration, "Smoke"],
+                       env=env, check=True)
+    print("PASS: one Swift executable uses both products sharing real pugixml", flush=True)
+
 
 
 def verify(key):

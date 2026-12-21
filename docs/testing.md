@@ -67,6 +67,11 @@ runs the consumer with CMake disabled. It does not publish a repository.
 Verified locally on x86_64 Linux with CMake 4.5.1 and Swift 6.2.4.
 GitHub Actions runs the compatibility suite on Ubuntu 24.04 and macOS 26 (Apple Silicon).
 
+The pugixml fixture also generates two public C façades sharing a private C++
+parser and pugixml. It runs separate Swift consumers for each SwiftPM product,
+then runs a single Swift executable that imports both modules. Both checks run
+in Debug and Release on the two CI hosts after removing the staged CMake files.
+
 `python3 tests/verify-multiple-products.py` exercises both explicit selection
 and automatic discovery. It checks that a common dependency occurs once,
 compares preview and staged manifests, and builds a separate Swift client
