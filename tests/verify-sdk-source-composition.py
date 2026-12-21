@@ -306,7 +306,120 @@ let package = Package(name: "PublicDiamondApp",
     print('PASS: cmake2spm narrows a PUBLIC static C diamond without duplicating its shared dependency')
 
 
+
+def verify_public_private_boundaries(work):
+    """Observe the compile and link boundary without changing conversion support."""
+    source = work / 'MixedVisibility'
+    cmake = """cmake_minimum_required(VERSION 4.5)
+project(MixedVisibility LANGUAGES C)
+add_library(Detail STATIC detail/src/Detail.c)
+target_include_directories(Detail PUBLIC detail/include)
+add_library(Mid STATIC mid/src/Mid.c)
+target_include_directories(Mid PUBLIC mid/include)
+target_link_libraries(Mid PRIVATE Detail)
+add_library(Root STATIC root/src/Root.c)
+target_include_directories(Root PUBLIC root/include)
+target_link_libraries(Root PUBLIC Mid)
+add_executable(Native Native.c)
+target_link_libraries(Native PRIVATE Root)
+"""
+    root_h = '#pragma once\n#include <mid/Mid.h>\nint root_value(PublicInput input);\n'
+    mid_h = '#pragma once\ntypedef struct { int value; } PublicInput;\nint mid_value(PublicInput input);\n'
+    detail_h = '#pragma once\nint hidden_value(void);\n'
+    hidden_guard = '#if __has_include(<detail/Hidden.h>)\n#error PRIVATE detail header leaked\n#endif\n'
+    root_c = '#include <root/Root.h>\n' + hidden_guard + 'int root_value(PublicInput input) { return mid_value(input); }\n'
+    mid_c = '#include <mid/Mid.h>\n#include <detail/Hidden.h>\nint mid_value(PublicInput input) { return input.value + hidden_value(); }\n'
+    detail_c = '#include <detail/Hidden.h>\nint hidden_value(void) { return 2; }\n'
+    consumer_c = '#include <root/Root.h>\n' + hidden_guard + 'int main(void) { return root_value((PublicInput){40}) != 42; }\n'
+    for path, content in {
+        'CMakeLists.txt': cmake, 'Native.c': consumer_c,
+        'root/include/root/Root.h': root_h, 'root/src/Root.c': root_c,
+        'mid/include/mid/Mid.h': mid_h, 'mid/src/Mid.c': mid_c,
+        'detail/include/detail/Hidden.h': detail_h, 'detail/src/Detail.c': detail_c,
+    }.items():
+        write(source, path, content)
+
+    build = work / 'MixedVisibilityBuild'
+    write(build, '.cmake/api/v1/query/codemodel-v2', '')
+    run('cmake', '-S', source, '-B', build, '-G', 'Ninja')
+    run('cmake', '--build', build, '--target', 'Native')
+    run(build / 'Native')
+    reply = build / '.cmake/api/v1/reply'
+    (index_path,) = reply.glob('index-*.json')
+    index = json.loads(index_path.read_text())
+    codemodel = json.loads((reply / index['reply']['codemodel-v2']['jsonFile']).read_text())
+    (configuration,) = codemodel['configurations']
+    targets = {ref['name']: json.loads((reply / ref['jsonFile']).read_text()) for ref in configuration['targets']}
+    expected_includes = {
+        'Root': {'root/include', 'mid/include'},
+        'Mid': {'mid/include', 'detail/include'},
+        'Detail': {'detail/include'},
+        'Native': {'root/include', 'mid/include'},
+    }
+    for name, expected in expected_includes.items():
+        (group,) = targets[name]['compileGroups']
+        evaluated = {Path(inc['path']).relative_to(source).as_posix() for inc in group['includes']}
+        assert evaluated == expected, (name, evaluated)
+    # Native's command line must link all three archives even if Detail's headers
+    # were invisible to Native and Root at compile time.
+    fragments = [x['fragment'] for x in targets['Native']['link']['commandFragments']]
+    for archive in ('libRoot.a', 'libMid.a', 'libDetail.a'):
+        assert any(archive in item for item in fragments), fragments
+
+    staged = work / 'MixedVisibilityStaged'
+    files = {
+        'root/public/root/Root.h': root_h, 'root/src/Root.c': root_c,
+        'mid/public/mid/Mid.h': mid_h, 'mid/src/Mid.c': mid_c,
+        'mid/private/detail/Hidden.h': detail_h,
+        'detail/private/detail/Hidden.h': detail_h, 'detail/src/Detail.c': detail_c,
+        'root/public/module.modulemap': 'module Root { header "root/Root.h" export * }\n',
+        'mid/public/module.modulemap': 'module Mid { textual header "mid/Mid.h" }\n',
+        'detail/public/module.modulemap': 'module Detail {}\n',
+    }
+    for path, content in files.items():
+        write(staged, path, content)
+    write(staged, 'Package.swift', """// swift-tools-version: 5.9
+import PackageDescription
+let package = Package(name: "VisibilityFixture", products: [
+    .library(name: "Root", targets: ["Root"])
+], targets: [
+    .target(name: "Root", dependencies: ["Mid"], path: "root",
+            sources: ["src/Root.c"], publicHeadersPath: "public"),
+    .target(name: "Mid", dependencies: ["Detail"], path: "mid",
+            sources: ["src/Mid.c"], publicHeadersPath: "public",
+            cSettings: [.headerSearchPath("private")]),
+    .target(name: "Detail", path: "detail", sources: ["src/Detail.c"],
+            publicHeadersPath: "public", cSettings: [.headerSearchPath("private")])
+])
+""")
+    app = work / 'MixedVisibilityConsumer'
+    write(app, 'Package.swift', """// swift-tools-version: 5.9
+import PackageDescription
+let package = Package(name: "App",
+    dependencies: [.package(name: "Fixture", path: "../MixedVisibilityStaged")],
+    targets: [
+        .executableTarget(name: "SwiftSmoke", dependencies: [.product(name: "Root", package: "Fixture")]),
+        .executableTarget(name: "CSmoke", dependencies: [.product(name: "Root", package: "Fixture")])
+    ])
+""")
+    write(app, 'Sources/SwiftSmoke/main.swift',
+          'import Root\nprecondition(root_value(PublicInput(value: 40)) == 42)\n')
+    write(app, 'Sources/CSmoke/main.c', consumer_c)
+    for mode in ('debug', 'release'):
+        for executable in ('SwiftSmoke', 'CSmoke'):
+            run('swift', 'run', '--package-path', app, '-c', mode, executable)
+    rejected = work / 'MixedVisibilityRejected'
+    result = subprocess.run([
+        Path(__file__).resolve().parents[1] / 'build/cmake2spm', source, 'Root', '--headers', 'root/include',
+        '--export-dependency-headers', '--narrow-target-path', '--stage-dir', rejected
+    ], text=True, capture_output=True)
+    assert result.returncode != 0 and 'graph of local PUBLIC C source dependencies' in result.stderr, result.stderr
+    assert not rejected.exists() and not (source / 'Package.swift').exists()
+    print('PASS: mixed visibility works with separately scoped private headers; conversion still rejects it')
+
+
 with tempfile.TemporaryDirectory(prefix='cmake2spm-sdk-source-') as d:
     verify(Path(d).resolve())
     verify_direct_public_source(Path(d).resolve())
     verify_public_diamond_probe(Path(d).resolve())
+    verify_public_private_boundaries(Path(d).resolve())
