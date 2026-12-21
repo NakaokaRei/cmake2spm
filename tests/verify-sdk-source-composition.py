@@ -162,8 +162,8 @@ def verify_public_diamond_probe(work):
         prefix = name.lower()
         cmake.extend([f'add_library({name} STATIC {prefix}/src/{prefix}.c)',
                       f'target_include_directories({name} PUBLIC {prefix}/include)'])
-        if children:
-            cmake.append(f'target_link_libraries({name} PUBLIC {" ".join(children)})')
+        for child in children:
+            cmake.append(f'target_link_libraries({name} PUBLIC {child})')
     write(src, 'CMakeLists.txt', '\n'.join(cmake) + '\n')
     headers = {
         'Leaf': '#pragma once\ntypedef struct { int value; } PublicInput;\nint leaf_value(PublicInput input);\n',
@@ -273,9 +273,10 @@ let package = Package(name: "PublicDiamondApp",
     assert (staged / 'Package.swift').read_text() == manifest
     assert manifest.count('.library(name:') == 1 and '.library(name: "Root"' in manifest, manifest
     assert '.headerSearchPath(' not in manifest and not (staged / 'SwiftPMHeaders').exists()
+    manifest_targets = manifest.split('    targets: [\n', 1)[1]
     for name in links:
         prefix = name.lower()
-        assert manifest.count(f'name: "{name}",') == (2 if name == 'Root' else 1), manifest
+        assert manifest_targets.count(f'            name: "{name}",\n') == 1, manifest
         assert f'path: "{prefix}"' in manifest, manifest
         exported = staged / prefix / 'SwiftPMHeaders' / name / prefix / f'{name}.h'
         assert exported.read_text() == headers[name]
@@ -292,7 +293,7 @@ let package = Package(name: "PublicDiamondApp",
     # otherwise private public headers visible to external consumers.
     cmake_path = src / 'CMakeLists.txt'
     original = cmake_path.read_text()
-    cmake_path.write_text(original.replace('Root PUBLIC Left Right', 'Root PUBLIC Left PRIVATE Right'))
+    cmake_path.write_text(original.replace('Root PUBLIC Right', 'Root PRIVATE Right'))
     rejected = work / 'PrivateDiamondRejected'
     result = subprocess.run([*generator, '--stage-dir', rejected], text=True, capture_output=True)
     assert result.returncode != 0 and 'graph of local PUBLIC C source dependencies' in result.stderr, result.stderr
