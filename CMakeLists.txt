@@ -26,6 +26,7 @@ add_library(cmake2spm_core STATIC
     src/core/files.cpp
     src/core/manifest.cpp
     src/core/package_map.cpp
+    src/core/public_headers.cpp
     src/core/resources.cpp
     src/core/xcframework.cpp
 )
