@@ -1980,7 +1980,9 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true,
             if (!staged_output && !o.print_manifest)
                 fail("--narrow-target-path requires staging or preview with --export-dependency-headers.");
             if (converted.size() != public_dependency_headers.size() + 1)
-                fail("--narrow-target-path requires a graph of local PUBLIC C or C++ source dependencies.");
+                fail(narrow_public_cxx
+                    ? "--narrow-target-path requires a graph of local PUBLIC C++ source dependencies."
+                    : "--narrow-target-path requires a graph of local PUBLIC C source dependencies.");
             if (narrow_public_cxx && cxx_standard != "cxx17")
                 fail("--narrow-target-path requires explicit ISO C++17 for PUBLIC C++ source dependencies.");
             using PublicLinks = std::map<std::string, std::map<std::string, std::size_t>>;
