@@ -765,8 +765,8 @@ int parse_value(const char *xml) {
                and not a.startswith(("-DCMAKE_BUILD_TYPE=", "-DCMAKE_CXX_STANDARD="))]
     command = [converter, str(project), "XmlReader", "--headers", "reader/include",
                "--narrow-target-path", "--export-dependency-headers", *options]
-    preview = subprocess.check_output([*command, "--print-manifest"], text=True, env=env)
-    subprocess.run([*command, "--stage-dir", str(stage)], check=True, env=env)
+    preview = subprocess.check_output([*command, "--print-manifest"], text=True)
+    subprocess.run([*command, "--stage-dir", str(stage)], check=True)
     manifest = (stage / "Package.swift").read_text()
     expected = ('name: "XmlReader"', 'dependencies: ["PugiParser"]',
                 'path: "reader"', 'path: "parser"', 'cxxLanguageStandard: .cxx17',
@@ -817,7 +817,7 @@ precondition(xmlsdk.parse_value("<root") == -1)
         ("macro", "-DPUGI_WIDE=ON", "cannot prove PUBLIC C++ definitions or flags"),
     ):
         rejected = work / f"pugi-public-rejected-{name}"
-        p = subprocess.run([*command, option, "--stage-dir", str(rejected)], env=env,
+        p = subprocess.run([*command, option, "--stage-dir", str(rejected)],
                            text=True, capture_output=True)
         if p.returncode == 0 or diagnostic not in p.stderr or rejected.exists():
             raise RuntimeError(f"Expected safe rejection of {name}:\n{p.stdout}\n{p.stderr}")
