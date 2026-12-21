@@ -561,6 +561,41 @@ let package = Package(name: "Consumer",
     print('PASS: one manually grouped SwiftPM C target preserves the private cycle fixture')
 
 
+def probe_static_archive_selection(work, source):
+    # An archive member can define a conflicting symbol and still remain unused
+    # in the original link. Passing every source as an object changes that.
+    variant = work / 'PrivateCycleArchiveSelection'
+    for path in sorted(source.rglob('*')):
+        if path.is_file():
+            relative = path.relative_to(source)
+            destination = variant / relative
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_bytes(path.read_bytes())
+    write(variant, 'sdk/alpha/unused.c', 'int unused_duplicate(void) { return 1; }\n')
+    write(variant, 'sdk/beta/unused.c', 'int unused_duplicate(void) { return -1; }\n')
+    cmake = variant / 'CMakeLists.txt'
+    cmake.write_text(cmake.read_text() + '\ntarget_sources(Alpha PRIVATE sdk/alpha/unused.c)\n'
+                     'target_sources(Beta PRIVATE sdk/beta/unused.c)\n')
+    build = work / 'PrivateCycleArchiveSelectionBuild'
+    run('cmake', '-S', variant, '-B', build, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release')
+    run('cmake', '--build', build, '--target', 'probe')
+    run(build / 'probe')
+
+    flattened = work / 'PrivateCycleAllObjects'
+    result = subprocess.run([
+        'cc', '-I', variant / 'sdk/alpha/include', variant / 'main.c',
+        variant / 'sdk/alpha/entry.c', variant / 'sdk/alpha/value.c',
+        variant / 'sdk/alpha/unused.c', variant / 'sdk/beta/entry.c', variant / 'sdk/beta/unused.c',
+        '-o', flattened,
+    ], text=True, capture_output=True)
+    assert result.returncode != 0 and not flattened.exists(), result.stdout + result.stderr
+    diagnostic = result.stderr.lower()
+    assert 'unused_duplicate' in diagnostic and (
+        'duplicate symbol' in diagnostic or 'multiple definition' in diagnostic
+    ), result.stdout + result.stderr
+    print('PASS: a private static cycle may rely on archive member selection')
+
+
 def probe_private_static_cycle(work):
     source = work / 'PrivateCycleProbe'
     write(source, 'CMakeLists.txt', """cmake_minimum_required(VERSION 4.5)
@@ -605,6 +640,7 @@ target_link_libraries(probe PRIVATE Alpha)
     run('cmake', '--build', build, '--target', 'probe')
     run(build / 'probe')
     probe_manually_grouped_cycle(work, source)
+    probe_static_archive_selection(work, source)
     rejected = work / 'PrivateCycleRejected'
     reject('Cycle in linked CMake targets: Alpha -> Beta -> Alpha',
            ROOT / 'build/cmake2spm', source, 'Alpha', '--headers', 'sdk/alpha/include',
