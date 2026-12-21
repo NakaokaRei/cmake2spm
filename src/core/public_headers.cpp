@@ -11,9 +11,10 @@ void validate_narrow_public_header_graph(
     const std::map<std::string, std::set<std::string>> &direct_dependencies,
     const std::map<std::pair<std::string, std::string>, std::size_t> &public_source_links,
     const std::map<std::string, fs::path> &original_public_headers,
-    const std::string &selected_id, bool narrow_public_cxx, const fs::path &root,
+    const std::string &selected_id, const std::string &public_cxx_standard, const fs::path &root,
     const std::function<Json(const std::string &)> &read_target,
     fs::path (*portable_key)(const fs::path &)) {
+    const bool narrow_public_cxx = !public_cxx_standard.empty();
     using PublicLinks = std::map<std::string, std::map<std::string, std::size_t>>;
     PublicLinks public_links;
     for (const auto &[edge, site] : public_source_links)
@@ -51,8 +52,9 @@ void validate_narrow_public_header_graph(
         const auto groups = reply_target.value("compileGroups", Json::array());
         if (groups.size() != 1 || groups.at(0).value("language", "") != (narrow_public_cxx ? "CXX" : "C"))
             fail("--narrow-target-path requires one compile group of the selected language per PUBLIC source target.");
-        if (narrow_public_cxx && groups.at(0).value("languageStandard", Json::object()).value("standard", "") != "17")
-            fail("--narrow-target-path requires explicit ISO C++17 in each PUBLIC source target.");
+        if (narrow_public_cxx &&
+            groups.at(0).value("languageStandard", Json::object()).value("standard", "") != public_cxx_standard)
+            fail("--narrow-target-path requires explicit ISO C++" + public_cxx_standard + " in each PUBLIC source target.");
         const auto &own_headers = original_public_headers.at(id);
         const auto includes = groups.at(0).value("includes", Json::array());
         std::map<fs::path, std::set<std::size_t>> inherited;
@@ -63,8 +65,8 @@ void validate_narrow_public_header_graph(
             if (include.value("isSystem", false) || include.contains("languages")) return {};
             return include.at("path").get<std::string>();
         };
-        const auto reject_include = [&] {
-            fail("--narrow-target-path requires PUBLIC includes from the proven direct CMake link: " + node.name);
+        const auto reject_include = [&name = node.name] {
+            fail("--narrow-target-path requires PUBLIC includes from the proven direct CMake link: " + name);
         };
         if (includes.size() != inherited.size() + 1 || ordinary_path(includes.at(0)) != own_headers)
             reject_include();

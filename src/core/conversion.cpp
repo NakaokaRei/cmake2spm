@@ -1984,11 +1984,11 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true,
                 fail(narrow_public_cxx
                     ? "--narrow-target-path requires a graph of local PUBLIC C++ source dependencies."
                     : "--narrow-target-path requires a graph of local PUBLIC C source dependencies.");
-            if (narrow_public_cxx && cxx_standard != "cxx17")
-                fail("--narrow-target-path requires explicit ISO C++17 for PUBLIC C++ source dependencies.");
+            if (narrow_public_cxx && cxx_standard != "cxx17" && cxx_standard != "cxx20")
+                fail("--narrow-target-path requires explicit ISO C++17 or C++20 for PUBLIC C++ source dependencies.");
             validate_narrow_public_header_graph(
                 converted, direct_dependencies, public_source_links, original_public_headers,
-                selected_id, narrow_public_cxx, root,
+                selected_id, narrow_public_cxx ? cxx_standard.substr(3) : std::string{}, root,
                 [&](const std::string &id) { return read_reply(reply_file(reply, entries.at(id))); },
                 portable_key);
         }

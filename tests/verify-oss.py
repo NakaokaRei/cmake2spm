@@ -708,8 +708,9 @@ precondition(alt_xml_root_value("<root") == -1)
 
 
 
-def verify_narrow_pugixml_public_link(work, original, converter, args, env):
-    project = work / "pugi-public-project"
+def verify_narrow_pugixml_public_link(work, original, converter, args, env, standard=17):
+    stem = f"pugi-public-cxx{standard}"
+    project = work / f"{stem}-project"
     # Use the pinned upstream implementation, in a fixture with separate public headers.
     for rel in ("reader/include", "reader/src", "parser/include", "parser/src"):
         (project / rel).mkdir(parents=True)
@@ -742,6 +743,21 @@ int parse_value(const char *xml);
 #endif
 }
 """)
+    if standard == 20:
+        public_header = project / "reader/include/XmlReader.hpp"
+        public_header.write_text(public_header.read_text() + """
+#if __cplusplus < 202002L
+#error This public header requires ISO C++20
+#endif
+#include <span>
+namespace xmlsdk {
+inline int cxx20_value() {
+    constexpr int values[] = {20, 22};
+    std::span<const int, 2> view(values);
+    return view[0] + view[1];
+}
+}
+""")
     (project / "reader/src/XmlReader.cpp").write_text("""#include "XmlReader.hpp"
 namespace xmlsdk {
 int root_value(const pugi::xml_document &doc) {
@@ -760,16 +776,17 @@ int parse_value(const char *xml) {
 #endif
 }
 """)
-    stage = work / "pugi-public-package"
+    stage = work / f"{stem}-package"
     options = [a for a in args if a.startswith(("--omit-flag=", "-D"))
                and not a.startswith(("-DCMAKE_BUILD_TYPE=", "-DCMAKE_CXX_STANDARD="))]
     command = [converter, str(project), "XmlReader", "--headers", "reader/include",
-               "--narrow-target-path", "--export-dependency-headers", *options]
+               "--narrow-target-path", "--export-dependency-headers", *options,
+               f"-DCMAKE_CXX_STANDARD={standard}"]
     preview = subprocess.check_output([*command, "--print-manifest"], text=True)
     subprocess.run([*command, "--stage-dir", str(stage)], check=True)
     manifest = (stage / "Package.swift").read_text()
     expected = ('name: "XmlReader"', 'dependencies: ["PugiParser"]',
-                'path: "reader"', 'path: "parser"', 'cxxLanguageStandard: .cxx17',
+                'path: "reader"', 'path: "parser"', f'cxxLanguageStandard: .cxx{standard}',
                 'publicHeadersPath: "SwiftPMHeaders/XmlReader"',
                 'publicHeadersPath: "SwiftPMHeaders/PugiParser"')
     if (manifest != preview or not all(s in manifest for s in expected)
@@ -783,7 +800,7 @@ int parse_value(const char *xml) {
     (stage / "CMakeLists.txt").unlink()
 
     for native in (False, True):
-        consumer = work / ("pugi-public-cxx-consumer" if native else "pugi-public-swift-consumer")
+        consumer = work / f"{stem}-{'native' if native else 'swift'}-consumer"
         source = consumer / "Sources/Smoke"
         source.mkdir(parents=True)
         settings = "" if native else ", swiftSettings: [.interoperabilityMode(.Cxx)]"
@@ -793,8 +810,8 @@ let package = Package(name: "Consumer",
     dependencies: [.package(name: "Fixture", path: "../pugi-public-package")],
     targets: [.executableTarget(name: "Smoke", dependencies: [
         .product(name: "XmlReader", package: "Fixture")
-    ]%s)], cxxLanguageStandard: .cxx17)
-""" % settings)
+    ]%s)], cxxLanguageStandard: .cxx%d)
+""".replace("pugi-public-package", stage.name) % (settings, standard))
         if native:
             (source / "main.cpp").write_text("""#include <XmlReader.hpp>
 int main() {
@@ -809,19 +826,30 @@ int main() {
 precondition(xmlsdk.parse_value("<root>42</root>") == 42)
 precondition(xmlsdk.parse_value("<root") == -1)
 """)
+        if standard == 20:
+            if native:
+                main = source / "main.cpp"
+                main.write_text(main.read_text().replace("    pugi::xml_document document;",
+                    "    if (xmlsdk::cxx20_value() != 42) return 4;\n    pugi::xml_document document;"))
+            else:
+                main = source / "main.swift"
+                main.write_text(main.read_text() + "precondition(xmlsdk.cxx20_value() == 42)\n")
         for configuration in ("debug", "release"):
             subprocess.run(["swift", "run", "--package-path", str(consumer),
                             "-c", configuration, "Smoke"], env=env, check=True)
     for name, option, diagnostic in (
-        ("newer", "-DCMAKE_CXX_STANDARD=20", "requires explicit ISO C++17"),
+        ("unsupported-standard", "-DCMAKE_CXX_STANDARD=23", "Expected a C++11, 14, 17 or 20 standard"),
         ("macro", "-DPUGI_WIDE=ON", "cannot prove PUBLIC C++ definitions or flags"),
     ):
-        rejected = work / f"pugi-public-rejected-{name}"
+        rejected = work / f"{stem}-rejected-{name}"
         p = subprocess.run([*command, option, "--stage-dir", str(rejected)],
                            text=True, capture_output=True)
         if p.returncode == 0 or diagnostic not in p.stderr or rejected.exists():
             raise RuntimeError(f"Expected safe rejection of {name}:\n{p.stdout}\n{p.stderr}")
-    print("PASS: Swift and C++ consumers use real pugixml through narrowed PUBLIC C++ headers", flush=True)
+    if standard == 17:
+        print("PASS: Swift and C++ consumers use real pugixml through narrowed PUBLIC C++ headers", flush=True)
+    else:
+        print("PASS: Swift and C++ consumers use C++20 public headers through real pugixml", flush=True)
 
 
 def verify(key):
@@ -1139,6 +1167,7 @@ let package = Package(
                   flush=True)
             verify_narrow_pugixml_private_link(work, original, saved_cmakelists, converter, args, env)
             verify_narrow_pugixml_public_link(work, original, converter, args, env)
+            verify_narrow_pugixml_public_link(work, original, converter, args, env, standard=20)
         if key == "zziplib-package":
             check_zlib_pin(consumer, mapped_revision)
             print("PASS: ZZIPlib resolved and used the mapped zlib source package", flush=True)
