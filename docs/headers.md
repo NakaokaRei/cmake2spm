@@ -130,8 +130,9 @@ Use C throughout the graph, or use the same explicit ISO C++17 or C++20
 standard for every C++ target. Dependencies can have multiple levels and be shared by several
 parents. CMake must report each dependency include root through a verified
 direct link to the owner or to an intermediate dependency. Each target needs
-its own non-overlapping directory below the package root. Extra include paths, mixed C/C++ targets or graphs, and mixed
-`PUBLIC`/`PRIVATE` source dependencies are not supported by this combination.
+its own non-overlapping directory below the package root. Extra include paths
+and mixed C/C++ targets or graphs are not supported. For local C graphs only,
+a restricted PRIVATE leaf may be attached to a PUBLIC target as described below.
 
 ```sh
 cmake2spm ./sdk Root --headers root/include --export-dependency-headers \
@@ -158,3 +159,19 @@ The integration test uses unchanged pugixml v1.15 sources in a fixture with
 separate include directories, and builds independent Swift and C++ consumers
 in both C++17 and C++20 modes. The C++20 public header uses `std::span`.
 Other language standards and arbitrary C++ APIs are outside that verification.
+
+### Keep a private C dependency out of public headers
+
+A local static C target in the PUBLIC graph may link a static C dependency
+privately if that dependency has no source target dependencies of its own
+and has exactly one direct owner. For example, `Root PUBLIC Mid` can be
+combined with `Mid PRIVATE Detail`. CMake must identify each direct link and
+the include path it adds. Shared or nested PRIVATE dependencies and extra
+compile settings are rejected in this mode.
+
+The generated package still builds and links `Detail`. Its headers are
+staged under `SwiftPMPrivateHeaders/` for `Mid` and `Detail` only, through
+target-local compiler search paths rather than a public module map. The
+package still exposes only the selected `Root` product. Public headers
+must not include the private headers. This is compile-time visibility,
+not removal of those files from the package.
