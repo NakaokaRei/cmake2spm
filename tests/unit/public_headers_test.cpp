@@ -19,7 +19,33 @@ Json include_at(const fs::path &path, std::size_t site) {
     return {{"path", path.generic_string()}, {"backtrace", site}};
 }
 
+void test_private_plan(const std::string &mode) {
+    std::map<std::string, std::set<std::string>> graph{
+        {"Root", {"Mid"}}, {"Mid", {"Detail"}}, {"Detail", {}}
+    };
+    SourceHeaderLinkSites outward{{{"Root", "Mid"}, 3}};
+    SourceHeaderLinkSites inward{{{"Mid", "Detail"}, 7}};
+    if (mode == "reject_shared_private_leaf") {
+        graph.at("Root").insert("Detail");
+        inward.emplace(std::make_pair("Root", "Detail"), 11);
+        try {
+            (void)plan_scoped_private_header_leaves(graph, outward, inward, "Root");
+        } catch (const std::exception &error) {
+            require(std::string(error.what()).find("only one owner") != std::string::npos, error.what());
+            return;
+        }
+        throw std::runtime_error("Expected a shared private leaf to be rejected");
+    }
+    const auto result = plan_scoped_private_header_leaves(graph, outward, inward, "Root");
+    require(result.size() == 1 && result.at("Detail").owner == "Mid" &&
+            result.at("Detail").direct_link_site == 7, "Expected exactly one scoped private leaf");
+}
+
 void run(const std::string &mode) {
+    if (mode == "plan_private_leaf" || mode == "reject_shared_private_leaf") {
+        test_private_plan(mode);
+        return;
+    }
     const fs::path root = fs::absolute("public-header-fixture");
     const std::map<std::string, fs::path> headers{
         {"Root", root / "root/include"}, {"Leaf", root / "leaf/include"}

@@ -408,14 +408,43 @@ let package = Package(name: "App",
     for mode in ('debug', 'release'):
         for executable in ('SwiftSmoke', 'CSmoke'):
             run('swift', 'run', '--package-path', app, '-c', mode, executable)
-    rejected = work / 'MixedVisibilityRejected'
-    result = subprocess.run([
-        Path(__file__).resolve().parents[1] / 'build/cmake2spm', source, 'Root', '--headers', 'root/include',
-        '--export-dependency-headers', '--narrow-target-path', '--stage-dir', rejected
-    ], text=True, capture_output=True)
-    assert result.returncode != 0 and 'graph of local PUBLIC C source dependencies' in result.stderr, result.stderr
-    assert not rejected.exists() and not (source / 'Package.swift').exists()
-    print('PASS: mixed visibility works with separately scoped private headers; conversion still rejects it')
+    command = [Path(__file__).resolve().parents[1] / 'build/cmake2spm',
+               source, 'Root', '--headers', 'root/include',
+               '--export-dependency-headers', '--narrow-target-path']
+    generated = work / 'MixedVisibilityGenerated'
+    preview = subprocess.check_output([*command, '--print-manifest'], text=True)
+    run(*command, '--stage-dir', generated)
+    manifest = (generated / 'Package.swift').read_text()
+    assert manifest == preview and manifest.count('.library(name:') == 1, manifest
+    assert '.library(name: "Root"' in manifest
+    assert 'path: "."' not in manifest and '.headerSearchPath("../' not in manifest
+    assert manifest.count('.headerSearchPath("SwiftPMPrivateHeaders/Detail")') == 2, manifest
+    for owner in ('mid', 'detail'):
+        assert (generated / owner / 'SwiftPMPrivateHeaders/Detail/detail/Hidden.h').read_text() == detail_h
+    assert (generated / 'detail/SwiftPMHeaders/Detail/module.modulemap').read_text() == 'module Detail {}\n'
+    assert not (generated / 'root/SwiftPMPrivateHeaders').exists()
+    for owner in ('root', 'mid', 'detail'):
+        shutil.rmtree(generated / owner / 'include')
+    (generated / 'CMakeLists.txt').unlink()
+    generated_app = work / 'MixedVisibilityGeneratedConsumer'
+    write(generated_app, 'Package.swift',
+          (app / 'Package.swift').read_text().replace('MixedVisibilityStaged', 'MixedVisibilityGenerated'))
+    write(generated_app, 'Sources/SwiftSmoke/main.swift',
+          (app / 'Sources/SwiftSmoke/main.swift').read_text())
+    write(generated_app, 'Sources/CSmoke/main.c', consumer_c)
+    for mode in ('debug', 'release'):
+        for executable in ('SwiftSmoke', 'CSmoke'):
+            run('swift', 'run', '--package-path', generated_app, '-c', mode, executable)
+    for addition, reason in (
+        ('target_link_libraries(Root PRIVATE Detail)', 'only one owner'),
+        ('target_include_directories(Root PRIVATE detail/include)', 'PUBLIC includes from the proven direct CMake link'),
+    ):
+        write(source, 'CMakeLists.txt', cmake + addition + '\n')
+        rejected = work / 'MixedVisibilityRejected'
+        result = subprocess.run([*command, '--stage-dir', rejected], text=True, capture_output=True)
+        assert result.returncode != 0 and reason in result.stderr, result.stderr
+        assert not rejected.exists() and not (source / 'Package.swift').exists()
+    print('PASS: cmake2spm stages scoped PRIVATE C leaves without exposing their headers')
 
 
 with tempfile.TemporaryDirectory(prefix='cmake2spm-sdk-source-') as d:

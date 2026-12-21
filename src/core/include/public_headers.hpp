@@ -9,6 +9,18 @@
 
 namespace cmake2spm {
 
+using SourceHeaderLinkSites = std::map<std::pair<std::string, std::string>, std::size_t>;
+
+struct ScopedPrivateHeaderLeaf {
+    std::string owner;
+    std::size_t direct_link_site;
+};
+
+std::map<std::string, ScopedPrivateHeaderLeaf> plan_scoped_private_header_leaves(
+    const std::map<std::string, std::set<std::string>> &direct_dependencies,
+    const SourceHeaderLinkSites &public_links, const SourceHeaderLinkSites &private_links,
+    const std::string &selected_id);
+
 // Conversion must reject cycles before validating the evaluated public graph.
 void validate_narrow_public_header_graph(
     std::map<std::string, Target> &converted,
@@ -17,6 +29,7 @@ void validate_narrow_public_header_graph(
     const std::map<std::string, fs::path> &original_public_headers,
     const std::string &selected_id, const std::string &public_cxx_standard, const fs::path &root,
     const std::function<Json(const std::string &)> &read_target,
-    fs::path (*portable_key)(const fs::path &));
+    fs::path (*portable_key)(const fs::path &),
+    const std::map<std::string, ScopedPrivateHeaderLeaf> &private_leaves = {});
 
 } // namespace cmake2spm
