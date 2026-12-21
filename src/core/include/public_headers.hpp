@@ -15,7 +15,7 @@ void validate_narrow_public_header_graph(
     const std::map<std::string, std::set<std::string>> &direct_dependencies,
     const std::map<std::pair<std::string, std::string>, std::size_t> &public_source_links,
     const std::map<std::string, fs::path> &original_public_headers,
-    const std::string &selected_id, bool narrow_public_cxx, const fs::path &root,
+    const std::string &selected_id, const std::string &public_cxx_standard, const fs::path &root,
     const std::function<Json(const std::string &)> &read_target,
     fs::path (*portable_key)(const fs::path &));
 

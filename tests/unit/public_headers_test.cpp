@@ -61,7 +61,7 @@ void run(const std::string &mode) {
     try {
         validate_narrow_public_header_graph(
             targets, {{"Root", {"Leaf"}}, {"Leaf", {}}}, {{{"Root", "Leaf"}, 2}},
-            headers, "Root", cxx, root, read_target, normalize);
+            headers, "Root", cxx ? "17" : "", root, read_target, normalize);
     } catch (const std::exception &error) {
         require(!expected.empty() && std::string(error.what()).find(expected) != std::string::npos,
                 std::string("Unexpected rejection: ") + error.what());
