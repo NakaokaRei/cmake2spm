@@ -1,6 +1,7 @@
 """Build a separate Swift/C++ client for a generated public/private source graph."""
 from pathlib import Path
 import os
+import shutil
 import subprocess
 import tempfile
 from verify_sdk_helpers import write, run
@@ -104,12 +105,50 @@ let package = Package(name: "DirectPublicApp", dependencies: [.package(name: "SD
     for mode in ('debug', 'release'):
         run('swift', 'run', '--package-path', app, '-c', mode, 'Smoke')
 
-    rejected = work / 'DirectPublicNarrowRejected'
-    result = subprocess.run([*command, '--narrow-target-path', '--stage-dir', rejected],
-                            text=True, capture_output=True)
-    assert result.returncode != 0 and '--narrow-target-path requires' in result.stderr, result.stderr
-    assert not rejected.exists() and not (src / 'Package.swift').exists()
-    print('PASS: Swift imports a public C dependency type; narrow composition is rejected without output')
+    narrowed = work / 'DirectPublicNarrow'
+    narrow_command = [*command, '--narrow-target-path']
+    narrow_manifest = run(*narrow_command, '--print-manifest')
+    run(*narrow_command, '--stage-dir', narrowed)
+    assert (narrowed / 'Package.swift').read_text() == narrow_manifest
+    assert '.library(name: "Root"' in narrow_manifest and '.library(name: "Child"' not in narrow_manifest, narrow_manifest
+    for base, name, header in [('root', 'Root', 'Root.h'), ('child', 'Child', 'child/Types.h')]:
+        assert f'path: "{base}"' in narrow_manifest, narrow_manifest
+        assert f'publicHeadersPath: "SwiftPMHeaders/{name}"' in narrow_manifest, narrow_manifest
+        assert (narrowed / base / 'SwiftPMHeaders' / name / header).read_bytes() == (
+            src / base / 'include' / header).read_bytes()
+        # The consumers must use copied public headers, not the original layout.
+        shutil.rmtree(narrowed / base / 'include')
+    assert '.headerSearchPath(' not in narrow_manifest and not (narrowed / 'SwiftPMHeaders').exists()
+    (narrowed / 'CMakeLists.txt').unlink()
+    narrow_app = work / 'DirectPublicNarrowApp'
+    write(narrow_app, 'Package.swift', (app / 'Package.swift').read_text().replace(
+        '../DirectPublicStaged', '../DirectPublicNarrow').replace(
+        '.executableTarget(name: "Smoke", dependencies: [.product(name: "Root", package: "SDK")])',
+        '.executableTarget(name: "Smoke", dependencies: [.product(name: "Root", package: "SDK")]), '
+        '.executableTarget(name: "CSmoke", dependencies: [.product(name: "Root", package: "SDK")])'))
+    write(narrow_app, 'Sources/Smoke/main.swift', (app / 'Sources/Smoke/main.swift').read_text())
+    write(narrow_app, 'Sources/CSmoke/main.c', '#include <Root.h>\nint main(void) { return root_value((ChildInput){41}) != 42; }\n')
+    for mode in ('debug', 'release'):
+        for executable in ('Smoke', 'CSmoke'):
+            run('swift', 'run', '--package-path', narrow_app, '-c', mode, executable)
+
+    def reject_narrow(reason):
+        rejected = work / 'DirectPublicNarrowRejected'
+        result = subprocess.run([*narrow_command, '--stage-dir', rejected], text=True, capture_output=True)
+        assert result.returncode != 0 and reason in result.stderr, result.stderr
+        assert not rejected.exists() and not (src / 'Package.swift').exists()
+
+    write(src, 'child/swiftpmheaders/Existing.h', '/* keep this file */\n')
+    reject_narrow('Narrow PUBLIC dependency header directory already exists')
+    assert (src / 'child/swiftpmheaders/Existing.h').is_file()
+    shutil.rmtree(src / 'child/swiftpmheaders')
+    cmake = (src / 'CMakeLists.txt').read_text()
+    write(src, 'CMakeLists.txt', cmake.replace('Root PUBLIC Child', 'Root PRIVATE Child'))
+    reject_narrow('No direct PUBLIC CMake link')
+    write(src, 'CMakeLists.txt', cmake + 'target_include_directories(Root BEFORE PRIVATE child/include)\n')
+    reject_narrow('PUBLIC includes from the proven direct CMake link')
+    print('PASS: one direct PUBLIC static C dependency can use narrowed paths in Swift and C')
+
 
 
 with tempfile.TemporaryDirectory(prefix='cmake2spm-sdk-source-') as d:
