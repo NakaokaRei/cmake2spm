@@ -126,7 +126,8 @@ XCFramework slice.
 
 Use `--narrow-target-path` with `--export-dependency-headers` when one named
 static library links a graph of local static libraries through `PUBLIC` links.
-Use C throughout the graph, or explicit ISO C++17 throughout. Dependencies can have multiple levels and be shared by several
+Use C throughout the graph, or use the same explicit ISO C++17 or C++20
+standard for every C++ target. Dependencies can have multiple levels and be shared by several
 parents. CMake must report each dependency include root through a verified
 direct link to the owner or to an intermediate dependency. Each target needs
 its own non-overlapping directory below the package root. Extra include paths, mixed C/C++ targets or graphs, and mixed
@@ -146,12 +147,14 @@ looks for sources and headers; it does not remove files from the staging copy.
 For a C++17 graph, give each CMake target an explicit ISO C++17 language
 mode (for example, set `CMAKE_CXX_STANDARD 17`,
 `CMAKE_CXX_STANDARD_REQUIRED ON`, and `CMAKE_CXX_EXTENSIONS OFF` before
-declaring the targets). The generated Clang module maps require C++. The
-consuming Swift target must enable `.interoperabilityMode(.Cxx)` and use
-C++17 for the imported headers.
+declaring the targets; use `20` instead of `17` for C++20). The generated Clang
+module maps require C++. The consuming Swift target must enable
+`.interoperabilityMode(.Cxx)` and use the same C++ standard for the imported
+headers. This uses Clang modules, not C++20 language modules.
 
 In this mode, conversion rejects extra compile definitions and compiler flags
 for C++ targets rather than assume that Swift importers inherit those settings.
 The integration test uses unchanged pugixml v1.15 sources in a fixture with
-separate include directories, and builds independent Swift and C++ consumers.
+separate include directories, and builds independent Swift and C++ consumers
+in both C++17 and C++20 modes. The C++20 public header uses `std::span`.
 Other language standards and arbitrary C++ APIs are outside that verification.
