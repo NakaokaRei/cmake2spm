@@ -1978,43 +1978,82 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true,
         if (narrow_public_graph) {
             if (!staged_output && !o.print_manifest)
                 fail("--narrow-target-path requires staging or preview with --export-dependency-headers.");
-            if (converted.size() != 2 || public_dependency_headers.size() != 1 || public_source_links.size() != 1)
-                fail("--narrow-target-path requires exactly one direct PUBLIC source dependency for header export.");
-            const auto &child = *public_dependency_headers.begin();
-            const auto site = public_source_links.find({selected_id, child});
-            if (site == public_source_links.end() ||
-                direct_dependencies.at(selected_id) != std::set<std::string>{child} ||
-                !direct_dependencies.at(child).empty() || primary.dependencies.size() != 1 ||
-                !converted.at(child).dependencies.empty() || primary.cxx || converted.at(child).cxx ||
-                portable_key(primary.name) == portable_key(converted.at(child).name))
-                fail("--narrow-target-path requires two distinct static C targets with only one direct PUBLIC link.");
-            const auto &child_headers = original_public_headers.at(child);
-            const auto &root_headers = original_public_headers.at(selected_id);
-            // Replace only the exact public include roots. Unrelated include search
-            // paths could change precedence relative to SwiftPM dependency includes.
+            if (converted.size() != public_dependency_headers.size() + 1)
+                fail("--narrow-target-path requires a graph of local PUBLIC C source dependencies.");
+            using PublicLinks = std::map<std::string, std::map<std::string, std::size_t>>;
+            PublicLinks public_links;
+            for (const auto &[edge, site] : public_source_links)
+                public_links[edge.first].emplace(edge.second, site);
+            std::set<fs::path> named_modules;
+            for (const auto &[id, node] : converted) {
+                const auto &direct = direct_dependencies.at(id);
+                const auto &proven = public_links[id];
+                if (node.cxx || !named_modules.insert(portable_key(node.name)).second ||
+                    node.dependencies.size() != direct.size() || direct.size() != proven.size() ||
+                    !std::all_of(direct.begin(), direct.end(),
+                                 [&](const auto &dep) { return proven.count(dep) && converted.count(dep); }))
+                    fail("--narrow-target-path requires distinct static C targets with only proven direct PUBLIC links: " +
+                         node.name);
+            }
+            // analyze() has already rejected cycles. Cache the PUBLIC closure of
+            // each direct dependency so every header root has a verified owner.
+            std::map<std::string, std::set<std::string>> closures;
+            std::function<const std::set<std::string> &(const std::string &)> closure;
+            closure = [&](const std::string &id) -> const std::set<std::string> & {
+                auto [entry, inserted] = closures.emplace(id, std::set<std::string>{id});
+                if (inserted)
+                    for (const auto &[dependency, site] : public_links.at(id)) {
+                        const auto &members = closure(dependency);
+                        entry->second.insert(members.begin(), members.end());
+                    }
+                return entry->second;
+            };
+            if (closure(selected_id).size() != converted.size())
+                fail("--narrow-target-path requires every staged C target to have a proven PUBLIC path.");
+            // No raw cross-target search paths are emitted. SwiftPM supplies the
+            // public header paths from the verified target dependency graph.
             for (auto &[id, node] : converted) {
                 const auto reply_target = read_reply(reply_file(reply, entries.at(id)));
                 const auto groups = reply_target.value("compileGroups", Json::array());
                 if (groups.size() != 1 || groups.at(0).value("language", "") != "C")
                     fail("--narrow-target-path requires one ordinary C compile group per PUBLIC source target.");
-                const bool is_root = id == selected_id;
+                const auto &own_headers = original_public_headers.at(id);
                 const auto includes = groups.at(0).value("includes", Json::array());
+                std::map<fs::path, std::set<std::size_t>> inherited;
+                for (const auto &[dependency, site] : public_links.at(id))
+                    for (const auto &owner : closure(dependency))
+                        inherited[original_public_headers.at(owner)].insert(site);
                 const auto ordinary_path = [](const Json &include) -> fs::path {
                     if (include.value("isSystem", false) || include.contains("languages")) return {};
                     return include.at("path").get<std::string>();
                 };
-                if (includes.size() != (is_root ? 2u : 1u) ||
-                    ordinary_path(includes.at(0)) != (is_root ? root_headers : child_headers) ||
-                    (is_root && (ordinary_path(includes.at(1)) != child_headers ||
-                                 !includes.at(1).contains("backtrace") ||
-                                 includes.at(1).at("backtrace") != site->second)))
+                const auto reject_include = [&] {
                     fail("--narrow-target-path requires PUBLIC includes from the proven direct CMake link: " + node.name);
-                const auto setting = ".headerSearchPath(" + swift(child_headers.lexically_relative(root).generic_string()) + ")";
-                if (node.include_settings.size() != 1 || node.include_settings.erase(setting) != 1 ||
-                    std::count(node.settings.begin(), node.settings.end(), setting) != 1)
-                    fail("--narrow-target-path cannot replace the PUBLIC include setting: " + node.name);
-                node.settings.erase(std::find(node.settings.begin(), node.settings.end(), setting));
-                node.headers = original_public_headers.at(id);
+                };
+                if (includes.size() != inherited.size() + 1 || ordinary_path(includes.at(0)) != own_headers)
+                    reject_include();
+                for (std::size_t i = 1; i < includes.size(); ++i) {
+                    const auto &include = includes.at(i);
+                    const auto site = inherited.find(ordinary_path(include));
+                    if (site == inherited.end() || !include.contains("backtrace") ||
+                        !site->second.count(include.at("backtrace").get<std::size_t>()))
+                        reject_include();
+                    inherited.erase(site);
+                }
+                // Prior to assigning staged public roots, the selected target's
+                // own include used publicHeadersPath; internal roots were flags.
+                for (const auto &owner : closure(id)) {
+                    if (owner == id && id == selected_id) continue;
+                    const auto relative = original_public_headers.at(owner).lexically_relative(root);
+                    const auto setting = ".headerSearchPath(" + swift(relative.generic_string()) + ")";
+                    if (node.include_settings.erase(setting) != 1 ||
+                        std::count(node.settings.begin(), node.settings.end(), setting) != 1)
+                        fail("--narrow-target-path cannot replace a PUBLIC include setting: " + node.name);
+                    node.settings.erase(std::find(node.settings.begin(), node.settings.end(), setting));
+                }
+                if (!node.include_settings.empty())
+                    fail("--narrow-target-path found extra PUBLIC include settings: " + node.name);
+                node.headers = own_headers;
             }
         }
         for (auto &[id, target] : converted) {
@@ -2076,10 +2115,15 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true,
         }
     }
     if (narrow_public_graph) {
-        const auto &child = converted.at(*public_dependency_headers.begin());
-        const auto a = portable_key(primary.directory), b = portable_key(child.directory);
-        if (within(a, b) || within(b, a))
-            fail("--narrow-target-path requires disjoint PUBLIC source target directories.");
+        std::vector<fs::path> directories;
+        for (const auto &[id, node] : converted) {
+            const auto path = portable_key(node.directory);
+            if (std::any_of(directories.begin(), directories.end(), [&](const auto &other) {
+                    return within(path, other) || within(other, path);
+                }))
+                fail("--narrow-target-path requires disjoint PUBLIC source target directories.");
+            directories.push_back(path);
+        }
     }
     if (staged_output && converted.size() == 1 && !primary.executable && !primary.dynamic &&
         !has_fetch && binaries.empty()) {
