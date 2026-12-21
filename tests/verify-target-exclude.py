@@ -576,9 +576,19 @@ target_link_libraries(probe PRIVATE Alpha)
     run('cmake', '--build', build, '--target', 'probe')
     run(build / 'probe')
     rejected = work / 'PrivateCycleRejected'
-    reject('Cycle in linked CMake targets', ROOT / 'build/cmake2spm', source, 'Alpha',
-           '--headers', 'sdk/alpha/include', '--narrow-target-path', '--stage-dir', rejected)
+    reject('Cycle in linked CMake targets: Alpha -> Beta -> Alpha',
+           ROOT / 'build/cmake2spm', source, 'Alpha', '--headers', 'sdk/alpha/include',
+           '--narrow-target-path', '--stage-dir', rejected)
     assert not rejected.exists() and not (source / 'Package.swift').exists()
+    reverse = work / 'ReversePrivateCycleRejected'
+    write(source, 'sdk/beta/include/Beta.h', 'int beta_entry(void);\n')
+    cmake = source / 'CMakeLists.txt'
+    cmake.write_text(cmake.read_text().replace('target_link_libraries(Alpha PRIVATE Beta)',
+        'target_include_directories(Beta PUBLIC sdk/beta/include)\ntarget_link_libraries(Alpha PRIVATE Beta)'))
+    reject('Cycle in linked CMake targets: Beta -> Alpha -> Beta',
+           ROOT / 'build/cmake2spm', source, 'Beta', '--headers', 'sdk/beta/include',
+           '--narrow-target-path', '--stage-dir', reverse)
+    assert not reverse.exists() and not (source / 'Package.swift').exists()
     print('PASS: CMake links a real private static cycle and conversion rejects it without partial output')
 
 

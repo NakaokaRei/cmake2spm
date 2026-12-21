@@ -584,6 +584,7 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true,
     std::string cxx_standard;
     std::set<std::string> c_dialects;
     std::set<std::string> active, names, converted_sources;
+    Strings active_path;
     std::map<std::string, std::set<std::string>> direct_dependencies, narrow_private_links;
     std::set<fs::path> product_header_roots;
     std::set<std::string> edited_definitions;
@@ -595,7 +596,17 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true,
                 fail("Unexpected object library relationship: " + id);
             return existing->second;
         }
-        if (!active.insert(id).second) fail("Cycle in linked CMake targets: " + id);
+        if (!active.insert(id).second) {
+            std::string cycle;
+            for (auto member = std::find(active_path.begin(), active_path.end(), id);
+                 member != active_path.end(); ++member) {
+                if (!cycle.empty()) cycle += " -> ";
+                cycle += entries.at(*member).at("name").get<std::string>();
+            }
+            cycle += " -> " + entries.at(id).at("name").get<std::string>();
+            fail("Cycle in linked CMake targets: " + cycle);
+        }
+        active_path.push_back(id);
         if (o.executable && active.size() > 3)
             fail("An executable may link at most two in-tree static dependencies in a chain.");
         const auto entry = entries.find(id);
@@ -1701,6 +1712,7 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true,
         std::sort(sources.begin(), sources.end());
 
         if (o.multiple_products || o.narrow_target_path) direct_dependencies.emplace(id, std::move(direct));
+        active_path.pop_back();
         active.erase(id);
         return converted.emplace(id, std::move(result)).first->second;
     };
