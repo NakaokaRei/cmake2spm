@@ -532,6 +532,56 @@ let package = Package(name: "Consumer",
 
 
 
+def probe_private_static_cycle(work):
+    source = work / 'PrivateCycleProbe'
+    write(source, 'CMakeLists.txt', """cmake_minimum_required(VERSION 4.5)
+project(PrivateCycle LANGUAGES C)
+add_library(Alpha STATIC sdk/alpha/entry.c sdk/alpha/value.c)
+target_include_directories(Alpha PUBLIC sdk/alpha/include)
+add_library(Beta STATIC sdk/beta/entry.c)
+target_link_libraries(Alpha PRIVATE Beta)
+target_link_libraries(Beta PRIVATE Alpha)
+add_executable(probe main.c)
+target_link_libraries(probe PRIVATE Alpha)
+""")
+    write(source, 'sdk/alpha/include/Alpha.h', 'int alpha_entry(void);\nint alpha_value(void);\n')
+    write(source, 'sdk/alpha/entry.c',
+          '#include <Alpha.h>\nint beta_entry(void);\nint alpha_entry(void) { return beta_entry(); }\n')
+    write(source, 'sdk/alpha/value.c', '#include <Alpha.h>\nint alpha_value(void) { return 42; }\n')
+    write(source, 'sdk/beta/entry.c',
+          '#include <Alpha.h>\nint beta_entry(void) { return alpha_value(); }\n')
+    write(source, 'main.c', '#include <Alpha.h>\nint main(void) { return alpha_entry() != 42; }\n')
+    build = work / 'PrivateCycleBuild'
+    write(build, '.cmake/api/v1/query/codemodel-v2', '')
+    run('cmake', '-S', source, '-B', build, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release')
+    reply = build / '.cmake/api/v1/reply'
+    (index,) = [json.loads(p.read_text()) for p in reply.glob('index-*.json')]
+    model = json.loads((reply / index['reply']['codemodel-v2']['jsonFile']).read_text())
+    (config,) = [entry for entry in model['configurations'] if entry['name'] == 'Release']
+    targets = {entry['name']: json.loads((reply / entry['jsonFile']).read_text())
+               for entry in config['targets']}
+    names = {target['id']: name for name, target in targets.items()}
+    for name, required in (('Alpha', 'Beta'), ('Beta', 'Alpha')):
+        target = targets[name]
+        bt = target['backtraceGraph']
+        direct = {names[edge['id']] for edge in target.get('linkLibraries', [])
+                  if 'id' in edge and 'fromDependency' not in edge and 'backtrace' in edge
+                  and 'command' in bt['nodes'][edge['backtrace']]
+                  and bt['commands'][bt['nodes'][edge['backtrace']]['command']] == 'target_link_libraries'}
+        assert direct == {required}, (name, direct)
+        print(f'PRIVATE static cycle {name} has direct link to {required}')
+    fragments = targets['probe'].get('link', {}).get('commandFragments', [])
+    print('PRIVATE static cycle native linker archive inputs:',
+          [entry['fragment'] for entry in fragments if entry.get('role') == 'libraries'])
+    run('cmake', '--build', build, '--target', 'probe')
+    run(build / 'probe')
+    rejected = work / 'PrivateCycleRejected'
+    reject('Cycle in linked CMake targets', ROOT / 'build/cmake2spm', source, 'Alpha',
+           '--headers', 'sdk/alpha/include', '--narrow-target-path', '--stage-dir', rejected)
+    assert not rejected.exists() and not (source / 'Package.swift').exists()
+    print('PASS: CMake links a real private static cycle and conversion rejects it without partial output')
+
+
 with tempfile.TemporaryDirectory(prefix='cmake2spm-target-exclude-') as scratch:
     verify(Path(scratch).resolve())
     verify_narrow_path(Path(scratch).resolve())
@@ -539,3 +589,4 @@ with tempfile.TemporaryDirectory(prefix='cmake2spm-target-exclude-') as scratch:
     verify_hidden_narrow_path(Path(scratch).resolve())
     verify_multiple_hidden_narrow_paths(Path(scratch).resolve())
     probe_private_static_diamond(Path(scratch).resolve())
+    probe_private_static_cycle(Path(scratch).resolve())
