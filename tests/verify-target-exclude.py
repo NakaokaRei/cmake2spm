@@ -532,6 +532,35 @@ let package = Package(name: "Consumer",
 
 
 
+def probe_manually_grouped_cycle(work, source):
+    package = work / 'GroupedPrivateCycle'
+    for relative in ('alpha/entry.c', 'alpha/value.c', 'alpha/include/Alpha.h', 'beta/entry.c'):
+        destination = package / 'Sources/Alpha' / relative
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes((source / 'sdk' / relative).read_bytes())
+    write(package, 'Package.swift', """// swift-tools-version: 5.9
+import PackageDescription
+let package = Package(name: "GroupedPrivateCycle",
+    products: [.library(name: "Alpha", targets: ["Alpha"])],
+    targets: [.target(name: "Alpha",
+        sources: ["alpha/entry.c", "alpha/value.c", "beta/entry.c"],
+        publicHeadersPath: "alpha/include")])
+""")
+    consumer = work / 'GroupedPrivateCycleConsumer'
+    write(consumer, 'Package.swift', """// swift-tools-version: 5.9
+import PackageDescription
+let package = Package(name: "Consumer",
+    dependencies: [.package(name: "GroupedPrivateCycle", path: "../GroupedPrivateCycle")],
+    targets: [.executableTarget(name: "Smoke", dependencies: [
+        .product(name: "Alpha", package: "GroupedPrivateCycle")
+    ])])
+""")
+    write(consumer, 'Sources/Smoke/main.swift', 'import Alpha\nprecondition(alpha_entry() == 42)\n')
+    for mode in ('debug', 'release'):
+        run('swift', 'run', '--package-path', consumer, '-c', mode, 'Smoke')
+    print('PASS: one manually grouped SwiftPM C target preserves the private cycle fixture')
+
+
 def probe_private_static_cycle(work):
     source = work / 'PrivateCycleProbe'
     write(source, 'CMakeLists.txt', """cmake_minimum_required(VERSION 4.5)
@@ -575,6 +604,7 @@ target_link_libraries(probe PRIVATE Alpha)
           [entry['fragment'] for entry in fragments if entry.get('role') == 'libraries'])
     run('cmake', '--build', build, '--target', 'probe')
     run(build / 'probe')
+    probe_manually_grouped_cycle(work, source)
     rejected = work / 'PrivateCycleRejected'
     reject('Cycle in linked CMake targets: Alpha -> Beta -> Alpha',
            ROOT / 'build/cmake2spm', source, 'Alpha', '--headers', 'sdk/alpha/include',
