@@ -1,0 +1,98 @@
+#include "public_headers.hpp"
+
+#include "files.hpp"
+
+#include <algorithm>
+
+namespace cmake2spm {
+
+void validate_narrow_public_header_graph(
+    std::map<std::string, Target> &converted,
+    const std::map<std::string, std::set<std::string>> &direct_dependencies,
+    const std::map<std::pair<std::string, std::string>, std::size_t> &public_source_links,
+    const std::map<std::string, fs::path> &original_public_headers,
+    const std::string &selected_id, bool narrow_public_cxx, const fs::path &root,
+    const std::function<Json(const std::string &)> &read_target,
+    fs::path (*portable_key)(const fs::path &)) {
+    using PublicLinks = std::map<std::string, std::map<std::string, std::size_t>>;
+    PublicLinks public_links;
+    for (const auto &[edge, site] : public_source_links)
+        public_links[edge.first].emplace(edge.second, site);
+    std::set<fs::path> named_modules;
+    for (const auto &[id, node] : converted) {
+        const auto &direct = direct_dependencies.at(id);
+        const auto &proven = public_links[id];
+        if (node.cxx != narrow_public_cxx || !named_modules.insert(portable_key(node.name)).second ||
+            node.dependencies.size() != direct.size() || direct.size() != proven.size() ||
+            !std::all_of(direct.begin(), direct.end(),
+                         [&](const auto &dep) { return proven.count(dep) && converted.count(dep); }))
+            fail("--narrow-target-path requires distinct static targets of one language with only proven direct PUBLIC links: " +
+                 node.name);
+    }
+    // analyze() has already rejected cycles. Cache the PUBLIC closure of
+    // each direct dependency so every header root has a verified owner.
+    std::map<std::string, std::set<std::string>> closures;
+    std::function<const std::set<std::string> &(const std::string &)> closure;
+    closure = [&](const std::string &id) -> const std::set<std::string> & {
+        auto [entry, inserted] = closures.emplace(id, std::set<std::string>{id});
+        if (inserted)
+            for (const auto &[dependency, site] : public_links.at(id)) {
+                const auto &members = closure(dependency);
+                entry->second.insert(members.begin(), members.end());
+            }
+        return entry->second;
+    };
+    if (closure(selected_id).size() != converted.size())
+        fail("--narrow-target-path requires every staged target to have a proven PUBLIC path.");
+    // No raw cross-target search paths are emitted. SwiftPM supplies the
+    // public header paths from the verified target dependency graph.
+    for (auto &[id, node] : converted) {
+        const auto reply_target = read_target(id);
+        const auto groups = reply_target.value("compileGroups", Json::array());
+        if (groups.size() != 1 || groups.at(0).value("language", "") != (narrow_public_cxx ? "CXX" : "C"))
+            fail("--narrow-target-path requires one compile group of the selected language per PUBLIC source target.");
+        if (narrow_public_cxx && groups.at(0).value("languageStandard", Json::object()).value("standard", "") != "17")
+            fail("--narrow-target-path requires explicit ISO C++17 in each PUBLIC source target.");
+        const auto &own_headers = original_public_headers.at(id);
+        const auto includes = groups.at(0).value("includes", Json::array());
+        std::map<fs::path, std::set<std::size_t>> inherited;
+        for (const auto &[dependency, site] : public_links.at(id))
+            for (const auto &owner : closure(dependency))
+                inherited[original_public_headers.at(owner)].insert(site);
+        const auto ordinary_path = [](const Json &include) -> fs::path {
+            if (include.value("isSystem", false) || include.contains("languages")) return {};
+            return include.at("path").get<std::string>();
+        };
+        const auto reject_include = [&] {
+            fail("--narrow-target-path requires PUBLIC includes from the proven direct CMake link: " + node.name);
+        };
+        if (includes.size() != inherited.size() + 1 || ordinary_path(includes.at(0)) != own_headers)
+            reject_include();
+        for (std::size_t i = 1; i < includes.size(); ++i) {
+            const auto &include = includes.at(i);
+            const auto site = inherited.find(ordinary_path(include));
+            if (site == inherited.end() || !include.contains("backtrace") ||
+                !site->second.count(include.at("backtrace").get<std::size_t>()))
+                reject_include();
+            inherited.erase(site);
+        }
+        // Prior to assigning staged public roots, the selected target's
+        // own include used publicHeadersPath; internal roots were flags.
+        for (const auto &owner : closure(id)) {
+            if (owner == id && id == selected_id) continue;
+            const auto relative = original_public_headers.at(owner).lexically_relative(root);
+            const auto setting = ".headerSearchPath(" + swift(relative.generic_string()) + ")";
+            if (node.include_settings.erase(setting) != 1 ||
+                std::count(node.settings.begin(), node.settings.end(), setting) != 1)
+                fail("--narrow-target-path cannot replace a PUBLIC include setting: " + node.name);
+            node.settings.erase(std::find(node.settings.begin(), node.settings.end(), setting));
+        }
+        if (!node.include_settings.empty())
+            fail("--narrow-target-path found extra PUBLIC include settings: " + node.name);
+        if (narrow_public_cxx && !node.settings.empty())
+            fail("--narrow-target-path cannot prove PUBLIC C++ definitions or flags reach Swift importers: " + node.name);
+        node.headers = own_headers;
+    }
+}
+
+} // namespace cmake2spm

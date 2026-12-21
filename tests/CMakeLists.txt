@@ -58,3 +58,13 @@ target_link_libraries(cmake2spm_framework_alias_tests PRIVATE cmake2spm_core)
 foreach(case IN ITEMS public_aliases invalid_version_or_alias unexpected_entries)
     add_test(NAME framework_alias.${case} COMMAND cmake2spm_framework_alias_tests ${case})
 endforeach()
+
+add_executable(cmake2spm_public_header_tests unit/public_headers_test.cpp)
+set_target_properties(cmake2spm_public_header_tests PROPERTIES
+    CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+target_include_directories(cmake2spm_public_header_tests PRIVATE ../src/core/include)
+target_link_libraries(cmake2spm_public_header_tests PRIVATE cmake2spm_core nlohmann_json::nlohmann_json)
+
+foreach(case IN ITEMS proven_local_headers unproven_link_site unproven_cpp_definition)
+    add_test(NAME public_headers.${case} COMMAND cmake2spm_public_header_tests ${case})
+endforeach()
