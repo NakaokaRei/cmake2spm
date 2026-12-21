@@ -1,5 +1,6 @@
 """Build a separate Swift/C++ client for a generated public/private source graph."""
 from pathlib import Path
+import json
 import os
 import shutil
 import subprocess
@@ -151,6 +152,161 @@ let package = Package(name: "DirectPublicApp", dependencies: [.package(name: "SD
 
 
 
+
+def verify_public_diamond_probe(work):
+    """Measure CMake and SwiftPM behavior before broadening conversion."""
+    src = work / 'PublicDiamond'
+    links = {'Leaf': (), 'Left': ('Leaf',), 'Right': ('Leaf',), 'Root': ('Left', 'Right')}
+    cmake = ['cmake_minimum_required(VERSION 4.5)', 'project(PublicDiamond LANGUAGES C)']
+    for name, children in links.items():
+        prefix = name.lower()
+        cmake.extend([f'add_library({name} STATIC {prefix}/src/{prefix}.c)',
+                      f'target_include_directories({name} PUBLIC {prefix}/include)'])
+        for child in children:
+            cmake.append(f'target_link_libraries({name} PUBLIC {child})')
+    write(src, 'CMakeLists.txt', '\n'.join(cmake) + '\n')
+    headers = {
+        'Leaf': '#pragma once\ntypedef struct { int value; } PublicInput;\nint leaf_value(PublicInput input);\n',
+        'Left': '#pragma once\n#include <leaf/Leaf.h>\nint left_value(PublicInput input);\n',
+        'Right': '#pragma once\n#include <leaf/Leaf.h>\nint right_value(PublicInput input);\n',
+        'Root': '#pragma once\n#include <left/Left.h>\n#include <right/Right.h>\nint root_value(PublicInput input);\n',
+    }
+    expressions = {
+        'Leaf': 'input.value', 'Left': 'leaf_value(input) + 1',
+        'Right': 'leaf_value(input) + 2', 'Root': 'left_value(input) + right_value(input)',
+    }
+    for name in links:
+        prefix = name.lower()
+        write(src, f'{prefix}/include/{prefix}/{name}.h', headers[name])
+        write(src, f'{prefix}/src/{prefix}.c',
+              f'#include <{prefix}/{name}.h>\nint {prefix}_value(PublicInput input) {{ return {expressions[name]}; }}\n')
+    write(src, 'native.c',
+          '#include <root/Root.h>\nint main(void) { return root_value((PublicInput){20}) != 43; }\n')
+    write(src, 'CMakeLists.txt', '\n'.join(cmake) + '\nadd_executable(Native native.c)\n'
+          'target_link_libraries(Native PRIVATE Root)\n')
+    build = work / 'PublicDiamondBuild'
+    write(build, '.cmake/api/v1/query/codemodel-v2', '')
+    run('cmake', '-S', src, '-B', build, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release')
+    run('cmake', '--build', build, '--target', 'Native')
+    run(build / 'Native')
+    reply = build / '.cmake/api/v1/reply'
+    (index_path,) = reply.glob('index-*.json')
+    index = json.loads(index_path.read_text())
+    codemodel = json.loads((reply / index['reply']['codemodel-v2']['jsonFile']).read_text())
+    (configuration,) = codemodel['configurations']
+    targets = {ref['name']: json.loads((reply / ref['jsonFile']).read_text()) for ref in configuration['targets']}
+    id_to_name = {target['id']: name for name, target in targets.items()}
+    expected = {
+        'Leaf': ['leaf/include'],
+        'Left': ['left/include', 'leaf/include'],
+        'Right': ['right/include', 'leaf/include'],
+        'Root': ['root/include', 'left/include', 'leaf/include', 'right/include'],
+    }
+    for name, target in sorted(targets.items()):
+        if name not in links:
+            continue
+        (group,) = target['compileGroups']
+        assert group['language'] == 'C'
+        graph = target['backtraceGraph']
+        includes = []
+        for include in group['includes']:
+            assert not include.get('isSystem') and 'languages' not in include, include
+            relative = Path(include['path']).relative_to(src).as_posix()
+            node = graph['nodes'][include['backtrace']] if 'backtrace' in include else {}
+            command = graph['commands'][node['command']] if 'command' in node else None
+            includes.append((relative, command, node.get('line')))
+        # Do not treat CMake's duplicate-path suppression as proof of a unique edge.
+        assert sorted(x[0] for x in includes) == sorted(expected[name]), (name, includes)
+        print(f'PUBLIC source diamond {name} includes: {includes}')
+        for key in ('linkLibraries', 'interfaceLinkLibraries', 'compileDependencies', 'interfaceCompileDependencies'):
+            edges = []
+            for edge in target.get(key, []):
+                node = graph['nodes'][edge['backtrace']] if 'backtrace' in edge else {}
+                id_label = id_to_name.get(edge.get('id'), '<other>')
+                edges.append((id_label, 'fromDependency' in edge, node.get('line')))
+            print(f'PUBLIC source diamond {name} {key}: {edges}')
+
+    # This is a hand-written reference manifest, not converter output. Prove
+    # SwiftPM can carry the type to consumers without access to the CMake tree.
+    package = work / 'HandwrittenPublicDiamond'
+    targets_text = []
+    for name, children in links.items():
+        prefix = name.lower()
+        header_path = f'SwiftPMHeaders/{name}'
+        write(package, f'{prefix}/{header_path}/{prefix}/{name}.h', headers[name])
+        exports = f'\n  header "Public.h"\n  export *' if name == 'Root' else ''
+        write(package, f'{prefix}/{header_path}/module.modulemap',
+              f'module {name} {{\n  textual header "{prefix}/{name}.h"{exports}\n}}\n')
+        if name == 'Root':
+            write(package, f'{prefix}/{header_path}/Public.h', '#include "root/Root.h"\n')
+        write(package, f'{prefix}/src/{prefix}.c', (src / f'{prefix}/src/{prefix}.c').read_text())
+        targets_text.append(
+            f'.target(name: "{name}", dependencies: {json.dumps(children)}, path: "{prefix}", '
+            f'sources: ["src/{prefix}.c"], publicHeadersPath: "{header_path}")')
+    write(package, 'Package.swift', '''// swift-tools-version: 5.9
+import PackageDescription
+let package = Package(name: "HandwrittenPublicDiamond", products: [.library(name: "Root", targets: ["Root"])],
+    targets: [''' + ',\n'.join(targets_text) + '])\n')
+    app = work / 'PublicDiamondApp'
+    write(app, 'Package.swift', '''// swift-tools-version: 5.9
+import PackageDescription
+let package = Package(name: "PublicDiamondApp",
+    dependencies: [.package(name: "SDK", path: "../HandwrittenPublicDiamond")],
+    targets: [
+        .executableTarget(name: "Smoke", dependencies: [.product(name: "Root", package: "SDK")]),
+        .executableTarget(name: "CSmoke", dependencies: [.product(name: "Root", package: "SDK")]),
+    ])
+''')
+    write(app, 'Sources/Smoke/main.swift', 'import Root\nprecondition(root_value(PublicInput(value: 20)) == 43)\n')
+    write(app, 'Sources/CSmoke/main.c',
+          '#include <root/Root.h>\nint main(void) { return root_value((PublicInput){20}) != 43; }\n')
+    for mode in ('debug', 'release'):
+        for exe in ('Smoke', 'CSmoke'):
+            run('swift', 'run', '--package-path', app, '-c', mode, exe)
+    print('PASS: SwiftPM consumes a handwritten PUBLIC static C diamond in Swift and C')
+
+    staged = work / 'GeneratedPublicDiamond'
+    generator = [Path(__file__).resolve().parents[1] / 'build/cmake2spm', src, 'Root',
+                 '--headers', 'root/include', '--export-dependency-headers', '--narrow-target-path']
+    manifest = run(*generator, '--print-manifest')
+    run(*generator, '--stage-dir', staged)
+    assert (staged / 'Package.swift').read_text() == manifest
+    assert manifest.count('.library(name:') == 1 and '.library(name: "Root"' in manifest, manifest
+    assert '.headerSearchPath(' not in manifest and not (staged / 'SwiftPMHeaders').exists()
+    manifest_targets = manifest.split('    targets: [\n', 1)[1]
+    for name in links:
+        prefix = name.lower()
+        assert manifest_targets.count(f'            name: "{name}",\n') == 1, manifest
+        assert f'path: "{prefix}"' in manifest, manifest
+        exported = staged / prefix / 'SwiftPMHeaders' / name / prefix / f'{name}.h'
+        assert exported.read_text() == headers[name]
+        shutil.rmtree(staged / prefix / 'include')
+    (staged / 'CMakeLists.txt').unlink()
+    generated_app = work / 'GeneratedPublicDiamondApp'
+    for relative in ('Package.swift', 'Sources/Smoke/main.swift', 'Sources/CSmoke/main.c'):
+        write(generated_app, relative, (app / relative).read_text().replace(
+            '../HandwrittenPublicDiamond', '../GeneratedPublicDiamond'))
+    for mode in ('debug', 'release'):
+        for exe in ('Smoke', 'CSmoke'):
+            run('swift', 'run', '--package-path', generated_app, '-c', mode, exe)
+    # A private edge must not cause another path's shared root to make its
+    # otherwise private public headers visible to external consumers.
+    cmake_path = src / 'CMakeLists.txt'
+    original = cmake_path.read_text()
+    cmake_path.write_text(original.replace('Root PUBLIC Right', 'Root PRIVATE Right'))
+    rejected = work / 'PrivateDiamondRejected'
+    result = subprocess.run([*generator, '--stage-dir', rejected], text=True, capture_output=True)
+    assert result.returncode != 0 and 'graph of local PUBLIC C source dependencies' in result.stderr, result.stderr
+    assert not rejected.exists() and not (src / 'Package.swift').exists()
+    cmake_path.write_text(original)
+    write(src, 'right/include/leaf/Leaf.h', '/* conflicting public header */\n')
+    result = subprocess.run([*generator, '--stage-dir', rejected], text=True, capture_output=True)
+    assert result.returncode != 0 and 'Conflicting public header path' in result.stderr, result.stderr
+    assert not rejected.exists() and not (src / 'Package.swift').exists()
+    print('PASS: cmake2spm narrows a PUBLIC static C diamond without duplicating its shared dependency')
+
+
 with tempfile.TemporaryDirectory(prefix='cmake2spm-sdk-source-') as d:
     verify(Path(d).resolve())
     verify_direct_public_source(Path(d).resolve())
+    verify_public_diamond_probe(Path(d).resolve())
