@@ -1890,6 +1890,7 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true,
     if (o.system_zlib && system_zlib_id.empty())
         fail("--system-zlib was specified but the selected library does not link an imported ZLIB::ZLIB.");
     const bool narrow_public_graph = o.narrow_target_path && o.export_dependency_headers;
+    const bool narrow_public_cxx = narrow_public_graph && primary.cxx;
     std::set<std::string> narrow_hidden_targets;
     if (o.narrow_target_path && !narrow_public_graph &&
         converted.size() > (o.multiple_products ? product_ids.size() : 1)) {
@@ -1979,7 +1980,11 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true,
             if (!staged_output && !o.print_manifest)
                 fail("--narrow-target-path requires staging or preview with --export-dependency-headers.");
             if (converted.size() != public_dependency_headers.size() + 1)
-                fail("--narrow-target-path requires a graph of local PUBLIC C source dependencies.");
+                fail(narrow_public_cxx
+                    ? "--narrow-target-path requires a graph of local PUBLIC C++ source dependencies."
+                    : "--narrow-target-path requires a graph of local PUBLIC C source dependencies.");
+            if (narrow_public_cxx && cxx_standard != "cxx17")
+                fail("--narrow-target-path requires explicit ISO C++17 for PUBLIC C++ source dependencies.");
             using PublicLinks = std::map<std::string, std::map<std::string, std::size_t>>;
             PublicLinks public_links;
             for (const auto &[edge, site] : public_source_links)
@@ -1988,11 +1993,11 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true,
             for (const auto &[id, node] : converted) {
                 const auto &direct = direct_dependencies.at(id);
                 const auto &proven = public_links[id];
-                if (node.cxx || !named_modules.insert(portable_key(node.name)).second ||
+                if (node.cxx != narrow_public_cxx || !named_modules.insert(portable_key(node.name)).second ||
                     node.dependencies.size() != direct.size() || direct.size() != proven.size() ||
                     !std::all_of(direct.begin(), direct.end(),
                                  [&](const auto &dep) { return proven.count(dep) && converted.count(dep); }))
-                    fail("--narrow-target-path requires distinct static C targets with only proven direct PUBLIC links: " +
+                    fail("--narrow-target-path requires distinct static targets of one language with only proven direct PUBLIC links: " +
                          node.name);
             }
             // analyze() has already rejected cycles. Cache the PUBLIC closure of
@@ -2009,14 +2014,16 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true,
                 return entry->second;
             };
             if (closure(selected_id).size() != converted.size())
-                fail("--narrow-target-path requires every staged C target to have a proven PUBLIC path.");
+                fail("--narrow-target-path requires every staged target to have a proven PUBLIC path.");
             // No raw cross-target search paths are emitted. SwiftPM supplies the
             // public header paths from the verified target dependency graph.
             for (auto &[id, node] : converted) {
                 const auto reply_target = read_reply(reply_file(reply, entries.at(id)));
                 const auto groups = reply_target.value("compileGroups", Json::array());
-                if (groups.size() != 1 || groups.at(0).value("language", "") != "C")
-                    fail("--narrow-target-path requires one ordinary C compile group per PUBLIC source target.");
+                if (groups.size() != 1 || groups.at(0).value("language", "") != (narrow_public_cxx ? "CXX" : "C"))
+                    fail("--narrow-target-path requires one compile group of the selected language per PUBLIC source target.");
+                if (narrow_public_cxx && groups.at(0).value("languageStandard", Json::object()).value("standard", "") != "17")
+                    fail("--narrow-target-path requires explicit ISO C++17 in each PUBLIC source target.");
                 const auto &own_headers = original_public_headers.at(id);
                 const auto includes = groups.at(0).value("includes", Json::array());
                 std::map<fs::path, std::set<std::size_t>> inherited;
@@ -2053,6 +2060,8 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true,
                 }
                 if (!node.include_settings.empty())
                     fail("--narrow-target-path found extra PUBLIC include settings: " + node.name);
+                if (narrow_public_cxx && !node.settings.empty())
+                    fail("--narrow-target-path cannot prove PUBLIC C++ definitions or flags reach Swift importers: " + node.name);
                 node.headers = own_headers;
             }
         }
@@ -2171,6 +2180,7 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true,
                                           const std::map<fs::path, fs::path> &headers) {
         if (!fs::create_directory(target.headers)) fail("Cannot reserve the public header directory.");
         std::string map = "module " + target.name + " {\n";
+        if (narrow_public_cxx) map += "  requires cplusplus\n";
         std::string umbrella = "#pragma once\n";
         for (const auto &[relative, source] : headers) {
             const auto destination = target.headers / relative;
