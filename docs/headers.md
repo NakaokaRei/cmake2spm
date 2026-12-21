@@ -122,16 +122,15 @@ external Swift package products, dynamic binary mappings, generated inputs,
 or FetchContent graphs. A mapped archive must still match the compatible
 XCFramework slice.
 
-### Narrow target paths with public static C dependencies
+### Narrow target paths with public static dependencies
 
 Use `--narrow-target-path` with `--export-dependency-headers` when one named
-static C library links a graph of local static C libraries through `PUBLIC`
-links. Dependencies can have multiple levels and be shared by several
+static library links a graph of local static libraries through `PUBLIC` links.
+Use C throughout the graph, or explicit ISO C++17 throughout. Dependencies can have multiple levels and be shared by several
 parents. CMake must report each dependency include root through a verified
 direct link to the owner or to an intermediate dependency. Each target needs
-its own non-overlapping directory below the package root. Extra include paths,
-C++ targets, and mixed `PUBLIC`/`PRIVATE` dependency graphs are not supported
-by this combination.
+its own non-overlapping directory below the package root. Extra include paths, mixed C/C++ targets or graphs, and mixed
+`PUBLIC`/`PRIVATE` source dependencies are not supported by this combination.
 
 ```sh
 cmake2spm ./sdk Root --headers root/include --export-dependency-headers \
@@ -144,3 +143,15 @@ once as a target and `Root` remains the only product. Each target gets its own s
 `SwiftPMHeaders/` directory below its target path. This changes where SwiftPM
 looks for sources and headers; it does not remove files from the staging copy.
 
+For a C++17 graph, give each CMake target an explicit ISO C++17 language
+mode (for example, set `CMAKE_CXX_STANDARD 17`,
+`CMAKE_CXX_STANDARD_REQUIRED ON`, and `CMAKE_CXX_EXTENSIONS OFF` before
+declaring the targets). The generated Clang module maps require C++. The
+consuming Swift target must enable `.interoperabilityMode(.Cxx)` and use
+C++17 for the imported headers.
+
+In this mode, conversion rejects extra compile definitions and compiler flags
+for C++ targets rather than assume that Swift importers inherit those settings.
+The integration test uses unchanged pugixml v1.15 sources in a fixture with
+separate include directories, and builds independent Swift and C++ consumers.
+Other language standards and arbitrary C++ APIs are outside that verification.
