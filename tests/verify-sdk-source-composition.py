@@ -447,8 +447,101 @@ let package = Package(name: "App",
     print('PASS: cmake2spm stages scoped PRIVATE C leaves without exposing their headers')
 
 
+def verify_two_private_c_owners(work):
+    src = work / 'TwoPrivateOwners'
+    cmake = ['cmake_minimum_required(VERSION 4.5)', 'project(Owners LANGUAGES C)']
+    def library(target, directory, filename):
+        cmake.extend([f'add_library({target} STATIC {directory}/src/{filename})',
+                      f'target_include_directories({target} PUBLIC {directory}/include)'])
+
+    def invisible(*roots):
+        return ''.join(f'#if __has_include(<{root}/Hidden.h>)\n'
+                       f'#error {root} must not be visible\n#endif\n' for root in roots)
+
+    library('Root', 'root', 'Root.c')
+    write(src, 'root/include/root/Root.h',
+          '#pragma once\n#include <left/Left.h>\n#include <right/Right.h>\n'
+          'int root_value(LeftInput left, RightInput right);\n')
+    neither = invisible('left-detail', 'right-detail')
+    write(src, 'root/src/Root.c', '#include <root/Root.h>\n' + neither +
+          'int root_value(LeftInput left, RightInput right) { return left_value(left) + right_value(right); }\n')
+    c_client = ('#include <root/Root.h>\n' + neither +
+                'int main(void) { return root_value((LeftInput){10}, (RightInput){20}) != 42; }\n')
+    write(src, 'Native.c', c_client)
+    for name, other, offset in (('Left', 'right', 5), ('Right', 'left', 7)):
+        side = name.lower()
+        library(name, side, f'{name}.c')
+        library(f'{name}Detail', f'{side}-detail', 'Detail.c')
+        cmake.extend([f'target_link_libraries({name} PRIVATE {name}Detail)',
+                      f'target_link_libraries(Root PUBLIC {name})'])
+        write(src, f'{side}/include/{side}/{name}.h',
+              f'#pragma once\ntypedef struct {{ int value; }} {name}Input;\n'
+              f'int {side}_value({name}Input input);\n')
+        write(src, f'{side}/src/{name}.c',
+              f'#include <{side}/{name}.h>\n#include <{side}-detail/Hidden.h>\n' +
+              invisible(f'{other}-detail') +
+              f'int {side}_value({name}Input input) {{ return input.value + {side}_offset(); }}\n')
+        write(src, f'{side}-detail/include/{side}-detail/Hidden.h',
+              f'#pragma once\nint {side}_offset(void);\n')
+        write(src, f'{side}-detail/src/Detail.c',
+              f'#include <{side}-detail/Hidden.h>\n' + invisible(f'{other}-detail') +
+              f'int {side}_offset(void) {{ return {offset}; }}\n')
+    cmake.extend(['add_executable(Native Native.c)', 'target_link_libraries(Native PRIVATE Root)'])
+    write(src, 'CMakeLists.txt', '\n'.join(cmake) + '\n')
+
+    build = work / 'TwoPrivateOwnersBuild'
+    run('cmake', '-S', src, '-B', build, '-G', 'Ninja')
+    run('cmake', '--build', build, '--target', 'Native')
+    run(build / 'Native')
+
+    staged = work / 'TwoPrivateOwnersStaged'
+    converter = Path(__file__).resolve().parents[1] / 'build/cmake2spm'
+    command = [converter, src, 'Root', '--headers', 'root/include',
+               '--export-dependency-headers', '--narrow-target-path']
+    preview = run(*command, '--print-manifest')
+    run(*command, '--stage-dir', staged)
+    manifest = (staged / 'Package.swift').read_text()
+    assert manifest == preview and manifest.count('.library(name:') == 1, manifest
+    assert '.library(name: "Root"' in manifest
+    assert not (staged / 'root/SwiftPMPrivateHeaders').exists()
+    for name, other in (('Left', 'Right'), ('Right', 'Left')):
+        side, detail = name.lower(), f'{name}Detail'
+        assert manifest.count(f'.headerSearchPath("SwiftPMPrivateHeaders/{detail}")') == 2, manifest
+        for destination in (side, f'{side}-detail'):
+            private = staged / destination / 'SwiftPMPrivateHeaders'
+            assert (private / f'{detail}/{side}-detail/Hidden.h').is_file()
+            assert not (private / f'{other}Detail').exists()
+        module_map = staged / f'{side}-detail/SwiftPMHeaders/{detail}/module.modulemap'
+        assert module_map.read_text() == f'module {detail} {{}}\n'
+    for directory in ('root', 'left', 'right', 'left-detail', 'right-detail'):
+        shutil.rmtree(staged / directory / 'include')
+    (staged / 'CMakeLists.txt').unlink()
+
+    app = work / 'TwoPrivateOwnersConsumer'
+    write(app, 'Package.swift', """// swift-tools-version: 5.9
+import PackageDescription
+let package = Package(name: "App",
+    dependencies: [.package(name: "Fixture", path: "../TwoPrivateOwnersStaged")],
+    targets: [
+        .executableTarget(name: "SwiftSmoke", dependencies: [.product(name: "Root", package: "Fixture")]),
+        .executableTarget(name: "CSmoke", dependencies: [.product(name: "Root", package: "Fixture")])
+    ])
+""")
+    write(app, 'Sources/SwiftSmoke/main.swift',
+          'import Root\nprecondition(root_value(LeftInput(value: 10), RightInput(value: 20)) == 42)\n')
+    write(app, 'Sources/CSmoke/main.c', c_client)
+    denied = write(work, 'two-private-owners-deny/cmake', '#!/bin/sh\nexit 121\n')
+    denied.chmod(0o755)
+    environment = {**os.environ, 'PATH': str(denied.parent) + os.pathsep + os.environ['PATH']}
+    for mode in ('debug', 'release'):
+        for executable in ('SwiftSmoke', 'CSmoke'):
+            run('swift', 'run', '--package-path', app, '-c', mode, executable, env=environment)
+    print('PASS: generated C package isolates two PRIVATE leaves owned by different PUBLIC targets')
+
+
 with tempfile.TemporaryDirectory(prefix='cmake2spm-sdk-source-') as d:
     verify(Path(d).resolve())
     verify_direct_public_source(Path(d).resolve())
     verify_public_diamond_probe(Path(d).resolve())
     verify_public_private_boundaries(Path(d).resolve())
+    verify_two_private_c_owners(Path(d).resolve())
