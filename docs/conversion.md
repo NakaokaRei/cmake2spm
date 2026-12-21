@@ -51,6 +51,24 @@ targets in this layout or specify conflicting C/C++ dialects at the package
 level. Select a subset when the CMake project builds several variants from
 the same source files.
 
+### Cyclic static-library dependencies
+
+CMake can link a cycle among static libraries by letting the linker search
+archives in an appropriate order. SwiftPM target dependencies cannot express
+that cycle directly. cmake2spm rejects it and prints the CMake target names,
+for example `Cycle in linked CMake targets: Alpha -> Beta -> Alpha`. It does
+not create a partial staged package.
+
+Merging the sources into one target is not a general fix. An archive link
+may leave an unused object file out; linking the same files directly can
+include that object and report a duplicate symbol. A hand-written one-target
+SwiftPM package works for the simple fixture in our tests, but cmake2spm
+does not perform this transformation. To convert from source, break the
+cycle in CMake (for example, move shared code into a lower-level library)
+and rerun the original CMake tests before converting.
+
+See [CMake's static-library cycle rules](https://cmake.org/cmake/help/latest/command/target_link_libraries.html#cyclic-dependencies-of-static-libraries).
+
 ## Preview the manifest
 
 ```sh
