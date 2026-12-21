@@ -707,6 +707,123 @@ precondition(alt_xml_root_value("<root") == -1)
 
 
 
+
+def verify_narrow_pugixml_public_link(work, original, converter, args, env):
+    project = work / "pugi-public-project"
+    # Use the pinned upstream implementation, in a fixture with separate public headers.
+    for rel in ("reader/include", "reader/src", "parser/include", "parser/src"):
+        (project / rel).mkdir(parents=True)
+    for name in ("pugixml.hpp", "pugiconfig.hpp"):
+        shutil.copy2(original / "src" / name, project / "parser/include" / name)
+    shutil.copy2(original / "src/pugixml.cpp", project / "parser/src/pugixml.cpp")
+    (project / "CMakeLists.txt").write_text("""cmake_minimum_required(VERSION 4.5)
+project(PugiPublic LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 17 CACHE STRING "")
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+add_library(PugiParser STATIC parser/src/pugixml.cpp)
+target_include_directories(PugiParser PUBLIC parser/include)
+if(PUGI_WIDE)
+    target_compile_definitions(PugiParser PUBLIC PUGIXML_WCHAR_MODE)
+endif()
+add_library(XmlReader STATIC reader/src/XmlReader.cpp)
+target_include_directories(XmlReader PUBLIC reader/include)
+target_link_libraries(XmlReader PUBLIC PugiParser)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_link_libraries(XmlReader PRIVATE m)
+endif()
+""")
+    (project / "reader/include/XmlReader.hpp").write_text("""#pragma once
+#include <pugixml.hpp>
+namespace xmlsdk {
+int root_value(const pugi::xml_document &doc);
+#ifndef PUGIXML_WCHAR_MODE
+int parse_value(const char *xml);
+#endif
+}
+""")
+    (project / "reader/src/XmlReader.cpp").write_text("""#include "XmlReader.hpp"
+namespace xmlsdk {
+int root_value(const pugi::xml_document &doc) {
+#ifdef PUGIXML_WCHAR_MODE
+    return doc.child(L"root").text().as_int();
+#else
+    return doc.child("root").text().as_int();
+#endif
+}
+#ifndef PUGIXML_WCHAR_MODE
+int parse_value(const char *xml) {
+    pugi::xml_document doc;
+    if (!doc.load_string(xml)) return -1;
+    return root_value(doc);
+}
+#endif
+}
+""")
+    stage = work / "pugi-public-package"
+    options = [a for a in args if a.startswith(("--omit-flag=", "-D"))
+               and not a.startswith(("-DCMAKE_BUILD_TYPE=", "-DCMAKE_CXX_STANDARD="))]
+    command = [converter, str(project), "XmlReader", "--headers", "reader/include",
+               "--narrow-target-path", "--export-dependency-headers", *options]
+    preview = subprocess.check_output([*command, "--print-manifest"], text=True, env=env)
+    subprocess.run([*command, "--stage-dir", str(stage)], check=True, env=env)
+    manifest = (stage / "Package.swift").read_text()
+    expected = ('name: "XmlReader"', 'dependencies: ["PugiParser"]',
+                'path: "reader"', 'path: "parser"', 'cxxLanguageStandard: .cxx17',
+                'publicHeadersPath: "SwiftPMHeaders/XmlReader"',
+                'publicHeadersPath: "SwiftPMHeaders/PugiParser"')
+    if (manifest != preview or not all(s in manifest for s in expected)
+            or '.library(name: "PugiParser"' in manifest or ".headerSearchPath(" in manifest):
+        raise RuntimeError(f"Unexpected narrowed PUBLIC C++ package:\n{manifest}")
+    for path, name in (("reader", "XmlReader"), ("parser", "PugiParser")):
+        staged_headers = stage / path / "SwiftPMHeaders" / name
+        if "requires cplusplus" not in (staged_headers / "module.modulemap").read_text():
+            raise RuntimeError(f"Missing C++ module requirement for {name}")
+        shutil.rmtree(stage / path / "include")
+    (stage / "CMakeLists.txt").unlink()
+
+    for native in (False, True):
+        consumer = work / ("pugi-public-cxx-consumer" if native else "pugi-public-swift-consumer")
+        source = consumer / "Sources/Smoke"
+        source.mkdir(parents=True)
+        settings = "" if native else ", swiftSettings: [.interoperabilityMode(.Cxx)]"
+        (consumer / "Package.swift").write_text("""// swift-tools-version: 5.9
+import PackageDescription
+let package = Package(name: "Consumer",
+    dependencies: [.package(name: "Fixture", path: "../pugi-public-package")],
+    targets: [.executableTarget(name: "Smoke", dependencies: [
+        .product(name: "XmlReader", package: "Fixture")
+    ]%s)], cxxLanguageStandard: .cxx17)
+""" % settings)
+        if native:
+            (source / "main.cpp").write_text("""#include <XmlReader.hpp>
+int main() {
+    pugi::xml_document document;
+    if (!document.load_string("<root>42</root>")) return 1;
+    if (xmlsdk::root_value(document) != 42) return 2;
+    return xmlsdk::parse_value("<root") == -1 ? 0 : 3;
+}
+""")
+        else:
+            (source / "main.swift").write_text("""import XmlReader
+precondition(xmlsdk.parse_value("<root>42</root>") == 42)
+precondition(xmlsdk.parse_value("<root") == -1)
+""")
+        for configuration in ("debug", "release"):
+            subprocess.run(["swift", "run", "--package-path", str(consumer),
+                            "-c", configuration, "Smoke"], env=env, check=True)
+    for name, option, diagnostic in (
+        ("newer", "-DCMAKE_CXX_STANDARD=20", "requires explicit ISO C++17"),
+        ("macro", "-DPUGI_WIDE=ON", "cannot prove PUBLIC C++ definitions or flags"),
+    ):
+        rejected = work / f"pugi-public-rejected-{name}"
+        p = subprocess.run([*command, option, "--stage-dir", str(rejected)], env=env,
+                           text=True, capture_output=True)
+        if p.returncode == 0 or diagnostic not in p.stderr or rejected.exists():
+            raise RuntimeError(f"Expected safe rejection of {name}:\n{p.stdout}\n{p.stderr}")
+    print("PASS: Swift and C++ consumers use real pugixml through narrowed PUBLIC C++ headers", flush=True)
+
+
 def verify(key):
     repo, tag, digest, module, (cmake_source, *args), body = CASES[key]
     with tempfile.TemporaryDirectory(prefix=key + "-spm-") as tmp:
@@ -1021,6 +1138,7 @@ let package = Package(
             print("PASS: pugixml narrows the target to its shared source and public header directory",
                   flush=True)
             verify_narrow_pugixml_private_link(work, original, saved_cmakelists, converter, args, env)
+            verify_narrow_pugixml_public_link(work, original, converter, args, env)
         if key == "zziplib-package":
             check_zlib_pin(consumer, mapped_revision)
             print("PASS: ZZIPlib resolved and used the mapped zlib source package", flush=True)
