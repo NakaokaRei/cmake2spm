@@ -1,6 +1,7 @@
 """Build a separate Swift/C++ client for a generated public/private source graph."""
 from pathlib import Path
 import os
+import subprocess
 import tempfile
 from verify_sdk_helpers import write, run
 
@@ -68,5 +69,49 @@ let package = Package(name: "Smoke", dependencies: [.package(name: "Fixture", pa
     print('PASS: generated Swift and C++ consumers use public source headers without private include leakage')
 
 
+def verify_direct_public_source(work):
+    src = work / 'DirectPublic'
+    write(src, 'CMakeLists.txt', """cmake_minimum_required(VERSION 4.5)
+project(DirectPublic LANGUAGES C)
+add_library(Child STATIC child/src/child.c)
+target_include_directories(Child PUBLIC child/include)
+add_library(Root STATIC root/src/root.c)
+target_include_directories(Root PUBLIC root/include)
+target_link_libraries(Root PUBLIC Child)
+""")
+    write(src, 'child/include/child/Types.h',
+          '#pragma once\ntypedef struct { int value; } ChildInput;\nint child_value(ChildInput input);\n')
+    write(src, 'child/src/child.c', '#include <child/Types.h>\nint child_value(ChildInput i) { return i.value; }\n')
+    write(src, 'root/include/Root.h', '#pragma once\n#include <child/Types.h>\nint root_value(ChildInput input);\n')
+    write(src, 'root/src/root.c', '#include <Root.h>\nint root_value(ChildInput i) { return child_value(i) + 1; }\n')
+    command = [Path(__file__).resolve().parents[1] / 'build/cmake2spm', src, 'Root',
+               '--headers', 'root/include', '--export-dependency-headers']
+    staged = work / 'DirectPublicStaged'
+    manifest = run(*command, '--print-manifest')
+    run(*command, '--stage-dir', staged)
+    assert (staged / 'Package.swift').read_text() == manifest
+    assert '.library(name: "Root"' in manifest and '.library(name: "Child"' not in manifest, manifest
+    assert (staged / 'SwiftPMHeaders/Child/child/Types.h').read_bytes() == (
+        src / 'child/include/child/Types.h').read_bytes()
+    (staged / 'CMakeLists.txt').unlink()
+    app = work / 'DirectPublicApp'
+    write(app, 'Package.swift', """// swift-tools-version: 5.9
+import PackageDescription
+let package = Package(name: "DirectPublicApp", dependencies: [.package(name: "SDK", path: "../DirectPublicStaged")],
+    targets: [.executableTarget(name: "Smoke", dependencies: [.product(name: "Root", package: "SDK")])])
+""")
+    write(app, 'Sources/Smoke/main.swift', 'import Root\nprecondition(root_value(ChildInput(value: 41)) == 42)\n')
+    for mode in ('debug', 'release'):
+        run('swift', 'run', '--package-path', app, '-c', mode, 'Smoke')
+
+    rejected = work / 'DirectPublicNarrowRejected'
+    result = subprocess.run([*command, '--narrow-target-path', '--stage-dir', rejected],
+                            text=True, capture_output=True)
+    assert result.returncode != 0 and '--narrow-target-path requires' in result.stderr, result.stderr
+    assert not rejected.exists() and not (src / 'Package.swift').exists()
+    print('PASS: Swift imports a public C dependency type; narrow composition is rejected without output')
+
+
 with tempfile.TemporaryDirectory(prefix='cmake2spm-sdk-source-') as d:
     verify(Path(d).resolve())
+    verify_direct_public_source(Path(d).resolve())
