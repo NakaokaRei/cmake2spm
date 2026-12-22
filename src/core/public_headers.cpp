@@ -22,7 +22,8 @@ void validate_narrow_public_header_graph(
         public_links[edge.first].emplace(edge.second, site);
     PublicLinks scoped_links;
     for (const auto &[leaf, provenance] : private_leaves)
-        scoped_links[provenance.owner].emplace(leaf, provenance.direct_link_site);
+        for (const auto &[owner, site] : provenance.owner_link_sites)
+            scoped_links[owner].emplace(leaf, site);
     std::set<fs::path> named_modules;
     for (const auto &[id, node] : converted) {
         const auto &direct = direct_dependencies.at(id);
@@ -138,8 +139,8 @@ std::map<std::string, ScopedPrivateHeaderLeaf> plan_scoped_private_header_leaves
         const auto &[owner, dep] = edge;
         if (!exposed.count(owner) || exposed.count(dep) || !direct_dependencies.at(dep).empty())
             fail("A PRIVATE header leaf must only link from the PUBLIC graph and have no source dependencies: " + dep);
-        if (!leaves.emplace(dep, ScopedPrivateHeaderLeaf{owner, site}).second)
-            fail("A PRIVATE header leaf must have only one owner: " + dep);
+        if (!leaves[dep].owner_link_sites.emplace(owner, site).second)
+            fail("A PRIVATE header leaf must have an unambiguous direct link from each owner: " + dep);
     }
     if (direct_dependencies.size() != exposed.size() + leaves.size())
         fail("The source graph contains targets outside the PUBLIC graph and its private leaves.");
