@@ -539,9 +539,110 @@ let package = Package(name: "App",
     print('PASS: generated C package isolates two PRIVATE leaves owned by different PUBLIC targets')
 
 
+def verify_cpp20_private_leaf_reference(work):
+    source = work / 'Cpp20PrivateSource'
+    staged = work / 'Cpp20PrivateReference'
+    guard = '#if __has_include(<detail/Detail.hpp>)\n#error PRIVATE C++ header escaped\n#endif\n'
+    files = {
+        'root/src/Root.cpp': '#include <root/Root.hpp>\n' + guard +
+                            'int root_answer() { int xs[]{40}; return mid_sum(xs); }\n',
+        'mid/src/Mid.cpp': '#include <mid/Mid.hpp>\n#include <detail/Detail.hpp>\n'
+                          'int mid_sum(std::span<const int> xs) { return xs.front() + detail_offset(); }\n',
+        'detail/src/Detail.cpp': '#include <detail/Detail.hpp>\nint detail_offset() { return 2; }\n',
+    }
+    exports = {
+        'root': ('Root', 'root/Root.hpp',
+                 '#pragma once\n#include <mid/Mid.hpp>\nint root_answer();\n'),
+        'mid': ('Mid', 'mid/Mid.hpp',
+                '#pragma once\n#include <span>\nint mid_sum(std::span<const int> xs);\n'),
+    }
+    hidden = '#pragma once\nint detail_offset();\n'
+    client = ('#include <root/Root.hpp>\n' + guard +
+              'int main() { int xs[]{40}; return root_answer() == 42 && mid_sum(xs) == 42 ? 0 : 1; }\n')
+    for path, body in files.items():
+        write(source, path, body)
+        write(staged, path, body)
+    for directory, (module, header, contents) in exports.items():
+        write(source, f'{directory}/include/{header}', contents)
+        write(staged, f'{directory}/public/{header}', contents)
+        write(staged, f'{directory}/public/module.modulemap',
+              f'module {module} {{ requires cplusplus\nheader "{header}"\nexport *\n}}\n')
+    write(source, 'detail/include/detail/Detail.hpp', hidden)
+    write(source, 'Native.cpp', client)
+    write(source, 'CMakeLists.txt', """cmake_minimum_required(VERSION 4.5)
+project(Cpp20Private LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+add_library(Root STATIC root/src/Root.cpp)
+target_include_directories(Root PUBLIC root/include)
+add_library(Mid STATIC mid/src/Mid.cpp)
+target_include_directories(Mid PUBLIC mid/include)
+add_library(Detail STATIC detail/src/Detail.cpp)
+target_include_directories(Detail PUBLIC detail/include)
+target_link_libraries(Root PUBLIC Mid)
+target_link_libraries(Mid PRIVATE Detail)
+add_executable(Native Native.cpp)
+target_link_libraries(Native PRIVATE Root)
+""")
+    native = work / 'Cpp20PrivateNative'
+    run('cmake', '-S', source, '-B', native, '-G', 'Ninja')
+    run('cmake', '--build', native, '--target', 'Native')
+    run(native / 'Native')
+    converter = Path(__file__).resolve().parents[1] / 'build/cmake2spm'
+    rejected = work / 'Cpp20PrivateRejected'
+    result = subprocess.run([converter, source, 'Root', '--headers', 'root/include',
+                             '--export-dependency-headers', '--narrow-target-path', '--stage-dir', rejected],
+                            text=True, capture_output=True)
+    assert result.returncode != 0 and 'requires a graph of local PUBLIC C++ source dependencies' in result.stderr, result.stderr
+    assert not rejected.exists() and not (source / 'Package.swift').exists()
+
+    write(staged, 'mid/private/detail/Detail.hpp', hidden)
+    write(staged, 'detail/private/detail/Detail.hpp', hidden)
+    write(staged, 'detail/public/module.modulemap', 'module Detail {}\n')
+    write(staged, 'Package.swift', """// swift-tools-version: 5.9
+import PackageDescription
+let package = Package(name: "Cpp20PrivateReference",
+    products: [.library(name: "Root", targets: ["Root"])],
+    targets: [
+        .target(name: "Root", dependencies: ["Mid"], path: "root",
+                sources: ["src/Root.cpp"], publicHeadersPath: "public"),
+        .target(name: "Mid", dependencies: ["Detail"], path: "mid",
+                sources: ["src/Mid.cpp"], publicHeadersPath: "public", cxxSettings: [.headerSearchPath("private")]),
+        .target(name: "Detail", path: "detail",
+                sources: ["src/Detail.cpp"], publicHeadersPath: "public", cxxSettings: [.headerSearchPath("private")])
+    ],
+    cxxLanguageStandard: .cxx20
+)
+""")
+    app = work / 'Cpp20PrivateConsumer'
+    write(app, 'Package.swift', """// swift-tools-version: 5.9
+import PackageDescription
+let package = Package(name: "App",
+    dependencies: [.package(name: "Fixture", path: "../Cpp20PrivateReference")],
+    targets: [
+        .executableTarget(name: "SwiftSmoke", dependencies: [.product(name: "Root", package: "Fixture")],
+                          swiftSettings: [.interoperabilityMode(.Cxx)]),
+        .executableTarget(name: "CppSmoke", dependencies: [.product(name: "Root", package: "Fixture")])
+    ],
+    cxxLanguageStandard: .cxx20
+)
+""")
+    write(app, 'Sources/SwiftSmoke/main.swift', 'import Root\nprecondition(root_answer() == 42)\n')
+    write(app, 'Sources/CppSmoke/main.cpp', client)
+    denied = write(work, 'cpp20-private-deny/cmake', '#!/bin/sh\nexit 121\n')
+    denied.chmod(0o755)
+    env = {**os.environ, 'PATH': str(denied.parent) + os.pathsep + os.environ['PATH']}
+    for mode in ('debug', 'release'):
+        for executable in ('SwiftSmoke', 'CppSmoke'):
+            run('swift', 'run', '--package-path', app, '-c', mode, executable, env=env)
+    print('PASS: C++20 PRIVATE leaf works with scoped headers in a reference package; conversion rejects it')
+
+
 with tempfile.TemporaryDirectory(prefix='cmake2spm-sdk-source-') as d:
     verify(Path(d).resolve())
     verify_direct_public_source(Path(d).resolve())
     verify_public_diamond_probe(Path(d).resolve())
     verify_public_private_boundaries(Path(d).resolve())
     verify_two_private_c_owners(Path(d).resolve())
+    verify_cpp20_private_leaf_reference(Path(d).resolve())
