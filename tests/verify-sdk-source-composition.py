@@ -669,6 +669,136 @@ let package = Package(name: "App",
     print('PASS: generated C++20 package hides PRIVATE leaf headers from Swift and C++ consumers')
 
 
+def verify_shared_private_c_leaf_reference(work):
+    """Prove a shared PRIVATE leaf can link once without exposing its headers."""
+    source = work / 'SharedPrivateLeaf'
+    cmake = """cmake_minimum_required(VERSION 4.5)
+project(SharedPrivateLeaf LANGUAGES C)
+add_library(Detail STATIC detail/src/Detail.c)
+target_include_directories(Detail PUBLIC detail/include)
+add_library(Left STATIC left/src/Left.c)
+target_include_directories(Left PUBLIC left/include)
+target_link_libraries(Left PRIVATE Detail)
+add_library(Right STATIC right/src/Right.c)
+target_include_directories(Right PUBLIC right/include)
+target_link_libraries(Right PRIVATE Detail)
+add_library(Root STATIC root/src/Root.c)
+target_include_directories(Root PUBLIC root/include)
+target_link_libraries(Root PUBLIC Left Right)
+add_executable(Native Native.c)
+target_link_libraries(Native PRIVATE Root)
+"""
+    hidden = '#pragma once\nint hidden_offset(void);\n'
+    guard = '#if __has_include(<detail/Hidden.h>)\n#error PRIVATE detail header leaked\n#endif\n'
+    root_h = ('#pragma once\n#include <left/Left.h>\n#include <right/Right.h>\n'
+              'int root_value(LeftInput left, RightInput right);\n')
+    root_c = ('#include <root/Root.h>\n' + guard +
+              'int root_value(LeftInput left, RightInput right) { return left_value(left) + right_value(right); }\n')
+    client = ('#include <root/Root.h>\n' + guard +
+              'int main(void) { return root_value((LeftInput){10}, (RightInput){20}) != 42; }\n')
+    files = {'CMakeLists.txt': cmake, 'Native.c': client,
+             'root/include/root/Root.h': root_h, 'root/src/Root.c': root_c,
+             'detail/include/detail/Hidden.h': hidden,
+             'detail/src/Detail.c': '#include <detail/Hidden.h>\nint hidden_offset(void) { return 6; }\n'}
+    for name in ('Left', 'Right'):
+        side = name.lower()
+        files[f'{side}/include/{side}/{name}.h'] = (
+            f'#pragma once\ntypedef struct {{ int value; }} {name}Input;\n'
+            f'int {side}_value({name}Input input);\n')
+        files[f'{side}/src/{name}.c'] = (
+            f'#include <{side}/{name}.h>\n#include <detail/Hidden.h>\n'
+            f'int {side}_value({name}Input input) {{ return input.value + hidden_offset(); }}\n')
+    for path, content in files.items():
+        write(source, path, content)
+
+    build = work / 'SharedPrivateLeafBuild'
+    write(build, '.cmake/api/v1/query/codemodel-v2', '')
+    run('cmake', '-S', source, '-B', build, '-G', 'Ninja')
+    run('cmake', '--build', build, '--target', 'Native')
+    run(build / 'Native')
+    reply = build / '.cmake/api/v1/reply'
+    (index_path,) = reply.glob('index-*.json')
+    index = json.loads(index_path.read_text())
+    codemodel = json.loads((reply / index['reply']['codemodel-v2']['jsonFile']).read_text())
+    (configuration,) = codemodel['configurations']
+    targets = {ref['name']: json.loads((reply / ref['jsonFile']).read_text()) for ref in configuration['targets']}
+    expected = {
+        'Root': {'root/include', 'left/include', 'right/include'},
+        'Native': {'root/include', 'left/include', 'right/include'},
+        'Left': {'left/include', 'detail/include'},
+        'Right': {'right/include', 'detail/include'},
+        'Detail': {'detail/include'},
+    }
+    for name, paths in expected.items():
+        (group,) = targets[name]['compileGroups']
+        includes = {Path(inc['path']).relative_to(source).as_posix() for inc in group['includes']}
+        assert includes == paths, (name, includes)
+
+    staged = work / 'SharedPrivateLeafReference'
+    for name in ('Root', 'Left', 'Right', 'Detail'):
+        side = name.lower()
+        write(staged, f'{side}/src/{name}.c', files[f'{side}/src/{name}.c'])
+        if name != 'Detail':
+            write(staged, f'{side}/public/{side}/{name}.h', files[f'{side}/include/{side}/{name}.h'])
+        if name == 'Root':
+            module_map = 'module Root { header "root/Root.h" export * }\n'
+        elif name == 'Detail':
+            module_map = 'module Detail {}\n'
+        else:
+            module_map = f'module {name} {{ textual header "{side}/{name}.h" }}\n'
+        write(staged, f'{side}/public/module.modulemap', module_map)
+        if name != 'Root':
+            write(staged, f'{side}/private/detail/Hidden.h', hidden)
+    write(staged, 'Package.swift', """// swift-tools-version: 5.9
+import PackageDescription
+let package = Package(name: "SharedPrivateLeaf", products: [
+    .library(name: "Root", targets: ["Root"])
+], targets: [
+    .target(name: "Root", dependencies: ["Left", "Right"], path: "root",
+            sources: ["src/Root.c"], publicHeadersPath: "public"),
+    .target(name: "Left", dependencies: ["Detail"], path: "left",
+            sources: ["src/Left.c"], publicHeadersPath: "public",
+            cSettings: [.headerSearchPath("private")]),
+    .target(name: "Right", dependencies: ["Detail"], path: "right",
+            sources: ["src/Right.c"], publicHeadersPath: "public",
+            cSettings: [.headerSearchPath("private")]),
+    .target(name: "Detail", path: "detail", sources: ["src/Detail.c"],
+            publicHeadersPath: "public", cSettings: [.headerSearchPath("private")])
+])
+""")
+    app = work / 'SharedPrivateLeafConsumer'
+    write(app, 'Package.swift', """// swift-tools-version: 5.9
+import PackageDescription
+let package = Package(name: "App",
+    dependencies: [.package(name: "Fixture", path: "../SharedPrivateLeafReference")],
+    targets: [
+        .executableTarget(name: "SwiftSmoke", dependencies: [.product(name: "Root", package: "Fixture")]),
+        .executableTarget(name: "CSmoke", dependencies: [.product(name: "Root", package: "Fixture")])
+    ])
+""")
+    write(app, 'Sources/SwiftSmoke/main.swift',
+          'import Root\nprecondition(root_value(LeftInput(value: 10), RightInput(value: 20)) == 42)\n')
+    write(app, 'Sources/CSmoke/main.c', client)
+    denied = write(work, 'shared-private-leaf-deny/cmake', '#!/bin/sh\nexit 121\n')
+    denied.chmod(0o755)
+    env = {**os.environ, 'PATH': str(denied.parent) + os.pathsep + os.environ['PATH']}
+    for mode in ('debug', 'release'):
+        for executable in ('SwiftSmoke', 'CSmoke'):
+            run('swift', 'run', '--package-path', app, '-c', mode, executable, env=env)
+    print('PASS: shared PRIVATE C leaf works with scoped headers in a reference package')
+
+    converter = Path(__file__).resolve().parents[1] / 'build/cmake2spm'
+    rejected = work / 'SharedPrivateLeafRejected'
+    result = subprocess.run([converter, source, 'Root', '--headers', 'root/include',
+                             '--export-dependency-headers', '--narrow-target-path',
+                             '--stage-dir', rejected], text=True, capture_output=True)
+    assert result.returncode != 0 and 'only one owner' in result.stderr, result.stderr
+    assert not rejected.exists() and not (source / 'Package.swift').exists()
+    for path, content in files.items():
+        assert (source / path).read_text() == content, path
+    print('PASS: shared PRIVATE C leaf conversion fails closed without staging output')
+
+
 with tempfile.TemporaryDirectory(prefix='cmake2spm-sdk-source-') as d:
     verify(Path(d).resolve())
     verify_direct_public_source(Path(d).resolve())
@@ -676,3 +806,4 @@ with tempfile.TemporaryDirectory(prefix='cmake2spm-sdk-source-') as d:
     verify_public_private_boundaries(Path(d).resolve())
     verify_two_private_c_owners(Path(d).resolve())
     verify_cpp20_private_leaf_reference(Path(d).resolve())
+    verify_shared_private_c_leaf_reference(Path(d).resolve())
