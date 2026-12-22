@@ -941,6 +941,114 @@ let package = Package(name: "HashSmoke",
     print("PASS: generated C package keeps pinned xxHash private for Swift and C consumers", flush=True)
 
 
+def verify_scoped_private_pugixml(work, upstream, converter, swift_env):
+    project = work / "scoped-private-pugixml"
+
+    def write(path, body):
+        destination = project / path
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_text(body)
+
+    write("CMakeLists.txt", """cmake_minimum_required(VERSION 4.5)
+project(ScopedPugi LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+add_library(PugiLeaf STATIC parser/src/pugixml.cpp)
+target_include_directories(PugiLeaf PUBLIC parser/include)
+add_library(XmlImpl STATIC impl/src/XmlImpl.cpp)
+target_include_directories(XmlImpl PUBLIC impl/include)
+target_link_libraries(XmlImpl PRIVATE PugiLeaf)
+add_library(XmlFacade STATIC facade/src/XmlFacade.cpp)
+target_include_directories(XmlFacade PUBLIC facade/include)
+target_link_libraries(XmlFacade PUBLIC XmlImpl)
+add_executable(Native Native.cpp)
+target_link_libraries(Native PRIVATE XmlFacade)
+""")
+    files = {"src/pugixml.cpp": "src/pugixml.cpp",
+             "include/pugixml.hpp": "src/pugixml.hpp",
+             "include/pugiconfig.hpp": "src/pugiconfig.hpp",
+             "LICENSE.md": "LICENSE.md"}
+    for path, name in files.items():
+        destination = project / "parser" / path
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(upstream / name, destination)
+
+    guard = ('#if __has_include(<pugixml.hpp>) || __has_include(<pugiconfig.hpp>)\n'
+             '#error pugixml headers escaped their private owner\n#endif\n')
+    write("impl/include/xmlimpl/XmlImpl.hpp",
+          "#pragma once\nstatic_assert(__cplusplus >= 201703L);\nint parse_value(const char *xml);\n")
+    write("impl/src/XmlImpl.cpp",
+          "#include <xmlimpl/XmlImpl.hpp>\n#include <pugixml.hpp>\n"
+          "int parse_value(const char *xml) { pugi::xml_document doc; "
+          'return doc.load_string(xml) ? doc.child("root").text().as_int() : -1; }\n')
+    write("facade/include/xmlfacade/XmlFacade.hpp",
+          "#pragma once\n#include <xmlimpl/XmlImpl.hpp>\nint facade_value(const char *xml);\n")
+    write("facade/src/XmlFacade.cpp", "#include <xmlfacade/XmlFacade.hpp>\n" + guard +
+          "int facade_value(const char *xml) { return parse_value(xml); }\n")
+    client = "#include <xmlfacade/XmlFacade.hpp>\n" + guard + (
+        'int main() { return facade_value("<root>42</root>") == 42 && '
+        'parse_value("<root") == -1 ? 0 : 1; }\n')
+    write("Native.cpp", client)
+    build = work / "scoped-pugi-native"
+    subprocess.run(["cmake", "-S", str(project), "-B", str(build), "-G", "Ninja"], check=True)
+    subprocess.run(["cmake", "--build", str(build), "--target", "Native"], check=True)
+    subprocess.run([str(build / "Native")], check=True)
+
+    stage = work / "scoped-pugi-staged"
+    command = [converter, str(project), "XmlFacade", "--headers", "facade/include",
+               "--export-dependency-headers", "--narrow-target-path"]
+    preview = subprocess.check_output([*command, "--print-manifest"])
+    subprocess.run([*command, "--stage-dir", str(stage)], check=True)
+    manifest = (stage / "Package.swift").read_text()
+    private = "SwiftPMPrivateHeaders/PugiLeaf"
+    if (manifest.encode() != preview or manifest.count('.library(name:') != 1
+            or '.library(name: "XmlFacade"' not in manifest
+            or 'cxxLanguageStandard: .cxx17' not in manifest
+            or 'cSettings:' in manifest or 'cxxSettings:' not in manifest
+            or manifest.count(f'.headerSearchPath("{private}")') != 2
+            or (stage / "facade" / private).exists()):
+        raise RuntimeError(f"Unexpected package layout for private pugixml:\n{manifest}")
+    for owner in ("impl", "parser"):
+        for header in ("pugixml.hpp", "pugiconfig.hpp"):
+            if (stage / owner / private / header).read_bytes() != (upstream / "src" / header).read_bytes():
+                raise RuntimeError(f"Private pugixml header for {owner} differs from upstream")
+    if ((stage / "parser/LICENSE.md").read_bytes() != (upstream / "LICENSE.md").read_bytes()
+            or (stage / "parser/src/pugixml.cpp").read_bytes() != (upstream / "src/pugixml.cpp").read_bytes()
+            or (stage / "parser/SwiftPMHeaders/PugiLeaf/module.modulemap").read_text() != "module PugiLeaf {}\n"):
+        raise RuntimeError("Staging must retain upstream source and license without exporting pugixml")
+    for path in ("facade/include", "impl/include", "parser/include"):
+        shutil.rmtree(stage / path)
+    (stage / "CMakeLists.txt").unlink()
+
+    consumer = work / "scoped-pugi-consumer"
+    swift = consumer / "Sources" / "SwiftSmoke"
+    cpp = consumer / "Sources" / "CppSmoke"
+    swift.mkdir(parents=True)
+    cpp.mkdir(parents=True)
+    (consumer / "Package.swift").write_text("""// swift-tools-version: 5.9
+import PackageDescription
+let package = Package(name: "XmlSmoke",
+    dependencies: [.package(name: "Fixture", path: "../scoped-pugi-staged")],
+    targets: [
+        .executableTarget(name: "SwiftSmoke", dependencies: [.product(name: "XmlFacade", package: "Fixture")],
+                          swiftSettings: [.interoperabilityMode(.Cxx)]),
+        .executableTarget(name: "CppSmoke", dependencies: [.product(name: "XmlFacade", package: "Fixture")])
+    ],
+    cxxLanguageStandard: .cxx17
+)
+""")
+    (swift / "main.swift").write_text('import XmlFacade\n'
+        'precondition(facade_value("<root>42</root>") == 42)\n'
+        'precondition(parse_value("<root") == -1)\n')
+    (cpp / "main.cpp").write_text(client)
+    for mode in ("debug", "release"):
+        for executable in ("SwiftSmoke", "CppSmoke"):
+            subprocess.run(["swift", "run", "--package-path", str(consumer), "-c", mode, executable],
+                           env=swift_env, check=True)
+    print("PASS: generated C++17 package keeps pinned pugixml private for Swift and C++ consumers", flush=True)
+
+
 def verify(key):
     repo, tag, digest, module, (cmake_source, *args), body = CASES[key]
     with tempfile.TemporaryDirectory(prefix=key + "-spm-") as tmp:
@@ -1257,6 +1365,7 @@ let package = Package(
             verify_narrow_pugixml_private_link(work, original, saved_cmakelists, converter, args, env)
             verify_narrow_pugixml_public_link(work, original, converter, args, env)
             verify_narrow_pugixml_public_link(work, original, converter, args, env, standard=20)
+            verify_scoped_private_pugixml(work, original, converter, env)
         if key == "xxhash":
             verify_scoped_private_xxhash(work, original, converter, env)
         if key == "zziplib-package":
