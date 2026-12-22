@@ -852,6 +852,95 @@ precondition(xmlsdk.parse_value("<root") == -1)
         print("PASS: Swift and C++ consumers use C++20 public headers through real pugixml", flush=True)
 
 
+def verify_scoped_private_xxhash(work, upstream, converter, swift_env):
+    project = work / "scoped-private-xxhash"
+
+    def write(path, body):
+        destination = project / path
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_text(body)
+
+    write("CMakeLists.txt", """cmake_minimum_required(VERSION 4.5)
+project(ScopedXXHash LANGUAGES C)
+add_library(XXHashLeaf STATIC vendor/xxhash/src/xxhash.c)
+target_include_directories(XXHashLeaf PUBLIC vendor/xxhash/include)
+add_library(HashImpl STATIC impl/src/HashImpl.c)
+target_include_directories(HashImpl PUBLIC impl/include)
+target_link_libraries(HashImpl PRIVATE XXHashLeaf)
+add_library(HashFacade STATIC facade/src/HashFacade.c)
+target_include_directories(HashFacade PUBLIC facade/include)
+target_link_libraries(HashFacade PUBLIC HashImpl)
+add_executable(Native Native.c)
+target_link_libraries(Native PRIVATE HashFacade)
+""")
+    files = {"src/xxhash.c": "xxhash.c", "include/xxhash.h": "xxhash.h", "LICENSE": "LICENSE"}
+    for path, name in files.items():
+        destination = project / "vendor/xxhash" / path
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(upstream / name, destination)
+    guard = '#if __has_include(<xxhash.h>)\n#error xxHash headers escaped their private owner\n#endif\n'
+    write("impl/include/hashimpl/HashImpl.h",
+          "#pragma once\n#include <stdint.h>\nuint32_t checksum_value(void);\n")
+    write("impl/src/HashImpl.c",
+          "#include <hashimpl/HashImpl.h>\n#include <xxhash.h>\n"
+          'uint32_t checksum_value(void) { return XXH32("", 0, 0); }\n')
+    write("facade/include/hashfacade/HashFacade.h",
+          "#pragma once\n#include <hashimpl/HashImpl.h>\nuint32_t facade_checksum(void);\n")
+    write("facade/src/HashFacade.c", "#include <hashfacade/HashFacade.h>\n" + guard +
+          "uint32_t facade_checksum(void) { return checksum_value(); }\n")
+    client = "#include <hashfacade/HashFacade.h>\n" + guard + (
+        "int main(void) { return facade_checksum() != UINT32_C(0x02CC5D05); }\n")
+    write("Native.c", client)
+    build = work / "scoped-xxhash-native"
+    subprocess.run(["cmake", "-S", str(project), "-B", str(build), "-G", "Ninja"], check=True)
+    subprocess.run(["cmake", "--build", str(build), "--target", "Native"], check=True)
+    subprocess.run([str(build / "Native")], check=True)
+
+    stage = work / "scoped-xxhash-staged"
+    command = [converter, str(project), "HashFacade", "--headers", "facade/include",
+               "--export-dependency-headers", "--narrow-target-path"]
+    preview = subprocess.check_output([*command, "--print-manifest"])
+    subprocess.run([*command, "--stage-dir", str(stage)], check=True)
+    manifest = (stage / "Package.swift").read_text()
+    private = "SwiftPMPrivateHeaders/XXHashLeaf"
+    if (manifest.encode() != preview or manifest.count('.library(name:') != 1
+            or '.library(name: "HashFacade"' not in manifest
+            or manifest.count(f'.headerSearchPath("{private}")') != 2
+            or (stage / "facade" / private).exists()):
+        raise RuntimeError(f"Unexpected package layout for private xxHash:\n{manifest}")
+    for owner in ("impl", "vendor/xxhash"):
+        if (stage / owner / private / "xxhash.h").read_bytes() != (upstream / "xxhash.h").read_bytes():
+            raise RuntimeError(f"The private xxHash header for {owner} differs from upstream")
+    if ((stage / "vendor/xxhash/LICENSE").read_bytes() != (upstream / "LICENSE").read_bytes()
+            or (stage / "vendor/xxhash/src/xxhash.c").read_bytes() != (upstream / "xxhash.c").read_bytes()):
+        raise RuntimeError("Staging must retain the untouched upstream xxHash source and license")
+    for path in ("facade/include", "impl/include", "vendor/xxhash/include"):
+        shutil.rmtree(stage / path)
+    (stage / "CMakeLists.txt").unlink()
+
+    consumer = work / "scoped-xxhash-consumer"
+    swift = consumer / "Sources" / "SwiftSmoke"
+    c = consumer / "Sources" / "CSmoke"
+    swift.mkdir(parents=True)
+    c.mkdir(parents=True)
+    (consumer / "Package.swift").write_text("""// swift-tools-version: 5.9
+import PackageDescription
+let package = Package(name: "HashSmoke",
+    dependencies: [.package(name: "Fixture", path: "../scoped-xxhash-staged")],
+    targets: [
+        .executableTarget(name: "SwiftSmoke", dependencies: [.product(name: "HashFacade", package: "Fixture")]),
+        .executableTarget(name: "CSmoke", dependencies: [.product(name: "HashFacade", package: "Fixture")])
+    ])
+""")
+    (swift / "main.swift").write_text("import HashFacade\nprecondition(facade_checksum() == 0x02CC5D05)\n")
+    (c / "main.c").write_text(client)
+    for mode in ("debug", "release"):
+        for executable in ("SwiftSmoke", "CSmoke"):
+            subprocess.run(["swift", "run", "--package-path", str(consumer), "-c", mode, executable],
+                           env=swift_env, check=True)
+    print("PASS: generated C package keeps pinned xxHash private for Swift and C consumers", flush=True)
+
+
 def verify(key):
     repo, tag, digest, module, (cmake_source, *args), body = CASES[key]
     with tempfile.TemporaryDirectory(prefix=key + "-spm-") as tmp:
@@ -1168,6 +1257,8 @@ let package = Package(
             verify_narrow_pugixml_private_link(work, original, saved_cmakelists, converter, args, env)
             verify_narrow_pugixml_public_link(work, original, converter, args, env)
             verify_narrow_pugixml_public_link(work, original, converter, args, env, standard=20)
+        if key == "xxhash":
+            verify_scoped_private_xxhash(work, original, converter, env)
         if key == "zziplib-package":
             check_zlib_pin(consumer, mapped_revision)
             print("PASS: ZZIPlib resolved and used the mapped zlib source package", flush=True)
