@@ -131,8 +131,8 @@ standard for every C++ target. Dependencies can have multiple levels and be shar
 parents. CMake must report each dependency include root through a verified
 direct link to the owner or to an intermediate dependency. Each target needs
 its own non-overlapping directory below the package root. Extra include paths
-and mixed C/C++ targets or graphs are not supported. For local C graphs only,
-a restricted PRIVATE leaf may be attached to a PUBLIC target as described below.
+and mixed C/C++ targets or graphs are not supported. A restricted PRIVATE leaf
+may be attached to a PUBLIC target in either a C or a same-standard C++ graph.
 
 ```sh
 cmake2spm ./sdk Root --headers root/include --export-dependency-headers \
@@ -160,9 +160,11 @@ separate include directories, and builds independent Swift and C++ consumers
 in both C++17 and C++20 modes. The C++20 public header uses `std::span`.
 Other language standards and arbitrary C++ APIs are outside that verification.
 
-### Keep a private C dependency out of public headers
+<a id="keep-a-private-c-dependency-out-of-public-headers"></a>
 
-A local static C target in the PUBLIC graph may link a static C dependency
+### Keep a private dependency out of public headers
+
+A local static target in the PUBLIC graph may link a static dependency
 privately if that dependency has no source target dependencies of its own
 and has exactly one direct owner. For example, `Root PUBLIC Mid` can be
 combined with `Mid PRIVATE Detail`. CMake must identify each direct link and
@@ -171,7 +173,8 @@ compile settings are rejected in this mode.
 
 The generated package still builds and links `Detail`. Its headers are
 staged under `SwiftPMPrivateHeaders/` for `Mid` and `Detail` only, through
-target-local compiler search paths rather than a public module map. The
+target-local `.headerSearchPath` settings (`cSettings` for C or `cxxSettings`
+for C++) rather than an exported module map. The
 package still exposes only the selected `Root` product. Public headers
 must not include the private headers. This is compile-time visibility,
 not removal of those files from the package.
