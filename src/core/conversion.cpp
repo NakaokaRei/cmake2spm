@@ -217,8 +217,9 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true,
             o.auto_fetchcontent || !o.fetchcontent_sources.empty())
             fail("archiveHeaders requires a staged local library with a direct archive link.");
         reject_exclusion(root / binary.archive_headers, "static archive header directory");
-        if (std::count_if(binaries.begin(), binaries.end(), [&](const auto &entry) {
-                return portable_key(entry.second.path) == portable_key(binary.path);
+        const auto output_key = portable_key(binary.path);
+        if (std::count_if(binaries.begin(), binaries.end(), [&portable_key, &output_key](const auto &entry) {
+                return portable_key(entry.second.path) == output_key;
             }) != 1)
             fail("archiveHeaders requires a unique XCFramework output.");
     }
