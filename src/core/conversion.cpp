@@ -1852,18 +1852,20 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true,
             if (o.narrow_target_path) original_public_headers.emplace(id, node.headers);
             node.headers = auxiliary / node.name;
         }
-        if (o.narrow_target_path && !primary.cxx && converted.size() != public_targets.size()) {
+        if (o.narrow_target_path && converted.size() != public_targets.size()) {
             try {
                 private_leaves = plan_scoped_private_header_leaves(
                     direct_dependencies, public_source_links, narrow_private_sites, selected_id);
             } catch (const std::exception &error) {
-                fail(std::string("--narrow-target-path requires a graph of local PUBLIC C source dependencies ") +
+                fail(std::string(primary.cxx ? "--narrow-target-path requires a graph of local PUBLIC C++ source dependencies "
+                                             : "--narrow-target-path requires a graph of local PUBLIC C source dependencies ") +
                      "with only proven, separately scoped PRIVATE leaves: " + error.what());
             }
             for (const auto &[id, provenance] : private_leaves) {
                 auto &leaf = converted.at(id);
-                if (leaf.cxx || leaf.dynamic || leaf.executable || !leaf.object_artifacts.empty())
-                    fail("A scoped PRIVATE header leaf must be an ordinary local static C library: " + leaf.name);
+                if (leaf.cxx != primary.cxx || leaf.dynamic || leaf.executable || !leaf.object_artifacts.empty())
+                    fail("A scoped PRIVATE header leaf must be an ordinary local static library in the same language: " +
+                         leaf.name);
                 const auto include = read_public_include(read_reply(reply_file(reply, entries.at(id))), root, build_root);
                 if (within(auxiliary, include))
                     fail("PRIVATE header roots cannot use SwiftPMHeaders.");

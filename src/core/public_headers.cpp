@@ -59,7 +59,8 @@ void validate_narrow_public_header_graph(
             fail("--narrow-target-path requires one compile group of the selected language per PUBLIC source target.");
         if (narrow_public_cxx &&
             groups.at(0).value("languageStandard", Json::object()).value("standard", "") != public_cxx_standard)
-            fail("--narrow-target-path requires explicit ISO C++" + public_cxx_standard + " in each PUBLIC source target.");
+            fail("--narrow-target-path requires explicit ISO C++" + public_cxx_standard +
+                 (private_leaves.count(id) ? " in each scoped PRIVATE source target." : " in each PUBLIC source target."));
         const auto &own_headers = original_public_headers.at(id);
         const auto includes = groups.at(0).value("includes", Json::array());
         std::map<fs::path, std::set<std::size_t>> inherited;
@@ -102,7 +103,7 @@ void validate_narrow_public_header_graph(
         if (narrow_public_cxx && !node.settings.empty())
             fail("--narrow-target-path cannot prove PUBLIC C++ definitions or flags reach Swift importers: " + node.name);
         if (!private_leaves.empty() && !node.settings.empty())
-            fail("Mixed PUBLIC/PRIVATE C header staging does not support additional compiler flags or definitions: " + node.name);
+            fail("Mixed PUBLIC/PRIVATE header staging does not support additional compiler flags or definitions: " + node.name);
         node.headers = own_headers;
     }
 }

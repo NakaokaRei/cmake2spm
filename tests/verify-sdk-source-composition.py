@@ -590,13 +590,6 @@ target_link_libraries(Native PRIVATE Root)
     run('cmake', '--build', native, '--target', 'Native')
     run(native / 'Native')
     converter = Path(__file__).resolve().parents[1] / 'build/cmake2spm'
-    rejected = work / 'Cpp20PrivateRejected'
-    result = subprocess.run([converter, source, 'Root', '--headers', 'root/include',
-                             '--export-dependency-headers', '--narrow-target-path', '--stage-dir', rejected],
-                            text=True, capture_output=True)
-    assert result.returncode != 0 and 'requires a graph of local PUBLIC C++ source dependencies' in result.stderr, result.stderr
-    assert not rejected.exists() and not (source / 'Package.swift').exists()
-
     write(staged, 'mid/private/detail/Detail.hpp', hidden)
     write(staged, 'detail/private/detail/Detail.hpp', hidden)
     write(staged, 'detail/public/module.modulemap', 'module Detail {}\n')
@@ -636,7 +629,44 @@ let package = Package(name: "App",
     for mode in ('debug', 'release'):
         for executable in ('SwiftSmoke', 'CppSmoke'):
             run('swift', 'run', '--package-path', app, '-c', mode, executable, env=env)
-    print('PASS: C++20 PRIVATE leaf works with scoped headers in a reference package; conversion rejects it')
+    print('PASS: C++20 PRIVATE leaf works with scoped headers in a reference package')
+    command = [converter, source, 'Root', '--headers', 'root/include',
+               '--export-dependency-headers', '--narrow-target-path']
+    generated = work / 'Cpp20PrivateGenerated'
+    preview = run(*command, '--print-manifest')
+    run(*command, '--stage-dir', generated)
+    manifest = (generated / 'Package.swift').read_text()
+    assert preview == manifest and manifest.count('.library(name:') == 1, manifest
+    assert '.library(name: "Root"' in manifest and 'cxxLanguageStandard: .cxx20' in manifest, manifest
+    assert manifest.count('.headerSearchPath("SwiftPMPrivateHeaders/Detail")') == 2, manifest
+    assert 'cSettings:' not in manifest and 'cxxSettings:' in manifest, manifest
+    assert not (generated / 'root/SwiftPMPrivateHeaders').exists()
+    for owner in ('mid', 'detail'):
+        assert (generated / owner / 'SwiftPMPrivateHeaders/Detail/detail/Detail.hpp').read_text() == hidden
+    assert (generated / 'detail/SwiftPMHeaders/Detail/module.modulemap').read_text() == 'module Detail {}\n'
+    for owner in ('root', 'mid', 'detail'):
+        shutil.rmtree(generated / owner / 'include')
+    (generated / 'CMakeLists.txt').unlink()
+    generated_consumer = work / 'Cpp20PrivateGeneratedConsumer'
+    write(generated_consumer, 'Package.swift',
+          (app / 'Package.swift').read_text().replace('Cpp20PrivateReference', 'Cpp20PrivateGenerated'))
+    for path in ('Sources/SwiftSmoke/main.swift', 'Sources/CppSmoke/main.cpp'):
+        write(generated_consumer, path, (app / path).read_text())
+    for mode in ('debug', 'release'):
+        for executable in ('SwiftSmoke', 'CppSmoke'):
+            run('swift', 'run', '--package-path', generated_consumer, '-c', mode, executable, env=env)
+
+    cmake = (source / 'CMakeLists.txt').read_text()
+    for extra, diagnostic in (
+        ('target_include_directories(Root PRIVATE detail/include)', 'PUBLIC includes from the proven direct CMake link'),
+        ('target_compile_definitions(Detail PRIVATE INTERNAL_DETAIL=1)', 'PUBLIC C++ definitions or flags'),
+    ):
+        write(source, 'CMakeLists.txt', cmake + extra + '\n')
+        rejected = work / 'Cpp20PrivateRejected'
+        result = subprocess.run([*command, '--stage-dir', rejected], text=True, capture_output=True)
+        assert result.returncode != 0 and diagnostic in result.stderr, result.stderr
+        assert not rejected.exists() and not (source / 'Package.swift').exists()
+    print('PASS: generated C++20 package hides PRIVATE leaf headers from Swift and C++ consumers')
 
 
 with tempfile.TemporaryDirectory(prefix='cmake2spm-sdk-source-') as d:
