@@ -436,7 +436,7 @@ let package = Package(name: "App",
         for executable in ('SwiftSmoke', 'CSmoke'):
             run('swift', 'run', '--package-path', generated_app, '-c', mode, executable)
     for addition, reason in (
-        ('target_link_libraries(Root PRIVATE Detail)', 'only one owner'),
+        ('target_link_libraries(Root PUBLIC Detail)', 'only proven direct PUBLIC links'),
         ('target_include_directories(Root PRIVATE detail/include)', 'PUBLIC includes from the proven direct CMake link'),
     ):
         write(source, 'CMakeLists.txt', cmake + addition + '\n')
@@ -658,6 +658,7 @@ let package = Package(name: "App",
 
     cmake = (source / 'CMakeLists.txt').read_text()
     for extra, diagnostic in (
+        ('target_link_libraries(Root PRIVATE Detail)', 'Shared PRIVATE C++ header leaves are not yet supported'),
         ('target_include_directories(Root PRIVATE detail/include)', 'PUBLIC includes from the proven direct CMake link'),
         ('target_compile_definitions(Detail PRIVATE INTERNAL_DETAIL=1)', 'PUBLIC C++ definitions or flags'),
     ):
@@ -788,15 +789,49 @@ let package = Package(name: "App",
     print('PASS: shared PRIVATE C leaf works with scoped headers in a reference package')
 
     converter = Path(__file__).resolve().parents[1] / 'build/cmake2spm'
-    rejected = work / 'SharedPrivateLeafRejected'
-    result = subprocess.run([converter, source, 'Root', '--headers', 'root/include',
-                             '--export-dependency-headers', '--narrow-target-path',
-                             '--stage-dir', rejected], text=True, capture_output=True)
-    assert result.returncode != 0 and 'only one owner' in result.stderr, result.stderr
-    assert not rejected.exists() and not (source / 'Package.swift').exists()
+    command = [converter, source, 'Root', '--headers', 'root/include',
+               '--export-dependency-headers', '--narrow-target-path']
+    generated = work / 'SharedPrivateLeafGenerated'
+    preview = run(*command, '--print-manifest')
+    run(*command, '--stage-dir', generated)
+    manifest = (generated / 'Package.swift').read_text()
+    assert preview == manifest and manifest.count('.library(name:') == 1, manifest
+    assert '.library(name: "Root"' in manifest
+    assert manifest.count('            name: "Detail",\n') == 1, manifest
+    assert manifest.count('.headerSearchPath("SwiftPMPrivateHeaders/Detail")') == 3, manifest
+    assert not (generated / 'root/SwiftPMPrivateHeaders').exists()
+    for owner in ('left', 'right', 'detail'):
+        assert (generated / owner / 'SwiftPMPrivateHeaders/Detail/detail/Hidden.h').read_text() == hidden
+    assert (generated / 'detail/SwiftPMHeaders/Detail/module.modulemap').read_text() == 'module Detail {}\n'
+    for name in ('Root', 'Left', 'Right', 'Detail'):
+        side = name.lower()
+        path = f'{side}/src/{name}.c'
+        assert (generated / path).read_text() == files[path]
+        shutil.rmtree(generated / side / 'include')
+    (generated / 'CMakeLists.txt').unlink()
+    generated_app = work / 'SharedPrivateLeafGeneratedConsumer'
+    write(generated_app, 'Package.swift',
+          (app / 'Package.swift').read_text().replace('SharedPrivateLeafReference', 'SharedPrivateLeafGenerated'))
+    for path in ('Sources/SwiftSmoke/main.swift', 'Sources/CSmoke/main.c'):
+        write(generated_app, path, (app / path).read_text())
+    for mode in ('debug', 'release'):
+        for executable in ('SwiftSmoke', 'CSmoke'):
+            run('swift', 'run', '--package-path', generated_app, '-c', mode, executable, env=env)
     for path, content in files.items():
         assert (source / path).read_text() == content, path
-    print('PASS: shared PRIVATE C leaf conversion fails closed without staging output')
+
+    # A PRIVATE dependency must not be declared PUBLIC by another owner, or
+    # leak into the root using a bare include path without a verified link.
+    for addition, reason in (
+        ('target_link_libraries(Root PUBLIC Detail)', 'only proven direct PUBLIC links'),
+        ('target_include_directories(Root PRIVATE detail/include)', 'PUBLIC includes from the proven direct CMake link'),
+    ):
+        write(source, 'CMakeLists.txt', cmake + addition + '\n')
+        rejected = work / 'SharedPrivateLeafRejected'
+        result = subprocess.run([*command, '--stage-dir', rejected], text=True, capture_output=True)
+        assert result.returncode != 0 and reason in result.stderr, result.stderr
+        assert not rejected.exists() and not (source / 'Package.swift').exists()
+    print('PASS: generated C package isolates shared PRIVATE leaf headers for Swift and C consumers')
 
 
 with tempfile.TemporaryDirectory(prefix='cmake2spm-sdk-source-') as d:
