@@ -956,6 +956,10 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 add_library(PugiLeaf STATIC parser/src/pugixml.cpp)
 target_include_directories(PugiLeaf PUBLIC parser/include)
+# The C++ linker driver normally supplies libm; SwiftPM needs the link declared.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_link_libraries(PugiLeaf PRIVATE m)
+endif()
 add_library(XmlImpl STATIC impl/src/XmlImpl.cpp)
 target_include_directories(XmlImpl PUBLIC impl/include)
 target_link_libraries(XmlImpl PRIVATE PugiLeaf)
@@ -1002,6 +1006,8 @@ target_link_libraries(Native PRIVATE XmlFacade)
     subprocess.run([*command, "--stage-dir", str(stage)], check=True)
     manifest = (stage / "Package.swift").read_text()
     private = "SwiftPMPrivateHeaders/PugiLeaf"
+    if ('.linkedLibrary("m")' in manifest) != sys.platform.startswith("linux"):
+        raise RuntimeError(f"Generated link settings must match the native math library dependency:\n{manifest}")
     if (manifest.encode() != preview or manifest.count('.library(name:') != 1
             or '.library(name: "XmlFacade"' not in manifest
             or 'cxxLanguageStandard: .cxx17' not in manifest
