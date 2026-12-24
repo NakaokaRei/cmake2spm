@@ -1232,6 +1232,175 @@ let package = Package(name: "XmlSmoke",
     print("PASS: generated C++17 package isolates shared private pinned pugixml headers", flush=True)
 
 
+def verify_nested_private_pugixml_reference(work, upstream, converter, swift_env):
+    """Verify a C++20 public facade with an implementation-private parser and its private OSS library."""
+    project = work / "nested-private-pugi-native"
+    reference = work / "nested-private-pugi-reference"
+
+    def write(base, path, content):
+        dst = base / path
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        dst.write_text(content)
+
+    def copy(base, path, src):
+        dst = base / path
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(src, dst)
+
+    cmake = """cmake_minimum_required(VERSION 4.5)
+project(NestedPugi LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+add_library(Pugi STATIC pugi/src/pugixml.cpp)
+target_include_directories(Pugi PUBLIC pugi/include)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_link_libraries(Pugi PRIVATE m)
+endif()
+add_library(Decoder STATIC decoder/src/Decoder.cpp)
+target_include_directories(Decoder PUBLIC decoder/include)
+target_link_libraries(Decoder PRIVATE Pugi)
+add_library(Mid STATIC mid/src/Mid.cpp)
+target_include_directories(Mid PUBLIC mid/include)
+target_link_libraries(Mid PRIVATE Decoder)
+add_library(Root STATIC root/src/Root.cpp)
+target_include_directories(Root PUBLIC root/include)
+target_link_libraries(Root PUBLIC Mid)
+add_executable(Native Native.cpp)
+target_link_libraries(Native PRIVATE Root)
+"""
+    def guard(*headers):
+        return ''.join(f'#if __has_include(<{h}>)\n#error PRIVATE header escaped: {h}\n#endif\n' for h in headers)
+
+    pugi = ("pugixml.hpp", "pugiconfig.hpp")
+    decoder = "decoder/Decoder.hpp"
+    headers = {
+        "root": ("Root", "root/Root.hpp",
+                 "#pragma once\n#include <mid/Mid.hpp>\nint root_answer();\n"),
+        "mid": ("Mid", "mid/Mid.hpp",
+                "#pragma once\n#include <span>\nint mid_sum(std::span<const int> xs);\n"),
+        "decoder": ("Decoder", decoder, "#pragma once\nint decode_offset();\n"),
+    }
+    sources = {
+        "root/src/Root.cpp": (
+            "#include <root/Root.hpp>\n" + guard(decoder, *pugi) +
+            "int root_answer() { int xs[]{40}; return mid_sum(xs); }\n"),
+        "mid/src/Mid.cpp": (
+            "#include <mid/Mid.hpp>\n#include <decoder/Decoder.hpp>\n" + guard(*pugi) +
+            "int mid_sum(std::span<const int> xs) { return xs.front() + decode_offset(); }\n"),
+        "decoder/src/Decoder.cpp": (
+            "#include <decoder/Decoder.hpp>\n#include <pugixml.hpp>\n"
+            'int decode_offset() { pugi::xml_document doc; '
+            'return doc.load_string("<root><offset>2</offset></root>") ? '
+            'doc.child("root").child("offset").text().as_int() : -1; }\n'),
+    }
+    client = ("#include <root/Root.hpp>\n" + guard(decoder, *pugi) +
+              "int main() { int xs[]{40}; return root_answer() == 42 && mid_sum(xs) == 42 ? 0 : 1; }\n")
+    write(project, "CMakeLists.txt", cmake)
+    write(project, "Native.cpp", client)
+    for path, contents in sources.items():
+        write(project, path, contents)
+        write(reference, path, contents)
+    for directory, (module, path, contents) in headers.items():
+        write(project, f"{directory}/include/{path}", contents)
+        if directory == "decoder":
+            for owner in ("mid", "decoder"):
+                write(reference, f"{owner}/private/{path}", contents)
+            write(reference, f"{directory}/public/module.modulemap", f"module {module} {{}}\n")
+        else:
+            write(reference, f"{directory}/public/{path}", contents)
+            write(reference, f"{directory}/public/module.modulemap",
+                  f'module {module} {{ requires cplusplus\nheader "{path}"\nexport *\n}}\n')
+    for tree in (project, reference):
+        copy(tree, "pugi/src/pugixml.cpp", upstream / "src/pugixml.cpp")
+        copy(tree, "pugi/LICENSE.md", upstream / "LICENSE.md")
+    for header in pugi:
+        copy(project, f"pugi/include/{header}", upstream / "src" / header)
+        for owner in ("decoder", "pugi"):
+            copy(reference, f"{owner}/private/{header}", upstream / "src" / header)
+    write(reference, "pugi/public/module.modulemap", "module Pugi {}\n")
+    math_link = ', linkerSettings: [.linkedLibrary("m")]' if sys.platform.startswith("linux") else ""
+    manifest = """// swift-tools-version: 5.9
+import PackageDescription
+let package = Package(name: "NestedPugi",
+    products: [.library(name: "Root", targets: ["Root"])],
+    targets: [
+        .target(name: "Root", dependencies: ["Mid"], path: "root",
+                sources: ["src/Root.cpp"], publicHeadersPath: "public"),
+        .target(name: "Mid", dependencies: ["Decoder"], path: "mid",
+                sources: ["src/Mid.cpp"], publicHeadersPath: "public",
+                cxxSettings: [.headerSearchPath("private")]),
+        .target(name: "Decoder", dependencies: ["Pugi"], path: "decoder",
+                sources: ["src/Decoder.cpp"], publicHeadersPath: "public",
+                cxxSettings: [.headerSearchPath("private")]),
+        .target(name: "Pugi", path: "pugi", sources: ["src/pugixml.cpp"],
+                publicHeadersPath: "public", cxxSettings: [.headerSearchPath("private")]MATH_LINK)
+    ],
+    cxxLanguageStandard: .cxx20
+)
+"""
+    write(reference, "Package.swift", manifest.replace("MATH_LINK", math_link))
+    consumer = work / "nested-private-pugi-consumer"
+    write(consumer, "Package.swift", """// swift-tools-version: 5.9
+import PackageDescription
+let package = Package(name: "XmlSmoke",
+    dependencies: [.package(name: "Fixture", path: "../nested-private-pugi-reference")],
+    targets: [
+        .executableTarget(name: "SwiftSmoke", dependencies: [.product(name: "Root", package: "Fixture")],
+                          swiftSettings: [.interoperabilityMode(.Cxx)]),
+        .executableTarget(name: "CppSmoke", dependencies: [.product(name: "Root", package: "Fixture")])
+    ],
+    cxxLanguageStandard: .cxx20
+)
+""")
+    write(consumer, "Sources/SwiftSmoke/main.swift", "import Root\nprecondition(root_answer() == 42)\n")
+    write(consumer, "Sources/CppSmoke/main.cpp", client)
+
+    build = work / "nested-private-pugi-build"
+    write(build, ".cmake/api/v1/query/codemodel-v2", "")
+    subprocess.run(["cmake", "-S", str(project), "-B", str(build), "-G", "Ninja"], check=True)
+    subprocess.run(["cmake", "--build", str(build), "--target", "Native"], check=True)
+    subprocess.run([str(build / "Native")], check=True)
+    reply = build / ".cmake/api/v1/reply"
+    (index_path,) = reply.glob("index-*.json")
+    index = json.loads(index_path.read_text())
+    codemodel = json.loads((reply / index["reply"]["codemodel-v2"]["jsonFile"]).read_text())
+    (configuration,) = codemodel["configurations"]
+    targets = {ref["name"]: json.loads((reply / ref["jsonFile"]).read_text()) for ref in configuration["targets"]}
+    expected = {
+        "Root": {"root/include", "mid/include"},
+        "Native": {"root/include", "mid/include"},
+        "Mid": {"mid/include", "decoder/include"},
+        "Decoder": {"decoder/include", "pugi/include"},
+        "Pugi": {"pugi/include"},
+    }
+    for name, paths in expected.items():
+        (group,) = targets[name]["compileGroups"]
+        includes = {Path(inc["path"]).relative_to(project).as_posix() for inc in group["includes"]}
+        assert includes == paths, (name, includes)
+    fragments = [link["fragment"] for link in targets["Native"]["link"]["commandFragments"]]
+    for archive in ("libRoot.a", "libMid.a", "libDecoder.a", "libPugi.a"):
+        assert any(archive in fragment for fragment in fragments), fragments
+    for mode in ("debug", "release"):
+        for executable in ("SwiftSmoke", "CppSmoke"):
+            subprocess.run(["swift", "run", "--package-path", str(consumer), "-c", mode, executable],
+                           env=swift_env, check=True)
+    for tree in (project, reference):
+        for path in ("src/pugixml.cpp", "LICENSE.md"):
+            assert (tree / "pugi" / path).read_bytes() == (upstream / path).read_bytes()
+    for header in pugi:
+        assert (project / "pugi/include" / header).read_bytes() == (upstream / "src" / header).read_bytes()
+        for owner in ("decoder", "pugi"):
+            assert (reference / owner / "private" / header).read_bytes() == (upstream / "src" / header).read_bytes()
+    rejected = work / "nested-private-pugi-rejected"
+    result = subprocess.run([str(converter), str(project), "Root", "--headers", "root/include",
+                             "--export-dependency-headers", "--narrow-target-path",
+                             "--stage-dir", str(rejected)], capture_output=True, text=True)
+    assert result.returncode != 0 and "Nested PRIVATE C++ source dependencies are not yet supported" in result.stderr, result.stderr
+    assert not rejected.exists() and not (project / "Package.swift").exists()
+    print("PASS: nested PRIVATE pinned pugixml works in a C++20 reference package without exposing headers", flush=True)
+
+
 def verify(key):
     repo, tag, digest, module, (cmake_source, *args), body = CASES[key]
     with tempfile.TemporaryDirectory(prefix=key + "-spm-") as tmp:
@@ -1550,6 +1719,7 @@ let package = Package(
             verify_narrow_pugixml_public_link(work, original, converter, args, env, standard=20)
             verify_scoped_private_pugixml(work, original, converter, env)
             verify_shared_private_pugixml_reference(work, original, converter, env)
+            verify_nested_private_pugixml_reference(work, original, converter, env)
         if key == "xxhash":
             verify_scoped_private_xxhash(work, original, converter, env)
         if key == "zziplib-package":
