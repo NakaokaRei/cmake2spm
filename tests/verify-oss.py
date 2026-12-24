@@ -1055,6 +1055,143 @@ let package = Package(name: "XmlSmoke",
     print("PASS: generated C++17 package keeps pinned pugixml private for Swift and C++ consumers", flush=True)
 
 
+def verify_shared_private_pugixml_reference(work, upstream, swift_env):
+    """Prove that two C++ implementation owners can share one private pugixml target."""
+    project = work / "shared-private-pugi-native"
+    reference = work / "shared-private-pugi-reference"
+
+    def write(base, path, text):
+        destination = base / path
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_text(text)
+
+    def copy(base, path, source):
+        destination = base / path
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, destination)
+
+    cmake = """cmake_minimum_required(VERSION 4.5)
+project(SharedPugi LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+add_library(PugiLeaf STATIC parser/src/pugixml.cpp)
+target_include_directories(PugiLeaf PUBLIC parser/include)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_link_libraries(PugiLeaf PRIVATE m)
+endif()
+add_library(XmlValue STATIC value/src/XmlValue.cpp)
+target_include_directories(XmlValue PUBLIC value/include)
+target_link_libraries(XmlValue PRIVATE PugiLeaf)
+add_library(XmlCount STATIC count/src/XmlCount.cpp)
+target_include_directories(XmlCount PUBLIC count/include)
+target_link_libraries(XmlCount PRIVATE PugiLeaf)
+add_library(XmlFacade STATIC facade/src/XmlFacade.cpp)
+target_include_directories(XmlFacade PUBLIC facade/include)
+target_link_libraries(XmlFacade PUBLIC XmlValue XmlCount)
+add_executable(Native Native.cpp)
+target_link_libraries(Native PRIVATE XmlFacade)
+"""
+    write(project, "CMakeLists.txt", cmake)
+    guard = ('#if __has_include(<pugixml.hpp>) || __has_include(<pugiconfig.hpp>)\n'
+             '#error pugixml headers escaped their private owners\n#endif\n')
+    headers = {
+        "value": ("XmlValue", "xmlvalue/XmlValue.hpp",
+                  "#pragma once\nint parse_value(const char *xml);\n"),
+        "count": ("XmlCount", "xmlcount/XmlCount.hpp",
+                  "#pragma once\nint parse_count(const char *xml);\n"),
+        "facade": ("XmlFacade", "xmlfacade/XmlFacade.hpp",
+                   "#pragma once\n#include <xmlvalue/XmlValue.hpp>\n#include <xmlcount/XmlCount.hpp>\n"
+                   "int facade_value(const char *xml);\n"),
+    }
+    sources = {
+        "value/src/XmlValue.cpp": (
+            "#include <xmlvalue/XmlValue.hpp>\n#include <pugixml.hpp>\n"
+            "int parse_value(const char *xml) { pugi::xml_document doc; "
+            'return doc.load_string(xml) ? doc.child("root").child("value").text().as_int() : -1; }\n'),
+        "count/src/XmlCount.cpp": (
+            "#include <xmlcount/XmlCount.hpp>\n#include <pugixml.hpp>\n"
+            "int parse_count(const char *xml) { pugi::xml_document doc; "
+            'if (!doc.load_string(xml)) return -1; int count = 0; '
+            'for (auto child : doc.child("root").children()) { (void)child; ++count; } return count; }\n'),
+        "facade/src/XmlFacade.cpp": ("#include <xmlfacade/XmlFacade.hpp>\n" + guard +
+            "int facade_value(const char *xml) { return parse_value(xml) + parse_count(xml); }\n"),
+    }
+    xml = '<root><value>40</value><other/></root>'
+    client = ("#include <xmlfacade/XmlFacade.hpp>\n" + guard +
+              f'int main() {{ const char *xml = "{xml}"; return '
+              'facade_value(xml) == 42 && parse_value(xml) == 40 && parse_count(xml) == 2 ? 0 : 1; }\n')
+    write(project, "Native.cpp", client)
+    for directory, (module, path, content) in headers.items():
+        write(project, f"{directory}/include/{path}", content)
+        write(reference, f"{directory}/public/{path}", content)
+        write(reference, f"{directory}/public/module.modulemap",
+              f'module {module} {{ requires cplusplus\nheader "{path}"\nexport *\n}}\n')
+    for path, content in sources.items():
+        write(project, path, content)
+        write(reference, path, content)
+    for tree in (project, reference):
+        copy(tree, "parser/src/pugixml.cpp", upstream / "src/pugixml.cpp")
+        copy(tree, "parser/LICENSE.md", upstream / "LICENSE.md")
+    for header in ("pugixml.hpp", "pugiconfig.hpp"):
+        copy(project, f"parser/include/{header}", upstream / "src" / header)
+        for owner in ("value", "count", "parser"):
+            copy(reference, f"{owner}/private/{header}", upstream / "src" / header)
+    write(reference, "parser/public/module.modulemap", "module PugiLeaf {}\n")
+
+    build = work / "shared-private-pugi-build"
+    subprocess.run(["cmake", "-S", str(project), "-B", str(build), "-G", "Ninja"], check=True)
+    subprocess.run(["cmake", "--build", str(build), "--target", "Native"], check=True)
+    subprocess.run([str(build / "Native")], check=True)
+
+    math_link = ', linkerSettings: [.linkedLibrary("m")]' if sys.platform.startswith("linux") else ""
+    manifest = """// swift-tools-version: 5.9
+import PackageDescription
+let package = Package(name: "SharedPugi",
+    products: [.library(name: "XmlFacade", targets: ["XmlFacade"])],
+    targets: [
+        .target(name: "XmlFacade", dependencies: ["XmlValue", "XmlCount"], path: "facade",
+                sources: ["src/XmlFacade.cpp"], publicHeadersPath: "public"),
+        .target(name: "XmlValue", dependencies: ["PugiLeaf"], path: "value",
+                sources: ["src/XmlValue.cpp"], publicHeadersPath: "public", cxxSettings: [.headerSearchPath("private")]),
+        .target(name: "XmlCount", dependencies: ["PugiLeaf"], path: "count",
+                sources: ["src/XmlCount.cpp"], publicHeadersPath: "public", cxxSettings: [.headerSearchPath("private")]),
+        .target(name: "PugiLeaf", path: "parser", sources: ["src/pugixml.cpp"],
+                publicHeadersPath: "public", cxxSettings: [.headerSearchPath("private")]MATH_LINK)
+    ],
+    cxxLanguageStandard: .cxx17
+)
+"""
+    write(reference, "Package.swift", manifest.replace("MATH_LINK", math_link))
+    consumer = work / "shared-private-pugi-consumer"
+    write(consumer, "Package.swift", """// swift-tools-version: 5.9
+import PackageDescription
+let package = Package(name: "XmlSmoke",
+    dependencies: [.package(name: "Fixture", path: "../shared-private-pugi-reference")],
+    targets: [
+        .executableTarget(name: "SwiftSmoke", dependencies: [.product(name: "XmlFacade", package: "Fixture")],
+                          swiftSettings: [.interoperabilityMode(.Cxx)]),
+        .executableTarget(name: "CppSmoke", dependencies: [.product(name: "XmlFacade", package: "Fixture")])
+    ],
+    cxxLanguageStandard: .cxx17
+)
+""")
+    write(consumer, "Sources/SwiftSmoke/main.swift",
+          'import XmlFacade\n' + f'let xml = "{xml}"\n'
+          'precondition(facade_value(xml) == 42)\n'
+          'precondition(parse_value(xml) == 40 && parse_count(xml) == 2)\n')
+    write(consumer, "Sources/CppSmoke/main.cpp", client)
+    for mode in ("debug", "release"):
+        for executable in ("SwiftSmoke", "CppSmoke"):
+            subprocess.run(["swift", "run", "--package-path", str(consumer), "-c", mode, executable],
+                           env=swift_env, check=True)
+    for tree in (project, reference):
+        for path in ("src/pugixml.cpp", "LICENSE.md"):
+            if (tree / "parser" / path).read_bytes() != (upstream / path).read_bytes():
+                raise RuntimeError("Private shared fixture changed upstream pugixml")
+    print("PASS: shared private pinned pugixml works in a C++17 reference package", flush=True)
+
+
 def verify(key):
     repo, tag, digest, module, (cmake_source, *args), body = CASES[key]
     with tempfile.TemporaryDirectory(prefix=key + "-spm-") as tmp:
@@ -1372,6 +1509,7 @@ let package = Package(
             verify_narrow_pugixml_public_link(work, original, converter, args, env)
             verify_narrow_pugixml_public_link(work, original, converter, args, env, standard=20)
             verify_scoped_private_pugixml(work, original, converter, env)
+            verify_shared_private_pugixml_reference(work, original, env)
         if key == "xxhash":
             verify_scoped_private_xxhash(work, original, converter, env)
         if key == "zziplib-package":
