@@ -991,13 +991,58 @@ let package = Package(name: "App",
     print('PASS: nested PRIVATE C dependencies work with target-local headers in a reference package')
 
     converter = Path(__file__).resolve().parents[1] / 'build/cmake2spm'
-    rejected = work / 'NestedPrivateRejected'
-    result = subprocess.run([converter, source, 'Root', '--headers', 'root/include',
-                             '--export-dependency-headers', '--narrow-target-path',
-                             '--stage-dir', rejected], text=True, capture_output=True)
-    assert result.returncode != 0 and 'must only link from the PUBLIC graph and have no source dependencies' in result.stderr, result.stderr
-    assert not rejected.exists() and not (source / 'Package.swift').exists()
-    print('PASS: nested PRIVATE C graph conversion fails closed without staging output')
+    command = [converter, source, 'Root', '--headers', 'root/include',
+               '--export-dependency-headers', '--narrow-target-path']
+    generated = work / 'NestedPrivateGenerated'
+    preview = run(*command, '--print-manifest')
+    run(*command, '--stage-dir', generated)
+    manifest = (generated / 'Package.swift').read_text()
+    assert preview == manifest and manifest.count('.library(name:') == 1, manifest
+    assert '.library(name: "Root"' in manifest
+    for name in ('Root', 'Mid', 'Detail', 'Helper'):
+        assert manifest.count(f'            name: "{name}",\n') == 1, manifest
+    assert manifest.count('.headerSearchPath("SwiftPMPrivateHeaders/Detail")') == 2, manifest
+    assert manifest.count('.headerSearchPath("SwiftPMPrivateHeaders/Helper")') == 2, manifest
+    assert not (generated / 'root/SwiftPMPrivateHeaders').exists()
+    for owner, expected_roots in (('mid', {'Detail'}), ('detail', {'Detail', 'Helper'}),
+                                  ('helper', {'Helper'})):
+        scoped = generated / owner / 'SwiftPMPrivateHeaders'
+        assert {path.name for path in scoped.iterdir()} == expected_roots
+        for name in expected_roots:
+            path, contents = headers[name.lower()]
+            assert (scoped / name / path).read_text() == contents
+    for name in ('Detail', 'Helper'):
+        module_map = generated / name.lower() / 'SwiftPMHeaders' / name / 'module.modulemap'
+        assert module_map.read_text() == f'module {name} {{}}\n'
+    for path, contents in files.items():
+        assert (source / path).read_text() == contents
+        assert (generated / path).read_text() == contents
+    for directory, (path, contents) in headers.items():
+        assert (source / directory / 'include' / path).read_text() == contents
+        shutil.rmtree(generated / directory / 'include')
+    (generated / 'CMakeLists.txt').unlink()
+    assert not (source / 'Package.swift').exists()
+    generated_consumer = work / 'NestedPrivateGeneratedConsumer'
+    write(generated_consumer, 'Package.swift',
+          (consumer / 'Package.swift').read_text().replace('NestedPrivateReference', 'NestedPrivateGenerated'))
+    for path in ('Sources/SwiftSmoke/main.swift', 'Sources/CSmoke/main.c'):
+        write(generated_consumer, path, (consumer / path).read_text())
+    for mode in ('debug', 'release'):
+        for executable in ('SwiftSmoke', 'CSmoke'):
+            run('swift', 'run', '--package-path', generated_consumer, '-c', mode, executable, env=env)
+    for variant, reason in (
+        (cmake + 'target_include_directories(Mid PRIVATE helper/include)\n',
+         'PUBLIC includes from the proven direct CMake link'),
+        (cmake.replace('target_link_libraries(Detail PRIVATE Helper)',
+                       'target_link_libraries(Detail PUBLIC Helper)'),
+         'with only proven, separately scoped PRIVATE dependencies'),
+    ):
+        write(source, 'CMakeLists.txt', variant)
+        rejected = work / 'NestedPrivateRejected'
+        result = subprocess.run([*command, '--stage-dir', rejected], text=True, capture_output=True)
+        assert result.returncode != 0 and reason in result.stderr, result.stderr
+        assert not rejected.exists() and not (source / 'Package.swift').exists()
+    print('PASS: generated C package isolates nested PRIVATE headers from Swift and C consumers')
 
 
 with tempfile.TemporaryDirectory(prefix='cmake2spm-sdk-source-') as d:

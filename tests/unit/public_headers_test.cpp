@@ -31,27 +31,84 @@ void test_private_plan(const std::string &mode) {
         inward.emplace(std::make_pair("Root", "Detail"), 11);
         expected.emplace("Root", 11);
     }
-    if (mode == "reject_nested_private_leaf" || mode == "reject_public_private_leaf") {
-        if (mode == "reject_nested_private_leaf") {
-            graph.at("Detail").insert("Nested");
-            graph.emplace("Nested", std::set<std::string>{});
-            inward.emplace(std::make_pair("Detail", "Nested"), 13);
-        } else {
+    if (mode == "plan_nested_private_graph") {
+        graph.at("Detail").insert("Nested");
+        graph.emplace("Nested", std::set<std::string>{"Shared"});
+        graph.at("Mid").insert("Shared");
+        graph.emplace("Shared", std::set<std::string>{});
+        inward.emplace(std::make_pair("Detail", "Nested"), 13);
+        inward.emplace(std::make_pair("Nested", "Shared"), 17);
+        inward.emplace(std::make_pair("Mid", "Shared"), 19);
+        const auto result = plan_scoped_private_header_nodes(graph, outward, inward, "Root");
+        require(result.size() == 3 && result.at("Detail").owner_link_sites == expected &&
+                result.at("Nested").owner_link_sites == std::map<std::string, std::size_t>{{"Detail", 13}} &&
+                result.at("Shared").owner_link_sites == std::map<std::string, std::size_t>{{"Mid", 19}, {"Nested", 17}},
+                "Expected each hidden node exactly once with direct owner provenance at every depth");
+        return;
+    }
+    std::string diagnostic;
+    if (mode == "reject_public_private_leaf") {
             graph.at("Root").insert("Detail");
             outward.emplace(std::make_pair("Root", "Detail"), 11);
-        }
+            diagnostic = "cannot also belong to the PUBLIC graph";
+    } else if (mode == "reject_hidden_public_link") {
+        graph.at("Detail").insert("Nested");
+        graph.emplace("Nested", std::set<std::string>{});
+        outward.emplace(std::make_pair("Detail", "Nested"), 13);
+        diagnostic = "cannot propagate a PUBLIC link";
+    } else if (mode == "reject_private_cycle") {
+        graph.at("Detail").insert("Nested");
+        graph.emplace("Nested", std::set<std::string>{"Detail"});
+        inward.emplace(std::make_pair("Detail", "Nested"), 13);
+        inward.emplace(std::make_pair("Nested", "Detail"), 17);
+        diagnostic = "Cycle in the evaluated source header graph";
+    } else if (mode == "reject_unreachable_private_graph") {
+        graph.emplace("Detached", std::set<std::string>{"Nested"});
+        graph.emplace("Nested", std::set<std::string>{});
+        inward.emplace(std::make_pair("Detached", "Nested"), 13);
+        diagnostic = "outside the PUBLIC graph and its scoped PRIVATE dependencies";
+    }
+    if (!diagnostic.empty()) {
         try {
-            (void)plan_scoped_private_header_leaves(graph, outward, inward, "Root");
+            (void)plan_scoped_private_header_nodes(graph, outward, inward, "Root");
         } catch (const std::exception &error) {
-            require(std::string(error.what()).find("only link from the PUBLIC graph and have no source dependencies") !=
-                    std::string::npos, error.what());
+            require(std::string(error.what()).find(diagnostic) != std::string::npos, error.what());
             return;
         }
-        throw std::runtime_error("Expected a nested or publicly exposed private leaf to be rejected");
+        throw std::runtime_error("Expected unsupported private source graph to be rejected");
     }
-    const auto result = plan_scoped_private_header_leaves(graph, outward, inward, "Root");
+    const auto result = plan_scoped_private_header_nodes(graph, outward, inward, "Root");
     require(result.size() == 1 && result.at("Detail").owner_link_sites == expected,
             "Expected exactly one scoped private leaf with its exact direct link site per owner");
+}
+
+void test_deep_private_plan() {
+    constexpr std::size_t depth = 512;
+    std::map<std::string, std::set<std::string>> graph{{"Root", {"Public"}}, {"Public", {"Node0"}}};
+    SourceHeaderLinkSites public_links{{{"Root", "Public"}, 1}};
+    SourceHeaderLinkSites private_links{{{"Public", "Node0"}, 2}};
+    for (std::size_t i = 0; i < depth; ++i) {
+        const auto node = "Node" + std::to_string(i);
+        graph.try_emplace(node);
+        if (i + 1 < depth) {
+            const auto dependency = "Node" + std::to_string(i + 1);
+            graph.at(node).insert(dependency);
+            private_links.emplace(std::make_pair(node, dependency), i + 3);
+        }
+    }
+    // The final dependency also has a public-facing implementation owner;
+    // it still has to remain one hidden node with both direct link sites.
+    const auto last = "Node" + std::to_string(depth - 1);
+    graph.at("Public").insert(last);
+    private_links.emplace(std::make_pair("Public", last), depth + 3);
+    const auto plan = plan_scoped_private_header_nodes(graph, public_links, private_links, "Root");
+    require(plan.size() == depth, "Expected every nested PRIVATE dependency exactly once");
+    require(plan.at("Node0").owner_link_sites == std::map<std::string, std::size_t>{{"Public", 2}},
+            "Expected exact first owner");
+    require(plan.at(last).owner_link_sites ==
+                std::map<std::string, std::size_t>{{"Node" + std::to_string(depth - 2), depth + 1},
+                                                  {"Public", depth + 3}},
+            "Expected the shared deepest dependency and both proven link sites");
 }
 
 void test_shared_private_validation(bool wrong_site) {
@@ -66,7 +123,7 @@ void test_shared_private_validation(bool wrong_site) {
     };
     const SourceHeaderLinkSites public_links{{{"Root", "Left"}, 3}, {{"Root", "Right"}, 4}};
     const SourceHeaderLinkSites private_links{{{"Left", "Detail"}, 7}, {{"Right", "Detail"}, 11}};
-    const auto plan = plan_scoped_private_header_leaves(graph, public_links, private_links, "Root");
+    const auto plan = plan_scoped_private_header_nodes(graph, public_links, private_links, "Root");
 
     std::map<std::string, Target> targets;
     for (const auto &[id, path] : headers) {
@@ -114,13 +171,79 @@ void test_shared_private_validation(bool wrong_site) {
                 "Expected per-owner validated header settings");
 }
 
+void test_nested_private_validation(bool transitive_include) {
+    const fs::path root = fs::absolute("nested-private-header-fixture");
+    const std::map<std::string, fs::path> headers{
+        {"Root", root / "root/include"}, {"Mid", root / "mid/include"},
+        {"Detail", root / "detail/include"}, {"Nested", root / "nested/include"}
+    };
+    const std::map<std::string, std::set<std::string>> graph{
+        {"Root", {"Mid"}}, {"Mid", {"Detail"}}, {"Detail", {"Nested"}}, {"Nested", {}}
+    };
+    const SourceHeaderLinkSites public_links{{{"Root", "Mid"}, 3}};
+    const SourceHeaderLinkSites private_links{{{"Mid", "Detail"}, 7}, {{"Detail", "Nested"}, 11}};
+    const auto plan = plan_scoped_private_header_nodes(graph, public_links, private_links, "Root");
+    std::map<std::string, Target> targets;
+    for (const auto &[id, path] : headers) {
+        auto &target = targets[id];
+        target.name = id;
+        target.headers = "placeholder";
+        for (const auto &dependency : graph.at(id)) target.dependencies.push_back(dependency);
+    }
+    const auto add_search_path = [&](const std::string &target, const std::string &owner) {
+        auto &item = targets.at(target);
+        const auto relative = headers.at(owner).lexically_relative(root);
+        const auto setting = ".headerSearchPath(" + swift(relative.generic_string()) + ")";
+        item.include_settings.emplace(setting, relative);
+        item.settings.push_back(setting);
+    };
+    for (const auto &id : {"Mid", "Detail", "Nested"}) add_search_path(id, id);
+    add_search_path("Root", "Mid");
+    add_search_path("Mid", "Detail");
+    add_search_path("Detail", "Nested");
+    if (transitive_include) add_search_path("Mid", "Nested");
+    const auto read_target = [&](const std::string &id) {
+        auto includes = Json::array({include_at(headers.at(id), 1)});
+        if (id == "Root") includes.push_back(include_at(headers.at("Mid"), 3));
+        if (id == "Mid") {
+            includes.push_back(include_at(headers.at("Detail"), 7));
+            if (transitive_include) includes.push_back(include_at(headers.at("Nested"), 7));
+        }
+        if (id == "Detail") includes.push_back(include_at(headers.at("Nested"), 11));
+        return Json{{"compileGroups", Json::array({{{"language", "C"}, {"includes", includes}}})}};
+    };
+    try {
+        validate_narrow_public_header_graph(targets, graph, public_links, headers, "Root", "", root,
+                                            read_target, normalize, plan);
+    } catch (const std::exception &error) {
+        require(transitive_include && std::string(error.what()).find(
+                    "PUBLIC includes from the proven direct CMake link: Mid") != std::string::npos,
+                error.what());
+        return;
+    }
+    require(!transitive_include, "Expected transitive PRIVATE header leakage to be rejected");
+    for (const auto &[id, target] : targets)
+        require(target.include_settings.empty() && target.settings.empty() && target.headers == headers.at(id),
+                "Expected validation to remove only the exact per-owner include settings");
+}
+
 void run(const std::string &mode) {
+    if (mode == "plan_deep_private_graph") {
+        test_deep_private_plan();
+        return;
+    }
+    if (mode == "nested_private_provenance" || mode == "reject_transitive_private_include") {
+        test_nested_private_validation(mode == "reject_transitive_private_include");
+        return;
+    }
     if (mode == "shared_private_provenance" || mode == "wrong_shared_private_site") {
         test_shared_private_validation(mode == "wrong_shared_private_site");
         return;
     }
     if (mode == "plan_private_leaf" || mode == "plan_shared_private_leaf" ||
-        mode == "reject_nested_private_leaf" || mode == "reject_public_private_leaf") {
+        mode == "plan_nested_private_graph" || mode == "reject_public_private_leaf" ||
+        mode == "reject_hidden_public_link" || mode == "reject_private_cycle" ||
+        mode == "reject_unreachable_private_graph") {
         test_private_plan(mode);
         return;
     }
