@@ -657,8 +657,38 @@ let package = Package(name: "App",
             run('swift', 'run', '--package-path', generated_consumer, '-c', mode, executable, env=env)
 
     cmake = (source / 'CMakeLists.txt').read_text()
+    # Root and Mid now share Detail. Only implementations may see its headers.
+    write(source, 'CMakeLists.txt', cmake + 'target_link_libraries(Root PRIVATE Detail)\n')
+    write(source, 'root/src/Root.cpp', '#include <root/Root.hpp>\n#include <detail/Detail.hpp>\n'
+          'int root_answer() { int xs[]{40}; return mid_sum(xs) + detail_offset() - 2; }\n')
+    run('cmake', '--build', native, '--target', 'Native')
+    run(native / 'Native')
+    shared = work / 'Cpp20SharedPrivateGenerated'
+    preview = run(*command, '--print-manifest')
+    run(*command, '--stage-dir', shared)
+    manifest = (shared / 'Package.swift').read_text()
+    assert preview == manifest and manifest.count('.library(name:') == 1, manifest
+    assert manifest.count('name: "Detail"') == 1 and 'cxxLanguageStandard: .cxx20' in manifest, manifest
+    assert manifest.count('.headerSearchPath("SwiftPMPrivateHeaders/Detail")') == 3, manifest
+    assert 'cSettings:' not in manifest and 'cxxSettings:' in manifest, manifest
+    for owner in ('root', 'mid', 'detail'):
+        assert (shared / owner / 'SwiftPMPrivateHeaders/Detail/detail/Detail.hpp').read_text() == hidden
+        shutil.rmtree(shared / owner / 'include')
+    assert (shared / 'detail/SwiftPMHeaders/Detail/module.modulemap').read_text() == 'module Detail {}\n'
+    (shared / 'CMakeLists.txt').unlink()
+    shared_consumer = work / 'Cpp20SharedPrivateConsumer'
+    write(shared_consumer, 'Package.swift',
+          (app / 'Package.swift').read_text().replace('Cpp20PrivateReference', 'Cpp20SharedPrivateGenerated'))
+    for path in ('Sources/SwiftSmoke/main.swift', 'Sources/CppSmoke/main.cpp'):
+        write(shared_consumer, path, (app / path).read_text())
+    for mode in ('debug', 'release'):
+        for executable in ('SwiftSmoke', 'CppSmoke'):
+            run('swift', 'run', '--package-path', shared_consumer, '-c', mode, executable, env=env)
+    print('PASS: generated C++20 package isolates shared PRIVATE leaf headers from consumers')
+
+    write(source, 'root/src/Root.cpp', files['root/src/Root.cpp'])
     for extra, diagnostic in (
-        ('target_link_libraries(Root PRIVATE Detail)', 'Shared PRIVATE C++ header leaves are not yet supported'),
+        ('target_link_libraries(Root PUBLIC Detail)', 'only proven direct PUBLIC links'),
         ('target_include_directories(Root PRIVATE detail/include)', 'PUBLIC includes from the proven direct CMake link'),
         ('target_compile_definitions(Detail PRIVATE INTERNAL_DETAIL=1)', 'PUBLIC C++ definitions or flags'),
     ):

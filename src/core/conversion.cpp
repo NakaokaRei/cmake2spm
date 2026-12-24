@@ -1864,8 +1864,6 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true,
             }
             for (const auto &[id, provenance] : private_leaves) {
                 auto &leaf = converted.at(id);
-                if (primary.cxx && provenance.owner_link_sites.size() > 1)
-                    fail("Shared PRIVATE C++ header leaves are not yet supported: " + leaf.name);
                 if (leaf.cxx != primary.cxx || leaf.dynamic || leaf.executable || !leaf.object_artifacts.empty())
                     fail("A scoped PRIVATE header leaf must be an ordinary local static library in the same language: " +
                          leaf.name);
