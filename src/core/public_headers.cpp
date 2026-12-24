@@ -14,16 +14,16 @@ void validate_narrow_public_header_graph(
     const std::string &selected_id, const std::string &public_cxx_standard, const fs::path &root,
     const std::function<Json(const std::string &)> &read_target,
     fs::path (*portable_key)(const fs::path &),
-    const std::map<std::string, ScopedPrivateHeaderLeaf> &private_leaves) {
+    const std::map<std::string, ScopedPrivateHeaderNode> &private_nodes) {
     const bool narrow_public_cxx = !public_cxx_standard.empty();
     using PublicLinks = std::map<std::string, std::map<std::string, std::size_t>>;
     PublicLinks public_links;
     for (const auto &[edge, site] : public_source_links)
         public_links[edge.first].emplace(edge.second, site);
     PublicLinks scoped_links;
-    for (const auto &[leaf, provenance] : private_leaves)
+    for (const auto &[dependency, provenance] : private_nodes)
         for (const auto &[owner, site] : provenance.owner_link_sites)
-            scoped_links[owner].emplace(leaf, site);
+            scoped_links[owner].emplace(dependency, site);
     std::set<fs::path> named_modules;
     for (const auto &[id, node] : converted) {
         const auto &direct = direct_dependencies.at(id);
@@ -49,7 +49,7 @@ void validate_narrow_public_header_graph(
             }
         return entry->second;
     };
-    if (closure(selected_id).size() + private_leaves.size() != converted.size())
+    if (closure(selected_id).size() + private_nodes.size() != converted.size())
         fail("--narrow-target-path requires every staged target to have a proven PUBLIC path.");
     // No raw cross-target search paths are emitted. SwiftPM supplies the
     // public header paths from the verified target dependency graph.
@@ -61,14 +61,14 @@ void validate_narrow_public_header_graph(
         if (narrow_public_cxx &&
             groups.at(0).value("languageStandard", Json::object()).value("standard", "") != public_cxx_standard)
             fail("--narrow-target-path requires explicit ISO C++" + public_cxx_standard +
-                 (private_leaves.count(id) ? " in each scoped PRIVATE source target." : " in each PUBLIC source target."));
+                 (private_nodes.count(id) ? " in each scoped PRIVATE source target." : " in each PUBLIC source target."));
         const auto &own_headers = original_public_headers.at(id);
         const auto includes = groups.at(0).value("includes", Json::array());
         std::map<fs::path, std::set<std::size_t>> inherited;
         for (const auto &[dependency, site] : public_links.at(id))
             for (const auto &owner : closure(dependency))
                 inherited[original_public_headers.at(owner)].insert(site);
-        for (const auto &[leaf, site] : scoped_links.at(id)) inherited[original_public_headers.at(leaf)].insert(site);
+        for (const auto &[dependency, site] : scoped_links.at(id)) inherited[original_public_headers.at(dependency)].insert(site);
         const auto ordinary_path = [](const Json &include) -> fs::path {
             if (include.value("isSystem", false) || include.contains("languages")) return {};
             return include.at("path").get<std::string>();
@@ -89,7 +89,7 @@ void validate_narrow_public_header_graph(
         // Prior to assigning staged public roots, the selected target's
         // own include used publicHeadersPath; internal roots were flags.
         auto owners = closure(id);
-        for (const auto &[leaf, site] : scoped_links.at(id)) owners.insert(leaf);
+        for (const auto &[dependency, site] : scoped_links.at(id)) owners.insert(dependency);
         for (const auto &owner : owners) {
             if (owner == id && id == selected_id) continue;
             const auto relative = original_public_headers.at(owner).lexically_relative(root);
@@ -103,28 +103,46 @@ void validate_narrow_public_header_graph(
             fail("--narrow-target-path found extra PUBLIC include settings: " + node.name);
         if (narrow_public_cxx && !node.settings.empty())
             fail("--narrow-target-path cannot prove PUBLIC C++ definitions or flags reach Swift importers: " + node.name);
-        if (!private_leaves.empty() && !node.settings.empty())
+        if (!private_nodes.empty() && !node.settings.empty())
             fail("Mixed PUBLIC/PRIVATE header staging does not support additional compiler flags or definitions: " + node.name);
         node.headers = own_headers;
     }
 }
 
-std::map<std::string, ScopedPrivateHeaderLeaf> plan_scoped_private_header_leaves(
+std::map<std::string, ScopedPrivateHeaderNode> plan_scoped_private_header_nodes(
     const std::map<std::string, std::set<std::string>> &direct_dependencies,
     const SourceHeaderLinkSites &public_links, const SourceHeaderLinkSites &private_links,
     const std::string &selected_id) {
     if (!direct_dependencies.count(selected_id))
         fail("Expected the selected PUBLIC root in the evaluated source graph.");
     std::size_t checked = 0;
+    std::map<std::string, std::size_t> incoming;
+    for (const auto &[owner, links] : direct_dependencies) incoming.emplace(owner, 0);
     for (const auto &[owner, links] : direct_dependencies)
         for (const auto &dep : links) {
             const auto edge = std::make_pair(owner, dep);
             if (!direct_dependencies.count(dep) || public_links.count(edge) + private_links.count(edge) != 1)
                 fail("Source edge must have exactly one proven PUBLIC or PRIVATE link: " + owner + " -> " + dep);
             ++checked;
+            ++incoming.at(dep);
         }
     if (checked != public_links.size() + private_links.size())
         fail("Found a PUBLIC or PRIVATE link not present in the evaluated source graph.");
+
+    // Reject cycles even when the planner is invoked independently of conversion.
+    Strings acyclic;
+    for (const auto &[id, count] : incoming)
+        if (count == 0) acyclic.push_back(id);
+    std::size_t processed = 0;
+    while (!acyclic.empty()) {
+        const auto owner = std::move(acyclic.back());
+        acyclic.pop_back();
+        ++processed;
+        for (const auto &dep : direct_dependencies.at(owner))
+            if (--incoming.at(dep) == 0) acyclic.push_back(dep);
+    }
+    if (processed != direct_dependencies.size())
+        fail("Cycle in the evaluated source header graph.");
 
     std::set<std::string> exposed{selected_id};
     Strings pending{selected_id};
@@ -134,17 +152,32 @@ std::map<std::string, ScopedPrivateHeaderLeaf> plan_scoped_private_header_leaves
         for (const auto &dep : direct_dependencies.at(owner))
             if (public_links.count({owner, dep}) && exposed.insert(dep).second) pending.push_back(dep);
     }
-    std::map<std::string, ScopedPrivateHeaderLeaf> leaves;
-    for (const auto &[edge, site] : private_links) {
-        const auto &[owner, dep] = edge;
-        if (!exposed.count(owner) || exposed.count(dep) || !direct_dependencies.at(dep).empty())
-            fail("A PRIVATE header leaf must only link from the PUBLIC graph and have no source dependencies: " + dep);
-        if (!leaves[dep].owner_link_sites.emplace(owner, site).second)
-            fail("A PRIVATE header leaf must have an unambiguous direct link from each owner: " + dep);
+    std::map<std::string, ScopedPrivateHeaderNode> private_nodes;
+    // Walk each PRIVATE path once, retaining the exact direct owner's link site.
+    // A hidden target may only link PRIVATE dependencies: PUBLIC propagation
+    // from a private implementation is intentionally outside this proof.
+    pending.assign(exposed.begin(), exposed.end());
+    while (!pending.empty()) {
+        const auto owner = std::move(pending.back());
+        pending.pop_back();
+        for (const auto &dep : direct_dependencies.at(owner)) {
+            const auto edge = std::make_pair(owner, dep);
+            if (public_links.count(edge)) {
+                if (!exposed.count(owner))
+                    fail("A scoped PRIVATE source target cannot propagate a PUBLIC link: " + owner + " -> " + dep);
+                continue;
+            }
+            if (exposed.count(dep))
+                fail("A PRIVATE header dependency cannot also belong to the PUBLIC graph: " + dep);
+            auto [node, inserted] = private_nodes.try_emplace(dep);
+            if (!node->second.owner_link_sites.emplace(owner, private_links.at(edge)).second)
+                fail("A PRIVATE header dependency must have an unambiguous direct link from each owner: " + dep);
+            if (inserted) pending.push_back(dep);
+        }
     }
-    if (direct_dependencies.size() != exposed.size() + leaves.size())
-        fail("The source graph contains targets outside the PUBLIC graph and its private leaves.");
-    return leaves;
+    if (direct_dependencies.size() != exposed.size() + private_nodes.size())
+        fail("The source graph contains targets outside the PUBLIC graph and its scoped PRIVATE dependencies.");
+    return private_nodes;
 }
 
 } // namespace cmake2spm
