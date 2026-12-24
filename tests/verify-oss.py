@@ -1055,7 +1055,7 @@ let package = Package(name: "XmlSmoke",
     print("PASS: generated C++17 package keeps pinned pugixml private for Swift and C++ consumers", flush=True)
 
 
-def verify_shared_private_pugixml_reference(work, upstream, swift_env):
+def verify_shared_private_pugixml_reference(work, upstream, converter, swift_env):
     """Prove that two C++ implementation owners can share one private pugixml target."""
     project = work / "shared-private-pugi-native"
     reference = work / "shared-private-pugi-reference"
@@ -1190,6 +1190,46 @@ let package = Package(name: "XmlSmoke",
             if (tree / "parser" / path).read_bytes() != (upstream / path).read_bytes():
                 raise RuntimeError("Private shared fixture changed upstream pugixml")
     print("PASS: shared private pinned pugixml works in a C++17 reference package", flush=True)
+
+    stage = work / "shared-private-pugi-staged"
+    command = [converter, str(project), "XmlFacade", "--headers", "facade/include",
+               "--export-dependency-headers", "--narrow-target-path"]
+    preview = subprocess.check_output([*command, "--print-manifest"])
+    subprocess.run([*command, "--stage-dir", str(stage)], check=True)
+    generated = (stage / "Package.swift").read_text()
+    private = "SwiftPMPrivateHeaders/PugiLeaf"
+    if ('.linkedLibrary("m")' in generated) != sys.platform.startswith("linux"):
+        raise RuntimeError(f"Generated math library settings differ from CMake:\n{generated}")
+    if (preview != generated.encode() or generated.count('.library(name:') != 1
+            or '.library(name: "XmlFacade"' not in generated
+            or generated.count('name: "PugiLeaf"') != 1
+            or 'cxxLanguageStandard: .cxx17' not in generated
+            or 'cSettings:' in generated or 'cxxSettings:' not in generated
+            or generated.count(f'.headerSearchPath("{private}")') != 3
+            or (stage / "facade" / private).exists()):
+        raise RuntimeError(f"Unexpected shared private pugixml package:\n{generated}")
+    for owner in ("value", "count", "parser"):
+        for header in ("pugixml.hpp", "pugiconfig.hpp"):
+            if (stage / owner / private / header).read_bytes() != (upstream / "src" / header).read_bytes():
+                raise RuntimeError(f"Staged private pugixml header for {owner} differs from upstream")
+    if (stage / "parser/SwiftPMHeaders/PugiLeaf/module.modulemap").read_text() != "module PugiLeaf {}\n":
+        raise RuntimeError("Shared private pugixml headers must not be exported")
+    for path in ("src/pugixml.cpp", "LICENSE.md"):
+        if (stage / "parser" / path).read_bytes() != (upstream / path).read_bytes():
+            raise RuntimeError("Staged private shared fixture changed upstream pugixml")
+    for directory in ("facade", "value", "count", "parser"):
+        shutil.rmtree(stage / directory / "include")
+    (stage / "CMakeLists.txt").unlink()
+    generated_consumer = work / "shared-private-pugi-generated-consumer"
+    write(generated_consumer, "Package.swift", (consumer / "Package.swift").read_text().replace(
+        "../shared-private-pugi-reference", "../shared-private-pugi-staged"))
+    for path in ("Sources/SwiftSmoke/main.swift", "Sources/CppSmoke/main.cpp"):
+        write(generated_consumer, path, (consumer / path).read_text())
+    for mode in ("debug", "release"):
+        for executable in ("SwiftSmoke", "CppSmoke"):
+            subprocess.run(["swift", "run", "--package-path", str(generated_consumer), "-c", mode, executable],
+                           env=swift_env, check=True)
+    print("PASS: generated C++17 package isolates shared private pinned pugixml headers", flush=True)
 
 
 def verify(key):
@@ -1509,7 +1549,7 @@ let package = Package(
             verify_narrow_pugixml_public_link(work, original, converter, args, env)
             verify_narrow_pugixml_public_link(work, original, converter, args, env, standard=20)
             verify_scoped_private_pugixml(work, original, converter, env)
-            verify_shared_private_pugixml_reference(work, original, env)
+            verify_shared_private_pugixml_reference(work, original, converter, env)
         if key == "xxhash":
             verify_scoped_private_xxhash(work, original, converter, env)
         if key == "zziplib-package":
