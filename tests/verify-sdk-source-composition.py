@@ -864,6 +864,142 @@ let package = Package(name: "App",
     print('PASS: generated C package isolates shared PRIVATE leaf headers for Swift and C consumers')
 
 
+def verify_nested_private_c_reference(work):
+    """A private implementation can use another private target without forwarding its headers."""
+    source = work / 'NestedPrivateSource'
+    reference = work / 'NestedPrivateReference'
+    cmake = """cmake_minimum_required(VERSION 4.5)
+project(NestedPrivate LANGUAGES C)
+add_library(Helper STATIC helper/src/Helper.c)
+target_include_directories(Helper PUBLIC helper/include)
+add_library(Detail STATIC detail/src/Detail.c)
+target_include_directories(Detail PUBLIC detail/include)
+target_link_libraries(Detail PRIVATE Helper)
+add_library(Mid STATIC mid/src/Mid.c)
+target_include_directories(Mid PUBLIC mid/include)
+target_link_libraries(Mid PRIVATE Detail)
+add_library(Root STATIC root/src/Root.c)
+target_include_directories(Root PUBLIC root/include)
+target_link_libraries(Root PUBLIC Mid)
+add_executable(Native Native.c)
+target_link_libraries(Native PRIVATE Root)
+"""
+    def guard(*paths):
+        return ''.join(f'#if __has_include(<{path}>)\n#error PRIVATE header escaped: {path}\n#endif\n'
+                       for path in paths)
+
+    headers = {
+        'root': ('root/Root.h', '#pragma once\n#include <mid/Mid.h>\nint root_value(MidInput input);\n'),
+        'mid': ('mid/Mid.h', '#pragma once\ntypedef struct { int value; } MidInput;\nint mid_value(MidInput input);\n'),
+        'detail': ('detail/Detail.h', '#pragma once\nint detail_offset(void);\n'),
+        'helper': ('helper/Helper.h', '#pragma once\nint helper_offset(void);\n'),
+    }
+    detail, helper = 'detail/Detail.h', 'helper/Helper.h'
+    files = {
+        'root/src/Root.c': '#include <root/Root.h>\n' + guard(detail, helper) +
+                           'int root_value(MidInput input) { return mid_value(input); }\n',
+        'mid/src/Mid.c': '#include <mid/Mid.h>\n#include <detail/Detail.h>\n' + guard(helper) +
+                         'int mid_value(MidInput input) { return input.value + detail_offset(); }\n',
+        'detail/src/Detail.c': '#include <detail/Detail.h>\n#include <helper/Helper.h>\n' +
+                               'int detail_offset(void) { return helper_offset() + 1; }\n',
+        'helper/src/Helper.c': '#include <helper/Helper.h>\n' + guard(detail) +
+                               'int helper_offset(void) { return 1; }\n',
+    }
+    client = ('#include <root/Root.h>\n' + guard(detail, helper) +
+              'int main(void) { return root_value((MidInput){40}) != 42; }\n')
+    write(source, 'CMakeLists.txt', cmake)
+    write(source, 'Native.c', client)
+    for path, contents in files.items():
+        write(source, path, contents)
+        write(reference, path, contents)
+    for directory, (path, contents) in headers.items():
+        write(source, f'{directory}/include/{path}', contents)
+        if directory == 'root':
+            write(reference, f'{directory}/public/{path}', contents)
+            write(reference, f'{directory}/public/module.modulemap', 'module Root { header "root/Root.h" export * }\n')
+        elif directory == 'mid':
+            write(reference, f'{directory}/public/{path}', contents)
+            write(reference, f'{directory}/public/module.modulemap', 'module Mid { textual header "mid/Mid.h" }\n')
+        else:
+            write(reference, f'{directory}/public/module.modulemap', f'module {directory.title()} {{}}\n')
+    for owner, dependency in (('mid', 'detail'), ('detail', 'detail'), ('detail', 'helper'), ('helper', 'helper')):
+        path, contents = headers[dependency]
+        write(reference, f'{owner}/private/{path}', contents)
+
+    build = work / 'NestedPrivateBuild'
+    write(build, '.cmake/api/v1/query/codemodel-v2', '')
+    run('cmake', '-S', source, '-B', build, '-G', 'Ninja')
+    run('cmake', '--build', build, '--target', 'Native')
+    run(build / 'Native')
+    reply = build / '.cmake/api/v1/reply'
+    (index_path,) = reply.glob('index-*.json')
+    index = json.loads(index_path.read_text())
+    codemodel = json.loads((reply / index['reply']['codemodel-v2']['jsonFile']).read_text())
+    (configuration,) = codemodel['configurations']
+    targets = {ref['name']: json.loads((reply / ref['jsonFile']).read_text()) for ref in configuration['targets']}
+    expected = {
+        'Root': {'root/include', 'mid/include'},
+        'Native': {'root/include', 'mid/include'},
+        'Mid': {'mid/include', 'detail/include'},
+        'Detail': {'detail/include', 'helper/include'},
+        'Helper': {'helper/include'},
+    }
+    for name, paths in expected.items():
+        (group,) = targets[name]['compileGroups']
+        includes = {Path(inc['path']).relative_to(source).as_posix() for inc in group['includes']}
+        assert includes == paths, (name, includes)
+    fragments = [link['fragment'] for link in targets['Native']['link']['commandFragments']]
+    for archive in ('libRoot.a', 'libMid.a', 'libDetail.a', 'libHelper.a'):
+        assert any(archive in part for part in fragments), fragments
+
+    write(reference, 'Package.swift', """// swift-tools-version: 5.9
+import PackageDescription
+let package = Package(name: "NestedPrivate", products: [
+    .library(name: "Root", targets: ["Root"])
+], targets: [
+    .target(name: "Root", dependencies: ["Mid"], path: "root",
+            sources: ["src/Root.c"], publicHeadersPath: "public"),
+    .target(name: "Mid", dependencies: ["Detail"], path: "mid",
+            sources: ["src/Mid.c"], publicHeadersPath: "public",
+            cSettings: [.headerSearchPath("private")]),
+    .target(name: "Detail", dependencies: ["Helper"], path: "detail",
+            sources: ["src/Detail.c"], publicHeadersPath: "public",
+            cSettings: [.headerSearchPath("private")]),
+    .target(name: "Helper", path: "helper", sources: ["src/Helper.c"],
+            publicHeadersPath: "public", cSettings: [.headerSearchPath("private")])
+])
+""")
+    consumer = work / 'NestedPrivateConsumer'
+    write(consumer, 'Package.swift', """// swift-tools-version: 5.9
+import PackageDescription
+let package = Package(name: "App",
+    dependencies: [.package(name: "Fixture", path: "../NestedPrivateReference")],
+    targets: [
+        .executableTarget(name: "SwiftSmoke", dependencies: [.product(name: "Root", package: "Fixture")]),
+        .executableTarget(name: "CSmoke", dependencies: [.product(name: "Root", package: "Fixture")])
+    ])
+""")
+    write(consumer, 'Sources/SwiftSmoke/main.swift',
+          'import Root\nprecondition(root_value(MidInput(value: 40)) == 42)\n')
+    write(consumer, 'Sources/CSmoke/main.c', client)
+    denied = write(work, 'nested-private-deny/cmake', '#!/bin/sh\nexit 121\n')
+    denied.chmod(0o755)
+    env = {**os.environ, 'PATH': str(denied.parent) + os.pathsep + os.environ['PATH']}
+    for mode in ('debug', 'release'):
+        for executable in ('SwiftSmoke', 'CSmoke'):
+            run('swift', 'run', '--package-path', consumer, '-c', mode, executable, env=env)
+    print('PASS: nested PRIVATE C dependencies work with target-local headers in a reference package')
+
+    converter = Path(__file__).resolve().parents[1] / 'build/cmake2spm'
+    rejected = work / 'NestedPrivateRejected'
+    result = subprocess.run([converter, source, 'Root', '--headers', 'root/include',
+                             '--export-dependency-headers', '--narrow-target-path',
+                             '--stage-dir', rejected], text=True, capture_output=True)
+    assert result.returncode != 0 and 'must only link from the PUBLIC graph and have no source dependencies' in result.stderr, result.stderr
+    assert not rejected.exists() and not (source / 'Package.swift').exists()
+    print('PASS: nested PRIVATE C graph conversion fails closed without staging output')
+
+
 with tempfile.TemporaryDirectory(prefix='cmake2spm-sdk-source-') as d:
     verify(Path(d).resolve())
     verify_direct_public_source(Path(d).resolve())
@@ -872,3 +1008,4 @@ with tempfile.TemporaryDirectory(prefix='cmake2spm-sdk-source-') as d:
     verify_two_private_c_owners(Path(d).resolve())
     verify_cpp20_private_leaf_reference(Path(d).resolve())
     verify_shared_private_c_leaf_reference(Path(d).resolve())
+    verify_nested_private_c_reference(Path(d).resolve())
