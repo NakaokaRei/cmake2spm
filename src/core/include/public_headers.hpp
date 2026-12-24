@@ -12,8 +12,7 @@ namespace cmake2spm {
 using SourceHeaderLinkSites = std::map<std::pair<std::string, std::string>, std::size_t>;
 
 struct ScopedPrivateHeaderLeaf {
-    std::string owner;
-    std::size_t direct_link_site;
+    std::map<std::string, std::size_t> owner_link_sites;
 };
 
 std::map<std::string, ScopedPrivateHeaderLeaf> plan_scoped_private_header_leaves(

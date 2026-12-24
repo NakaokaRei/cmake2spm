@@ -1864,6 +1864,8 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true,
             }
             for (const auto &[id, provenance] : private_leaves) {
                 auto &leaf = converted.at(id);
+                if (primary.cxx && provenance.owner_link_sites.size() > 1)
+                    fail("Shared PRIVATE C++ header leaves are not yet supported: " + leaf.name);
                 if (leaf.cxx != primary.cxx || leaf.dynamic || leaf.executable || !leaf.object_artifacts.empty())
                     fail("A scoped PRIVATE header leaf must be an ordinary local static library in the same language: " +
                          leaf.name);
@@ -2080,7 +2082,7 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true,
                     std::vector<std::string> scoped;
                     if (private_leaves.count(id)) scoped.push_back(id);
                     for (const auto &[leaf, provenance] : private_leaves)
-                        if (provenance.owner == id) scoped.push_back(leaf);
+                        if (provenance.owner_link_sites.count(id)) scoped.push_back(leaf);
                     if (!scoped.empty()) {
                         const auto private_parent = root / *directory / "SwiftPMPrivateHeaders";
                         for (const auto &entry : fs::directory_iterator(private_parent.parent_path()))
