@@ -1392,13 +1392,77 @@ let package = Package(name: "XmlSmoke",
         assert (project / "pugi/include" / header).read_bytes() == (upstream / "src" / header).read_bytes()
         for owner in ("decoder", "pugi"):
             assert (reference / owner / "private" / header).read_bytes() == (upstream / "src" / header).read_bytes()
-    rejected = work / "nested-private-pugi-rejected"
-    result = subprocess.run([str(converter), str(project), "Root", "--headers", "root/include",
-                             "--export-dependency-headers", "--narrow-target-path",
-                             "--stage-dir", str(rejected)], capture_output=True, text=True)
-    assert result.returncode != 0 and "Nested PRIVATE C++ source dependencies are not yet supported" in result.stderr, result.stderr
-    assert not rejected.exists() and not (project / "Package.swift").exists()
     print("PASS: nested PRIVATE pinned pugixml works in a C++20 reference package without exposing headers", flush=True)
+
+    command = [str(converter), str(project), "Root", "--headers", "root/include",
+               "--export-dependency-headers", "--narrow-target-path"]
+    stage = work / "nested-private-pugi-staged"
+    preview = subprocess.check_output([*command, "--print-manifest"])
+    subprocess.run([*command, "--stage-dir", str(stage)], check=True)
+    generated = (stage / "Package.swift").read_text()
+    assert preview == generated.encode() and generated.count('.library(name:') == 1, generated
+    assert '.library(name: "Root"' in generated and 'cxxLanguageStandard: .cxx20' in generated, generated
+    assert 'cSettings:' not in generated and 'cxxSettings:' in generated, generated
+    assert ('.linkedLibrary("m")' in generated) == sys.platform.startswith("linux"), generated
+    for name in ("Root", "Mid", "Decoder", "Pugi"):
+        assert generated.count(f'            name: "{name}",\n') == 1, generated
+    for module in ("Decoder", "Pugi"):
+        assert generated.count(f'.headerSearchPath("SwiftPMPrivateHeaders/{module}")') == 2, generated
+        assert (stage / module.lower() / "SwiftPMHeaders" / module / "module.modulemap").read_text() == f"module {module} {{}}\n"
+    assert not (stage / "root/SwiftPMPrivateHeaders").exists()
+    for owner, expected in (("mid", {"Decoder"}), ("decoder", {"Decoder", "Pugi"}), ("pugi", {"Pugi"})):
+        scoped = stage / owner / "SwiftPMPrivateHeaders"
+        assert {path.name for path in scoped.iterdir()} == expected
+        if "Decoder" in expected:
+            assert (scoped / "Decoder" / decoder).read_bytes() == (project / "decoder/include" / decoder).read_bytes()
+        if "Pugi" in expected:
+            for header in pugi:
+                assert (scoped / "Pugi" / header).read_bytes() == (upstream / "src" / header).read_bytes()
+    for path, contents in sources.items():
+        assert (project / path).read_text() == (stage / path).read_text() == contents
+    for path in ("src/pugixml.cpp", "LICENSE.md"):
+        assert (stage / "pugi" / path).read_bytes() == (upstream / path).read_bytes()
+    for directory in ("root", "mid", "decoder", "pugi"):
+        shutil.rmtree(stage / directory / "include")
+    (stage / "CMakeLists.txt").unlink()
+    assert not (project / "Package.swift").exists()
+
+    generated_consumer = work / "nested-private-pugi-generated-consumer"
+    write(generated_consumer, "Package.swift", (consumer / "Package.swift").read_text().replace(
+        "../nested-private-pugi-reference", "../nested-private-pugi-staged"))
+    for path in ("Sources/SwiftSmoke/main.swift", "Sources/CppSmoke/main.cpp"):
+        write(generated_consumer, path, (consumer / path).read_text())
+    denied = work / "nested-private-pugi-no-cmake" / "cmake"
+    denied.parent.mkdir()
+    denied.write_text("#!/bin/sh\nexit 99\n")
+    denied.chmod(0o755)
+    env = {**swift_env, "PATH": str(denied.parent) + os.pathsep + swift_env["PATH"]}
+    package = json.loads(subprocess.check_output(
+        ["swift", "package", "--package-path", str(stage), "dump-package"], env=env, text=True))
+    graph = {target["name"]: [dep["byName"][0] for dep in target["dependencies"]]
+             for target in package["targets"]}
+    assert graph == {"Root": ["Mid"], "Mid": ["Decoder"], "Decoder": ["Pugi"], "Pugi": []}, graph
+    assert [(product["name"], product["targets"]) for product in package["products"]] == [
+        ("Root", ["Root"])], package["products"]
+    assert not package["dependencies"], package["dependencies"]
+    for mode in ("debug", "release"):
+        for executable in ("SwiftSmoke", "CppSmoke"):
+            subprocess.run(["swift", "run", "--package-path", str(generated_consumer), "-c", mode, executable],
+                           env=env, check=True)
+    for variant, reason in (
+        (cmake + "target_include_directories(Mid PRIVATE pugi/include)\n",
+         "PUBLIC includes from the proven direct CMake link"),
+        (cmake.replace("target_link_libraries(Decoder PRIVATE Pugi)",
+                       "target_link_libraries(Decoder PUBLIC Pugi)"),
+         "with only proven, separately scoped PRIVATE dependencies"),
+    ):
+        write(project, "CMakeLists.txt", variant)
+        rejected = work / "nested-private-pugi-rejected"
+        result = subprocess.run([*command, "--stage-dir", str(rejected)], capture_output=True, text=True)
+        assert result.returncode != 0 and reason in result.stderr, result.stderr
+        assert not rejected.exists() and not (project / "Package.swift").exists()
+    print("PASS: generated C++20 package isolates nested PRIVATE pinned pugixml headers", flush=True)
+
 
 
 def verify(key):

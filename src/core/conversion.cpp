@@ -1864,9 +1864,6 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true,
             }
             for (const auto &[id, provenance] : private_nodes) {
                 auto &node = converted.at(id);
-                // Nested PRIVATE C++ graphs need their own Swift importer proof.
-                if (primary.cxx && !direct_dependencies.at(id).empty())
-                    fail("Nested PRIVATE C++ source dependencies are not yet supported: " + node.name);
                 if (node.cxx != primary.cxx || node.dynamic || node.executable || !node.object_artifacts.empty())
                     fail("A scoped PRIVATE header dependency must be an ordinary local static library in the same language: " +
                          node.name);
