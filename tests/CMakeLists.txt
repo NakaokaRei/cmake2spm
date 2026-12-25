@@ -69,6 +69,7 @@ foreach(case IN ITEMS proven_local_headers unproven_link_site unproven_cpp_defin
          plan_private_leaf plan_shared_private_leaf plan_nested_private_graph plan_deep_private_graph reject_public_private_leaf
          reject_hidden_public_link reject_private_cycle reject_unreachable_private_graph
          shared_private_provenance wrong_shared_private_site
-         nested_private_provenance reject_transitive_private_include)
+         nested_private_provenance reject_transitive_private_include
+         multiple_public_roots reject_private_selected_product reject_missing_public_root reject_second_public_root_site)
     add_test(NAME public_headers.${case} COMMAND cmake2spm_public_header_tests ${case})
 endforeach()

@@ -15,6 +15,24 @@ void validate_narrow_public_header_graph(
     const std::function<Json(const std::string &)> &read_target,
     fs::path (*portable_key)(const fs::path &),
     const std::map<std::string, ScopedPrivateHeaderNode> &private_nodes) {
+    validate_narrow_public_header_graph_for_roots(
+        converted, direct_dependencies, public_source_links, original_public_headers,
+        {selected_id}, public_cxx_standard, root, read_target, portable_key, private_nodes);
+}
+
+void validate_narrow_public_header_graph_for_roots(
+    std::map<std::string, Target> &converted,
+    const std::map<std::string, std::set<std::string>> &direct_dependencies,
+    const SourceHeaderLinkSites &public_source_links,
+    const std::map<std::string, fs::path> &original_public_headers,
+    const std::set<std::string> &selected_ids, const std::string &public_cxx_standard, const fs::path &root,
+    const std::function<Json(const std::string &)> &read_target,
+    fs::path (*portable_key)(const fs::path &),
+    const std::map<std::string, ScopedPrivateHeaderNode> &private_nodes) {
+    if (selected_ids.empty() ||
+        !std::all_of(selected_ids.begin(), selected_ids.end(),
+                     [&](const auto &id) { return converted.count(id) != 0 && !private_nodes.count(id); }))
+        fail("Expected selected PUBLIC roots in the evaluated source graph.");
     const bool narrow_public_cxx = !public_cxx_standard.empty();
     using PublicLinks = std::map<std::string, std::map<std::string, std::size_t>>;
     PublicLinks public_links;
@@ -49,7 +67,14 @@ void validate_narrow_public_header_graph(
             }
         return entry->second;
     };
-    if (closure(selected_id).size() + private_nodes.size() != converted.size())
+    std::set<std::string> exposed;
+    for (const auto &id : selected_ids) {
+        const auto &members = closure(id);
+        exposed.insert(members.begin(), members.end());
+    }
+    if (exposed.size() + private_nodes.size() != converted.size() ||
+        std::any_of(private_nodes.begin(), private_nodes.end(),
+                    [&](const auto &entry) { return exposed.count(entry.first) || !converted.count(entry.first); }))
         fail("--narrow-target-path requires every staged target to have a proven PUBLIC path.");
     // No raw cross-target search paths are emitted. SwiftPM supplies the
     // public header paths from the verified target dependency graph.
@@ -86,12 +111,12 @@ void validate_narrow_public_header_graph(
                 reject_include();
             inherited.erase(site);
         }
-        // Prior to assigning staged public roots, the selected target's
-        // own include used publicHeadersPath; internal roots were flags.
+        // Prior to assigning staged public roots, selected targets'
+        // own includes used publicHeadersPath; internal roots were flags.
         auto owners = closure(id);
         for (const auto &[dependency, site] : scoped_links.at(id)) owners.insert(dependency);
         for (const auto &owner : owners) {
-            if (owner == id && id == selected_id) continue;
+            if (owner == id && selected_ids.count(id)) continue;
             const auto relative = original_public_headers.at(owner).lexically_relative(root);
             const auto setting = ".headerSearchPath(" + swift(relative.generic_string()) + ")";
             if (node.include_settings.erase(setting) != 1 ||
@@ -113,7 +138,16 @@ std::map<std::string, ScopedPrivateHeaderNode> plan_scoped_private_header_nodes(
     const std::map<std::string, std::set<std::string>> &direct_dependencies,
     const SourceHeaderLinkSites &public_links, const SourceHeaderLinkSites &private_links,
     const std::string &selected_id) {
-    if (!direct_dependencies.count(selected_id))
+    return plan_scoped_private_header_nodes_for_roots(direct_dependencies, public_links, private_links, {selected_id});
+}
+
+std::map<std::string, ScopedPrivateHeaderNode> plan_scoped_private_header_nodes_for_roots(
+    const std::map<std::string, std::set<std::string>> &direct_dependencies,
+    const SourceHeaderLinkSites &public_links, const SourceHeaderLinkSites &private_links,
+    const std::set<std::string> &selected_ids) {
+    if (selected_ids.empty() ||
+        !std::all_of(selected_ids.begin(), selected_ids.end(),
+                     [&](const auto &id) { return direct_dependencies.count(id) != 0; }))
         fail("Expected the selected PUBLIC root in the evaluated source graph.");
     std::size_t checked = 0;
     std::map<std::string, std::size_t> incoming;
@@ -144,8 +178,8 @@ std::map<std::string, ScopedPrivateHeaderNode> plan_scoped_private_header_nodes(
     if (processed != direct_dependencies.size())
         fail("Cycle in the evaluated source header graph.");
 
-    std::set<std::string> exposed{selected_id};
-    Strings pending{selected_id};
+    auto exposed = selected_ids;
+    Strings pending(selected_ids.begin(), selected_ids.end());
     while (!pending.empty()) {
         const auto owner = std::move(pending.back());
         pending.pop_back();
