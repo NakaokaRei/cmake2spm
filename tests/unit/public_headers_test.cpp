@@ -227,7 +227,85 @@ void test_nested_private_validation(bool transitive_include) {
                 "Expected validation to remove only the exact per-owner include settings");
 }
 
+void test_multiple_public_roots(const std::string &mode) {
+    std::map<std::string, std::set<std::string>> graph{
+        {"RootA", {"Shared"}}, {"RootB", {"Shared"}}, {"Shared", {"Hidden"}}, {"Hidden", {}}
+    };
+    SourceHeaderLinkSites outward{{{"RootA", "Shared"}, 3}, {{"RootB", "Shared"}, 5}};
+    SourceHeaderLinkSites inward{{{"Shared", "Hidden"}, 7}};
+    std::set<std::string> roots{"RootA", "RootB"};
+    if (mode == "reject_private_selected_product") roots.insert("Hidden");
+    if (mode == "reject_missing_public_root") roots.insert("Missing");
+    const std::string diagnostic = mode == "reject_private_selected_product"
+        ? "cannot also belong to the PUBLIC graph" : mode == "reject_missing_public_root"
+        ? "Expected the selected PUBLIC root" : "";
+    std::map<std::string, ScopedPrivateHeaderNode> plan;
+    try {
+        plan = plan_scoped_private_header_nodes_for_roots(graph, outward, inward, roots);
+    } catch (const std::exception &error) {
+        require(!diagnostic.empty() && std::string(error.what()).find(diagnostic) != std::string::npos,
+                error.what());
+        return;
+    }
+    require(diagnostic.empty(), "Expected unsupported product roots to be rejected");
+    require(plan.size() == 1 &&
+            plan.at("Hidden").owner_link_sites == std::map<std::string, std::size_t>{{"Shared", 7}},
+            "Shared PUBLIC dependency must have exactly one scoped private owner");
+    const fs::path root = fs::absolute("multi-public-header-fixture");
+    const std::map<std::string, fs::path> headers{
+        {"RootA", root / "roota/include"}, {"RootB", root / "rootb/include"},
+        {"Shared", root / "shared/include"}, {"Hidden", root / "hidden/include"}
+    };
+    std::map<std::string, Target> targets;
+    for (const auto &[id, links] : graph) {
+        auto &node = targets[id];
+        node.name = id;
+        node.headers = "placeholder";
+        node.dependencies.assign(links.begin(), links.end());
+    }
+    const auto add_search_path = [&](const std::string &target, const std::string &owner) {
+        auto &node = targets.at(target);
+        const auto relative = headers.at(owner).lexically_relative(root);
+        const auto setting = ".headerSearchPath(" + swift(relative.generic_string()) + ")";
+        node.include_settings.emplace(setting, relative);
+        node.settings.push_back(setting);
+    };
+    add_search_path("RootA", "Shared");
+    add_search_path("RootB", "Shared");
+    add_search_path("Shared", "Shared");
+    add_search_path("Shared", "Hidden");
+    add_search_path("Hidden", "Hidden");
+    const auto read_target = [&](const std::string &name) {
+        auto includes = Json::array({include_at(headers.at(name), 1)});
+        if (name == "RootA") includes.push_back(include_at(headers.at("Shared"), 3));
+        if (name == "RootB") {
+            const std::size_t site = mode == "reject_second_public_root_site" ? 3 : 5;
+            includes.push_back(include_at(headers.at("Shared"), site));
+        }
+        if (name == "Shared") includes.push_back(include_at(headers.at("Hidden"), 7));
+        return Json{{"compileGroups", Json::array({Json{{"language", "C"}, {"includes", includes}}})}};
+    };
+    try {
+        validate_narrow_public_header_graph_for_roots(
+            targets, graph, outward, headers, roots, "", root, read_target, normalize, plan);
+    } catch (const std::exception &error) {
+        require(mode == "reject_second_public_root_site" &&
+                std::string(error.what()).find("PUBLIC includes from the proven direct CMake link: RootB") != std::string::npos,
+                error.what());
+        return;
+    }
+    require(mode != "reject_second_public_root_site", "Expected incorrect provenance on the second root to fail");
+    for (const auto &[id, node] : targets)
+        require(node.headers == headers.at(id) && node.include_settings.empty() && node.settings.empty(),
+                "Expected one header root for every proven target and no raw cross-target include settings");
+}
+
 void run(const std::string &mode) {
+    if (mode == "multiple_public_roots" || mode == "reject_private_selected_product" ||
+        mode == "reject_missing_public_root" || mode == "reject_second_public_root_site") {
+        test_multiple_public_roots(mode);
+        return;
+    }
     if (mode == "plan_deep_private_graph") {
         test_deep_private_plan();
         return;
