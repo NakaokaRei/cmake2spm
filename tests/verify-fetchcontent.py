@@ -1,5 +1,6 @@
 """Convert a parent and pinned CMake-only dependency into one source package."""
 from contextlib import redirect_stderr, redirect_stdout
+from email.utils import parsedate_to_datetime
 from hashlib import sha256
 import io
 import json
@@ -26,8 +27,14 @@ def transient_fixture_download_delay(stderr):
     """Return a bounded retry delay only for a confirmed pinned fixture HTTP error."""
     if not all(marker in stderr for marker in (
             "Each download failed!", "status_code: 22",
-            "cmake2spm: cmake failed",
-            "error: downloading 'https://raw.githubusercontent.com/NakaokaRei/cmake2spm/")):
+            "cmake2spm: cmake failed")):
+        return None
+    failed_urls = re.findall(r"error: downloading '([^']+)' failed", stderr)
+    allowed = {
+        "https://raw.githubusercontent.com/NakaokaRei/cmake2spm/78a34812b9871d1975038b848811c007245dde96/tests/fixtures/nested-fetchcontent/mid.tar.gz",
+        "https://raw.githubusercontent.com/NakaokaRei/cmake2spm/8d77d578f016c544caa9cf20d6169b311dc30654/tests/fixtures/nested-fetchcontent/twin.tar.gz",
+    }
+    if not failed_urls or any(url not in allowed for url in failed_urls):
         return None
     if re.search(r"(?i)hash mismatch|hash verification failed|checksum mismatch", stderr):
         return None
@@ -40,7 +47,24 @@ def transient_fixture_download_delay(stderr):
     if any(not value.strip().isdigit() for value in headers):
         return None
     delay = max([45, *(int(value.strip()) for value in headers)])
-    return delay if delay <= 120 else None
+    if delay > 120:
+        return None
+    # Repeated 503s from the pinned archive endpoint carried a five-minute
+    # Expires header. Allow the advertised lifetime to elapse before the one
+    # retry. This is a bounded best effort, not a guarantee of recovery.
+    if set(errors) == {"503"}:
+        dates = re.findall(r"(?im)^\s*date:[ \t]*(\S[^\r\n]*)$", stderr)
+        expiries = re.findall(r"(?im)^\s*expires:[ \t]*(\S[^\r\n]*)$", stderr)
+        if len(dates) == len(expiries) == 1:
+            try:
+                issued = parsedate_to_datetime(dates[0].strip())
+                expires = parsedate_to_datetime(expiries[0].strip())
+                lifetime = (expires - issued).total_seconds()
+            except (TypeError, ValueError, OverflowError):
+                lifetime = 0
+            if 0 < lifetime <= 300:
+                delay = max(delay, int(lifetime) + 5)
+    return delay
 
 
 def run_pinned_stage(command, source, output, original, *, runner=subprocess.run, sleep=time.sleep):
@@ -71,7 +95,7 @@ def verify_pinned_stage_retry(work):
     original = snapshot(source)
     cmd = ["fixture", "--stage-dir", str(output)]
     failure = ("Each download failed!\n"
-               "error: downloading 'https://raw.githubusercontent.com/NakaokaRei/cmake2spm/pinned/mid.tar.gz' failed\n"
+               "error: downloading 'https://raw.githubusercontent.com/NakaokaRei/cmake2spm/78a34812b9871d1975038b848811c007245dde96/tests/fixtures/nested-fetchcontent/mid.tar.gz' failed\n"
                "status_code: 22\n"
                "  retry-after: 60\n"
                "  The requested URL returned error: 503\n"
@@ -105,14 +129,30 @@ def verify_pinned_stage_retry(work):
 
     exercise(failure, second_success=True, expected_delays=(60,))
     exercise(failure, expected_delays=(60,))
-    exercise(failure.replace("503", "429").replace("retry-after: 60", "retry-after: 0"),
+    cached_failure = (failure + "  date: Fri, 25 Dec 2026 13:59:48 GMT\n"
+                      "  expires: Fri, 25 Dec 2026 14:04:48 GMT\n")
+    exercise(cached_failure, second_success=True, expected_delays=(305,))
+    exercise(cached_failure, expected_delays=(305,))
+    exercise(cached_failure.replace("14:04:48", "14:59:48"),
+             second_success=True, expected_delays=(60,))
+    exercise(cached_failure.replace("error: 503", "error: 429"), second_success=True, expected_delays=(60,))
+    exercise(cached_failure.replace("Fri, 25 Dec 2026 14:04:48 GMT", "invalid"),
+             second_success=True, expected_delays=(60,))
+    exercise(cached_failure.replace("retry-after: 60", "retry-after: 3600"))
+    exercise(failure.replace("error: 503", "error: 429").replace("retry-after: 60", "retry-after: 0"),
              second_success=True, expected_delays=(45,))
     exercise(failure.replace("retry-after: 60\n", ""), second_success=True, expected_delays=(45,))
-    exercise(failure.replace("503", "404"))
+    exercise(failure.replace("error: 503", "error: 404"))
     exercise(failure.replace("retry-after: 60", "retry-after: 3600"))
     exercise(failure.replace("retry-after: 60", "retry-after: Wed, 21 Oct 2026 07:28:00 GMT"))
     exercise(failure + "hash verification failed\n")
     exercise(failure.replace("raw.githubusercontent.com/NakaokaRei/cmake2spm", "example.com"))
+    exercise(failure.replace("78a34812b9871d1975038b848811c007245dde96", "master"))
+    exercise(failure.replace("mid.tar.gz", "unrelated.tar.gz"))
+    exercise(failure.replace("78a34812b9871d1975038b848811c007245dde96/tests/fixtures/nested-fetchcontent/mid.tar.gz",
+                             "8d77d578f016c544caa9cf20d6169b311dc30654/tests/fixtures/nested-fetchcontent/twin.tar.gz"),
+             second_success=True, expected_delays=(60,))
+    exercise(failure + "error: downloading 'https://example.com/archive.tar.gz' failed\n")
     exercise("unsupported CMake target\n")
     exercise(failure, mutate=output.mkdir)
     exercise(failure, mutate=lambda: fixture.write_text("changed\n"))

@@ -13,14 +13,14 @@ jobs:
   compatibility:
     name: SwiftPM (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    # The full Apple fixture suite can exceed 30 minutes on slower runners.
+    # Keep the full Apple suite and the bounded HTTPS retry within job timeouts.
     timeout-minutes: ${{ matrix.timeout_minutes }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: ubuntu-24.04
-            timeout_minutes: 20
+            timeout_minutes: 30
           - os: macos-26
             timeout_minutes: 45
     steps:
