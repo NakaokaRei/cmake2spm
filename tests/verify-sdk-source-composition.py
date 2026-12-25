@@ -1045,6 +1045,61 @@ let package = Package(name: "App",
     print('PASS: generated C package isolates nested PRIVATE headers from Swift and C consumers')
 
 
+def verify_shared_dependency_as_product(work, reference, consumer, env):
+    """An already shared PUBLIC dependency may also become an importable product."""
+    exported = work / 'MultiPublicIncludingShared'
+    shutil.copytree(reference, exported, ignore=shutil.ignore_patterns('.build', '.swiftpm', 'Package.resolved'))
+    manifest = (exported / 'Package.swift').read_text()
+    assert manifest.count('.library(name: "RootB", targets: ["RootB"])') == 1
+    manifest = manifest.replace('.library(name: "RootB", targets: ["RootB"])',
+        '.library(name: "RootB", targets: ["RootB"]),\n    .library(name: "Shared", targets: ["Shared"])')
+    write(exported, 'Package.swift', manifest)
+    # Reuse exactly one public header and one module, rather than copying
+    # SharedInput into every root and creating distinct Clang types.
+    write(exported, 'shared/public/_cmake2spm_umbrella.h', '#pragma once\n#include "shared/Input.h"\n')
+    write(exported, 'shared/public/module.modulemap',
+          'module Shared {\n  textual header "shared/Input.h"\n  header "_cmake2spm_umbrella.h"\n  export *\n}\n')
+    app = work / 'MultiPublicIncludingSharedConsumer'
+    write(app, 'Package.swift', """// swift-tools-version: 5.9
+import PackageDescription
+let package = Package(name: "Smoke",
+    dependencies: [.package(name: "Fixture", path: "../MultiPublicIncludingShared")],
+    targets: [
+        .executableTarget(name: "SwiftSmoke", dependencies: [
+            .product(name: "RootA", package: "Fixture"), .product(name: "RootB", package: "Fixture"),
+            .product(name: "Shared", package: "Fixture")]),
+        .executableTarget(name: "SwiftSharedOnly", dependencies: [.product(name: "Shared", package: "Fixture")]),
+        .executableTarget(name: "SwiftRootOnly", dependencies: [.product(name: "RootA", package: "Fixture")]),
+        .executableTarget(name: "CSmoke", dependencies: [
+            .product(name: "RootA", package: "Fixture"), .product(name: "RootB", package: "Fixture"),
+            .product(name: "Shared", package: "Fixture")])
+    ])
+""")
+    write(app, 'Sources/SwiftSmoke/main.swift',
+          'import Shared\nimport RootA\nimport RootB\nlet input = SharedInput(value: 40)\n'
+          'precondition(shared_value(input) == 42 && a_value(input) == 42 && b_value(input) == 43)\n')
+    write(app, 'Sources/SwiftSharedOnly/main.swift',
+          'import Shared\nprecondition(shared_value(SharedInput(value: 40)) == 42)\n')
+    write(app, 'Sources/SwiftRootOnly/main.swift',
+          'import RootA\nprecondition(a_value(SharedInput(value: 40)) == 42)\n')
+    native = (consumer / 'Sources/CSmoke/main.c').read_text()
+    assert 'int main(void)' in native and 'shared_value(input)' not in native
+    native = '#include <shared/Input.h>\n' + native.replace(
+        'return a_value(input)', 'return shared_value(input) != 42 || a_value(input)')
+    write(app, 'Sources/CSmoke/main.c', native)
+    package = json.loads(run('swift', 'package', '--package-path', exported, 'dump-package', env=env))
+    graph = {node['name']: [dep['byName'][0] for dep in node['dependencies']] for node in package['targets']}
+    assert graph == {'RootA': ['Shared'], 'RootB': ['Shared'], 'Shared': ['Hidden'], 'Hidden': []}, graph
+    assert [(product['name'], product['targets']) for product in package['products']] == [
+        ('RootA', ['RootA']), ('RootB', ['RootB']), ('Shared', ['Shared'])], package['products']
+    assert not (exported / 'roota/private').exists() and not (exported / 'rootb/private').exists()
+    assert (exported / 'hidden/public/module.modulemap').read_text() == 'module Hidden {}\n'
+    for mode in ('debug', 'release'):
+        for executable in ('SwiftSmoke', 'SwiftSharedOnly', 'SwiftRootOnly', 'CSmoke'):
+            run('swift', 'run', '--package-path', app, '-c', mode, executable, env=env)
+    print('PASS: a shared PUBLIC C dependency is also importable as a separate product in a reference package')
+
+
 def verify_multiple_public_products_reference(work):
     """Two public products share one dependency with implementation-only headers."""
     source = work / 'MultiPublicSource'
@@ -1169,6 +1224,7 @@ let package = Package(name: "Smoke",
         for executable in ('SwiftSmoke', 'CSmoke'):
             run('swift', 'run', '--package-path', consumer, '-c', mode, executable, env=env)
     print('PASS: two public C products share a public dependency and preserve private headers in a reference package')
+    verify_shared_dependency_as_product(work, reference, consumer, env)
 
     converter = Path(__file__).resolve().parents[1] / 'build/cmake2spm'
     options = ['--export-dependency-headers', '--narrow-target-path']
