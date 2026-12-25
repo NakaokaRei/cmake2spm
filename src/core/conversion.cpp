@@ -1771,15 +1771,14 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true,
     std::map<fs::path, fs::path> private_copies;
     std::set<fs::path> private_parents;
     if (o.export_dependency_headers) {
-        if (o.multiple_products && primary.cxx)
-            fail("Multiple-product PUBLIC header export currently requires local C source libraries.");
         Strings pending(public_roots.begin(), public_roots.end());
         std::set<fs::path> roots;
         for (const auto &id : public_roots) {
             const auto &node = converted.at(id);
-            if (node.dynamic || node.executable || !node.object_artifacts.empty() ||
-                (o.multiple_products && node.cxx))
+            if (node.dynamic || node.executable || !node.object_artifacts.empty())
                 fail("--export-dependency-headers requires a local static library.");
+            if (o.multiple_products && node.cxx != primary.cxx)
+                fail("Multiple-product PUBLIC header export requires all selected libraries to use the same language.");
             if (o.multiple_products && within(auxiliary, node.headers))
                 fail("Each selected PUBLIC product must declare its own public include directory: " + node.name);
             roots.insert(node.headers);

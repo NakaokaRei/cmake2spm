@@ -708,6 +708,112 @@ precondition(alt_xml_root_value("<root") == -1)
 
 
 
+def verify_two_public_pugixml_products(work, project, converter, options, env):
+    """Reuse the pinned pugixml PUBLIC fixture with a second selected root."""
+    (project / "counter/include").mkdir(parents=True)
+    (project / "counter/src").mkdir()
+    cmake = project / "CMakeLists.txt"
+    cmake.write_text(cmake.read_text() + """
+add_library(XmlCounter STATIC counter/src/XmlCounter.cpp)
+target_include_directories(XmlCounter PUBLIC counter/include)
+target_link_libraries(XmlCounter PUBLIC PugiParser)
+""")
+    (project / "counter/include/XmlCounter.hpp").write_text("""#pragma once
+#include <pugixml.hpp>
+namespace xmlcounter {
+int count_entries(const pugi::xml_document &doc);
+int parse_count(const char *xml);
+}
+""")
+    (project / "counter/src/XmlCounter.cpp").write_text("""#include "XmlCounter.hpp"
+namespace xmlcounter {
+int count_entries(const pugi::xml_document &doc) {
+    int count = 0;
+    for (const auto &entry : doc.child("root").children("entry")) {
+        (void)entry;
+        ++count;
+    }
+    return count;
+}
+int parse_count(const char *xml) {
+    pugi::xml_document doc;
+    if (!doc.load_string(xml)) return -1;
+    return count_entries(doc);
+}
+}
+""")
+    stage = work / "pugi-two-public-cxx17-package"
+    command = [converter, str(project), "XmlReader", "XmlCounter",
+               "--export-dependency-headers", "--narrow-target-path",
+               *options, "-DCMAKE_CXX_STANDARD=17"]
+    preview = subprocess.check_output([*command, "--print-manifest"], text=True)
+    subprocess.run([*command, "--stage-dir", str(stage)], check=True)
+    manifest = (stage / "Package.swift").read_text()
+    if (preview != manifest or manifest.count(".library(name:") != 2
+            or 'cxxLanguageStandard: .cxx17' not in manifest
+            or '.library(name: "PugiParser"' in manifest
+            or manifest.count('name: "PugiParser"') != 1):
+        raise RuntimeError(f"Unexpected public multi-product C++17 manifest:\n{manifest}")
+    for directory, target, paths in (
+        ("reader", "XmlReader", ("XmlReader.hpp",)),
+        ("counter", "XmlCounter", ("XmlCounter.hpp",)),
+        ("parser", "PugiParser", ("pugixml.hpp", "pugiconfig.hpp")),
+    ):
+        headers = stage / directory / "SwiftPMHeaders" / target
+        if "requires cplusplus" not in (headers / "module.modulemap").read_text():
+            raise RuntimeError(f"Missing C++ module requirement for {target}")
+        for path in paths:
+            if (headers / path).read_bytes() != (project / directory / "include" / path).read_bytes():
+                raise RuntimeError(f"Unexpected modified C++ public header: {path}")
+        shutil.rmtree(stage / directory / "include")
+    (stage / "CMakeLists.txt").unlink()
+    app = work / "pugi-two-public-cxx17-consumer"
+    (app / "Sources/SwiftSmoke").mkdir(parents=True)
+    (app / "Sources/CppSmoke").mkdir(parents=True)
+    (app / "Package.swift").write_text("""// swift-tools-version: 5.9
+import PackageDescription
+let package = Package(name: "Consumer",
+    dependencies: [.package(name: "Fixture", path: "../pugi-two-public-cxx17-package")],
+    targets: [
+        .executableTarget(name: "SwiftSmoke", dependencies: [
+            .product(name: "XmlReader", package: "Fixture"),
+            .product(name: "XmlCounter", package: "Fixture")
+        ], swiftSettings: [.interoperabilityMode(.Cxx)]),
+        .executableTarget(name: "CppSmoke", dependencies: [
+            .product(name: "XmlReader", package: "Fixture"),
+            .product(name: "XmlCounter", package: "Fixture")
+        ])
+    ], cxxLanguageStandard: .cxx17)
+""")
+    (app / "Sources/SwiftSmoke/main.swift").write_text('''import XmlReader
+import XmlCounter
+precondition(xmlsdk.parse_value("<root>42</root>") == 42)
+precondition(xmlcounter.parse_count("<root><entry/><entry/></root>") == 2)
+precondition(xmlsdk.parse_value("<root") == -1 && xmlcounter.parse_count("<root") == -1)
+''')
+    (app / "Sources/CppSmoke/main.cpp").write_text("""#include <XmlReader.hpp>
+#include <XmlCounter.hpp>
+int main() {
+    pugi::xml_document doc;
+    if (!doc.load_string("<root>42<entry/><entry/></root>")) return 1;
+    if (xmlsdk::root_value(doc) != 42 || xmlcounter::count_entries(doc) != 2) return 2;
+    return 0;
+}
+""")
+    package = json.loads(subprocess.check_output(
+        ["swift", "package", "--package-path", str(stage), "dump-package"], text=True, env=env))
+    graph = {node["name"]: [dep["byName"][0] for dep in node["dependencies"]] for node in package["targets"]}
+    if graph != {"XmlReader": ["PugiParser"], "XmlCounter": ["PugiParser"], "PugiParser": []}:
+        raise RuntimeError(f"Unexpected shared pugixml dependency graph: {graph}")
+    if {p["name"] for p in package["products"]} != {"XmlReader", "XmlCounter"}:
+        raise RuntimeError(f"Unexpected selected C++17 products: {package['products']}")
+    for mode in ("debug", "release"):
+        for name in ("SwiftSmoke", "CppSmoke"):
+            subprocess.run(["swift", "run", "--package-path", str(app), "-c", mode, name],
+                           env=env, check=True)
+    print("PASS: Swift and C++ consumers use two public C++17 products sharing real pugixml", flush=True)
+
+
 def verify_narrow_pugixml_public_link(work, original, converter, args, env, standard=17):
     stem = f"pugi-public-cxx{standard}"
     project = work / f"{stem}-project"
@@ -848,6 +954,7 @@ precondition(xmlsdk.parse_value("<root") == -1)
             raise RuntimeError(f"Expected safe rejection of {name}:\n{p.stdout}\n{p.stderr}")
     if standard == 17:
         print("PASS: Swift and C++ consumers use real pugixml through narrowed PUBLIC C++ headers", flush=True)
+        verify_two_public_pugixml_products(work, project, converter, options, env)
     else:
         print("PASS: Swift and C++ consumers use C++20 public headers through real pugixml", flush=True)
 

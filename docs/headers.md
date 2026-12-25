@@ -126,9 +126,8 @@ XCFramework slice.
 
 Use `--narrow-target-path` with `--export-dependency-headers` when explicitly
 selected static libraries link a graph of local static libraries through
-`PUBLIC` links. Use C throughout the graph for multiple selected products.
-For one selected product, use C throughout or the same explicit ISO C++17 or C++20
-standard for every C++ target. Dependencies can have multiple levels and be shared by several
+`PUBLIC` links. For one or more selected products, use C throughout the graph
+or the same explicit ISO C++17 or C++20 standard for every C++ target. Dependencies can have multiple levels and be shared by several
 parents. CMake must report each dependency include root through a verified
 direct link to the owner or to an intermediate dependency. Each target needs
 its own non-overlapping directory below the package root. Extra include paths
@@ -147,7 +146,7 @@ once as a target and `Root` remains the only product. Each target gets its own s
 `SwiftPMHeaders/` directory below its target path. This changes where SwiftPM
 looks for sources and headers; it does not remove files from the staging copy.
 
-For two or more C products, omit target-specific header flags so the converter
+For two or more products, omit target-specific header flags so the converter
 can infer each selected library's public include directory.
 
 ```sh
@@ -163,8 +162,8 @@ products and contains one target each for `Shared` and `Hidden`. Only
 consumer can use both products together without exposing the PRIVATE header.
 Each selected product needs a distinct existing public include directory.
 This mode does not yet accept implicit all-product selection, a selected
-product that is also another selected product's dependency, or multiple
-selected C++ products.
+product that is also another selected product's dependency, or mixed C and C++
+products.
 
 For a C++17 graph, give each CMake target an explicit ISO C++17 language
 mode (for example, set `CMAKE_CXX_STANDARD 17`,
