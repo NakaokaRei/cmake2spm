@@ -124,8 +124,8 @@ XCFramework slice.
 
 ### Narrow target paths with public static dependencies
 
-Use `--narrow-target-path` with `--export-dependency-headers` when explicitly
-selected static libraries link a graph of local static libraries through
+Use `--narrow-target-path` with `--export-dependency-headers` when selected
+or automatically discovered static libraries link a graph of local static libraries through
 `PUBLIC` links. For one or more selected products, use C throughout the graph
 or the same explicit ISO C++17 or C++20 standard for every C++ target. Dependencies can have multiple levels and be shared by several
 parents. CMake must report each dependency include root through a verified
@@ -172,8 +172,19 @@ swift build --package-path ./SDKPackage
 
 `Shared` appears once in `targets` and is available both as a dependency and
 as a product. Consumers can depend on `Shared` without either root product.
-A selected product reached through a PRIVATE edge is still rejected, as are
-implicit all-product selection and mixed C and C++ products.
+Omit the target names to discover the project-owned static library products
+and infer their public header directories:
+
+```sh
+cmake2spm ./sdk --export-dependency-headers --narrow-target-path \
+  --stage-dir ./SDKPackage
+swift build --package-path ./SDKPackage
+```
+
+This mode includes independent libraries as well as shared PUBLIC dependencies.
+It rejects a discovered executable or shared library, a selected product reached
+through a PRIVATE edge, and mixed C and C++ products. Use CMake options or an
+explicit product subset to exclude unsupported targets; nothing is silently dropped.
 
 For a C++17 graph, give each CMake target an explicit ISO C++17 language
 mode (for example, set `CMAKE_CXX_STANDARD 17`,

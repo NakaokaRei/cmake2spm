@@ -84,6 +84,9 @@ Debug and Release after the original include directories are removed.
 Synthetic C and ISO C++20 fixtures also select the shared PUBLIC dependency
 as a third product; independent consumers exercise all three products, the
 shared product alone, and one root alone in both build configurations.
+Automatic selection is also tested with a four-product C graph and a pinned
+pugixml C++17 graph publishing the parser and both dependent products. Swift
+and native-language consumers verify the generated packages in Debug and Release.
 
 The nested FetchContent HTTPS fixture retries one confirmed transient HTTP
 429, 502, 503, or 504 failure for a pinned repository archive when the source
