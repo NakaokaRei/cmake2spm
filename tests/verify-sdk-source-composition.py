@@ -1045,6 +1045,138 @@ let package = Package(name: "App",
     print('PASS: generated C package isolates nested PRIVATE headers from Swift and C consumers')
 
 
+def verify_multiple_public_products_reference(work):
+    """Two public products share one dependency with implementation-only headers."""
+    source = work / 'MultiPublicSource'
+    reference = work / 'MultiPublicReference'
+    cmake = """cmake_minimum_required(VERSION 4.5)
+project(MultiPublic LANGUAGES C)
+add_library(Hidden STATIC hidden/src/Hidden.c)
+target_include_directories(Hidden PUBLIC hidden/include)
+add_library(Shared STATIC shared/src/Shared.c)
+target_include_directories(Shared PUBLIC shared/include)
+target_link_libraries(Shared PRIVATE Hidden)
+add_library(RootA STATIC roota/src/RootA.c)
+target_include_directories(RootA PUBLIC roota/include)
+target_link_libraries(RootA PUBLIC Shared)
+add_library(RootB STATIC rootb/src/RootB.c)
+target_include_directories(RootB PUBLIC rootb/include)
+target_link_libraries(RootB PUBLIC Shared)
+add_executable(Native Native.c)
+target_link_libraries(Native PRIVATE RootA RootB)
+"""
+    hidden = 'hidden/Hidden.h'
+    guard = '#if __has_include(<hidden/Hidden.h>)\n#error PRIVATE header escaped\n#endif\n'
+    headers = {
+        'roota': ('RootA', 'roota/RootA.h', '#pragma once\n#include <shared/Input.h>\nint a_value(SharedInput input);\n'),
+        'rootb': ('RootB', 'rootb/RootB.h', '#pragma once\n#include <shared/Input.h>\nint b_value(SharedInput input);\n'),
+        'shared': ('Shared', 'shared/Input.h', '#pragma once\ntypedef struct SharedInput { int value; } SharedInput;\nint shared_value(SharedInput input);\n'),
+        'hidden': ('Hidden', hidden, '#pragma once\nint hidden_offset(void);\n'),
+    }
+    files = {
+        'roota/src/RootA.c': '#include <roota/RootA.h>\n' + guard +
+                            'int a_value(SharedInput input) { return shared_value(input); }\n',
+        'rootb/src/RootB.c': '#include <rootb/RootB.h>\n' + guard +
+                            'int b_value(SharedInput input) { return shared_value(input) + 1; }\n',
+        'shared/src/Shared.c': '#include <shared/Input.h>\n#include <hidden/Hidden.h>\n'
+                               'int shared_value(SharedInput input) { return input.value + hidden_offset(); }\n',
+        'hidden/src/Hidden.c': '#include <hidden/Hidden.h>\nint hidden_offset(void) { return 2; }\n',
+    }
+    client = ('#include <roota/RootA.h>\n#include <rootb/RootB.h>\n' + guard +
+              'int main(void) { SharedInput input = {40}; return a_value(input) != 42 || b_value(input) != 43; }\n')
+    write(source, 'CMakeLists.txt', cmake)
+    write(source, 'Native.c', client)
+    for path, contents in files.items():
+        write(source, path, contents)
+        write(reference, path, contents)
+    for directory, (name, path, contents) in headers.items():
+        write(source, f'{directory}/include/{path}', contents)
+        if directory == 'hidden':
+            write(reference, f'{directory}/public/module.modulemap', 'module Hidden {}\n')
+            for owner in ('shared', 'hidden'):
+                write(reference, f'{owner}/private/{path}', contents)
+        else:
+            write(reference, f'{directory}/public/{path}', contents)
+            declaration = f'textual header "{path}"' if directory == 'shared' else f'header "{path}" export *'
+            write(reference, f'{directory}/public/module.modulemap', f'module {name} {{ {declaration} }}\n')
+    write(reference, 'Package.swift', """// swift-tools-version: 5.9
+import PackageDescription
+let package = Package(name: "MultiPublic", products: [
+    .library(name: "RootA", targets: ["RootA"]),
+    .library(name: "RootB", targets: ["RootB"])
+], targets: [
+    .target(name: "RootA", dependencies: ["Shared"], path: "roota",
+            sources: ["src/RootA.c"], publicHeadersPath: "public"),
+    .target(name: "RootB", dependencies: ["Shared"], path: "rootb",
+            sources: ["src/RootB.c"], publicHeadersPath: "public"),
+    .target(name: "Shared", dependencies: ["Hidden"], path: "shared",
+            sources: ["src/Shared.c"], publicHeadersPath: "public",
+            cSettings: [.headerSearchPath("private")]),
+    .target(name: "Hidden", path: "hidden", sources: ["src/Hidden.c"],
+            publicHeadersPath: "public", cSettings: [.headerSearchPath("private")])
+])
+""")
+    consumer = work / 'MultiPublicConsumer'
+    write(consumer, 'Package.swift', """// swift-tools-version: 5.9
+import PackageDescription
+let package = Package(name: "Smoke",
+    dependencies: [.package(name: "Fixture", path: "../MultiPublicReference")],
+    targets: [
+        .executableTarget(name: "SwiftSmoke", dependencies: [
+            .product(name: "RootA", package: "Fixture"), .product(name: "RootB", package: "Fixture")]),
+        .executableTarget(name: "CSmoke", dependencies: [
+            .product(name: "RootA", package: "Fixture"), .product(name: "RootB", package: "Fixture")])
+    ])
+""")
+    write(consumer, 'Sources/SwiftSmoke/main.swift',
+          'import RootA\nimport RootB\nlet input = SharedInput(value: 40)\n'
+          'precondition(a_value(input) == 42 && b_value(input) == 43)\n')
+    write(consumer, 'Sources/CSmoke/main.c', client)
+    build = work / 'MultiPublicBuild'
+    write(build, '.cmake/api/v1/query/codemodel-v2', '')
+    run('cmake', '-S', source, '-B', build, '-G', 'Ninja')
+    run('cmake', '--build', build, '--target', 'Native')
+    run(build / 'Native')
+    reply = build / '.cmake/api/v1/reply'
+    (index_path,) = reply.glob('index-*.json')
+    index = json.loads(index_path.read_text())
+    codemodel = json.loads((reply / index['reply']['codemodel-v2']['jsonFile']).read_text())
+    (configuration,) = codemodel['configurations']
+    targets = {ref['name']: json.loads((reply / ref['jsonFile']).read_text()) for ref in configuration['targets']}
+    expected = {
+        'RootA': {'roota/include', 'shared/include'},
+        'RootB': {'rootb/include', 'shared/include'},
+        'Shared': {'shared/include', 'hidden/include'},
+        'Hidden': {'hidden/include'},
+        'Native': {'roota/include', 'rootb/include', 'shared/include'},
+    }
+    for name, paths in expected.items():
+        (group,) = targets[name]['compileGroups']
+        includes = {Path(inc['path']).relative_to(source).as_posix() for inc in group['includes']}
+        assert includes == paths, (name, includes)
+    fragments = [link['fragment'] for link in targets['Native']['link']['commandFragments']]
+    for archive in ('libRootA.a', 'libRootB.a', 'libShared.a', 'libHidden.a'):
+        assert any(archive in fragment for fragment in fragments), fragments
+    denied = write(work, 'multi-public-deny/cmake', '#!/bin/sh\nexit 121\n')
+    denied.chmod(0o755)
+    env = {**os.environ, 'PATH': str(denied.parent) + os.pathsep + os.environ['PATH']}
+    package = json.loads(run('swift', 'package', '--package-path', reference, 'dump-package', env=env))
+    graph = {node['name']: [dep['byName'][0] for dep in node['dependencies']] for node in package['targets']}
+    assert graph == {'RootA': ['Shared'], 'RootB': ['Shared'], 'Shared': ['Hidden'], 'Hidden': []}, graph
+    assert [(product['name'], product['targets']) for product in package['products']] == [
+        ('RootA', ['RootA']), ('RootB', ['RootB'])], package['products']
+    for mode in ('debug', 'release'):
+        for executable in ('SwiftSmoke', 'CSmoke'):
+            run('swift', 'run', '--package-path', consumer, '-c', mode, executable, env=env)
+    converter = Path(__file__).resolve().parents[1] / 'build/cmake2spm'
+    rejected = work / 'MultiPublicRejected'
+    result = subprocess.run([converter, source, 'RootA', 'RootB', '--export-dependency-headers',
+                             '--narrow-target-path', '--stage-dir', rejected], capture_output=True, text=True)
+    assert result.returncode != 0 and 'Multiple-product conversion infers each library' in result.stderr, result.stderr
+    assert not rejected.exists() and not (source / 'Package.swift').exists()
+    print('PASS: two public C products share a public dependency and preserve private headers in a reference package')
+
+
 with tempfile.TemporaryDirectory(prefix='cmake2spm-sdk-source-') as d:
     verify(Path(d).resolve())
     verify_direct_public_source(Path(d).resolve())
@@ -1054,3 +1186,4 @@ with tempfile.TemporaryDirectory(prefix='cmake2spm-sdk-source-') as d:
     verify_cpp20_private_leaf_reference(Path(d).resolve())
     verify_shared_private_c_leaf_reference(Path(d).resolve())
     verify_nested_private_c_reference(Path(d).resolve())
+    verify_multiple_public_products_reference(Path(d).resolve())
