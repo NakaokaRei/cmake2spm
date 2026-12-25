@@ -1,12 +1,17 @@
 """Convert a parent and pinned CMake-only dependency into one source package."""
+from contextlib import redirect_stderr, redirect_stdout
 from hashlib import sha256
+import io
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
+import time
 import urllib.request
 
 URL = "https://codeload.github.com/DaveGamble/cJSON/tar.gz/refs/tags/v1.7.19"
@@ -15,6 +20,104 @@ DIGEST = "7fa616e3046edfa7a28a32d5f9eacfd23f92900fe1f8ccd988c1662f30454562"
 
 def snapshot(root):
     return {path.relative_to(root): path.read_bytes() for path in root.rglob("*") if path.is_file()}
+
+
+def transient_fixture_download_delay(stderr):
+    """Return a bounded retry delay only for a confirmed pinned fixture HTTP error."""
+    if not all(marker in stderr for marker in (
+            "Each download failed!", "status_code: 22",
+            "cmake2spm: cmake failed",
+            "error: downloading 'https://raw.githubusercontent.com/NakaokaRei/cmake2spm/")):
+        return None
+    if re.search(r"(?i)hash mismatch|hash verification failed|checksum mismatch", stderr):
+        return None
+    errors = re.findall(r"The requested URL returned error:\s*(\d{3})", stderr)
+    if not errors or any(code not in {"429", "502", "503", "504"} for code in errors):
+        return None
+    # Do not retry before the server allows it, or wait beyond a bounded
+    # integration-test retry window. An HTTP-date Retry-After is left alone.
+    headers = re.findall(r"(?im)^\s*retry-after:\s*(\S[^\r\n]*)$", stderr)
+    if any(not value.strip().isdigit() for value in headers):
+        return None
+    delay = max([45, *(int(value.strip()) for value in headers)])
+    return delay if delay <= 120 else None
+
+
+def run_pinned_stage(command, source, output, original, *, runner=subprocess.run, sleep=time.sleep):
+    """Retry a positive nested HTTPS fixture once; never change pins or accept failure."""
+    assert not output.exists() and not output.is_symlink() and snapshot(source) == original
+    for attempt in range(2):
+        result = runner(command, capture_output=True, text=True, timeout=150)
+        print(result.stdout, end="", flush=True)
+        print(result.stderr, end="", file=sys.stderr, flush=True)
+        if result.returncode == 0:
+            return
+        delay = transient_fixture_download_delay(result.stderr)
+        if (attempt != 0 or delay is None or output.exists() or output.is_symlink()
+                or snapshot(source) != original):
+            result.check_returncode()
+        print(f"Retrying pinned HTTPS fixture after {delay} seconds", flush=True)
+        sleep(delay)
+
+
+def verify_pinned_stage_retry(work):
+    """Local controlled failures prove exact URL/status, retry cap, and clean-state checks."""
+    work.mkdir()
+    source = work / "source"
+    source.mkdir()
+    fixture = source / "CMakeLists.txt"
+    fixture.write_text("original\n")
+    output = work / "stage"
+    original = snapshot(source)
+    cmd = ["fixture", "--stage-dir", str(output)]
+    failure = ("Each download failed!\n"
+               "error: downloading 'https://raw.githubusercontent.com/NakaokaRei/cmake2spm/pinned/mid.tar.gz' failed\n"
+               "status_code: 22\n"
+               "  retry-after: 60\n"
+               "  The requested URL returned error: 503\n"
+               "cmake2spm: cmake failed\n")
+
+    def exercise(log, *, second_success=False, expected_delays=(), mutate=None):
+        calls, delays = [], []
+        def runner(command, **options):
+            assert command == cmd and options == dict(capture_output=True, text=True, timeout=150)
+            calls.append(command)
+            if len(calls) == 1 and mutate is not None:
+                mutate()
+            success = second_success and len(calls) == 2
+            return subprocess.CompletedProcess(command, 0 if success else 1, "", "" if success else log)
+        stdout, stderr = io.StringIO(), io.StringIO()
+        try:
+            # Controlled failures should not appear as actual download errors in CI logs.
+            with redirect_stdout(stdout), redirect_stderr(stderr):
+                run_pinned_stage(cmd, source, output, original, runner=runner, sleep=delays.append)
+        except subprocess.CalledProcessError:
+            assert not second_success or len(calls) == 1
+        else:
+            assert second_success and len(calls) == 2
+        assert delays == list(expected_delays), delays
+        assert len(calls) == 1 + len(delays), calls
+        assert stdout.getvalue().count("Retrying pinned HTTPS fixture") == len(delays)
+        assert log in stderr.getvalue()
+        if output.exists():
+            output.rmdir()
+        fixture.write_text("original\n")
+
+    exercise(failure, second_success=True, expected_delays=(60,))
+    exercise(failure, expected_delays=(60,))
+    exercise(failure.replace("503", "429").replace("retry-after: 60", "retry-after: 0"),
+             second_success=True, expected_delays=(45,))
+    exercise(failure.replace("retry-after: 60\n", ""), second_success=True, expected_delays=(45,))
+    exercise(failure.replace("503", "404"))
+    exercise(failure.replace("retry-after: 60", "retry-after: 3600"))
+    exercise(failure.replace("retry-after: 60", "retry-after: Wed, 21 Oct 2026 07:28:00 GMT"))
+    exercise(failure + "hash verification failed\n")
+    exercise(failure.replace("raw.githubusercontent.com/NakaokaRei/cmake2spm", "example.com"))
+    exercise("unsupported CMake target\n")
+    exercise(failure, mutate=output.mkdir)
+    exercise(failure, mutate=lambda: fixture.write_text("changed\n"))
+    print("PASS: pinned HTTPS fixture retries only bounded transient download failures", flush=True)
+
 
 
 def block_cmake(work):
@@ -475,7 +578,7 @@ FetchContent_MakeAvailable(mid twin brotli_vendor)""").replace(
     archives = {"mid", "leaf"}
     if shared:
         archives.update({"twin", "brotli_vendor"})
-    subprocess.run([*command, "--stage-dir", str(staged)], check=True, timeout=150)
+    run_pinned_stage([*command, "--stage-dir", str(staged)], parent, staged, original)
     sources = staged / "SwiftPMFetchContent"
     if (snapshot(parent) != original or
             {path.name for path in sources.iterdir()} != archives or
@@ -813,6 +916,7 @@ precondition(text == "original\n")
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="cmake2spm-fetch-") as scratch:
+        verify_pinned_stage_retry(Path(scratch) / "retry")
         verify(Path(scratch) / "c")
         verify_cxx(Path(scratch) / "cxx")
         verify_cxx(Path(scratch) / "dual", dual=True)
