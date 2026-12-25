@@ -72,6 +72,19 @@ parser and pugixml. It runs separate Swift consumers for each SwiftPM product,
 then runs a single Swift executable that imports both modules. Both checks run
 in Debug and Release on the two CI hosts after removing the staged CMake files.
 
+Additional pugixml fixtures check a shared PRIVATE C++17 dependency and a
+C++20 graph where a PUBLIC dependency uses two levels of PRIVATE static
+libraries. The generated packages are consumed by independent Swift and C++
+clients in Debug and Release without CMake or the original include roots;
+implementation-only headers must not become visible to the public consumer.
+The synthetic C fixtures also cover shared and nested PRIVATE dependencies.
+
+The nested FetchContent HTTPS fixture retries one confirmed transient HTTP
+429, 502, 503, or 504 failure for a pinned repository archive when the source
+and staging state are unchanged. The retry is bounded, preserves archive
+checksums, and does not suppress failures. Controlled tests check the retry
+conditions without making network requests.
+
 `python3 tests/verify-multiple-products.py` exercises both explicit selection
 and automatic discovery. It checks that a common dependency occurs once,
 compares preview and staged manifests, and builds a separate Swift client
