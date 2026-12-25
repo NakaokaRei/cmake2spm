@@ -124,9 +124,10 @@ XCFramework slice.
 
 ### Narrow target paths with public static dependencies
 
-Use `--narrow-target-path` with `--export-dependency-headers` when one named
-static library links a graph of local static libraries through `PUBLIC` links.
-Use C throughout the graph, or use the same explicit ISO C++17 or C++20
+Use `--narrow-target-path` with `--export-dependency-headers` when explicitly
+selected static libraries link a graph of local static libraries through
+`PUBLIC` links. Use C throughout the graph for multiple selected products.
+For one selected product, use C throughout or the same explicit ISO C++17 or C++20
 standard for every C++ target. Dependencies can have multiple levels and be shared by several
 parents. CMake must report each dependency include root through a verified
 direct link to the owner or to an intermediate dependency. Each target needs
@@ -145,6 +146,25 @@ If `Root` links `Left` and `Right`, and both link `Leaf`, `Leaf` is emitted
 once as a target and `Root` remains the only product. Each target gets its own staged
 `SwiftPMHeaders/` directory below its target path. This changes where SwiftPM
 looks for sources and headers; it does not remove files from the staging copy.
+
+For two or more C products, omit target-specific header flags so the converter
+can infer each selected library's public include directory.
+
+```sh
+cmake2spm ./sdk RootA RootB --export-dependency-headers \
+  --narrow-target-path --stage-dir ./SDKPackage
+swift build --package-path ./SDKPackage
+```
+
+If `RootA` and `RootB` both link `Shared` publicly and `Shared` links
+`Hidden` privately, the manifest publishes `RootA` and `RootB` as separate
+products and contains one target each for `Shared` and `Hidden`. Only
+`Shared` and `Hidden` receive the scoped PRIVATE header copies. The
+consumer can use both products together without exposing the PRIVATE header.
+Each selected product needs a distinct existing public include directory.
+This mode does not yet accept implicit all-product selection, a selected
+product that is also another selected product's dependency, or multiple
+selected C++ products.
 
 For a C++17 graph, give each CMake target an explicit ISO C++17 language
 mode (for example, set `CMAKE_CXX_STANDARD 17`,

@@ -51,6 +51,14 @@ targets in this layout or specify conflicting C/C++ dialects at the package
 level. Select a subset when the CMake project builds several variants from
 the same source files.
 
+For two or more explicitly selected C static libraries with shared PUBLIC
+dependencies, use `--export-dependency-headers --narrow-target-path` together
+with inferred public header directories. See
+[the supported PUBLIC dependency graphs](headers.md#narrow-target-paths-with-public-static-dependencies)
+for the additional constraints. This opt-in mode does not yet support
+implicit all-product selection, multiple C++ products or a selected product
+that is itself a dependency of a selected product.
+
 ### Cyclic static-library dependencies
 
 CMake can link a cycle among static libraries by letting the linker search
