@@ -1817,8 +1817,10 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true,
                     !public_source_links.emplace(std::make_pair(caller_id, id),
                                                  link.at("backtrace").get<std::size_t>()).second)
                     fail("--narrow-target-path requires an unambiguous direct PUBLIC link.");
-                if (public_roots.count(id))
-                    fail("A selected PUBLIC product cannot also be a source dependency of another selected product.");
+                // A selected dependency is already a public root, with its own validated
+                // include directory and a pending visit. Retain the proven edge above
+                // without copying its headers or accounting for its target twice.
+                if (public_roots.count(id)) continue;
                 if (!public_dependency_headers.insert(id).second) continue;
                 const auto info = read_reply(reply_file(reply, entries.at(id)));
                 const auto include = read_public_include(info, root, build_root);
@@ -1832,7 +1834,7 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true,
                 pending.push_back(id);
             }
         }
-        if (public_dependency_headers.empty())
+        if (public_dependency_headers.empty() && public_source_links.empty())
             fail("No direct PUBLIC CMake link with publishable dependency headers was found.");
         auto public_targets = public_dependency_headers;
         public_targets.insert(public_roots.begin(), public_roots.end());

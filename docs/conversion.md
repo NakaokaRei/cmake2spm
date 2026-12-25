@@ -55,10 +55,11 @@ For two or more explicitly selected static libraries with shared PUBLIC
 dependencies, use `--export-dependency-headers --narrow-target-path` together
 with inferred public header directories. See
 [the supported PUBLIC dependency graphs](headers.md#narrow-target-paths-with-public-static-dependencies)
-for the additional constraints. This opt-in mode does not yet support
-implicit all-product selection or a selected product that is itself a
-dependency of another selected product. Use C throughout the graph, or
-one explicit ISO C++17 or C++20 standard throughout.
+for the additional constraints. A dependency reached through verified PUBLIC
+links may also be selected as its own product; it appears once in `targets`.
+Selected products reached through PRIVATE edges and implicit all-product
+selection remain unsupported in this opt-in mode. Use C throughout the graph,
+or one explicit ISO C++17 or C++20 standard throughout.
 
 ### Cyclic static-library dependencies
 

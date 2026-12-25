@@ -81,6 +81,9 @@ The synthetic C fixtures also cover shared and nested PRIVATE dependencies.
 A separate pinned pugixml v1.15 fixture converts two C++17 products sharing
 one parser target. Independent Swift and C++ consumers use both products in
 Debug and Release after the original include directories are removed.
+Synthetic C and ISO C++20 fixtures also select the shared PUBLIC dependency
+as a third product; independent consumers exercise all three products, the
+shared product alone, and one root alone in both build configurations.
 
 The nested FetchContent HTTPS fixture retries one confirmed transient HTTP
 429, 502, 503, or 504 failure for a pinned repository archive when the source

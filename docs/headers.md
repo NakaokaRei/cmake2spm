@@ -161,9 +161,19 @@ products and contains one target each for `Shared` and `Hidden`. Only
 `Shared` and `Hidden` receive the scoped PRIVATE header copies. The
 consumer can use both products together without exposing the PRIVATE header.
 Each selected product needs a distinct existing public include directory.
-This mode does not yet accept implicit all-product selection, a selected
-product that is also another selected product's dependency, or mixed C and C++
-products.
+A shared dependency reached through verified PUBLIC links can itself be
+selected as a third product:
+
+```sh
+cmake2spm ./sdk RootA RootB Shared --export-dependency-headers \
+  --narrow-target-path --stage-dir ./SDKPackage
+swift build --package-path ./SDKPackage
+```
+
+`Shared` appears once in `targets` and is available both as a dependency and
+as a product. Consumers can depend on `Shared` without either root product.
+A selected product reached through a PRIVATE edge is still rejected, as are
+implicit all-product selection and mixed C and C++ products.
 
 For a C++17 graph, give each CMake target an explicit ISO C++17 language
 mode (for example, set `CMAKE_CXX_STANDARD 17`,
