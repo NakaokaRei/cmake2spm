@@ -1182,6 +1182,57 @@ def verify_generated_shared_product(work, source, converter, options, headers, e
         shared_header.write_text(original_shared)
 
 
+def verify_automatic_public_c_products(work, source, converter, options, env):
+    """Discover all static products, including a standalone library."""
+    project = work / 'AutomaticPublicCSource'
+    shutil.copytree(source, project)
+    cmake = (project / 'CMakeLists.txt').read_text()
+    cmake = cmake[:cmake.index('add_executable(Native ')]
+    cmake = cmake.replace('add_library(Hidden STATIC hidden/src/Hidden.c)\n'
+                          'target_include_directories(Hidden PUBLIC hidden/include)\n', '')
+    cmake = cmake.replace('target_link_libraries(Shared PRIVATE Hidden)\n', '')
+    cmake += 'add_library(Side STATIC side/src/Side.c)\ntarget_include_directories(Side PUBLIC side/include)\n'
+    write(project, 'CMakeLists.txt', cmake)
+    shutil.rmtree(project / 'hidden')
+    write(project, 'shared/src/Shared.c',
+          '#include <shared/Input.h>\nint shared_value(SharedInput input) { return input.value + 2; }\n')
+    write(project, 'side/include/side/Side.h', '#pragma once\nint side_value(void);\n')
+    write(project, 'side/src/Side.c', '#include <side/Side.h>\nint side_value(void) { return 7; }\n')
+    stage = work / 'AutomaticPublicCStage'
+    command = [converter, project, *options]
+    preview = run(*command, '--print-manifest')
+    assert preview == run(converter, project, 'Side', 'RootB', 'Shared', 'RootA', *options, '--print-manifest')
+    run(*command, '--stage-dir', stage)
+    manifest = (stage / 'Package.swift').read_text()
+    assert manifest == preview and manifest.count('.library(name:') == 4, manifest
+    for directory, target in (('roota', 'RootA'), ('rootb', 'RootB'), ('shared', 'Shared'), ('side', 'Side')):
+        assert (stage / directory / 'SwiftPMHeaders' / target / '_cmake2spm_umbrella.h').is_file()
+        shutil.rmtree(stage / directory / 'include')
+    (stage / 'CMakeLists.txt').unlink()
+    graph = json.loads(run('swift', 'package', '--package-path', stage, 'dump-package', env=env))
+    assert {n['name']: [d['byName'][0] for d in n['dependencies']] for n in graph['targets']} == {
+        'RootA': ['Shared'], 'RootB': ['Shared'], 'Shared': [], 'Side': []}
+    assert {p['name'] for p in graph['products']} == {'RootA', 'RootB', 'Shared', 'Side'}
+    app = work / 'AutomaticPublicCConsumer'
+    dependencies = ', '.join('.product(name: "' + name + '", package: "Fixture")'
+                             for name in ('RootA', 'RootB', 'Shared', 'Side'))
+    write(app, 'Package.swift', '// swift-tools-version: 5.9\nimport PackageDescription\n'
+          'let package = Package(name: "Smoke", dependencies: [.package(name: "Fixture", path: "../AutomaticPublicCStage")],\n'
+          f'targets: [.executableTarget(name: "SwiftSmoke", dependencies: [{dependencies}]), '
+          f'.executableTarget(name: "CSmoke", dependencies: [{dependencies}])])\n')
+    write(app, 'Sources/SwiftSmoke/main.swift', 'import Shared\nimport RootA\nimport RootB\nimport Side\n'
+          'let input = SharedInput(value: 40)\n'
+          'precondition(a_value(input) == 42 && b_value(input) == 43 && shared_value(input) == 42 && side_value() == 7)\n')
+    write(app, 'Sources/CSmoke/main.c', '#include <roota/RootA.h>\n#include <rootb/RootB.h>\n'
+          '#include <shared/Input.h>\n#include <side/Side.h>\n'
+          'int main(void) { SharedInput input = {40}; return a_value(input) != 42 || b_value(input) != 43 '
+          '|| shared_value(input) != 42 || side_value() != 7; }\n')
+    for mode in ('debug', 'release'):
+        for exe in ('SwiftSmoke', 'CSmoke'):
+            run('swift', 'run', '--package-path', app, '-c', mode, exe, env=env)
+    print('PASS: automatically selected C products include a shared PUBLIC dependency and an independent library')
+
+
 def verify_multiple_public_products_reference(work):
     """Two public products share one dependency with implementation-only headers."""
     source = work / 'MultiPublicSource'
@@ -1357,7 +1408,8 @@ let package = Package(name: "Smoke",
     for targets, flags, cmake_variant, reason in (
         (['RootA', 'RootB'], ['--export-dependency-headers'], cmake,
          'Multiple-product conversion infers each library'),
-        ([], options, cmake, 'Multiple-product conversion infers each library'),
+        ([], options, cmake, 'Automatic PUBLIC header export requires only local static library products'),
+        ([], options, cmake[:cmake.index('add_executable(Native ')], 'only proven direct PUBLIC links'),
         (['RootA', 'RootB', 'Hidden'], options, cmake, 'only proven direct PUBLIC links'),
         (['RootA', 'RootB'], options, cmake + 'target_include_directories(RootB PRIVATE hidden/include)\n',
          'PUBLIC includes from the proven direct CMake link'),
@@ -1370,6 +1422,7 @@ let package = Package(name: "Smoke",
     write(source, 'CMakeLists.txt', cmake)
     print('PASS: generated C products share one PUBLIC dependency and isolate its PRIVATE headers')
     verify_generated_shared_product(work, source, converter, options, headers, env)
+    verify_automatic_public_c_products(work, source, converter, options, env)
 
 
 def verify_multiple_public_cpp20_products_reference(work):
@@ -1556,7 +1609,8 @@ let package = Package(name: "Smoke",
     for targets, flags, cmake_variant, reason in (
         (['RootA', 'RootB'], ['--export-dependency-headers'], cmake,
          'Multiple-product conversion infers each library'),
-        ([], options, cmake, 'Multiple-product conversion infers each library'),
+        ([], options, cmake, 'Automatic PUBLIC header export requires only local static library products'),
+        ([], options, cmake[:cmake.index('add_executable(Native ')], 'only proven direct PUBLIC links'),
         (['RootA', 'RootB', 'Hidden'], options, cmake, 'only proven direct PUBLIC links'),
         (['RootA', 'RootB'], options, cmake + 'target_include_directories(RootB PRIVATE hidden/include)\n',
          'PUBLIC includes from the proven direct CMake link'),

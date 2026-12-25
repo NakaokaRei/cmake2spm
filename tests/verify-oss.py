@@ -708,6 +708,76 @@ precondition(alt_xml_root_value("<root") == -1)
 
 
 
+def verify_auto_public_pugixml_products(work, project, converter, options, env):
+    """Discover all three source products without naming any target."""
+    stage = work / "pugi-auto-public-cxx17-package"
+    flags = ["--export-dependency-headers", "--narrow-target-path", *options,
+             "-DCMAKE_CXX_STANDARD=17"]
+    command = [converter, str(project), *flags]
+    preview = subprocess.check_output([*command, "--print-manifest"], text=True)
+    explicit = subprocess.check_output([converter, str(project), "XmlReader", "PugiParser", "XmlCounter",
+                                        *flags, "--print-manifest"], text=True)
+    subprocess.run([*command, "--stage-dir", str(stage)], check=True)
+    manifest = (stage / "Package.swift").read_text()
+    if not (manifest == preview == explicit and manifest.count(".library(name:") == 3
+            and manifest.count('name: "PugiParser"') == 2
+            and "cxxLanguageStandard: .cxx17" in manifest):
+        raise RuntimeError(f"Unexpected automatic PUBLIC manifest:\n{manifest}")
+    for directory, name in (("reader", "XmlReader"), ("counter", "XmlCounter"), ("parser", "PugiParser")):
+        headers = stage / directory / "SwiftPMHeaders" / name
+        if not (headers / "_cmake2spm_umbrella.h").is_file():
+            raise RuntimeError(f"Missing automatically selected product umbrella: {name}")
+        shutil.rmtree(stage / directory / "include")
+    (stage / "CMakeLists.txt").unlink()
+    graph = json.loads(subprocess.check_output(
+        ["swift", "package", "--package-path", str(stage), "dump-package"], text=True, env=env))
+    if {p["name"] for p in graph["products"]} != {"PugiParser", "XmlReader", "XmlCounter"}:
+        raise RuntimeError(f"Automatic selection lost a product: {graph['products']}")
+    if {n["name"]: [d["byName"][0] for d in n["dependencies"]] for n in graph["targets"]} != {
+            "PugiParser": [], "XmlReader": ["PugiParser"], "XmlCounter": ["PugiParser"]}:
+        raise RuntimeError(f"Automatic selection duplicated a target: {graph['targets']}")
+    app = work / "pugi-auto-public-cxx17-consumer"
+    (app / "Sources/SwiftSmoke").mkdir(parents=True)
+    (app / "Sources/CppSmoke").mkdir(parents=True)
+    (app / "Package.swift").write_text("""// swift-tools-version: 5.9
+import PackageDescription
+let package = Package(name: "Consumer",
+    dependencies: [.package(name: "Fixture", path: "../pugi-auto-public-cxx17-package")],
+    targets: [
+        .executableTarget(name: "SwiftSmoke", dependencies: [
+            .product(name: "XmlReader", package: "Fixture"),
+            .product(name: "XmlCounter", package: "Fixture"),
+            .product(name: "PugiParser", package: "Fixture")
+        ], swiftSettings: [.interoperabilityMode(.Cxx)]),
+        .executableTarget(name: "CppSmoke", dependencies: [
+            .product(name: "XmlReader", package: "Fixture"),
+            .product(name: "XmlCounter", package: "Fixture"),
+            .product(name: "PugiParser", package: "Fixture")
+        ])
+    ], cxxLanguageStandard: .cxx17)
+""")
+    (app / "Sources/SwiftSmoke/main.swift").write_text('''import PugiParser
+import XmlReader
+import XmlCounter
+precondition(xmlsdk.parse_value("<root>42</root>") == 42)
+precondition(xmlcounter.parse_count("<root><entry/><entry/></root>") == 2)
+''')
+    (app / "Sources/CppSmoke/main.cpp").write_text('''#include <pugixml.hpp>
+#include <XmlReader.hpp>
+#include <XmlCounter.hpp>
+int main() {
+    pugi::xml_document doc;
+    if (!doc.load_string("<root>42<entry/><entry/></root>")) return 1;
+    return xmlsdk::root_value(doc) != 42 || xmlcounter::count_entries(doc) != 2;
+}
+''')
+    for mode in ("debug", "release"):
+        for name in ("SwiftSmoke", "CppSmoke"):
+            subprocess.run(["swift", "run", "--package-path", str(app), "-c", mode, name],
+                           env=env, check=True)
+    print("PASS: automatic target discovery publishes real pugixml and both C++17 dependents", flush=True)
+
+
 def verify_two_public_pugixml_products(work, project, converter, options, env):
     """Reuse the pinned pugixml PUBLIC fixture with a second selected root."""
     (project / "counter/include").mkdir(parents=True)
@@ -812,6 +882,7 @@ int main() {
             subprocess.run(["swift", "run", "--package-path", str(app), "-c", mode, name],
                            env=env, check=True)
     print("PASS: Swift and C++ consumers use two public C++17 products sharing real pugixml", flush=True)
+    verify_auto_public_pugixml_products(work, project, converter, options, env)
 
 
 def verify_narrow_pugixml_public_link(work, original, converter, args, env, standard=17):

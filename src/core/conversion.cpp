@@ -363,7 +363,12 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true,
             if (!selected_products.insert(found->second).second) fail("Duplicate CMake target selection: " + name);
         }
         if (o.product_targets.empty())
-            for (const auto &[name, id] : available_products) selected_products.insert(id);
+            for (const auto &[name, id] : available_products) {
+                if (o.export_dependency_headers &&
+                    read_reply(reply_file(reply, entries.at(id))).at("type") != "STATIC_LIBRARY")
+                    fail("Automatic PUBLIC header export requires only local static library products. Select target names explicitly or disable this CMake target: " + name);
+                selected_products.insert(id);
+            }
         if (selected_products.empty()) fail("No project-owned CMake libraries or executables found.");
         for (const auto &project : configuration.at("projects"))
             if (!project.contains("parentIndex")) {

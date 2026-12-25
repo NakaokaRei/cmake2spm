@@ -51,15 +51,16 @@ targets in this layout or specify conflicting C/C++ dialects at the package
 level. Select a subset when the CMake project builds several variants from
 the same source files.
 
-For two or more explicitly selected static libraries with shared PUBLIC
-dependencies, use `--export-dependency-headers --narrow-target-path` together
+For static libraries with shared PUBLIC dependencies, use `--export-dependency-headers --narrow-target-path` together
 with inferred public header directories. See
 [the supported PUBLIC dependency graphs](headers.md#narrow-target-paths-with-public-static-dependencies)
 for the additional constraints. A dependency reached through verified PUBLIC
 links may also be selected as its own product; it appears once in `targets`.
-Selected products reached through PRIVATE edges and implicit all-product
-selection remain unsupported in this opt-in mode. Use C throughout the graph,
-or one explicit ISO C++17 or C++20 standard throughout.
+Omit target names to discover all eligible project-owned static library
+products, including shared PUBLIC dependencies and independent libraries.
+This opt-in mode rejects selected products reached through PRIVATE edges,
+executables and shared libraries instead of silently omitting them. Use C
+throughout the graph, or one explicit ISO C++17 or C++20 standard throughout.
 
 ### Cyclic static-library dependencies
 
