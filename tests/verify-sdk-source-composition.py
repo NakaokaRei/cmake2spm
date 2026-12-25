@@ -1100,6 +1100,88 @@ let package = Package(name: "Smoke",
     print('PASS: a shared PUBLIC C dependency is also importable as a separate product in a reference package')
 
 
+def verify_generated_shared_product(work, source, converter, options, headers, env, cxx=False):
+    """Generate three products while compiling their shared implementation once."""
+    suffix = 'Cpp20' if cxx else 'C'
+    package = work / ('GeneratedSharedProduct' + suffix)
+    extension = 'hpp' if cxx else 'h'
+    shared_header = source / 'shared/include' / headers['shared'][1]
+    original_shared = shared_header.read_text()
+    if cxx:
+        # A standalone Swift import need not construct a C++ aggregate directly.
+        shared_header.write_text(original_shared + '\ninline SharedInput make_shared_input() { return {40}; }\n')
+    command = [converter, source, 'RootA', 'RootB', 'Shared', *options]
+    try:
+        preview = run(*command, '--print-manifest')
+        assert preview == run(converter, source, 'Shared', 'RootB', 'RootA', *options, '--print-manifest')
+        run(*command, '--stage-dir', package)
+        manifest = (package / 'Package.swift').read_text()
+        assert manifest == preview and manifest.count('.library(name:') == 3, manifest
+        assert manifest.count('name: "Shared"') == 2, manifest  # one product and one target
+        assert manifest.count('.headerSearchPath("SwiftPMPrivateHeaders/Hidden")') == 2, manifest
+        for directory, (name, path, contents) in headers.items():
+            if directory == 'hidden':
+                for owner in ('shared', 'hidden'):
+                    assert (package / owner / 'SwiftPMPrivateHeaders/Hidden' / path).read_text() == contents
+                assert (package / 'hidden/SwiftPMHeaders/Hidden/module.modulemap').read_text() == 'module Hidden {}\n'
+            else:
+                staged = package / directory / 'SwiftPMHeaders' / name
+                assert (staged / path).read_bytes() == (source / directory / 'include' / path).read_bytes()
+                module = (staged / 'module.modulemap').read_text()
+                assert f'textual header "{path}"' in module and 'header "_cmake2spm_umbrella.h"' in module, module
+                assert ('requires cplusplus' in module) == cxx, module
+                assert f'#include "{path}"' in (staged / '_cmake2spm_umbrella.h').read_text()
+            shutil.rmtree(package / directory / 'include')
+        assert not (package / 'roota/SwiftPMPrivateHeaders').exists()
+        assert not (package / 'rootb/SwiftPMPrivateHeaders').exists()
+        (package / 'CMakeLists.txt').unlink()
+        config = json.loads(run('swift', 'package', '--package-path', package, 'dump-package', env=env))
+        graph = {node['name']: [dep['byName'][0] for dep in node['dependencies']] for node in config['targets']}
+        assert graph == {'RootA': ['Shared'], 'RootB': ['Shared'], 'Shared': ['Hidden'], 'Hidden': []}, graph
+        assert [(product['name'], product['targets']) for product in config['products']] == [
+            ('RootA', ['RootA']), ('RootB', ['RootB']), ('Shared', ['Shared'])], config['products']
+        if cxx:
+            assert 'cxxLanguageStandard: .cxx20' in manifest
+        # Build separately rather than letting other product imports leak across clients.
+        input_expr = 'make_shared_input()' if cxx else 'SharedInput(value: 40)'
+        cases = {
+            'all': (['RootA', 'RootB', 'Shared'], 'import RootA\nimport RootB\nimport Shared\n'
+                f'let input = {input_expr}\nprecondition(a_value(input) == 42 && b_value(input) == 43 && shared_value(input) == 42)\n'),
+            'shared': (['Shared'], 'import Shared\n'
+                f'precondition(shared_value({input_expr}) == 42)\n'),
+            'root': (['RootA'], 'import RootA\n'
+                f'precondition(a_value({"make_input()" if cxx else input_expr}) == 42)\n'),
+        }
+        for name, (products, swift) in cases.items():
+            app = work / ('GeneratedSharedProductConsumer' + suffix + name)
+            deps = ', '.join(f'.product(name: "{p}", package: "Fixture")' for p in products)
+            setting = ', swiftSettings: [.interoperabilityMode(.Cxx)]' if cxx else ''
+            standard = ', cxxLanguageStandard: .cxx20' if cxx else ''
+            write(app, 'Package.swift', '// swift-tools-version: 5.9\nimport PackageDescription\n'
+                f'let package = Package(name: "Smoke", dependencies: [.package(name: "Fixture", path: "../{package.name}")],\n'
+                f'targets: [.executableTarget(name: "SwiftSmoke", dependencies: [{deps}]{setting}), '
+                f'.executableTarget(name: "NativeSmoke", dependencies: [{deps}])]{standard})\n')
+            write(app, 'Sources/SwiftSmoke/main.swift', swift)
+            if name == 'all':
+                includes = f'#include <roota/RootA.{extension}>\n#include <rootb/RootB.{extension}>\n#include <shared/Input.{extension}>\n'
+                expr = 'SharedInput input = {40}; return a_value(input) != 42 || b_value(input) != 43 || shared_value(input) != 42;'
+            elif name == 'shared':
+                includes = f'#include <shared/Input.{extension}>\n'
+                expr = 'SharedInput input = {40}; return shared_value(input) != 42;'
+            else:
+                includes = f'#include <roota/RootA.{extension}>\n'
+                expr = 'SharedInput input = {40}; return a_value(input) != 42;'
+            native = includes + f'#if __has_include(<hidden/Hidden.{extension}>)\n#error PRIVATE header escaped\n#endif\n' + (
+                'int main() { ' if cxx else 'int main(void) { ') + expr + ' }\n'
+            write(app, 'Sources/NativeSmoke/main.' + ('cpp' if cxx else 'c'), native)
+            for mode in ('debug', 'release'):
+                for exe in ('SwiftSmoke', 'NativeSmoke'):
+                    run('swift', 'run', '--package-path', app, '-c', mode, exe, env=env)
+        print(f'PASS: generated {suffix} shared PUBLIC dependency is independently usable as a third product')
+    finally:
+        shared_header.write_text(original_shared)
+
+
 def verify_multiple_public_products_reference(work):
     """Two public products share one dependency with implementation-only headers."""
     source = work / 'MultiPublicSource'
@@ -1276,8 +1358,6 @@ let package = Package(name: "Smoke",
         (['RootA', 'RootB'], ['--export-dependency-headers'], cmake,
          'Multiple-product conversion infers each library'),
         ([], options, cmake, 'Multiple-product conversion infers each library'),
-        (['RootA', 'RootB', 'Shared'], options, cmake,
-         'A selected PUBLIC product cannot also be a source dependency'),
         (['RootA', 'RootB', 'Hidden'], options, cmake, 'only proven direct PUBLIC links'),
         (['RootA', 'RootB'], options, cmake + 'target_include_directories(RootB PRIVATE hidden/include)\n',
          'PUBLIC includes from the proven direct CMake link'),
@@ -1289,6 +1369,7 @@ let package = Package(name: "Smoke",
         assert not rejected.exists() and not (source / 'Package.swift').exists()
     write(source, 'CMakeLists.txt', cmake)
     print('PASS: generated C products share one PUBLIC dependency and isolate its PRIVATE headers')
+    verify_generated_shared_product(work, source, converter, options, headers, env)
 
 
 def verify_multiple_public_cpp20_products_reference(work):
@@ -1476,8 +1557,6 @@ let package = Package(name: "Smoke",
         (['RootA', 'RootB'], ['--export-dependency-headers'], cmake,
          'Multiple-product conversion infers each library'),
         ([], options, cmake, 'Multiple-product conversion infers each library'),
-        (['RootA', 'RootB', 'Shared'], options, cmake,
-         'A selected PUBLIC product cannot also be a source dependency'),
         (['RootA', 'RootB', 'Hidden'], options, cmake, 'only proven direct PUBLIC links'),
         (['RootA', 'RootB'], options, cmake + 'target_include_directories(RootB PRIVATE hidden/include)\n',
          'PUBLIC includes from the proven direct CMake link'),
@@ -1493,6 +1572,7 @@ let package = Package(name: "Smoke",
         assert not rejected.exists() and not (source / 'Package.swift').exists()
     write(source, 'CMakeLists.txt', cmake)
     print('PASS: generated C++20 products share one PUBLIC dependency and isolate its PRIVATE headers')
+    verify_generated_shared_product(work, source, converter, options, headers, env, cxx=True)
 
 
 with tempfile.TemporaryDirectory(prefix='cmake2spm-sdk-source-') as d:
