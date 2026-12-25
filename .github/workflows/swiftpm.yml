@@ -13,7 +13,7 @@ jobs:
   compatibility:
     name: SwiftPM (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    # The full Apple fixture suite can take longer than 20 minutes.
+    # The full Apple fixture suite can exceed 30 minutes on slower runners.
     timeout-minutes: ${{ matrix.timeout_minutes }}
     strategy:
       fail-fast: false
@@ -22,7 +22,7 @@ jobs:
           - os: ubuntu-24.04
             timeout_minutes: 20
           - os: macos-26
-            timeout_minutes: 30
+            timeout_minutes: 45
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
