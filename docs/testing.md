@@ -86,7 +86,11 @@ The nested FetchContent HTTPS fixture retries one confirmed transient HTTP
 429, 502, 503, or 504 failure for a pinned repository archive when the source
 and staging state are unchanged. The retry is bounded, preserves archive
 checksums, and does not suppress failures. Controlled tests check the retry
-conditions without making network requests.
+conditions without making network requests. For a confirmed HTTP 503 with
+a valid advertised expiry of at most five minutes, the retry waits for
+that lifetime plus a short margin. It still fails on a second error,
+does not change the archive identity or source tree, and leaves checksum
+and TLS verification intact.
 
 `python3 tests/verify-multiple-products.py` exercises both explicit selection
 and automatic discovery. It checks that a common dependency occurs once,
