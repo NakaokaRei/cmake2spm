@@ -146,8 +146,10 @@ as SwiftPM definitions too; conflicting macro definitions are rejected. System l
 generated sources, build-only dependencies, and overlapping source files are not supported.
 External targets require an [explicit package mapping](dependencies.md#map-an-imported-cmake-target-to-a-swiftpm-product) or the [system zlib opt-in](dependencies.md#link-the-destination-toolchains-zlib). Opt-in staged packages can include selected
 configure-time generated headers. Dependent targets are internal to the package: only the selected
-product is exported, and public headers must not require separate dependency
-module imports. It is not
+product is exported. Public headers must not require separate dependency module
+imports unless the graph is covered by the opt-in
+[public source header staging mode](headers.md#narrow-target-paths-with-public-static-dependencies),
+which preserves proven PUBLIC links and scoped PRIVATE headers. It is not
 a translation of arbitrary CMake semantics. Unmapped flags and dependencies
 fail closed where reported by the File API. Fixture-level exceptions explicitly
 acknowledge omitted flags: cJSON's `-fvisibility=hidden` and LZ4's and Brotli's `-fPIC`.

@@ -131,8 +131,9 @@ standard for every C++ target. Dependencies can have multiple levels and be shar
 parents. CMake must report each dependency include root through a verified
 direct link to the owner or to an intermediate dependency. Each target needs
 its own non-overlapping directory below the package root. Extra include paths
-and mixed C/C++ targets or graphs are not supported. A restricted PRIVATE leaf
-may be attached to a PUBLIC target in either a C or a same-standard C++ graph.
+and mixed C/C++ targets or graphs are not supported. A proven acyclic graph of
+PRIVATE static dependencies may be attached to PUBLIC targets in either a C
+or a same-standard C++ graph.
 
 ```sh
 cmake2spm ./sdk Root --headers root/include --export-dependency-headers \
@@ -164,17 +165,37 @@ Other language standards and arbitrary C++ APIs are outside that verification.
 
 ### Keep a private dependency out of public headers
 
-A local static target in the PUBLIC graph may link a static dependency
-privately if that dependency has no source target dependencies of its own
-and has exactly one direct owner. For example, `Root PUBLIC Mid` can be
-combined with `Mid PRIVATE Detail`. CMake must identify each direct link and
-the include path it adds. Shared or nested PRIVATE dependencies and extra
-compile settings are rejected in this mode.
+A local static target in the PUBLIC graph may link local static dependencies
+privately, including dependencies that are shared by several owners or that
+link further PRIVATE dependencies. CMake must identify every direct link and
+the include roots it adds. All targets must use the same language, and C++
+targets must use the same explicit ISO C++17 or C++20 standard.
 
-The generated package still builds and links `Detail`. Its headers are
-staged under `SwiftPMPrivateHeaders/` for `Mid` and `Detail` only, through
-target-local `.headerSearchPath` settings (`cSettings` for C or `cxxSettings`
-for C++) rather than an exported module map. The
-package still exposes only the selected `Root` product. Public headers
-must not include the private headers. This is compile-time visibility,
-not removal of those files from the package.
+For example:
+
+```cmake
+target_link_libraries(Root PUBLIC Mid)
+target_link_libraries(Mid PRIVATE Detail)
+target_link_libraries(Detail PRIVATE Helper)
+```
+
+The generated Swift package contains four targets, but only the selected
+`Root` product. SwiftPM builds and links `Detail` and `Helper`; their Clang
+module maps export no headers. A target gets local copies of its own private
+headers (if it is a private dependency) and those of its proven direct PRIVATE
+dependencies. In this example `Mid` can include `Detail`, and `Detail` can
+include both its own headers and `Helper`'s headers, but `Mid` cannot include
+`Helper`'s headers through the private link.
+
+The copies are staged under each target's `SwiftPMPrivateHeaders/` directory
+and referenced through target-local `.headerSearchPath` settings (`cSettings`
+for C or `cxxSettings` for C++). Public headers must not include private
+headers. This preserves compile-time header visibility; it is not removal of
+files from the package.
+
+The converter rejects cycles, PRIVATE dependencies that also occur in the
+PUBLIC graph, PUBLIC links from hidden targets, unproven or ambiguous include
+roots and extra compile flags or definitions. Target and include-root
+directories must be disjoint. Tests cover shared PRIVATE dependencies in C and
+C++ and nested PRIVATE dependencies in C and C++20, including an unmodified
+pugixml v1.15 source dependency.
