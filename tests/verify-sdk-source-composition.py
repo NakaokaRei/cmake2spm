@@ -1370,11 +1370,73 @@ let package = Package(name: "Smoke",
     print('PASS: two public C++20 products share a public dependency and preserve private headers in a reference package')
 
     converter = Path(__file__).resolve().parents[1] / 'build/cmake2spm'
+    options = ['--export-dependency-headers', '--narrow-target-path']
+    command = [converter, source, 'RootA', 'RootB', *options]
+    generated = work / 'MultiPublicCpp20Generated'
+    preview = run(*command, '--print-manifest')
+    assert preview == run(converter, source, 'RootB', 'RootA', *options, '--print-manifest')
+    run(*command, '--stage-dir', generated)
+    manifest = (generated / 'Package.swift').read_text()
+    assert preview == manifest and manifest.count('.library(name:') == 2, manifest
+    assert 'cxxLanguageStandard: .cxx20' in manifest and 'cSettings:' not in manifest, manifest
+    assert manifest.count('.headerSearchPath("SwiftPMPrivateHeaders/Hidden")') == 2, manifest
+    for owner in ('roota', 'rootb'):
+        assert not (generated / owner / 'SwiftPMPrivateHeaders').exists()
+    for owner in ('shared', 'hidden'):
+        assert (generated / owner / 'SwiftPMPrivateHeaders/Hidden' / hidden).read_text() == headers['hidden'][2]
+    assert (generated / 'hidden/SwiftPMHeaders/Hidden/module.modulemap').read_text() == 'module Hidden {}\n'
+    for side in ('roota', 'rootb', 'shared'):
+        name, path, contents = headers[side]
+        include = generated / side / 'SwiftPMHeaders' / name
+        assert (include / path).read_text() == contents
+        module = (include / 'module.modulemap').read_text()
+        assert f'textual header "{path}"' in module and 'requires cplusplus' in module, module
+        if side == 'shared':
+            assert not (include / '_cmake2spm_umbrella.h').exists()
+        else:
+            assert f'header "_cmake2spm_umbrella.h"' in module, module
+            assert f'#include "{path}"' in (include / '_cmake2spm_umbrella.h').read_text()
+    for path, contents in files.items():
+        assert (source / path).read_text() == contents and (generated / path).read_text() == contents
+    for directory, (name, path, contents) in headers.items():
+        assert (source / directory / 'include' / path).read_text() == contents
+        shutil.rmtree(generated / directory / 'include')
+    (generated / 'CMakeLists.txt').unlink()
+    generated_graph = json.loads(run('swift', 'package', '--package-path', generated, 'dump-package', env=env))
+    assert {node['name']: [dep['byName'][0] for dep in node['dependencies']]
+            for node in generated_graph['targets']} == graph, generated_graph['targets']
+    assert [(product['name'], product['targets']) for product in generated_graph['products']] == [
+        ('RootA', ['RootA']), ('RootB', ['RootB'])], generated_graph['products']
+    app = work / 'MultiPublicCpp20GeneratedConsumer'
+    write(app, 'Package.swift',
+          (consumer / 'Package.swift').read_text().replace('MultiPublicCpp20Reference', 'MultiPublicCpp20Generated'))
+    for path in ('Sources/SwiftSmoke/main.swift', 'Sources/CppSmoke/main.cpp'):
+        write(app, path, (consumer / path).read_text())
+    for mode in ('debug', 'release'):
+        for executable in ('SwiftSmoke', 'CppSmoke'):
+            run('swift', 'run', '--package-path', app, '-c', mode, executable, env=env)
     rejected = work / 'MultiPublicCpp20Rejected'
-    result = subprocess.run([converter, source, 'RootA', 'RootB', '--export-dependency-headers',
-                             '--narrow-target-path', '--stage-dir', rejected], capture_output=True, text=True)
-    assert result.returncode != 0 and 'Multiple-product PUBLIC header export currently requires local C source libraries.' in result.stderr, result.stderr
-    assert not rejected.exists() and not (source / 'Package.swift').exists()
+    for targets, flags, cmake_variant, reason in (
+        (['RootA', 'RootB'], ['--export-dependency-headers'], cmake,
+         'Multiple-product conversion infers each library'),
+        ([], options, cmake, 'Multiple-product conversion infers each library'),
+        (['RootA', 'RootB', 'Shared'], options, cmake,
+         'A selected PUBLIC product cannot also be a source dependency'),
+        (['RootA', 'RootB', 'Hidden'], options, cmake, 'only proven direct PUBLIC links'),
+        (['RootA', 'RootB'], options, cmake + 'target_include_directories(RootB PRIVATE hidden/include)\n',
+         'PUBLIC includes from the proven direct CMake link'),
+        (['RootA', 'RootB'], options, cmake + 'set_property(TARGET RootB PROPERTY CXX_STANDARD 17)\n',
+         'SwiftPM requires a single C++ standard and dialect across this package.'),
+        (['RootA', 'RootB'], options, cmake + 'target_compile_definitions(RootB PRIVATE INTERNAL_ROOT=1)\n',
+         'PUBLIC C++ definitions or flags'),
+    ):
+        write(source, 'CMakeLists.txt', cmake_variant)
+        result = subprocess.run([converter, source, *targets, *flags, '--stage-dir', rejected],
+                                capture_output=True, text=True)
+        assert result.returncode != 0 and reason in result.stderr, result.stderr
+        assert not rejected.exists() and not (source / 'Package.swift').exists()
+    write(source, 'CMakeLists.txt', cmake)
+    print('PASS: generated C++20 products share one PUBLIC dependency and isolate its PRIVATE headers')
 
 
 with tempfile.TemporaryDirectory(prefix='cmake2spm-sdk-source-') as d:

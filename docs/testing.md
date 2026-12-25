@@ -78,6 +78,9 @@ libraries. The generated packages are consumed by independent Swift and C++
 clients in Debug and Release without CMake or the original include roots;
 implementation-only headers must not become visible to the public consumer.
 The synthetic C fixtures also cover shared and nested PRIVATE dependencies.
+A separate pinned pugixml v1.15 fixture converts two C++17 products sharing
+one parser target. Independent Swift and C++ consumers use both products in
+Debug and Release after the original include directories are removed.
 
 The nested FetchContent HTTPS fixture retries one confirmed transient HTTP
 429, 502, 503, or 504 failure for a pinned repository archive when the source
@@ -95,12 +98,13 @@ plus the generated executable in Debug and Release without CMake.
 `python3 tests/verify-sdk-source-composition.py` tests the public headers of
 a local static dependency and two private INTERFACE dependencies in
 separate Swift and C++ consumers. It also converts an explicit pair of
-C products that share one PUBLIC target with an internal PRIVATE dependency,
-compares the preview and staged manifests, checks the module maps and header
-visibility, and imports both products in independent Swift and C consumers
-in Debug and Release after removing the original header directories and
-staged CMakeLists.txt. Negative cases cover unsupported selection and
-unproven include provenance. `python3 tests/verify-sdk-composition.py`
+C products and an explicit pair of C++20 products that share one PUBLIC
+target with an internal PRIVATE dependency. It compares the preview and staged
+manifests, checks the module maps and header visibility, and imports both
+products in independent Swift and C or C++ consumers in Debug and Release
+after removing the original header directories and staged CMakeLists.txt.
+Negative cases cover unsupported selection, incompatible C++ standards,
+additional compile definitions and unproven include provenance. `python3 tests/verify-sdk-composition.py`
 also checks two mapped static XCFrameworks built from synthetic C sources.
 On macOS, it links and runs an independent Swift consumer in Debug and
 Release. On Linux, the optional binary fixture needs `clang` and
