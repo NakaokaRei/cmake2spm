@@ -1759,6 +1759,8 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true,
         }
     }
     const auto &primary = analyze(selected_id, false);
+    const std::set<std::string> public_roots = o.multiple_products ? selected_products
+        : std::set<std::string>{selected_id};
     std::set<std::string> public_dependency_headers;
     std::map<std::string, std::map<fs::path, fs::path>> staged_public_headers;
     const std::string umbrella_name = "_cmake2spm_umbrella.h";
@@ -1769,10 +1771,19 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true,
     std::map<fs::path, fs::path> private_copies;
     std::set<fs::path> private_parents;
     if (o.export_dependency_headers) {
-        if (primary.dynamic || primary.executable || !primary.object_artifacts.empty())
-            fail("--export-dependency-headers requires a local static library.");
-        Strings pending{selected_id};
-        std::set<fs::path> roots{primary.headers};
+        if (o.multiple_products && primary.cxx)
+            fail("Multiple-product PUBLIC header export currently requires local C source libraries.");
+        Strings pending(public_roots.begin(), public_roots.end());
+        std::set<fs::path> roots;
+        for (const auto &id : public_roots) {
+            const auto &node = converted.at(id);
+            if (node.dynamic || node.executable || !node.object_artifacts.empty() ||
+                (o.multiple_products && node.cxx))
+                fail("--export-dependency-headers requires a local static library.");
+            if (o.multiple_products && within(auxiliary, node.headers))
+                fail("Each selected PUBLIC product must declare its own public include directory: " + node.name);
+            roots.insert(node.headers);
+        }
         while (!pending.empty()) {
             const auto caller_id = std::move(pending.back());
             pending.pop_back();
@@ -1807,6 +1818,8 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true,
                     !public_source_links.emplace(std::make_pair(caller_id, id),
                                                  link.at("backtrace").get<std::size_t>()).second)
                     fail("--narrow-target-path requires an unambiguous direct PUBLIC link.");
+                if (public_roots.count(id))
+                    fail("A selected PUBLIC product cannot also be a source dependency of another selected product.");
                 if (!public_dependency_headers.insert(id).second) continue;
                 const auto info = read_reply(reply_file(reply, entries.at(id)));
                 const auto include = read_public_include(info, root, build_root);
@@ -1823,7 +1836,7 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true,
         if (public_dependency_headers.empty())
             fail("No direct PUBLIC CMake link with publishable dependency headers was found.");
         auto public_targets = public_dependency_headers;
-        public_targets.insert(selected_id);
+        public_targets.insert(public_roots.begin(), public_roots.end());
         std::map<std::string, fs::path> global_header_paths;
         const auto collect = [&](const fs::path &include, auto &headers) {
             for (const auto &entry : fs::recursive_directory_iterator(include)) {
@@ -1855,8 +1868,8 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true,
         }
         if (o.narrow_target_path && converted.size() != public_targets.size()) {
             try {
-                private_nodes = plan_scoped_private_header_nodes(
-                    direct_dependencies, public_source_links, narrow_private_sites, selected_id);
+                private_nodes = plan_scoped_private_header_nodes_for_roots(
+                    direct_dependencies, public_source_links, narrow_private_sites, public_roots);
             } catch (const std::exception &error) {
                 fail(std::string(primary.cxx ? "--narrow-target-path requires a graph of local PUBLIC C++ source dependencies "
                                              : "--narrow-target-path requires a graph of local PUBLIC C source dependencies ") +
@@ -2014,7 +2027,7 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true,
             resource_plan || !o.target_excludes.empty() || !o.generated_headers.empty() ||
             !o.generated_sources.empty() || !o.prebuilt_headers.empty() ||
             o.private_interfaces || o.forward_private_interfaces || o.public_interface_headers ||
-            (narrow_public_graph && (generate_module || export_headers || o.multiple_products ||
+            (narrow_public_graph && (generate_module || export_headers ||
                                      o.system_sqlite3 || o.system_zlib)))
             fail("--narrow-target-path requires a standalone static source library per selected target without staged auxiliary inputs.");
         if (narrow_hidden_graph && !staged_output && !o.print_manifest)
@@ -2022,15 +2035,15 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true,
         if (narrow_public_graph) {
             if (!staged_output && !o.print_manifest)
                 fail("--narrow-target-path requires staging or preview with --export-dependency-headers.");
-            if (converted.size() != public_dependency_headers.size() + 1 + private_nodes.size())
+            if (converted.size() != public_dependency_headers.size() + public_roots.size() + private_nodes.size())
                 fail(narrow_public_cxx
                     ? "--narrow-target-path requires a graph of local PUBLIC C++ source dependencies."
                     : "--narrow-target-path requires a graph of local PUBLIC C source dependencies.");
             if (narrow_public_cxx && cxx_standard != "cxx17" && cxx_standard != "cxx20")
                 fail("--narrow-target-path requires explicit ISO C++17 or C++20 for PUBLIC C++ source dependencies.");
-            validate_narrow_public_header_graph(
+            validate_narrow_public_header_graph_for_roots(
                 converted, direct_dependencies, public_source_links, original_public_headers,
-                selected_id, narrow_public_cxx ? cxx_standard.substr(3) : std::string{}, root,
+                public_roots, narrow_public_cxx ? cxx_standard.substr(3) : std::string{}, root,
                 [&](const std::string &id) { return read_reply(reply_file(reply, entries.at(id))); },
                 portable_key, private_nodes);
         }
@@ -2177,9 +2190,9 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true,
             fs::create_directories(destination.parent_path());
             fs::copy_file(source, destination);
             map += "  textual header " + swift(relative.generic_string()) + "\n";
-            if (id == selected_id) umbrella += "#include " + swift(relative.generic_string()) + "\n";
+            if (public_roots.count(id)) umbrella += "#include " + swift(relative.generic_string()) + "\n";
         }
-        if (id == selected_id) {
+        if (public_roots.count(id)) {
             create_file(target.headers / umbrella_name, umbrella);
             map += "  header " + swift(umbrella_name) + "\n  export *\n";
         }

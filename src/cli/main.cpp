@@ -184,8 +184,11 @@ Options parse(int argc, char **argv) {
         return o;
     }
     if (!positional.empty() && (positional.size() != 2 || (!o.executable && header_modes == 0))) {
+        const bool explicit_public_products = o.export_dependency_headers && o.narrow_target_path &&
+            positional.size() >= 3 && !o.auto_xcframework && !auto_artifact;
         if ((header_modes && !o.auto_headers) || o.executable || !o.module_name.empty() ||
-            o.private_interfaces || o.public_interface_headers || o.export_dependency_headers || o.forward_private_interfaces || o.system_zlib || o.system_sqlite3 ||
+            o.private_interfaces || o.public_interface_headers || (o.export_dependency_headers && !explicit_public_products) ||
+            o.forward_private_interfaces || o.system_zlib || o.system_sqlite3 ||
             !o.package_map.empty() || !o.extra_libraries.empty() || o.auto_fetchcontent ||
             !o.fetchcontent_sources.empty() || !o.fetch_generated_headers.empty() ||
             !o.generated_headers.empty() || !o.generated_sources.empty() || !o.prebuilt_headers.empty() ||
