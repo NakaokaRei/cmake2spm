@@ -59,7 +59,8 @@ void write_source_package_files(const SourcePackageFiles &files, const std::stri
                 const auto directory = root / converted.at(facade_id).directory;
                 if (!fs::create_directory(directory))
                     fail("Cannot reserve a private product facade target directory.");
-                create_file(directory / "shim.c", "typedef int cmake2spm_private_product_translation_unit;\n");
+                create_file(directory / (converted.at(facade_id).cxx ? "shim.cpp" : "shim.c"),
+                        "typedef int cmake2spm_private_product_translation_unit;\n");
             }
         }
         if (narrow_public_graph)

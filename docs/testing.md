@@ -90,6 +90,9 @@ and C consumers of a root alone, the private-leaf product alone and all
 three products together in Debug and Release. Tests check that the original
 implementation is compiled once, private includes are not exposed through
 the root, and generated directory/module name collisions are rejected.
+The equivalent C++17 and C++20 graphs also exercise a concrete C++ value and
+out-of-line method in independent Swift and C++ consumers, with and without
+the original headers.
 Automatic selection is also tested with a four-product C graph and a pinned
 pugixml C++17 graph publishing the parser and both dependent products. Swift
 and native-language consumers verify the generated packages in Debug and Release.

@@ -149,7 +149,8 @@ void plan_private_product_facades(const fs::path &root, const fs::path &private_
         facade.name = name;
         facade.directory = (private_product_directory / name).lexically_relative(root);
         facade.headers = root / facade.directory / "include";
-        facade.sources = {swift("shim.c")};
+        facade.cxx = implementation.cxx;
+        facade.sources = {swift(facade.cxx ? "shim.cpp" : "shim.c")};
         facade.dependencies = {swift(internal_name)};
         converted.emplace(facade_id, std::move(facade));
         staged_public_headers.emplace(facade_id, private_headers.at(id));

@@ -101,6 +101,15 @@ void facade_layout() {
     check(fixture.module_maps.at(leaf.headers / "module.modulemap") == leaf.name, "Wrong private module map");
 }
 
+void cpp_facade_layout() {
+    FacadeFixture fixture;
+    fixture.converted.at("leaf").cxx = true;
+    fixture.plan();
+    const auto &facade = fixture.converted.at(fixture.facades.at("leaf"));
+    check(facade.cxx && facade.sources == Strings{swift("shim.cpp")},
+          "C++ implementation needs a C++ facade translation unit");
+}
+
 void rejected_facade_layout() {
     FacadeFixture fixture;
     fs::create_directory(fixture.root / "swiftpmprivateproducts");
@@ -120,6 +129,7 @@ int main(int argc, char **argv) {
         const std::string_view name(argv[1]);
         if (name == "single_layout") single_layout();
         else if (name == "facade_layout") facade_layout();
+        else if (name == "cpp_facade_layout") cpp_facade_layout();
         else if (name == "rejected_facade_layout") rejected_facade_layout();
         else return 2;
         return 0;

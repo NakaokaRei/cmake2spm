@@ -646,10 +646,10 @@ void detail::convert(const Options &o, bool allow_existing_ios_bundle,
         }
         if (public_dependency_headers.empty() && public_source_links.empty())
             fail("No direct PUBLIC CMake link with publishable dependency headers was found.");
-        // Separate selected C implementation leaves from the public graph. Other
+        // Separate selected implementation leaves from the public graph. Other
         // products must retain their PRIVATE edges, even when those leaves are
         // also independently available as products.
-        if (o.multiple_products && o.narrow_target_path && !primary.cxx &&
+        if (o.multiple_products && o.narrow_target_path &&
             std::any_of(narrow_private_sites.begin(), narrow_private_sites.end(),
                         [&](const auto &entry) { return public_roots.count(entry.first.second); })) {
             selected_private_leaves = selected_private_source_leaves(

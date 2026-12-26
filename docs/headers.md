@@ -196,16 +196,15 @@ The original `Hidden.c` belongs to exactly one implementation target,
 that target as before. An independently selected `Hidden` product has a
 separate Clang target under `SwiftPMPrivateProducts/Hidden`, exposing the
 original headers and linking the same implementation. It contains only a
-generated C translation unit, not another copy of the original source.
+generated C or C++ translation unit, not another copy of the original source.
 A consumer choosing only `RootA` cannot import `Hidden` or include its
 private header. A consumer choosing `Hidden` can use it independently, or
 alongside the other products.
 
-This applies to explicitly selected and automatically discovered C source
+This applies to explicitly selected and automatically discovered C or same-standard ISO C++17/20 source
 leaves with no other library dependencies or extra compile settings and
 with no incoming PUBLIC edge. Name or directory collisions are rejected.
-The mode still rejects selected PRIVATE C++ dependencies, non-leaves,
-discovered executables or shared libraries, and mixed C/C++ graphs.
+The mode still rejects selected PRIVATE non-leaves, discovered executables or shared libraries, and mixed C/C++ graphs.
 Use CMake options or an explicit product subset to exclude unsupported
 targets; nothing is silently dropped.
 
