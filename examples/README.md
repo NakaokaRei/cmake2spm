@@ -1,68 +1,40 @@
 # Examples
 
-Build the converter once from the repository root:
+Build cmake2spm once from the repository root (CMake 4.2+):
 
 ```sh
 cmake -S . -B build
 cmake --build build
 ```
 
-| Example | What it demonstrates | Generated manifest | CI runtime |
+Each example README explains its CMake targets, prerequisites, conversion
+commands, generated manifest, and how to run the independent consumer.
+
+| Example | What it demonstrates | Generated output | CI runtime |
 | --- | --- | --- | --- |
-| [01-c-adder](01-c-adder/) | One C library with a public header and a Swift consumer | [Package.swift](generated/c-adder/Package.swift) | Linux / macOS |
-| [02-modular-cpp](02-modular-cpp/) | One C++ library linking an internal C++ target, exposed to Swift through a C API | [Package.swift](generated/modular-cpp/Package.swift) | Linux / macOS |
-| [03-mixed-sdk](03-mixed-sdk/) | Internal libraries, a commit-pinned cJSON source checkout, a commit-pinned prebuilt archive mapped to an XCFramework, and a pre-generated header; also available with a C++17 core and a private header-only dependency | [C](generated/mixed-sdk/Package.swift), [C++17](generated/mixed-sdk-private-cpp/Package.swift) | macOS |
-| [04-runtime-data](04-runtime-data/) | A C library reading a file packaged in a Swift resource bundle | [Package.swift](generated/runtime-data/Package.swift), [Resources.swift](generated/runtime-data/Resources.swift) | Linux / macOS |
+| [01-c-adder](01-c-adder/README.md) | One C library with a public header | [Package.swift](generated/c-adder/Package.swift) | Linux / macOS |
+| [02-modular-cpp](02-modular-cpp/README.md) | C++17 library with a private source dependency | [Package.swift](generated/modular-cpp/Package.swift) | Linux / macOS |
+| [03-mixed-sdk](03-mixed-sdk/README.md) | Source and XCFramework dependencies, pre-generated headers, and a PRIVATE C++ header-only dependency | [C](generated/mixed-sdk/Package.swift), [C++17](generated/mixed-sdk-private-cpp/Package.swift) | macOS |
+| [04-runtime-data](04-runtime-data/README.md) | C library with resources | [Package.swift](generated/runtime-data/Package.swift), [Resources.swift](generated/runtime-data/Resources.swift) | Linux / macOS |
+| [05-multi-product](05-multi-product/README.md) | Multiple products sharing a PUBLIC dependency; automatic discovery can expose a PRIVATE dependency as a separate product | Pending actual CI output (draft) | Linux / macOS |
 
-The linked files are committed copies of actual converter output, not hand-written
-manifests. They live under `examples/generated/` so they cannot affect CMake
-configuration or be copied into an example's staged source tree. These files
-are for inspection; regenerate the complete package using the commands below.
+Generated files under `examples/generated/` are actual converter output,
+not complete buildable packages. Follow each README to regenerate the
+complete package. CI verifies that the generated files match the committed
+snapshots byte-for-byte and runs consumers in Debug and Release.
 
-CI builds each supported example and compares the generated files byte-for-byte
-with these snapshots. To refresh snapshots after changing the converter, build it
-and run the following on macOS (all five cases) or Linux (three cases):
-
-```sh
-python3 tests/verify-examples.py --update-snapshots
-```
-
-Review the generated changes before committing. Use `--check-snapshots` to run
-the same comparison as CI. The mixed SDK snapshots are verified on macOS.
-
-To inspect the exact manifests from a successful [SwiftPM compatibility run](https://github.com/NakaokaRei/cmake2spm/actions/workflows/swiftpm.yml),
-sign in to GitHub and open its **Artifacts** section. Download
-`example-manifests-ubuntu-24.04` (three examples) or `example-manifests-macos-26`
-(all examples, including both mixed SDK variants). The archives contain the generated `Package.swift` files, the
-runtime-data example’s generated `Resources.swift`, and the commit and
-toolchain versions. They do not contain the full buildable examples. Downloads expire after 30 days; the command below regenerates them locally.
-
-Run the same examples as CI and keep the generated manifests:
+After the multi-product snapshots are committed, run all supported examples and check the snapshots:
 
 ```sh
-python3 tests/verify-examples.py --output /tmp/cmake2spm-demo
+python3 tests/verify-examples.py --check-snapshots --output "$(mktemp -d)/examples"
 ```
 
-Use `--case c-adder`, `--case modular-cpp`, `--case mixed-sdk`,
-`--case mixed-sdk-private-cpp`, or `--case runtime-data` to select an example. Output directories must be new; omit `--output` to use a temporary
-directory. The runner generates the manifest in a copy, then builds and executes
-a Swift consumer in Debug and Release with CMake blocked from the build.
+Use `--case` to select specific examples (see their READMEs) or omit
+`--output` for a temporary directory. To refresh snapshots after a converter
+change, run `python3 tests/verify-examples.py --update-snapshots`. Review the
+changes before committing. Mixed SDK runtime requires macOS.
 
-To inspect the mixed example without building:
-
-```sh
-python3 tests/verify-examples.py --case mixed-sdk --manifest-only --output /tmp/cmake2spm-mixed
-cat /tmp/cmake2spm-mixed/mixed-sdk/staged/Package.swift
-```
-
-The mixed example requires CMake 4.5+, Git HTTPS access for its two pinned
-dependencies, and a compatible `plutil`. Its XCFramework comes from a checked-in
-synthetic fixture, not from a third-party SDK. Conversion leaves the original
-examples untouched. Ubuntu CI skips mixed runtime; a Linux machine with
-JSON-capable `plutil` can inspect its manifest with the command above.
-
-Use `--case mixed-sdk-private-cpp` for the same fixture with a C++17 core
-and a private header-only CMake target. It retains the pinned cJSON source,
-mapped XCFramework, and prebuilt header from the ordinary C example. The
-private header directory and macro are compiler settings on `sdk_core`, not
-another SwiftPM target. macOS CI runs both versions.
+Exact output and toolchain versions are also archived by each successful
+[SwiftPM compatibility workflow](https://github.com/NakaokaRei/cmake2spm/actions/workflows/swiftpm.yml)
+as `example-manifests-ubuntu-24.04` and `example-manifests-macos-26`.
+Artifacts expire after 30 days.

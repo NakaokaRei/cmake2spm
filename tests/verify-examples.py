@@ -20,9 +20,12 @@ CASES = {
     "mixed-sdk": ("03-mixed-sdk", "ExampleSDK", "sdk_answer() == 44"),
     "mixed-sdk-private-cpp": ("03-mixed-sdk", "ExampleSDK", "sdk_answer() == 47"),
     "runtime-data": ("04-runtime-data/RuntimeData", "RuntimeData", None),
+    "multi-product-selected": ("05-multi-product/SDK", None, None),
+    "multi-product-automatic": ("05-multi-product/SDK", None, None),
 }
 
 MIXED_CASES = {"mixed-sdk", "mixed-sdk-private-cpp"}
+MULTI_PRODUCT_CASES = {"multi-product-selected", "multi-product-automatic"}
 
 
 def run(*args, **kwargs):
@@ -34,7 +37,12 @@ def verify(case, work, converter, manifest_only):
     source = work / "input"
     shutil.copytree(EXAMPLES / example, source)
     staged = work / ("CAdder" if case == "c-adder" else "staged")
-    args = [converter, source, target, "--headers", "include", "--stage-dir", staged]
+    if case in MULTI_PRODUCT_CASES:
+        targets = ["RootA", "RootB", "Shared"] if case == "multi-product-selected" else []
+        args = [converter, source, *targets, "--export-dependency-headers",
+                "--narrow-target-path", "--stage-dir", staged]
+    else:
+        args = [converter, source, target, "--headers", "include", "--stage-dir", staged]
     if case == "runtime-data":
         args += ["--resource", "data/presets/default.txt"]
     if case in MIXED_CASES:
@@ -83,6 +91,26 @@ def verify(case, work, converter, manifest_only):
         for setting in ('.headerSearchPath("config/include")', '.define("SDK_PRIVATE_OFFSET", to: "3")'):
             if text.count(setting) != 1:
                 raise RuntimeError(f"Missing or repeated private C++ setting: {setting}")
+    if case in MULTI_PRODUCT_CASES:
+        automatic = case == "multi-product-automatic"
+        implementation = "Hidden_cmake2spm_impl" if automatic else "Hidden"
+        expected_graph = {
+            "RootA": ["Shared"], "RootB": ["Shared"],
+            "Shared": [implementation], implementation: [],
+        }
+        if automatic:
+            expected_graph["Hidden"] = [implementation]
+        actual_graph = {node["name"]: [dep["byName"][0] for dep in node["dependencies"]]
+                        for node in manifest["targets"]}
+        if actual_graph != expected_graph:
+            raise RuntimeError(f"Unexpected multi-product target graph: {actual_graph}")
+        products = {name: [name] for name in ("RootA", "RootB", "Shared")}
+        if automatic:
+            products["Hidden"] = ["Hidden"]
+        if {node["name"]: node["targets"] for node in manifest["products"]} != products:
+            raise RuntimeError("Unexpected multi-product product list")
+        if (staged / "hidden/SwiftPMHeaders/Hidden/module.modulemap").read_text() != f"module {implementation} {{}}\n":
+            raise RuntimeError("The private implementation exposes its headers")
     if manifest_only:
         print(f"PASS: {case} generated a readable SwiftPM manifest at {staged / 'Package.swift'}")
         return
@@ -106,6 +134,19 @@ def verify(case, work, converter, manifest_only):
     (blocker / "cmake").write_text("#!/bin/sh\nexit 99\n")
     (blocker / "cmake").chmod(0o755)
     env = {**os.environ, "PATH": str(blocker) + os.pathsep + os.environ["PATH"]}
+    if case in MULTI_PRODUCT_CASES:
+        names = ["PublicConsumer"]
+        if case == "multi-product-automatic":
+            names += ["HiddenConsumer", "CombinedConsumer"]
+        for name in names:
+            consumer = work / name
+            shutil.copytree(EXAMPLES / "05-multi-product" / name, consumer)
+            for config in ("debug", "release"):
+                for executable in ("SwiftConsumer", "CConsumer"):
+                    run("swift", "run", "--package-path", consumer, "-c", config,
+                        executable, env=env)
+        print(f"PASS: {case} generated, built and ran independent consumers in Debug and Release without CMake")
+        return
     consumer = work / "Consumer"
     if case == "c-adder":
         shutil.copytree(EXAMPLES / "01-c-adder" / "Consumer", consumer)

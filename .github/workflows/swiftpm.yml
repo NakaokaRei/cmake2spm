@@ -52,7 +52,14 @@ jobs:
       - name: Verify cmake2spm can build itself with SwiftPM
         run: python tests/verify-self-host.py
       - name: Build and run repository examples
-        run: python tests/verify-examples.py --check-snapshots --output "$RUNNER_TEMP/cmake2spm-example-builds"
+        run: |
+          args=(--case c-adder --case modular-cpp --case runtime-data)
+          if [ "$RUNNER_OS" = macOS ]; then
+            args+=(--case mixed-sdk --case mixed-sdk-private-cpp)
+          fi
+          python tests/verify-examples.py --check-snapshots "${args[@]}" --output "$RUNNER_TEMP/cmake2spm-example-builds"
+          # Draft proof: capture the new examples' real output before committing snapshots.
+          python tests/verify-examples.py --case multi-product-selected --case multi-product-automatic --output "$RUNNER_TEMP/cmake2spm-new-example-builds"
       - name: Verify private header-only INTERFACE libraries
         run: python tests/verify-private-interfaces.py
       - name: Verify public header-only INTERFACE libraries
@@ -126,11 +133,14 @@ jobs:
         run: |
           generated="$RUNNER_TEMP/cmake2spm-example-builds"
           output="$RUNNER_TEMP/cmake2spm-example-manifests"
-          mkdir -p "$output/c-adder" "$output/modular-cpp" "$output/runtime-data"
+          mkdir -p "$output/c-adder" "$output/modular-cpp" "$output/runtime-data" \
+            "$output/multi-product-selected" "$output/multi-product-automatic"
           cp "$generated/c-adder/CAdder/Package.swift" "$output/c-adder/Package.swift"
           cp "$generated/modular-cpp/staged/Package.swift" "$output/modular-cpp/Package.swift"
           cp "$generated/runtime-data/staged/Package.swift" "$output/runtime-data/Package.swift"
           cp "$generated/runtime-data/staged/SwiftPMResources/Resources.swift" "$output/runtime-data/Resources.swift"
+          cp "$RUNNER_TEMP/cmake2spm-new-example-builds/multi-product-selected/staged/Package.swift" "$output/multi-product-selected/Package.swift"
+          cp "$RUNNER_TEMP/cmake2spm-new-example-builds/multi-product-automatic/staged/Package.swift" "$output/multi-product-automatic/Package.swift"
           if [ "$RUNNER_OS" = macOS ]; then
             mkdir -p "$output/mixed-sdk" "$output/mixed-sdk-private-cpp"
             cp "$generated/mixed-sdk/staged/Package.swift" "$output/mixed-sdk/Package.swift"
