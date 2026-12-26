@@ -11,7 +11,7 @@ build the converter from the repository root.
 ```sh
 work="$(mktemp -d)"
 ./build/cmake2spm examples/06-multi-product-cpp/SDK \
-  --export-dependency-headers --narrow-target-path --stage-dir "$work/staged"
+  --narrow-target-path --stage-dir "$work/staged"
 cat "$work/staged/Package.swift"
 for consumer in PublicConsumer HiddenConsumer CombinedConsumer; do
   cp -R "examples/06-multi-product-cpp/$consumer" "$work/"
@@ -52,7 +52,7 @@ facade. The math function is executed by the public and combined consumers.
 ```sh
 work="$(mktemp -d)"
 ./build/cmake2spm examples/06-multi-product-cpp/SDK \
-  --export-dependency-headers --narrow-target-path --stage-dir "$work/staged" \
+  --narrow-target-path --stage-dir "$work/staged" \
   -DCMAKE_CXX_STANDARD=17 -DEXAMPLE_CPP_NATIVE_MATH=ON
 cat "$work/staged/Package.swift"
 python3 tests/verify-examples.py --case multi-product-cpp-math17 \
@@ -83,7 +83,7 @@ as its own product.
 ```sh
 work="$(mktemp -d)"
 ./build/cmake2spm examples/06-multi-product-cpp/SDK \
-  --export-dependency-headers --narrow-target-path --stage-dir "$work/staged" \
+  --narrow-target-path --stage-dir "$work/staged" \
   -DEXAMPLE_CPP_NESTED_PRIVATE=ON -DCMAKE_CXX_STANDARD=20
 cat "$work/staged/Package.swift"
 for consumer in PublicConsumer HiddenConsumer CombinedConsumer DetailConsumer NestedConsumer; do
@@ -100,3 +100,6 @@ and the [Detail module map](../generated/multi-product-cpp-nested20/SwiftPMPriva
 The nested consumers exit successfully with RootA = 42, RootB = 43,
 Hidden = 2 and Detail = 2. CI verifies both build configurations on macOS
 and Linux without the original include directories or CMake.
+
+The converter infers public header staging from the evaluated PUBLIC links.
+Adding `--export-dependency-headers` explicitly produces the same staged files.

@@ -124,11 +124,14 @@ XCFramework slice.
 
 ### Narrow target paths with public static dependencies
 
-Use `--narrow-target-path` with `--export-dependency-headers` when selected
-or automatically discovered static libraries link a graph of local static libraries through
-`PUBLIC` links. For one or more selected products, use C throughout the graph
-or the same explicit ISO C++17 or C++20 standard for every C++ target. Dependencies can have multiple levels and be shared by several
-parents. CMake must report each dependency include root through a verified
+Use `--narrow-target-path` when multiple selected or automatically discovered
+static library products link a graph of local static libraries through `PUBLIC`
+links. The converter infers public header staging from the evaluated direct
+PUBLIC links, then applies the same validation as `--export-dependency-headers`.
+For a single named library with explicit headers, pass both flags as before.
+Use C throughout the graph or the same explicit ISO C++17 or C++20 standard
+for every C++ target. Dependencies can have multiple levels and be shared by
+several parents. CMake must report each dependency include root through a verified
 direct link to the owner or to an intermediate dependency. Each target needs
 its own non-overlapping directory below the package root. Extra include paths
 and mixed C/C++ targets or graphs are not supported. A proven acyclic graph of
@@ -150,7 +153,7 @@ For two or more products, omit target-specific header flags so the converter
 can infer each selected library's public include directory.
 
 ```sh
-cmake2spm ./sdk RootA RootB --export-dependency-headers \
+cmake2spm ./sdk RootA RootB \
   --narrow-target-path --stage-dir ./SDKPackage
 swift build --package-path ./SDKPackage
 ```
@@ -165,7 +168,7 @@ A shared dependency reached through verified PUBLIC links can itself be
 selected as a third product:
 
 ```sh
-cmake2spm ./sdk RootA RootB Shared --export-dependency-headers \
+cmake2spm ./sdk RootA RootB Shared \
   --narrow-target-path --stage-dir ./SDKPackage
 swift build --package-path ./SDKPackage
 ```
@@ -176,7 +179,7 @@ Omit the target names to discover the project-owned static library products
 and infer their public header directories:
 
 ```sh
-cmake2spm ./sdk --export-dependency-headers --narrow-target-path \
+cmake2spm ./sdk --narrow-target-path \
   --stage-dir ./SDKPackage
 swift build --package-path ./SDKPackage
 ```
@@ -186,7 +189,7 @@ In C or C++ graphs, a source library reached exclusively through proven PRIVATE 
 can also be selected as an independent product:
 
 ```sh
-cmake2spm ./sdk RootA RootB Hidden --export-dependency-headers \
+cmake2spm ./sdk RootA RootB Hidden \
   --narrow-target-path --stage-dir ./SDKPackage
 swift build --package-path ./SDKPackage
 ```

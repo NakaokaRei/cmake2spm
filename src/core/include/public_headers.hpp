@@ -5,11 +5,19 @@
 
 #include <cstddef>
 #include <functional>
+#include <optional>
 #include <utility>
 
 namespace cmake2spm {
 
 using SourceHeaderLinkSites = std::map<std::pair<std::string, std::string>, std::size_t>;
+
+// Use only the evaluated direct CMake link and matching compile/interface provenance.
+bool is_proven_public_source_link(const Json &target, const Json &link);
+
+// Narrow source-layout selection: the existing strict graph validation still runs.
+bool has_proven_public_link_in_static_source_graph(const std::set<std::string> &roots,
+    const std::function<std::optional<Json>(const std::string &)> &read_target);
 
 struct ScopedPrivateHeaderNode {
     std::map<std::string, std::size_t> owner_link_sites;
