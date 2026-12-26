@@ -1,5 +1,6 @@
 add_library(cmake2spm_core STATIC
     artifactbundle.cpp
+    binary_links.cpp
     cmake.cpp
     compile_settings.cpp
     conversion.cpp
