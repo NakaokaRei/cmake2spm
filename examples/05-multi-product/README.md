@@ -43,12 +43,17 @@ swift run --package-path /tmp/multi-product-auto/CombinedConsumer SwiftConsumer
 
 The converter gives the PRIVATE implementation a distinct internal target
 and exposes a separate public facade for the explicitly imported `Hidden`
-product. A client selecting only the original public products does not see
-`Hidden`; a client selecting it explicitly can import it. The implementation
-is compiled once.
+product. Both configurations keep the implementation headers and private API
+out of the ordinary public consumer. In the explicit-selection configuration,
+SwiftPM may still recognize the empty transitive Clang module named `Hidden`;
+recognizing a module is not the same as exposing its functions. In the
+automatic configuration the public consumer must not be able to import the
+unselected `Hidden` facade. Selecting that product explicitly exposes its API.
+The implementation is compiled once.
 
 Run the two configurations and independent native/Swift consumers in Debug
-and Release (with CMake blocked during consumer builds):
+and Release (with CMake blocked during consumer builds). The runner also checks
+that attempting to call `hidden_offset()` from the public consumer fails to compile:
 
 ```sh
 python3 tests/verify-examples.py --case multi-product-selected --case multi-product-automatic \

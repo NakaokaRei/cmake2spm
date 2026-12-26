@@ -16,14 +16,14 @@ commands, generated manifest, and how to run the independent consumer.
 | [02-modular-cpp](02-modular-cpp/README.md) | C++17 library with a private source dependency | [Package.swift](generated/modular-cpp/Package.swift) | Linux / macOS |
 | [03-mixed-sdk](03-mixed-sdk/README.md) | Source and XCFramework dependencies, pre-generated headers, and a PRIVATE C++ header-only dependency | [C](generated/mixed-sdk/Package.swift), [C++17](generated/mixed-sdk-private-cpp/Package.swift) | macOS |
 | [04-runtime-data](04-runtime-data/README.md) | C library with resources | [Package.swift](generated/runtime-data/Package.swift), [Resources.swift](generated/runtime-data/Resources.swift) | Linux / macOS |
-| [05-multi-product](05-multi-product/README.md) | Multiple products sharing a PUBLIC dependency; automatic discovery can expose a PRIVATE dependency as a separate product | Pending actual CI output (draft) | Linux / macOS |
+| [05-multi-product](05-multi-product/README.md) | Multiple products sharing a PUBLIC dependency; automatic discovery can expose a PRIVATE dependency as a separate product | [Selected](generated/multi-product-selected/Package.swift), [Automatic](generated/multi-product-automatic/Package.swift) | Linux / macOS |
 
 Generated files under `examples/generated/` are actual converter output,
 not complete buildable packages. Follow each README to regenerate the
 complete package. CI verifies that the generated files match the committed
 snapshots byte-for-byte and runs consumers in Debug and Release.
 
-After the multi-product snapshots are committed, run all supported examples and check the snapshots:
+Run all supported examples and check the snapshots:
 
 ```sh
 python3 tests/verify-examples.py --check-snapshots --output "$(mktemp -d)/examples"

@@ -143,8 +143,21 @@ def verify(case, work, converter, manifest_only):
             shutil.copytree(EXAMPLES / "05-multi-product" / name, consumer)
             for config in ("debug", "release"):
                 for executable in ("SwiftConsumer", "CConsumer"):
+                    flags = []
+                    if name == "PublicConsumer" and executable == "SwiftConsumer" and automatic:
+                        flags = ["-Xswiftc", "-DREQUIRE_UNSELECTED_FACADE_HIDDEN"]
                     run("swift", "run", "--package-path", consumer, "-c", config,
-                        executable, env=env)
+                        *flags, executable, env=env)
+        # The explicit-selection package may expose an empty transitive
+        # Clang module called Hidden. canImport alone is not API visibility.
+        # Deliberately try to call its private function, and require the
+        # specific compiler diagnostic (not an arbitrary build failure).
+        rejected = subprocess.run(
+            ["swift", "build", "--package-path", work / "PublicConsumer", "--target", "SwiftConsumer",
+             "-Xswiftc", "-DCHECK_PRIVATE_API"],
+            env=env, text=True, capture_output=True, timeout=180)
+        if rejected.returncode == 0 or "cannot find 'hidden_offset' in scope" not in rejected.stderr + rejected.stdout:
+            raise RuntimeError(f"Expected private API to be inaccessible in {case}: {rejected.stderr}{rejected.stdout}")
         print(f"PASS: {case} generated, built and ran independent consumers in Debug and Release without CMake")
         return
     consumer = work / "Consumer"
