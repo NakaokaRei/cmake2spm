@@ -1,4 +1,5 @@
 #include "public_headers.hpp"
+#include "files.hpp"
 
 #include <iostream>
 #include <stdexcept>
@@ -387,7 +388,77 @@ void test_inferred_public_source_graph(const std::string &mode) {
     require(actual == (mode == "infer_proven_public_graph"), "Unexpected source-layout inference for " + mode);
 }
 
+void test_default_public_layout(const std::string &mode) {
+    TempDirectory source, build;
+    const auto root = fs::canonical(source.path);
+    const bool cxx = mode == "default_cxx_native_math";
+    std::map<std::string, Json> graph;
+    std::set<std::string> roots{"Root", "Detail"};
+    if (mode == "default_automatic") roots.insert("Mid");
+    if (mode == "default_single_selected") roots.erase("Detail");
+    for (const std::string name : {"Root", "Mid", "Detail"}) {
+        const auto folder = root / name;
+        fs::create_directories(folder / "include");
+        fs::create_directories(folder / "src");
+        create_file(folder / "include" / (name + ".h"), "int answer(void);\n");
+        const auto source_file = folder / "src" / (name + (cxx ? ".cpp" : ".c"));
+        create_file(source_file, "int answer(void) { return 42; }\n");
+        const auto include = include_at(folder / "include", 1);
+        Json group{{"language", cxx ? "CXX" : "C"}, {"includes", Json::array({include})}};
+        if (cxx) {
+            group["languageStandard"] = {{"standard", "20"}};
+            group["compileCommandFragments"] = Json::array({Json{{"fragment", "-std=c++20"}}});
+        }
+        graph.emplace(name, Json{
+            {"name", name}, {"type", "STATIC_LIBRARY"},
+            {"backtraceGraph", {{"commands", Json::array({"target_link_libraries", "target_include_directories"})},
+                                {"nodes", Json::array({Json{{"command", 0}}, Json{{"command", 1}}})}}},
+            {"interfaceIncludes", Json::array({include})},
+            {"compileGroups", Json::array({group})},
+            {"sources", Json::array({Json{{"path", source_file.lexically_relative(root).generic_string()},
+                                           {"compileGroupIndex", 0}}})}
+        });
+    }
+    const auto link = [&](const std::string &owner, const std::string &dependency, bool outward) {
+        const Json edge{{"id", dependency}, {"backtrace", 0}};
+        auto &caller = graph.at(owner);
+        caller["linkLibraries"].push_back(edge);
+        caller["compileDependencies"].push_back(edge);
+        caller["interfaceLinkLibraries"].push_back(edge);
+        if (outward) caller["interfaceCompileDependencies"].push_back(edge);
+        caller["compileGroups"][0]["includes"].push_back(include_at(root / dependency / "include", 0));
+        caller["dependencies"].push_back(Json{{"id", dependency}});
+    };
+    link("Root", "Mid", true);
+    link("Mid", "Detail", false);
+    graph.at("Root")["dependencies"].push_back(Json{{"id", "Detail"}});
+    if (cxx) graph.at("Detail")["linkLibraries"].push_back(Json{{"fragment", "m"}, {"backtrace", 0}});
+    if (mode == "default_extra_include") {
+        fs::create_directories(root / "other");
+        graph.at("Root")["compileGroups"][0]["includes"].push_back(include_at(root / "other", 1));
+    }
+    if (mode == "default_compile_definition")
+        graph.at("Mid")["compileGroups"][0]["defines"] = Json::array({Json{{"define", "EXTRA=1"}}});
+    if (mode == "default_reserved_directory") fs::create_directories(root / "Mid/SwiftPMHeaders");
+    if (mode == "default_unproven_edge") graph.at("Mid").erase("interfaceLinkLibraries");
+    if (mode == "default_hidden_public") graph.at("Mid")["interfaceCompileDependencies"] = graph.at("Mid")["compileDependencies"];
+    if (mode == "default_private_only") graph.at("Root").erase("interfaceCompileDependencies");
+    if (mode == "default_extra_dependency") graph.at("Mid")["dependencies"].push_back(Json{{"id", "Utility"}});
+    if (mode == "default_generated_source") graph.at("Detail")["sources"][0]["isGenerated"] = true;
+    if (mode == "default_duplicate_header")
+        create_file(root / "Root/include/Detail.h", "int other(void);\n");
+    const auto actual = can_infer_narrow_public_layout(roots, root, build.path,
+        [&](const std::string &id) -> std::optional<Json> {
+            const auto found = graph.find(id);
+            return found == graph.end() ? std::nullopt : std::optional<Json>(found->second);
+        }, normalize);
+    require(actual == (mode == "default_selected" || mode == "default_automatic" ||
+                       mode == "default_cxx_native_math" || mode == "default_single_selected"), "Unexpected default layout selection for " + mode);
+    require(!fs::exists(root / "Package.swift"), "Default layout preflight must not write a package");
+}
+
 void run(const std::string &mode) {
+    if (mode.rfind("default_", 0) == 0) { test_default_public_layout(mode); return; }
     if (mode.rfind("infer_", 0) == 0) { test_inferred_public_source_graph(mode); return; }
     if (mode == "plan_separate_private_products" || mode == "reject_private_product_public_incoming" ||
         mode == "plan_private_nonleaf_products" || mode == "reject_private_product_public_outgoing" ||

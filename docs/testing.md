@@ -161,8 +161,8 @@ are not executed. The Linux control verifies input checks without Xcode.
 
 The [example guide](../examples/README.md) shows how to generate and build each
 package. CI runs the same examples, not copies of their CMake projects. For the
-multiple-product examples, CI also compares every staged file with and without
-the explicit `--export-dependency-headers` flag.
+multiple-product examples, CI compares every staged file for the default,
+explicit narrow target path and explicit PUBLIC header export layouts.
 
 ## Source layout
 

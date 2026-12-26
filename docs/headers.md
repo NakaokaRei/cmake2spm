@@ -124,7 +124,14 @@ XCFramework slice.
 
 ### Narrow target paths with public static dependencies
 
-Use `--narrow-target-path` when multiple selected or automatically discovered
+For staged conversion or manifest preview, a conservative read-only preflight
+can automatically select this layout when multiple selected or discovered local
+static source libraries have proven PUBLIC and PRIVATE links, disjoint source
+and header directories, a common supported language standard, and no extra
+compile settings or unsupported dependencies. Other graphs retain their
+previous layout. In-place conversion remains unchanged.
+
+Use `--narrow-target-path` to explicitly request this layout when multiple selected or automatically discovered
 static library products link a graph of local static libraries through `PUBLIC`
 links. The converter infers public header staging from the evaluated direct
 PUBLIC links, then applies the same validation as `--export-dependency-headers`.

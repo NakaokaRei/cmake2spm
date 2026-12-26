@@ -19,7 +19,6 @@ three public products:
 ```sh
 work="$(mktemp -d)"
 ./build/cmake2spm examples/05-multi-product/SDK RootA RootB Shared \
-  --narrow-target-path \
   --stage-dir "$work/staged"
 cat "$work/staged/Package.swift"
 cp -R examples/05-multi-product/PublicConsumer "$work/"
@@ -33,7 +32,6 @@ automatically, including the independently selectable `Hidden` product:
 ```sh
 work="$(mktemp -d)"
 ./build/cmake2spm examples/05-multi-product/SDK \
-  --narrow-target-path \
   --stage-dir "$work/staged"
 cat "$work/staged/Package.swift"
 for consumer in PublicConsumer HiddenConsumer CombinedConsumer; do
@@ -68,3 +66,8 @@ Adding `--export-dependency-headers` explicitly produces the same staged files.
 
 Use new output directories each time. The generated snapshot files are
 linked from the [examples index](../README.md).
+
+For these staged projects, the converter infers the target layout and public
+header staging from the evaluated PUBLIC and PRIVATE links. Adding
+`--narrow-target-path --export-dependency-headers` explicitly produces the same
+staged files. CI checks both this default and the explicit layouts.

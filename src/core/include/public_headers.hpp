@@ -19,6 +19,12 @@ bool is_proven_public_source_link(const Json &target, const Json &link);
 bool has_proven_public_link_in_static_source_graph(const std::set<std::string> &roots,
     const std::function<std::optional<Json>(const std::string &)> &read_target);
 
+// Read-only preflight for a provably eligible staged multiple-product layout.
+bool can_infer_narrow_public_layout(const std::set<std::string> &roots,
+    const fs::path &root, const fs::path &build_root,
+    const std::function<std::optional<Json>(const std::string &)> &read_target,
+    fs::path (*portable_key)(const fs::path &));
+
 struct ScopedPrivateHeaderNode {
     std::map<std::string, std::size_t> owner_link_sites;
 };
