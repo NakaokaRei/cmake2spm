@@ -28,9 +28,9 @@ void apply_narrow_target_layout(const fs::path &root, std::map<std::string, Targ
                                 const NarrowLayoutGraph &graph, NarrowLayoutPlan &plan,
                                 PortablePathKey portable_key);
 
-// Expose selected implementation-only leaves through a separate facade product.
+// Expose selected implementation-only targets through a separate facade product.
 void plan_private_product_facades(const fs::path &root, const fs::path &private_product_directory,
-    std::map<std::string, Target> &converted, const std::set<std::string> &selected_private_leaves,
+    std::map<std::string, Target> &converted, const std::set<std::string> &selected_private_products,
     const TargetHeaderFiles &private_headers, TargetHeaderFiles &staged_public_headers,
     std::set<std::string> &public_roots, Strings &product_ids,
     std::map<fs::path, std::string> &narrow_module_maps,

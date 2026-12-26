@@ -95,7 +95,12 @@ out-of-line method in independent Swift and C++ consumers, with and without
 the original headers. A C++17 pinned pugixml fixture also publishes a
 privately linked parser as a separate product, preserving the native Linux
 math link on its implementation target. Explicit and automatic selection
-are checked with separate, combined, and root-only consumers.
+are checked with separate, combined, and root-only consumers. A nested
+C++20 pinned pugixml graph exercises both selecting the intermediate private
+decoder alone and automatic selection of the private decoder and parser
+as separate products; independent Swift and C++ clients verify both
+reference and actual generated packages without exposing the unselected
+private APIs.
 Automatic selection is also tested with a four-product C graph and a pinned
 pugixml C++17 graph publishing the parser and both dependent products. Swift
 and native-language consumers verify the generated packages in Debug and Release.

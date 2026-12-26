@@ -29,15 +29,14 @@ void validate_narrow_public_header_graph_for_roots(
     const std::function<Json(const std::string &)> &read_target,
     fs::path (*portable_key)(const fs::path &),
     const std::map<std::string, ScopedPrivateHeaderNode> &private_nodes,
-    const std::set<std::string> &selected_private_leaves) {
+    const std::set<std::string> &selected_private_products) {
     if (selected_ids.empty() ||
         !std::all_of(selected_ids.begin(), selected_ids.end(),
                      [&](const auto &id) { return converted.count(id) != 0 && !private_nodes.count(id); }))
         fail("Expected selected PUBLIC roots in the evaluated source graph.");
-    if (!std::all_of(selected_private_leaves.begin(), selected_private_leaves.end(),
-                     [&](const auto &id) { return private_nodes.count(id) && converted.count(id) &&
-                                                  direct_dependencies.at(id).empty(); }))
-        fail("Expected selected PRIVATE source leaves in the scoped graph.");
+    if (!std::all_of(selected_private_products.begin(), selected_private_products.end(),
+                     [&](const auto &id) { return private_nodes.count(id) && converted.count(id); }))
+        fail("Expected selected PRIVATE source products in the scoped graph.");
     const bool narrow_public_cxx = !public_cxx_standard.empty();
     using PublicLinks = std::map<std::string, std::map<std::string, std::size_t>>;
     PublicLinks public_links;
@@ -121,7 +120,7 @@ void validate_narrow_public_header_graph_for_roots(
         auto owners = closure(id);
         for (const auto &[dependency, site] : scoped_links.at(id)) owners.insert(dependency);
         for (const auto &owner : owners) {
-            if (owner == id && (selected_ids.count(id) || selected_private_leaves.count(id))) continue;
+            if (owner == id && (selected_ids.count(id) || selected_private_products.count(id))) continue;
             const auto relative = original_public_headers.at(owner).lexically_relative(root);
             const auto setting = ".headerSearchPath(" + swift(relative.generic_string()) + ")";
             if (node.include_settings.erase(setting) != 1 ||
@@ -139,14 +138,14 @@ void validate_narrow_public_header_graph_for_roots(
     }
 }
 
-std::set<std::string> selected_private_source_leaves(
+std::set<std::string> selected_private_source_products(
     const std::map<std::string, std::set<std::string>> &direct_dependencies,
     const SourceHeaderLinkSites &public_links, const SourceHeaderLinkSites &private_links,
     const std::set<std::string> &selected_ids) {
     std::set<std::string> public_incoming, private_incoming;
     for (const auto &[edge, site] : public_links) public_incoming.insert(edge.second);
     for (const auto &[edge, site] : private_links) private_incoming.insert(edge.second);
-    std::set<std::string> leaves;
+    std::set<std::string> products;
     auto roots = selected_ids;
     for (const auto &id : selected_ids) {
         const auto target = direct_dependencies.find(id);
@@ -155,18 +154,16 @@ std::set<std::string> selected_private_source_leaves(
         if (!private_incoming.count(id)) continue;
         if (public_incoming.count(id))
             fail("A selected PRIVATE product cannot also be a PUBLIC dependency: " + id);
-        if (!target->second.empty())
-            fail("A separately selected PRIVATE product must be a source leaf: " + id);
-        leaves.insert(id);
+        products.insert(id);
         roots.erase(id);
     }
     // Preserve the existing exact edge validation and acyclic graph proof.
     const auto scoped = plan_scoped_private_header_nodes_for_roots(
         direct_dependencies, public_links, private_links, roots);
-    for (const auto &id : leaves)
+    for (const auto &id : products)
         if (!scoped.count(id))
             fail("A selected PRIVATE product must have a proven scoped owner: " + id);
-    return leaves;
+    return products;
 }
 
 std::map<std::string, ScopedPrivateHeaderNode> plan_scoped_private_header_nodes(

@@ -59,12 +59,13 @@ links may also be selected as its own product; it appears once in `targets`.
 Omit target names to discover all eligible project-owned static library
 products, including shared PUBLIC dependencies and independent libraries.
 A selected C or C++ library reached exclusively through PRIVATE links can also be
-published separately if it is a source leaf with no additional link libraries,
-except a C++ leaf with the already translated native math link (`m`).
+published separately if its outgoing source-library links are all proven
+PRIVATE. Nested implementation dependencies remain private unless
+independently selected. No other link libraries are allowed, except the
+already translated native math link (`m`) on a C++ implementation.
 Its implementation is compiled once in a private target; a separate public
 target exposes its headers only to consumers that select that product.
-This opt-in mode still rejects executables, shared libraries, other selected
-PRIVATE dependencies and mixed C/C++ graphs rather than silently omitting them.
+This opt-in mode still rejects executables, shared libraries, PRIVATE targets with PUBLIC outgoing links and mixed C/C++ graphs rather than silently omitting them.
 Use C throughout the graph, or one explicit ISO C++17 or C++20 standard throughout.
 
 ### Cyclic static-library dependencies

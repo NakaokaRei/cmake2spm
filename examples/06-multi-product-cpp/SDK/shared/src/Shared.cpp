@@ -1,3 +1,6 @@
+#if __has_include(<detail/Detail.hpp>)
+#error Nested PRIVATE header must not leak through Hidden
+#endif
 #include <shared/Input.hpp>
 #include <hidden/Hidden.hpp>
 #if __cplusplus >= 202002L
