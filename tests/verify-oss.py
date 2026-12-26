@@ -1550,6 +1550,110 @@ let package = Package(name: "XmlSmoke",
     verify_generated_private_pugixml_products(work, project, upstream, converter, swift_env)
 
 
+def make_nested_private_products_reference(work, reference, upstream, variant, modules):
+    """Build a hand-written reference package, preserving its one implementation per source."""
+    package = work / ("nested-private-products-reference-" + variant)
+    shutil.copytree(reference, package, ignore=shutil.ignore_patterns(".build", ".swiftpm", "Package.resolved"))
+    manifest = (package / "Package.swift").read_text()
+    products = ["Root", *modules]
+    if variant == "all":
+        products.append("Mid")
+    anchor = '.library(name: "Root", targets: ["Root"])'
+    assert manifest.count(anchor) == 1
+    manifest = manifest.replace(anchor, ', '.join(f'.library(name: "{name}", targets: ["{name}"])' for name in products))
+    graph = {"Root": ["Mid"], "Mid": ["Decoder"], "Decoder": ["Pugi"], "Pugi": []}
+    extra = []
+    for module in modules:
+        implementation = module + "Impl"
+        anchor = f'.target(name: "{module}"'
+        assert manifest.count(anchor) == 1
+        manifest = manifest.replace(anchor, f'.target(name: "{implementation}"')
+        anchor = f'dependencies: ["{module}"]'
+        assert manifest.count(anchor) == 1
+        manifest = manifest.replace(anchor, f'dependencies: ["{implementation}"]')
+        graph = {(implementation if name == module else name):
+                 [implementation if dep == module else dep for dep in deps] for name, deps in graph.items()}
+        graph[module] = [implementation]
+        (package / module.lower() / "public/module.modulemap").write_text(f"module {implementation} {{}}\n")
+        facade = package / (module.lower() + "-export")
+        public = facade / "include"
+        public.mkdir(parents=True)
+        if module == "Decoder":
+            header = public / "decoder/Decoder.hpp"
+            header.parent.mkdir()
+            shutil.copyfile(reference / "decoder/private/decoder/Decoder.hpp", header)
+            (public / "module.modulemap").write_text('module Decoder { requires cplusplus\n  header "decoder/Decoder.hpp"\n  export *\n}\n')
+        else:
+            for header in ("pugixml.hpp", "pugiconfig.hpp"):
+                shutil.copyfile(upstream / "src" / header, public / header)
+            (public / "_cmake2spm_umbrella.h").write_text('#pragma once\n#include "pugiconfig.hpp"\n#include "pugixml.hpp"\n')
+            (public / "module.modulemap").write_text('module Pugi { requires cplusplus\n  textual header "pugiconfig.hpp"\n  textual header "pugixml.hpp"\n  header "_cmake2spm_umbrella.h"\n  export *\n}\n')
+        (facade / "shim.cpp").write_text("typedef int cmake2spm_private_product_translation_unit;\n")
+        extra.append(f'        .target(name: "{module}", dependencies: ["{implementation}"], path: "{facade.name}", sources: ["shim.cpp"], publicHeadersPath: "include")')
+    anchor = '\n    ],\n    cxxLanguageStandard: .cxx20'
+    assert manifest.count(anchor) == 1
+    (package / "Package.swift").write_text(manifest.replace(anchor, ',\n' + ',\n'.join(extra) + anchor))
+    assert (package / "pugi/src/pugixml.cpp").read_bytes() == (upstream / "src/pugixml.cpp").read_bytes()
+    assert (package / "pugi/LICENSE.md").read_bytes() == (upstream / "LICENSE.md").read_bytes()
+    return package, graph, products
+
+
+def verify_selected_nested_private_pugi_reference(work, reference, upstream, swift_env):
+    """Expose nested PRIVATE source implementations only through selected facades."""
+    blocker = work / "nested-products-no-cmake"
+    blocker.mkdir()
+    (blocker / "cmake").write_text("#!/bin/sh\nexit 99\n")
+    (blocker / "cmake").chmod(0o755)
+    env = {**swift_env, "PATH": str(blocker) + os.pathsep + swift_env["PATH"]}
+    for variant, modules in (("decoder", ["Decoder"]), ("all", ["Decoder", "Pugi"])):
+        package, graph, products = make_nested_private_products_reference(work, reference, upstream, variant, modules)
+        dump = json.loads(subprocess.check_output(["swift", "package", "--package-path", str(package), "dump-package"], text=True, env=env))
+        assert {node["name"]: [dep["byName"][0] for dep in node["dependencies"]] for node in dump["targets"]} == graph
+        assert {product["name"]: product["targets"] for product in dump["products"]} == {name: [name] for name in products}
+        cases = [("root", ["Root"]), ("decoder", ["Decoder"]), ("combined", ["Root", "Decoder"])]
+        if variant == "all": cases += [("pugi", ["Pugi"]), ("all", ["Root", "Decoder", "Pugi"])]
+        for label, selected in cases:
+            consumer = work / ("nested-private-products-consumer-" + variant + "-" + label)
+            (consumer / "Sources/SwiftSmoke").mkdir(parents=True)
+            (consumer / "Sources/CppSmoke").mkdir(parents=True)
+            deps = ', '.join(f'.product(name: "{name}", package: "Fixture")' for name in selected)
+            (consumer / "Package.swift").write_text(
+                '// swift-tools-version: 5.9\nimport PackageDescription\n'
+                f'let package = Package(name: "Smoke", dependencies: [.package(name: "Fixture", path: "../{package.name}")],\n'
+                f'    targets: [.executableTarget(name: "SwiftSmoke", dependencies: [{deps}], swiftSettings: [.interoperabilityMode(.Cxx)]),\n'
+                f'              .executableTarget(name: "CppSmoke", dependencies: [{deps}])], cxxLanguageStandard: .cxx20)\n')
+            swift = ''.join(f'import {name}\n' for name in selected)
+            native = ''
+            predicates = []
+            if "Root" in selected:
+                swift += 'precondition(root_answer() == 42)\n'
+                native += '#include <root/Root.hpp>\n'; predicates.append('root_answer() == 42')
+            if "Decoder" in selected:
+                swift += 'precondition(decode_offset() == 2)\n'
+                native += '#include <decoder/Decoder.hpp>\n'; predicates.append('decode_offset() == 2')
+            else:
+                swift += '#if canImport(Decoder)\n#error("Private Decoder facade escaped")\n#endif\n'
+                native += '#if __has_include(<decoder/Decoder.hpp>)\n#error private decoder headers escaped\n#endif\n'
+            if "Pugi" in selected:
+                swift += 'let node = pugi.xml_node()\nprecondition(node.empty())\n'
+                native += '#include <pugixml.hpp>\n'; predicates.append('pugi::xml_node().empty()')
+            else:
+                if variant == "all":
+                    swift += '#if canImport(Pugi)\n#error("Private Pugi facade escaped")\n#endif\n'
+                native += '#if __has_include(<pugixml.hpp>) || __has_include(<pugiconfig.hpp>)\n#error private parser headers escaped\n#endif\n'
+                swift += '#if CHECK_PRIVATE_PUGI_API\n#if canImport(Pugi)\nimport Pugi\n#endif\nlet forbidden = pugi.xml_node()\n#endif\n'
+            native += 'int main() { return ' + ' && '.join(f'({predicate})' for predicate in predicates) + ' ? 0 : 1; }\n'
+            (consumer / "Sources/SwiftSmoke/main.swift").write_text(swift)
+            (consumer / "Sources/CppSmoke/main.cpp").write_text(native)
+            for mode in ("debug", "release"):
+                for executable in ("SwiftSmoke", "CppSmoke"):
+                    subprocess.run(["swift", "run", "--package-path", str(consumer), "-c", mode, executable], env=env, check=True)
+            if "Pugi" not in selected:
+                rejected = subprocess.run(["swift", "build", "--package-path", str(consumer), "--target", "SwiftSmoke", "-Xswiftc", "-DCHECK_PRIVATE_PUGI_API"], env=env, capture_output=True, text=True)
+                assert rejected.returncode != 0 and "cannot find 'pugi' in scope" in rejected.stdout + rejected.stderr, rejected.stdout + rejected.stderr
+        print(f"PASS: nested PRIVATE pugixml source products are independently selectable in the {variant} reference package", flush=True)
+
+
 def verify_nested_private_pugixml_reference(work, upstream, converter, swift_env):
     """Verify a C++20 public facade with an implementation-private parser and its private OSS library."""
     project = work / "nested-private-pugi-native"
@@ -1711,6 +1815,7 @@ let package = Package(name: "XmlSmoke",
         for owner in ("decoder", "pugi"):
             assert (reference / owner / "private" / header).read_bytes() == (upstream / "src" / header).read_bytes()
     print("PASS: nested PRIVATE pinned pugixml works in a C++20 reference package without exposing headers", flush=True)
+    verify_selected_nested_private_pugi_reference(work, reference, upstream, swift_env)
 
     command = [str(converter), str(project), "Root", "--headers", "root/include",
                "--export-dependency-headers", "--narrow-target-path"]
