@@ -111,3 +111,12 @@ target_link_libraries(cmake2spm_binary_links_tests PRIVATE cmake2spm_core nlohma
 foreach(case IN ITEMS provenance duplicate_raw duplicate_named)
     add_test(NAME binary_links.${case} COMMAND cmake2spm_binary_links_tests ${case})
 endforeach()
+
+add_executable(cmake2spm_target_compilation_tests unit/target_compilation_test.cpp)
+set_target_properties(cmake2spm_target_compilation_tests PROPERTIES
+    CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+target_include_directories(cmake2spm_target_compilation_tests PRIVATE ../src/core/include)
+target_link_libraries(cmake2spm_target_compilation_tests PRIVATE cmake2spm_core nlohmann_json::nlohmann_json)
+foreach(case IN ITEMS compile_group unsupported_flags missing_include)
+    add_test(NAME target_compilation.${case} COMMAND cmake2spm_target_compilation_tests ${case})
+endforeach()

@@ -1,6 +1,7 @@
 #include "conversion.hpp"
 #include "conversion_internal.hpp"
 #include "target_selection.hpp"
+#include "target_compilation.hpp"
 #include "narrow_layout.hpp"
 #include "header_output.hpp"
 #include "artifactbundle.hpp"
@@ -73,59 +74,6 @@ void require_native_linux_destination(const fs::path &build, const std::string &
         ++matches;
     }
     if (matches != 1) fail("Expected one evaluated CMake Linux system file.");
-}
-
-std::set<fs::path> validate_public_interface_exports(const std::vector<Json> &nodes,
-                                       const fs::path &root, const fs::path &build_root,
-                                       const std::map<fs::path, fs::path> &exports, bool cxx) {
-    const auto include_root = [&](const Json &node) {
-        const auto includes = node.value("interfaceIncludes", Json::array());
-        if (includes.size() != 1)
-            fail("Public header-only interfaces require one public include root per target.");
-        const auto &include = includes.front();
-        const fs::path path = include.at("path").get<std::string>();
-        if (!path.is_absolute() || path != fs::weakly_canonical(path) || path == root ||
-            !within(root, path) || within(build_root, path) || !fs::is_directory(path) ||
-            include.value("isSystem", false) || include.contains("languages"))
-            fail("Public interface headers must come from ordinary include roots inside the staged project.");
-        return path;
-    };
-    std::set<fs::path> roots;
-    for (const auto &node : nodes) {
-        const auto include = include_root(node);
-        for (const auto &seen : roots)
-            if (within(seen, include) || within(include, seen))
-                fail("Public interface include roots must not overlap.");
-        roots.insert(include);
-    }
-    const std::regex portable_path("[A-Za-z0-9_./+-]+");
-    std::map<fs::path, fs::path> expected;
-    std::map<std::string, fs::path> portable_names;
-    for (const auto &include : roots) {
-        bool saw_header = false;
-        for (const auto &entry : fs::recursive_directory_iterator(include)) {
-            const auto path = entry.path();
-            const auto relative = path.lexically_relative(include);
-            if (!std::regex_match(relative.generic_string(), portable_path) ||
-                path != fs::weakly_canonical(path) || entry.is_symlink())
-                fail("Unsupported path in public interface headers: " + relative.generic_string());
-            auto folded = relative.generic_string();
-            std::transform(folded.begin(), folded.end(), folded.begin(),
-                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-            const auto [prior, inserted] = portable_names.emplace(folded, relative);
-            if (!inserted && prior->second != relative)
-                fail("Case-insensitive public interface header collision: " + relative.generic_string());
-            if (entry.is_directory()) continue;
-            if (!entry.is_regular_file() || (path.extension() != ".h" && (!cxx || path.extension() != ".hpp")) ||
-                !expected.emplace(relative, path).second)
-                fail("Unsupported or conflicting public interface header: " + relative.generic_string());
-            saw_header = true;
-        }
-        if (!saw_header) fail("Expected at least one supported header in each public include root.");
-    }
-    if (expected != exports)
-        fail("--public-interface-headers requires every header in the public include roots to be explicitly exported at its original relative path.");
-    return roots;
 }
 
 } // namespace
@@ -561,6 +509,17 @@ void detail::convert(const Options &o, bool allow_existing_ios_bundle,
         reject_resource_archive
     };
     BinaryLinkState binary_state{binary_slices, archives_to_pack, used_binaries, names, used_payloads};
+    const CompilationContext compilation_context{
+        o, root, cmake_root, build_root, reply, selected_id, ios, toolchain, fetched, entries, binaries,
+        staged_sources, exports, approved_headers, public_interface_nodes, fetched_ids,
+        fetch_generated_include, executable_header_root, executable_header_owner, executable_header_link_site,
+        inferred_archive, export_headers, has_fetch, fetch_header_executable, reused_ios_bundle, reject_exclusion
+    };
+    CompilationState compilation_state{
+        cxx_standard, c_dialects, converted_sources, edited_definitions, used_generated_sources,
+        fetch_generated_used_by_owner, executable_header_used, public_binary_headers,
+        public_implicit_xcframework_headers, verified_implicit_xcframework_headers
+    };
     std::function<const Target &(const std::string &, bool)> analyze;
     analyze = [&](const std::string &id, bool object_edge) -> const Target & {
         if (const auto existing = converted.find(id); existing != converted.end()) {
@@ -760,16 +719,12 @@ void detail::convert(const Options &o, bool allow_existing_ios_bundle,
         }
         TargetBinaryLinks target_binary_links;
         auto &used_raw_links = target_binary_links.used_raw_links;
-        auto &required_archive_headers = target_binary_links.required_archive_headers;
         std::set<fs::path> raw_bundle_headers;
         std::map<fs::path, std::size_t> forwarded_raw_headers;
-        std::set<fs::path> used_forwarded_raw_headers;
         auto &binary_links = target_binary_links.binary_links;
-        auto &binary_includes = target_binary_links.binary_includes;
         auto &outward_binary_includes = target_binary_links.outward_binary_includes;
         std::map<fs::path, std::pair<std::size_t, bool>> inherited_binary_includes;
         auto &implicit_xcframework_headers = target_binary_links.implicit_xcframework_headers;
-        auto &implicit_dynamic_framework = target_binary_links.implicit_dynamic_framework;
         std::set<fs::path> inherited_implicit_xcframework_headers;
         std::set<std::size_t> mapped_link_sites, fetch_link_sites;
         std::map<std::string, std::size_t> fetch_direct_link_sites;
@@ -781,7 +736,6 @@ void detail::convert(const Options &o, bool allow_existing_ios_bundle,
         TargetBinaryLinker binary_linker(binary_context, binary_state, target_binary_links,
                                         target, id, type, object_edge, result, public_compile);
         std::set<std::string> public_header_dependencies;
-        std::set<fs::path> public_header_roots;
         if (o.public_interface_headers) {
             if (id != selected_id || type != "STATIC_LIBRARY" || object_edge ||
                 !has_interface_proof(target.at("name").get<std::string>()) || !object_ids.empty())
@@ -1210,294 +1164,12 @@ void detail::convert(const Options &o, bool allow_existing_ios_bundle,
                     libraries.push_back(setting);
             }
         }
-        const auto groups = target.value("compileGroups", Json::array());
-        const bool mixed = groups.size() == 2 &&
-            ((groups.at(0).value("language", "") == "C" && groups.at(1).value("language", "") == "CXX") ||
-             (groups.at(0).value("language", "") == "CXX" && groups.at(1).value("language", "") == "C"));
-        if (groups.size() != 1 && !mixed)
-            fail("Expected one C or C++ compile group, or one of each.");
-        if (mixed &&
-            (type != "STATIC_LIBRARY" || id != selected_id || object_edge || !object_ids.empty() ||
-             !result.dependencies.empty() || !result.libraries.empty() ||
-             populated(target, "compileDependencies") || populated(target, "interfaceCompileDependencies") ||
-             populated(target, "orderDependencies") ||
-             (o.headers.empty() && !export_headers) || o.private_interfaces || o.public_interface_headers ||
-             o.system_zlib || !o.package_map.empty() || has_fetch ||
-             !o.resources.empty() || !o.configured_resources.empty() ||
-             !o.generated_headers.empty() || !o.generated_sources.empty() || !o.prebuilt_headers.empty()))
-            fail("Mixed C/C++ currently requires a standalone static library with --headers or --export-header.");
-
-        std::optional<Strings> first_group_settings;
-        for (const auto &group : groups) {
-            if (mixed) result.settings.clear();
-            std::set<fs::path> used_archive_headers;
-            for (const auto &file : required_prebuilt_headers) {
-                const auto includes = group.value("includes", Json::array());
-                const bool exposed = std::any_of(includes.begin(), includes.end(), [&](const Json &include) {
-                    const auto dir = fs::weakly_canonical(include.at("path").get<std::string>());
-                    return within(root, dir) && within(dir, file) && !include.value("isSystem", false);
-                });
-                if (!exposed || file != fs::weakly_canonical(file) || !fs::is_regular_file(file))
-                    fail("Prebuilt header must remain in an evaluated include directory of its direct consumer.");
-            }
-            const auto language = group.at("language").get<std::string>();
-            if (o.public_interface_headers)
-                public_header_roots = validate_public_interface_exports(public_interface_nodes, root, build_root, exports,
-                                                                         language == "CXX");
-            if (language != "C" && language != "CXX") fail("Expected a C or C++ compile group.");
-            if (result.executable && target.at("link").value("language", "") != language)
-                fail("Executable CMake linker language must match its compile language.");
-            const bool is_cxx = language == "CXX";
-            result.cxx = result.cxx || is_cxx;
-            for (const auto *key : {"precompileHeaders", "sysroot"})
-                if (populated(group, key)) fail(std::string("Unsupported compiler setting: ") + key);
-            const auto standard = group.value("languageStandard", Json::object()).value("standard", "");
-            validate_compile_standard(is_cxx, standard, result.name);
-            Strings flags;
-            std::map<std::string, std::size_t> implicit_header_tokens;
-            bool used_dynamic_search_path = false;
-            for (const auto &fragment : group.value("compileCommandFragments", Json::array())) {
-                auto tokens = split_flags(fragment.at("fragment").get<std::string>());
-                if (!implicit_dynamic_framework.empty()) {
-                    for (std::size_t index = 0; index < tokens.size();) {
-                        if (tokens[index] != "-iframework") {
-                            ++index;
-                            continue;
-                        }
-                        if (used_dynamic_search_path || fragment.contains("backtrace") ||
-                            index + 1 == tokens.size() || tokens[index + 1] != implicit_dynamic_framework.string())
-                            fail("Unexpected compiler framework path for the selected dynamic XCFramework.");
-                        used_dynamic_search_path = true;
-                        tokens.erase(tokens.begin() + index, tokens.begin() + index + 2);
-                    }
-                    for (const auto &token : tokens)
-                        if (token.rfind("-F", 0) == 0 || token.rfind("-iframework", 0) == 0)
-                            fail("Unexpected alternate compiler framework path next to the selected dynamic XCFramework.");
-                }
-                if (!fragment.contains("backtrace") && !inherited_implicit_xcframework_headers.empty()) {
-                    for (const auto &token : tokens)
-                        if (token.rfind("-I/", 0) == 0) ++implicit_header_tokens[token];
-                }
-                flags.insert(flags.end(), tokens.begin(), tokens.end());
-            }
-            if (!implicit_dynamic_framework.empty() && !used_dynamic_search_path)
-                fail("The selected dynamic XCFramework has no evaluated compiler framework search path.");
-            if (ios) strip_verified_ios_flags(flags, ios->sdk_root, ios->minimum, ios->simulator);
-            else if (!toolchain.sdk_root.empty())
-                strip_verified_macos_toolchain_flags(flags, toolchain.sdk_root, toolchain.minimum);
-            else strip_native_arch(flags);
-            const auto dialect = consume_compile_standard(flags, is_cxx, standard, result.name);
-            if (is_cxx) {
-                if (o.public_interface_headers && dialect != "cxx17")
-                    fail("--public-interface-headers currently requires ISO C++17 for C++ sources.");
-                if (!cxx_standard.empty() && cxx_standard != dialect)
-                    fail("SwiftPM requires a single C++ standard and dialect across this package.");
-                cxx_standard = dialect;
-            } else {
-                c_dialects.insert(dialect);
-            }
-            Strings definitions;
-            for (const auto &entry : group.value("defines", Json::array()))
-                definitions.push_back(entry.at("define").get<std::string>());
-            consume_definition_flags(flags, definitions);
-            if (o.public_interface_headers && !definitions.empty())
-                fail("--public-interface-headers cannot translate compile definitions.");
-            if (!implicit_xcframework_headers.empty()) {
-                std::set<fs::path> used_headers;
-                flags.erase(std::remove_if(flags.begin(), flags.end(), [&](const std::string &flag) {
-                    if (flag.rfind("-I/", 0) != 0) return false;
-                    const fs::path headers = flag.substr(2);
-                    const auto proven = implicit_xcframework_headers.find(headers);
-                    if (proven == implicit_xcframework_headers.end() || flag != "-I" + proven->first.string())
-                        return false;
-                    reject_exclusion(headers, "XCFramework header search directory");
-                    if (!used_headers.insert(headers).second || binary_includes.count(headers) ||
-                        inherited_binary_includes.count(headers))
-                        fail("Ambiguous implicit XCFramework headers: " + headers.string());
-                    if (inherited_implicit_xcframework_headers.count(headers) &&
-                        implicit_header_tokens[flag] != 1)
-                        fail("Cannot prove inherited XCFramework compiler flag for " + result.name + ": " + flag);
-                    if (reused_ios_bundle) verified_implicit_xcframework_headers[id].insert(headers);
-                    if (proven->second) public_implicit_xcframework_headers[id].insert(headers);
-                    // SwiftPM supplies these same headers through the verified binaryTarget.
-                    return true;
-                }), flags.end());
-            }
-            const auto unsupported = unmapped_compile_flags(flags, o.omit, o.omit_standard_flags);
-            if (!unsupported.empty())
-                fail("Unmapped compiler flags: " + join(unsupported) + " (target " + result.name + ")");
-            if (!flags.empty()) std::cerr << "Explicitly omitted compiler flags: " << join(flags) << '\n';
-
-            auto &sources = result.sources;
-            auto &settings = result.settings;
-            for (const auto &position : group.at("sourceIndexes")) {
-                const auto &entry = target.at("sources").at(position.get<std::size_t>());
-                auto path = fs::weakly_canonical(cmake_root / entry.at("path").get<std::string>());
-                if (const auto staged = staged_sources.find(path); staged != staged_sources.end()) {
-                    used_generated_sources.insert(path);
-                    path = staged->second;
-                }
-                const auto extension = path.extension();
-                const bool valid_extension = is_cxx ?
-                    (extension == ".cc" || extension == ".cpp" || extension == ".cxx") : extension == ".c";
-                if (!within(root, path) || !valid_extension || !fs::is_regular_file(path))
-                    fail("Expected a supported source file inside the project: " + path.string());
-                for (const auto &snapshot : fetched) {
-                    if ((origin == &snapshot) != within(snapshot.source, path))
-                        fail("Parent and FetchContent libraries must compile only their own source files: " + path.string());
-                }
-                reject_exclusion(path, "compiled source");
-                const auto source = path.lexically_relative(root).generic_string();
-                if (!converted_sources.insert(source).second)
-                    fail("Overlapping source files across linked targets: " + source);
-                sources.push_back(swift(source));
-                if (o.narrow_target_path) result.source_inputs.emplace_back(source);
-            }
-            if (o.public_interface_headers) {
-                std::set<fs::path> includes;
-                for (const auto &include : group.value("includes", Json::array())) {
-                    const fs::path path = include.at("path").get<std::string>();
-                    if (include.value("isSystem", false) || !includes.insert(path).second)
-                        fail("--public-interface-headers requires ordinary compile include roots.");
-                }
-                if (includes != public_header_roots)
-                    fail("--public-interface-headers requires exactly its public roots on the compile command.");
-            }
-            for (const auto &include : group.value("includes", Json::array())) {
-                auto path = fs::weakly_canonical(include.at("path").get<std::string>());
-                reject_exclusion(path, "header search directory");
-                if (!system_sqlite_include.empty() && path == system_sqlite_include &&
-                    include.value("isSystem", false) && !include.contains("languages")) continue;
-                const auto match_binary_include = [&](const auto &includes) {
-                    const auto match = includes.find(path);
-                    return match != includes.end() && include.contains("backtrace") &&
-                           match->second.first == include.at("backtrace").get<std::size_t>() &&
-                           include.value("isSystem", false) == match->second.second;
-                };
-                if (const bool inherited = match_binary_include(inherited_binary_includes);
-                    match_binary_include(binary_includes) || inherited) {
-                    const bool exact = fs::path(include.at("path").get<std::string>()) == path &&
-                                       !include.contains("languages");
-                    if ((inherited && !exact) ||
-                        (inherited_binary_includes.count(path) && binary_includes.count(path)))
-                        fail("Ambiguous or noncanonical inherited XCFramework include: " + path.string());
-                    if (exact && outward_binary_includes.count(path))
-                        public_binary_headers[id].emplace(path, include.value("isSystem", false));
-                    continue;
-                }
-                if (const auto forwarded = forwarded_raw_headers.find(path); forwarded != forwarded_raw_headers.end()) {
-                    if (fs::path(include.at("path").get<std::string>()) != path || include.value("isSystem", false) ||
-                        include.contains("languages") || !include.contains("backtrace") ||
-                        include.at("backtrace").get<std::size_t>() != forwarded->second ||
-                        raw_bundle_headers.count(path) || binary_includes.count(path) || inherited_binary_includes.count(path))
-                        fail("Forwarded XCFramework headers must come from the proven PRIVATE INTERFACE link.");
-                    used_forwarded_raw_headers.insert(path);
-                    if (inferred_archive && path == inferred_archive->headers_root) used_archive_headers.insert(path);
-                    continue;
-                }
-                if (raw_bundle_headers.count(path) && !include.value("isSystem", false) &&
-                    fs::path(include.at("path").get<std::string>()) == path &&
-                    include.contains("backtrace")) {
-                    const auto &trace = target.at("backtraceGraph");
-                    const auto &node = trace.at("nodes").at(include.at("backtrace").get<std::size_t>());
-                    if (node.contains("command") &&
-                        trace.at("commands").at(node.at("command").get<std::size_t>()) == "target_include_directories") {
-                        if (required_archive_headers.count(path)) used_archive_headers.insert(path);
-                        continue;
-                    }
-                }
-                if (std::any_of(binaries.begin(), binaries.end(), [&](const auto &entry) {
-                    return within(root / entry.second.path, path);
-                })) fail("XCFramework headers must come from a proven direct CMake link.");
-                if (const auto mapped = mapped_includes.find(path); mapped != mapped_includes.end() &&
-                    include.contains("backtrace") && mapped_link_sites.count(include.at("backtrace").get<std::size_t>()) &&
-                    include.value("isSystem", false) == mapped->second) continue;
-                if (!fetch_generated_include.empty() && path == fetched.front().build) {
-                    if (fs::path(include.at("path").get<std::string>()) != path ||
-                        include.value("isSystem", false) ||
-                        (!is_fetched && (!include.contains("backtrace") ||
-                            !fetch_link_sites.count(include.at("backtrace").get<std::size_t>()))))
-                        fail("FetchContent generated include must belong to its owner or a proven direct link.");
-                    if (is_fetched) fetch_generated_used_by_owner = true;
-                    path = fetch_generated_include;
-                }
-                if (within(build_root, path)) {
-                    const auto was_staged = std::any_of(approved_headers.begin(), approved_headers.end(),
-                                                        [&](const fs::path &file) { return within(path, file); });
-                    const auto has_generated_c = std::any_of(staged_sources.begin(), staged_sources.end(),
-                        [&](const auto &entry) { return within(path, entry.first); });
-                    if (!was_staged && !has_generated_c)
-                        fail("Build includes require an explicitly staged header or C source.");
-                    path = (root / path.lexically_relative(build_root)).lexically_normal();
-                }
-                if (fetch_header_executable && (within(fetched.front().source, path) || within(path, fetched.front().source))) {
-                    if (id != executable_header_owner || executable_header_used || path != executable_header_root ||
-                        !executable_header_link_site ||
-                        fs::path(include.at("path").get<std::string>()) != path ||
-                        !include.contains("backtrace") || include.at("backtrace") != *executable_header_link_site ||
-                        include.value("isSystem", false) || include.contains("languages"))
-                        fail("Fetched executable includes must come from the proven direct header-only dependency.");
-                    executable_header_used = true;
-                }
-                if (origin && fetched.size() > 1 && !within(origin->source, path)) {
-                    const auto proven_public_include = [&] {
-                        const fs::path raw = include.at("path").get<std::string>();
-                        if (raw != path || include.value("isSystem", false) || !include.contains("backtrace"))
-                            return false;
-                        for (const auto &snapshot : fetched) {
-                            if (!within(snapshot.source, path)) continue;
-                            const auto owner = fetched_ids.find(snapshot.source);
-                            if (owner == fetched_ids.end()) return false;
-                            const auto site = fetch_direct_link_sites.find(owner->second);
-                            if (site == fetch_direct_link_sites.end() ||
-                                site->second != include.at("backtrace").get<std::size_t>()) return false;
-                            const auto producer = read_reply(reply_file(reply, entries.at(owner->second)));
-                            for (const auto &published : producer.value("interfaceIncludes", Json::array())) {
-                                if (!published.value("isSystem", false) && !published.contains("languages") &&
-                                    fs::path(published.at("path").get<std::string>()) == path) return true;
-                            }
-                            return false;
-                        }
-                        return false;
-                    };
-                    if (!proven_public_include())
-                        fail("Cross-FetchContent include requires a public source directory from a proven direct link: " +
-                             path.string());
-                }
-                if (include.value("isSystem", false) || !within(root, path))
-                    fail("External or system include directories are not supported.");
-                const auto relative_include = path.lexically_relative(root).generic_string();
-                if (!fs::exists(path))
-                    fail("Include directory does not exist for " + result.name + ": " + relative_include);
-                if (!fs::is_directory(path))
-                    fail("Include path is not a directory for " + result.name + ": " + relative_include);
-                if (result.executable || path != result.headers) {
-                    const auto setting = ".headerSearchPath(" + swift(relative_include) + ")";
-                    if (o.narrow_target_path) result.include_settings.emplace(setting, relative_include);
-                    if (std::find(settings.begin(), settings.end(), setting) == settings.end())
-                        settings.push_back(setting);
-                }
-            }
-            if (used_archive_headers != required_archive_headers)
-                fail("archiveHeaders must match a direct private CMake include directory.");
-            static const CompileDefinitionEdits no_definition_edits;
-            const auto defines = render_compile_definitions(
-                definitions, id == selected_id ? o.compile_definition_edits : no_definition_edits,
-                result.name, edited_definitions);
-            settings.insert(settings.end(), defines.begin(), defines.end());
-            if (mixed) {
-                if (!first_group_settings) first_group_settings = result.settings;
-                else if (*first_group_settings != result.settings)
-                    fail("SwiftPM cannot preserve different compile definitions or include paths for C and C++ in one target.");
-            }
-        }
-        if (used_forwarded_raw_headers.size() != forwarded_raw_headers.size())
-            fail("Forwarded XCFramework headers were not present in the evaluated compile groups.");
-        auto &sources = result.sources;
-        if (sources.empty()) fail("No C or C++ sources found.");
-        if (object_edge && sources.size() != result.object_artifacts.size())
-            fail("Object artifact count does not match its compiled source count: " + result.name);
-        std::sort(sources.begin(), sources.end());
+        analyze_target_compilation(compilation_context, compilation_state, {
+            target, id, type, object_edge, is_fetched, origin, object_ids,
+            required_prebuilt_headers, raw_bundle_headers, target_binary_links,
+            inherited_binary_includes, inherited_implicit_xcframework_headers, forwarded_raw_headers,
+            system_sqlite_include, mapped_includes, mapped_link_sites, fetch_link_sites, fetch_direct_link_sites
+        }, result);
 
         if (o.multiple_products || o.narrow_target_path) direct_dependencies.emplace(id, std::move(direct));
         active_path.pop_back();

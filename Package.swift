@@ -18,7 +18,7 @@ let package = Package(
         .target(
             name: "cmake2spm_core",
             path: ".",
-            sources: ["src/core/artifactbundle.cpp", "src/core/binary_links.cpp", "src/core/cmake.cpp", "src/core/compile_settings.cpp", "src/core/conversion.cpp", "src/core/conversion_staging.cpp", "src/core/discovery.cpp", "src/core/fetchcontent.cpp", "src/core/files.cpp", "src/core/header_output.cpp", "src/core/inferred_archive.cpp", "src/core/manifest.cpp", "src/core/narrow_layout.cpp", "src/core/package_map.cpp", "src/core/public_headers.cpp", "src/core/resources.cpp", "src/core/target_selection.cpp", "src/core/xcframework.cpp"],
+            sources: ["src/core/artifactbundle.cpp", "src/core/binary_links.cpp", "src/core/cmake.cpp", "src/core/compile_settings.cpp", "src/core/conversion.cpp", "src/core/conversion_staging.cpp", "src/core/discovery.cpp", "src/core/fetchcontent.cpp", "src/core/files.cpp", "src/core/header_output.cpp", "src/core/inferred_archive.cpp", "src/core/manifest.cpp", "src/core/narrow_layout.cpp", "src/core/package_map.cpp", "src/core/public_headers.cpp", "src/core/resources.cpp", "src/core/target_compilation.cpp", "src/core/target_selection.cpp", "src/core/xcframework.cpp"],
             publicHeadersPath: "SwiftPMHeaders/cmake2spm_core",
             cxxSettings: [.headerSearchPath("src/core/include"), .headerSearchPath("SwiftPMFetchContent/nlohmann_json/single_include")],
             linkerSettings: []
