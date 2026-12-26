@@ -1556,6 +1556,77 @@ let package = Package(name: "Smoke",
     verify_automatic_public_c_products(work, source, converter, options, env)
 
 
+def verify_private_cpp_product_reference(work, reference, env):
+    """One C++ implementation remains private while an explicit product exposes its API."""
+    package = work / 'MultiPublicCpp20IncludingPrivate'
+    shutil.copytree(reference, package, ignore=shutil.ignore_patterns('.build', '.swiftpm', 'Package.resolved'))
+    manifest = (package / 'Package.swift').read_text()
+    anchor = '.library(name: "RootB", targets: ["RootB"])'
+    assert manifest.count(anchor) == 1
+    manifest = manifest.replace(anchor, anchor + ',\n    .library(name: "Hidden", targets: ["Hidden"])')
+    assert manifest.count('dependencies: ["Hidden"]') == 1
+    manifest = manifest.replace('dependencies: ["Hidden"]', 'dependencies: ["HiddenImpl"]')
+    anchor = '.target(name: "Hidden", path: "hidden"'
+    assert manifest.count(anchor) == 1
+    manifest = manifest.replace(anchor, '.target(name: "HiddenImpl", path: "hidden"')
+    anchor = '\n], cxxLanguageStandard: .cxx20)'
+    assert manifest.count(anchor) == 1
+    manifest = manifest.replace(anchor,
+        ',\n    .target(name: "Hidden", dependencies: ["HiddenImpl"], path: "hidden-export",\n'
+        '            sources: ["shim.cpp"], publicHeadersPath: "include")' + anchor)
+    write(package, 'Package.swift', manifest)
+    write(package, 'hidden/public/module.modulemap', 'module HiddenImpl {}\n')
+    # An independently importable concrete C++ value, with a symbol implemented
+    # exactly once. The owner's translation unit uses the identical header text.
+    header = ('#pragma once\nstruct HiddenValue { int value; int get() const; };\n'
+              'HiddenValue make_hidden_value();\nint hidden_offset();\n')
+    for owner in ('hidden', 'shared'):
+        write(package, owner + '/private/hidden/Hidden.hpp', header)
+    write(package, 'hidden-export/include/hidden/Hidden.hpp', header)
+    write(package, 'hidden/src/Hidden.cpp',
+          '#include <hidden/Hidden.hpp>\nint HiddenValue::get() const { return value; }\n'
+          'HiddenValue make_hidden_value() { return {2}; }\nint hidden_offset() { return make_hidden_value().get(); }\n')
+    write(package, 'hidden-export/include/_cmake2spm_umbrella.h', '#pragma once\n#include "hidden/Hidden.hpp"\n')
+    write(package, 'hidden-export/include/module.modulemap',
+          'module Hidden { requires cplusplus\n  textual header "hidden/Hidden.hpp"\n'
+          '  header "_cmake2spm_umbrella.h"\n  export *\n}\n')
+    write(package, 'hidden-export/shim.cpp', 'using cmake2spm_hidden_export_translation_unit = int;\n')
+    cases = {
+        'RootOnly': (['RootA'],
+            'import RootA\n#if canImport(Hidden)\n#error("Private product escaped")\n#endif\n'
+            'precondition(a_value(make_input()) == 42)\n',
+            '#include <roota/RootA.hpp>\n#if __has_include(<hidden/Hidden.hpp>)\n#error PRIVATE header escaped\n#endif\n'
+            'int main() { return a_value(make_input()) != 42; }\n'),
+        'HiddenOnly': (['Hidden'],
+            'import Hidden\nlet value = make_hidden_value()\nprecondition(value.get() == 2 && hidden_offset() == 2)\n',
+            '#include <hidden/Hidden.hpp>\nint main() { return make_hidden_value().get() != 2 || hidden_offset() != 2; }\n'),
+        'Combined': (['RootA', 'RootB', 'Hidden'],
+            'import RootA\nimport RootB\nimport Hidden\nlet input = make_input()\nlet value = make_hidden_value()\n'
+            'precondition(a_value(input) == 42 && b_value(input) == 43 && value.get() == 2)\n',
+            '#include <roota/RootA.hpp>\n#include <rootb/RootB.hpp>\n#include <hidden/Hidden.hpp>\n'
+            'int main() { auto input = make_input(); return a_value(input) != 42 || b_value(input) != 43 || make_hidden_value().get() != 2; }\n'),
+    }
+    for label, (products, swift_text, native_text) in cases.items():
+        app = work / ('PrivateCppConsumer' + label)
+        deps = ', '.join('.product(name: "' + p + '", package: "Fixture")' for p in products)
+        write(app, 'Package.swift', '// swift-tools-version: 5.9\nimport PackageDescription\n'
+              'let package = Package(name: "Smoke", dependencies: [.package(name: "Fixture", path: "../' + package.name + '")],\n'
+              '    targets: [.executableTarget(name: "SwiftSmoke", dependencies: [' + deps + '], swiftSettings: [.interoperabilityMode(.Cxx)]),\n'
+              '              .executableTarget(name: "CppSmoke", dependencies: [' + deps + '])], cxxLanguageStandard: .cxx20)\n')
+        write(app, 'Sources/SwiftSmoke/main.swift', swift_text)
+        write(app, 'Sources/CppSmoke/main.cpp', native_text)
+    graph = json.loads(run('swift', 'package', '--package-path', package, 'dump-package', env=env))
+    assert {n['name']: [d['byName'][0] for d in n['dependencies']] for n in graph['targets']} == {
+        'RootA': ['Shared'], 'RootB': ['Shared'], 'Shared': ['HiddenImpl'], 'HiddenImpl': [], 'Hidden': ['HiddenImpl']}
+    assert [(p['name'], p['targets']) for p in graph['products']] == [
+        ('RootA', ['RootA']), ('RootB', ['RootB']), ('Hidden', ['Hidden'])]
+    for label in cases:
+        for mode in ('debug', 'release'):
+            for executable in ('SwiftSmoke', 'CppSmoke'):
+                run('swift', 'run', '--package-path', work / ('PrivateCppConsumer' + label), '-c', mode, executable, env=env)
+    print('PASS: a PRIVATE C++ implementation is exposed only through an independently selected product in a reference package')
+
+
 def verify_multiple_public_cpp20_products_reference(work):
     """Two public products share one dependency with implementation-only headers."""
     source = work / 'MultiPublicCpp20Source'
@@ -1689,6 +1760,7 @@ let package = Package(name: "Smoke",
         for executable in ('SwiftSmoke', 'CppSmoke'):
             run('swift', 'run', '--package-path', consumer, '-c', mode, executable, env=env)
     print('PASS: two public C++20 products share a public dependency and preserve private headers in a reference package')
+    verify_private_cpp_product_reference(work, reference, env)
 
     converter = Path(__file__).resolve().parents[1] / 'build/cmake2spm'
     options = ['--export-dependency-headers', '--narrow-target-path']
