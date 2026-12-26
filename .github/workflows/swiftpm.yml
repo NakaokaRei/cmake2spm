@@ -126,11 +126,14 @@ jobs:
         run: |
           generated="$RUNNER_TEMP/cmake2spm-example-builds"
           output="$RUNNER_TEMP/cmake2spm-example-manifests"
-          mkdir -p "$output/c-adder" "$output/modular-cpp" "$output/runtime-data"
+          mkdir -p "$output/c-adder" "$output/modular-cpp" "$output/runtime-data" \
+            "$output/multi-product-selected" "$output/multi-product-automatic"
           cp "$generated/c-adder/CAdder/Package.swift" "$output/c-adder/Package.swift"
           cp "$generated/modular-cpp/staged/Package.swift" "$output/modular-cpp/Package.swift"
           cp "$generated/runtime-data/staged/Package.swift" "$output/runtime-data/Package.swift"
           cp "$generated/runtime-data/staged/SwiftPMResources/Resources.swift" "$output/runtime-data/Resources.swift"
+          cp "$generated/multi-product-selected/staged/Package.swift" "$output/multi-product-selected/Package.swift"
+          cp "$generated/multi-product-automatic/staged/Package.swift" "$output/multi-product-automatic/Package.swift"
           if [ "$RUNNER_OS" = macOS ]; then
             mkdir -p "$output/mixed-sdk" "$output/mixed-sdk-private-cpp"
             cp "$generated/mixed-sdk/staged/Package.swift" "$output/mixed-sdk/Package.swift"
