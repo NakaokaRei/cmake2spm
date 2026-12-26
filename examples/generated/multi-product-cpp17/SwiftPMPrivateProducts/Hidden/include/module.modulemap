@@ -1,0 +1,6 @@
+module Hidden {
+  requires cplusplus
+  textual header "hidden/Hidden.hpp"
+  header "_cmake2spm_umbrella.h"
+  export *
+}

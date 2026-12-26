@@ -22,10 +22,13 @@ CASES = {
     "runtime-data": ("04-runtime-data/RuntimeData", "RuntimeData", None),
     "multi-product-selected": ("05-multi-product/SDK", None, None),
     "multi-product-automatic": ("05-multi-product/SDK", None, None),
+    "multi-product-cpp17": ("06-multi-product-cpp/SDK", None, None),
+    "multi-product-cpp20": ("06-multi-product-cpp/SDK", None, None),
 }
 
 MIXED_CASES = {"mixed-sdk", "mixed-sdk-private-cpp"}
-MULTI_PRODUCT_CASES = {"multi-product-selected", "multi-product-automatic"}
+CPP_PRODUCT_CASES = {"multi-product-cpp17", "multi-product-cpp20"}
+MULTI_PRODUCT_CASES = {"multi-product-selected", "multi-product-automatic"} | CPP_PRODUCT_CASES
 
 
 def run(*args, **kwargs):
@@ -41,6 +44,8 @@ def verify(case, work, converter, manifest_only):
         targets = ["RootA", "RootB", "Shared"] if case == "multi-product-selected" else []
         args = [converter, source, *targets, "--export-dependency-headers",
                 "--narrow-target-path", "--stage-dir", staged]
+        if case in CPP_PRODUCT_CASES:
+            args.append(f"-DCMAKE_CXX_STANDARD={case[-2:]}")
     else:
         args = [converter, source, target, "--headers", "include", "--stage-dir", staged]
     if case == "runtime-data":
@@ -92,7 +97,7 @@ def verify(case, work, converter, manifest_only):
             if text.count(setting) != 1:
                 raise RuntimeError(f"Missing or repeated private C++ setting: {setting}")
     if case in MULTI_PRODUCT_CASES:
-        automatic = case == "multi-product-automatic"
+        automatic = case != "multi-product-selected"
         implementation = "Hidden_cmake2spm_impl" if automatic else "Hidden"
         expected_graph = {
             "RootA": ["Shared"], "RootB": ["Shared"],
@@ -111,6 +116,12 @@ def verify(case, work, converter, manifest_only):
             raise RuntimeError("Unexpected multi-product product list")
         if (staged / "hidden/SwiftPMHeaders/Hidden/module.modulemap").read_text() != f"module {implementation} {{}}\n":
             raise RuntimeError("The private implementation exposes its headers")
+        if case in CPP_PRODUCT_CASES:
+            facade = staged / "SwiftPMPrivateProducts/Hidden"
+            if not (facade / "shim.cpp").is_file() or "requires cplusplus" not in (facade / "include/module.modulemap").read_text():
+                raise RuntimeError("Expected a C++ facade and C++ module map")
+            if f"cxxLanguageStandard: .cxx{case[-2:]}" not in (staged / "Package.swift").read_text():
+                raise RuntimeError("The generated manifest did not preserve the C++ standard")
     if manifest_only:
         print(f"PASS: {case} generated a readable SwiftPM manifest at {staged / 'Package.swift'}")
         return
@@ -136,13 +147,19 @@ def verify(case, work, converter, manifest_only):
     env = {**os.environ, "PATH": str(blocker) + os.pathsep + os.environ["PATH"]}
     if case in MULTI_PRODUCT_CASES:
         names = ["PublicConsumer"]
-        if case == "multi-product-automatic":
+        if automatic:
             names += ["HiddenConsumer", "CombinedConsumer"]
+        cpp = case in CPP_PRODUCT_CASES
+        example_dir = "06-multi-product-cpp" if cpp else "05-multi-product"
+        native_executable = "CppConsumer" if cpp else "CConsumer"
         for name in names:
             consumer = work / name
-            shutil.copytree(EXAMPLES / "05-multi-product" / name, consumer)
+            shutil.copytree(EXAMPLES / example_dir / name, consumer)
+            if cpp and case.endswith("17"):
+                manifest_file = consumer / "Package.swift"
+                manifest_file.write_text(manifest_file.read_text().replace(".cxx20", ".cxx17"))
             for config in ("debug", "release"):
-                for executable in ("SwiftConsumer", "CConsumer"):
+                for executable in ("SwiftConsumer", native_executable):
                     flags = []
                     if name == "PublicConsumer" and executable == "SwiftConsumer" and automatic:
                         flags = ["-Xswiftc", "-DREQUIRE_UNSELECTED_FACADE_HIDDEN"]
@@ -193,6 +210,10 @@ def snapshot_files(case, work):
     files = {"Package.swift": staged / "Package.swift"}
     if case == "runtime-data":
         files["Resources.swift"] = staged / "SwiftPMResources" / "Resources.swift"
+    if case in CPP_PRODUCT_CASES:
+        for name in ("SwiftPMPrivateProducts/Hidden/include/module.modulemap",
+                     "SwiftPMPrivateProducts/Hidden/shim.cpp"):
+            files[name] = staged / name
     return files
 
 

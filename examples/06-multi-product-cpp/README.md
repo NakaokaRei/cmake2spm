@@ -1,0 +1,43 @@
+# C++ products with a privately linked implementation
+
+The `SDK` is a C++20 version of the [multi-product C example](../05-multi-product/README.md).
+Two PUBLIC products share a C++ surface. Their Shared library links the
+Hidden implementation PRIVATELY; selecting the Hidden product separately
+exposes its C++ API without compiling the implementation twice.
+
+On macOS or Linux with CMake 4.5+ and Swift with C++ interop support, first
+build the converter from the repository root.
+
+```sh
+work="$(mktemp -d)"
+./build/cmake2spm examples/06-multi-product-cpp/SDK \
+  --export-dependency-headers --narrow-target-path --stage-dir "$work/staged"
+cat "$work/staged/Package.swift"
+for consumer in PublicConsumer HiddenConsumer CombinedConsumer; do
+  cp -R "examples/06-multi-product-cpp/$consumer" "$work/"
+  swift run --package-path "$work/$consumer" SwiftConsumer
+  swift run --package-path "$work/$consumer" CppConsumer
+done
+```
+
+The public consumer cannot import the separately selectable Hidden facade;
+the other clients can import and call its C++ methods. All consumers exit
+successfully: RootA and RootB produce 42 and 43 for the same input, and the
+Hidden method returns 2. The Swift targets opt in to `.interoperabilityMode(.Cxx)`.
+
+To generate the same graph using ISO C++17, add `-DCMAKE_CXX_STANDARD=17`;
+use a new stage directory. The converter preserves the CMake dialect and
+the generated facade contains a C++ translation unit. Integration tests
+verify both dialects.
+
+Inspect the actual [C++17 manifest](../generated/multi-product-cpp17/Package.swift) and
+[C++20 manifest](../generated/multi-product-cpp20/Package.swift), including the generated
+[C++ facade module map](../generated/multi-product-cpp20/SwiftPMPrivateProducts/Hidden/include/module.modulemap)
+and [shim.cpp](../generated/multi-product-cpp20/SwiftPMPrivateProducts/Hidden/shim.cpp).
+
+Run both configurations with independent Swift/C++ clients and check snapshots:
+
+```sh
+python3 tests/verify-examples.py --case multi-product-cpp17 --case multi-product-cpp20 \
+  --check-snapshots --output "$(mktemp -d)/example"
+```
