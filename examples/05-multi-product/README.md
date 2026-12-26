@@ -12,33 +12,36 @@ RootB ── PUBLIC ──┘
 header. `Shared` uses `Hidden` internally; neither root can include
 the private dependency header.
 
-From the repository root, after building cmake2spm, explicitly select
+On macOS or Linux with CMake 4.5+, build cmake2spm from the repository
+root as described in the [examples index](../README.md). Explicitly select
 three public products:
 
 ```sh
-mkdir -p /tmp/multi-product-selected
+work="$(mktemp -d)"
 ./build/cmake2spm examples/05-multi-product/SDK RootA RootB Shared \
   --export-dependency-headers --narrow-target-path \
-  --stage-dir /tmp/multi-product-selected/staged
-cat /tmp/multi-product-selected/staged/Package.swift
-cp -R examples/05-multi-product/PublicConsumer /tmp/multi-product-selected/
-swift run --package-path /tmp/multi-product-selected/PublicConsumer SwiftConsumer
-swift run --package-path /tmp/multi-product-selected/PublicConsumer CConsumer
+  --stage-dir "$work/staged"
+cat "$work/staged/Package.swift"
+cp -R examples/05-multi-product/PublicConsumer "$work/"
+swift run --package-path "$work/PublicConsumer" SwiftConsumer
+swift run --package-path "$work/PublicConsumer" CConsumer
 ```
 
 Alternatively omit target names to discover all four eligible libraries
 automatically, including the independently selectable `Hidden` product:
 
 ```sh
-mkdir -p /tmp/multi-product-auto
+work="$(mktemp -d)"
 ./build/cmake2spm examples/05-multi-product/SDK \
   --export-dependency-headers --narrow-target-path \
-  --stage-dir /tmp/multi-product-auto/staged
-cat /tmp/multi-product-auto/staged/Package.swift
-cp -R examples/05-multi-product/{PublicConsumer,HiddenConsumer,CombinedConsumer} /tmp/multi-product-auto/
-swift run --package-path /tmp/multi-product-auto/PublicConsumer SwiftConsumer
-swift run --package-path /tmp/multi-product-auto/HiddenConsumer SwiftConsumer
-swift run --package-path /tmp/multi-product-auto/CombinedConsumer SwiftConsumer
+  --stage-dir "$work/staged"
+cat "$work/staged/Package.swift"
+for consumer in PublicConsumer HiddenConsumer CombinedConsumer; do
+  cp -R "examples/05-multi-product/$consumer" "$work/"
+done
+swift run --package-path "$work/PublicConsumer" SwiftConsumer
+swift run --package-path "$work/HiddenConsumer" SwiftConsumer
+swift run --package-path "$work/CombinedConsumer" SwiftConsumer
 ```
 
 The converter gives the PRIVATE implementation a distinct internal target
@@ -57,7 +60,7 @@ that attempting to call `hidden_offset()` from the public consumer fails to comp
 
 ```sh
 python3 tests/verify-examples.py --case multi-product-selected --case multi-product-automatic \
-  --output /tmp/cmake2spm-multi-product
+  --check-snapshots --output "$(mktemp -d)/example"
 ```
 
 Use new output directories each time. The generated snapshot files are
