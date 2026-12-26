@@ -1,4 +1,6 @@
 #include "conversion.hpp"
+#include "conversion_internal.hpp"
+#include "target_selection.hpp"
 #include "artifactbundle.hpp"
 #include "cmake.hpp"
 #include "compile_settings.hpp"
@@ -123,8 +125,10 @@ std::set<fs::path> validate_public_interface_exports(const std::vector<Json> &no
     return roots;
 }
 
-void convert(const Options &o, bool allow_existing_ios_bundle = true,
-             const fs::path &staged_macos_bundle = {}) {
+} // namespace
+
+void detail::convert(const Options &o, bool allow_existing_ios_bundle,
+                     const fs::path &staged_macos_bundle) {
     const auto root = fs::weakly_canonical(o.project);
     Strings target_excludes;
     std::vector<fs::path> folded_target_excludes;
@@ -330,60 +334,13 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true,
                                                   o.public_interface_headers ? "--public-interface-headers" :
                                                   o.export_dependency_headers ? "--export-dependency-headers" :
                                                   o.forward_private_interfaces ? "--forward-private-interfaces" : nullptr);
-    std::map<std::string, Json> entries;
-    std::string selected_id;
-    std::map<std::string, std::string> available_products;
-    std::set<std::string> selected_products;
-    std::string package_name = o.module_name;
-    for (const auto &entry : configuration.at("targets")) {
-        const auto id = entry.at("id").get<std::string>();
-        if (!entries.emplace(id, entry).second) fail("Duplicate CMake target ID: " + id);
-        if (o.multiple_products) {
-            const auto target = read_reply(reply_file(reply, entry));
-            const auto &type = target.at("type");
-            if (type != "STATIC_LIBRARY" && type != "SHARED_LIBRARY" && type != "EXECUTABLE") continue;
-            const auto &paths = target.at("paths");
-            const auto source = fs::weakly_canonical(cmake_root / paths.at("source").get<std::string>());
-            const auto binary = fs::weakly_canonical(build_root / paths.at("build").get<std::string>());
-            if (!within(cmake_root, source) || !within(build_root, binary) || within(build_root / "_deps", binary))
-                continue;
-            const auto name = entry.at("name").get<std::string>();
-            if (!available_products.emplace(name, id).second) fail("Ambiguous CMake target: " + name);
-            continue;
-        }
-        if (entry.at("name") != o.target) continue;
-        if (!selected_id.empty()) fail("Ambiguous CMake target: " + o.target);
-        selected_id = id;
-    }
-    if (o.multiple_products) {
-        for (const auto &name : o.product_targets) {
-            const auto found = available_products.find(name);
-            if (found == available_products.end())
-                fail("Not a project-owned CMake library or executable: " + name);
-            if (!selected_products.insert(found->second).second) fail("Duplicate CMake target selection: " + name);
-        }
-        if (o.product_targets.empty())
-            for (const auto &[name, id] : available_products) {
-                if (o.export_dependency_headers &&
-                    read_reply(reply_file(reply, entries.at(id))).at("type") != "STATIC_LIBRARY")
-                    fail("Automatic PUBLIC header export requires only local static library products. Select target names explicitly or disable this CMake target: " + name);
-                selected_products.insert(id);
-            }
-        if (selected_products.empty()) fail("No project-owned CMake libraries or executables found.");
-        for (const auto &project : configuration.at("projects"))
-            if (!project.contains("parentIndex")) {
-                if (!package_name.empty()) fail("Expected a single top-level CMake project.");
-                package_name = project.at("name").get<std::string>();
-            }
-        if (package_name.empty()) fail("Expected a named top-level CMake project.");
-        selected_id = *selected_products.begin();
-    } else if (selected_id.empty()) fail("CMake target not found: " + o.target);
-    std::map<std::string, Json> abstract_entries;
-    for (const auto &entry : configuration.value("abstractTargets", Json::array())) {
-        const auto id = entry.at("id").get<std::string>();
-        if (entries.count(id) || !abstract_entries.emplace(id, entry).second)
-            fail("Duplicate CMake target ID: " + id);
-    }
+    const auto selection = select_targets(o, configuration, reply, cmake_root, build_root);
+    const auto &entries = selection.entries;
+    const auto &selected_id = selection.selected_id;
+    const auto &available_products = selection.available_products;
+    const auto &selected_products = selection.selected_products;
+    const auto &package_name = selection.package_name;
+    const auto &abstract_entries = selection.abstract_entries;
     const bool uses_dynamic_macos_bundle = !staged_macos_bundle.empty();
     if (uses_dynamic_macos_bundle) {
         if (!o.auto_xcframework || !staged_output || ios || !allow_existing_ios_bundle ||
@@ -2321,100 +2278,6 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true,
         std::error_code ignored;
         fs::remove_all(auxiliary, ignored);
         throw;
-    }
-}
-
-void convert_staged(Options options, bool allow_existing_ios_bundle = true) {
-    const auto source = fs::canonical(options.project);
-    options.cmake_source = relative_cmake_source(source, options.cmake_source).generic_string();
-    const auto requested = fs::absolute(options.stage_dir).lexically_normal();
-    if (requested.filename().empty()) fail("Expected a named staging directory.");
-    const auto staged = fs::canonical(requested.parent_path()) / requested.filename();
-    if (within(source, staged) || exists_any(staged))
-        fail("--stage-dir must be a new directory outside the input project.");
-    if (!fs::create_directory(staged)) fail("Cannot reserve the staging directory.");
-    try {
-        fs::path versioned_macos_bundle;
-        bool allow_versioned_macos = false;
-#if defined(__APPLE__) && defined(__aarch64__)
-        allow_versioned_macos = allow_existing_ios_bundle && options.auto_xcframework &&
-                               !options.print_manifest && !options.target.empty() && !options.multiple_products;
-#endif
-        copy_checkout(source, staged, options.stage_excludes,
-                      allow_versioned_macos ? &versioned_macos_bundle : nullptr);
-        options.project = staged;
-        convert(options, allow_existing_ios_bundle, versioned_macos_bundle);
-    } catch (...) {
-        std::error_code ignored;
-        fs::remove_all(staged, ignored);
-        throw;
-    }
-}
-
-void convert_dual_ios(Options options) {
-#if defined(__APPLE__) && defined(__aarch64__)
-    const auto requested = fs::absolute(options.stage_dir).lexically_normal();
-    if (requested.filename().empty()) fail("Expected a named staging directory.");
-    const auto parent = fs::canonical(requested.parent_path());
-    const auto output = parent / requested.filename();
-    const auto source = fs::canonical(options.project);
-    if (within(source, output) || within(source, parent) || exists_any(output))
-        fail("--stage-dir must be a new directory outside the input project.");
-    const TempDirectory scratch(parent);
-    options.ios_device_and_simulator = false;
-    options.defines.insert(options.defines.end(), {"CMAKE_SYSTEM_NAME=iOS", "CMAKE_OSX_ARCHITECTURES=arm64"});
-    const auto configure = [&](const char *sdk, const char *name) {
-        auto next = options;
-        next.stage_dir = scratch.path / name;
-        next.defines.push_back(std::string("CMAKE_OSX_SYSROOT=") + sdk);
-        convert_staged(next, false);
-        return next.stage_dir;
-    };
-    const auto device = configure("iphoneos", "device");
-    const auto simulator = configure("iphonesimulator", "simulator");
-    require_matching_staged_packages(device, simulator);
-    const auto only_bundle = [](const fs::path &package) {
-        fs::path bundle;
-        for (const auto &entry : fs::directory_iterator(package / "SwiftPMBinaryArtifacts")) {
-            if (!bundle.empty() || entry.path().extension() != ".xcframework" ||
-                entry.symlink_status().type() != fs::file_type::directory)
-                fail("Expected exactly one XCFramework within each staged iOS package.");
-            bundle = entry.path();
-        }
-        if (bundle.empty()) fail("No staged XCFramework for iOS packaging.");
-        return bundle;
-    };
-    const auto native = only_bundle(device), simulated = only_bundle(simulator);
-    const auto combined = scratch.path / native.filename();
-    combine_single_slice_ios_xcframeworks(combined, native, simulated);
-    // These paths belong to this invocation's scratch tree only.
-    fs::remove_all(native);
-    fs::rename(combined, native);
-    if (renamex_np(device.c_str(), output.c_str(), RENAME_EXCL))
-        os_error("publish staged iOS package without replacing an existing destination");
-#else
-    (void)options;
-    fail("--ios-device-and-simulator requires Apple Silicon and Xcode.");
-#endif
-}
-
-} // namespace
-
-void generate(Options options) {
-    if (!options.resource_dirs.empty()) {
-        const auto files = expand_resource_directories(fs::canonical(options.project), options.resource_dirs);
-        options.resources.insert(options.resources.end(), files.begin(), files.end());
-    }
-    if (options.ios_device_and_simulator) {
-        convert_dual_ios(std::move(options));
-    } else if (options.print_manifest) {
-        const TempDirectory scratch;
-        options.stage_dir = scratch.path / "source";
-        convert_staged(std::move(options));
-    } else if (!options.stage_dir.empty()) {
-        convert_staged(std::move(options));
-    } else {
-        convert(options);
     }
 }
 

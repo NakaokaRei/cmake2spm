@@ -3,6 +3,7 @@ add_library(cmake2spm_core STATIC
     cmake.cpp
     compile_settings.cpp
     conversion.cpp
+    conversion_staging.cpp
     discovery.cpp
     fetchcontent.cpp
     inferred_archive.cpp
@@ -11,6 +12,7 @@ add_library(cmake2spm_core STATIC
     package_map.cpp
     public_headers.cpp
     resources.cpp
+    target_selection.cpp
     xcframework.cpp
 )
 target_include_directories(cmake2spm_core PRIVATE include)
