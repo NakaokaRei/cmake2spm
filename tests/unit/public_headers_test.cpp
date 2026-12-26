@@ -235,6 +235,13 @@ void test_multiple_public_roots(const std::string &mode) {
     SourceHeaderLinkSites inward{{{"Shared", "Hidden"}, 7}};
     std::set<std::string> roots{"RootA", "RootB"};
     if (mode == "reject_private_selected_product") roots.insert("Hidden");
+    std::set<std::string> private_leaves;
+    if (mode == "validate_separate_private_product") {
+        roots.insert("Hidden");
+        private_leaves = selected_private_source_leaves(graph, outward, inward, roots);
+        require(private_leaves == std::set<std::string>{"Hidden"}, "Expected selected implementation leaf");
+        roots.erase("Hidden");
+    }
     if (mode == "reject_missing_public_root") roots.insert("Missing");
     const std::string diagnostic = mode == "reject_private_selected_product"
         ? "cannot also belong to the PUBLIC graph" : mode == "reject_missing_public_root"
@@ -274,7 +281,7 @@ void test_multiple_public_roots(const std::string &mode) {
     add_search_path("RootB", "Shared");
     add_search_path("Shared", "Shared");
     add_search_path("Shared", "Hidden");
-    add_search_path("Hidden", "Hidden");
+    if (private_leaves.empty()) add_search_path("Hidden", "Hidden");
     const auto read_target = [&](const std::string &name) {
         auto includes = Json::array({include_at(headers.at(name), 1)});
         if (name == "RootA") includes.push_back(include_at(headers.at("Shared"), 3));
@@ -287,7 +294,7 @@ void test_multiple_public_roots(const std::string &mode) {
     };
     try {
         validate_narrow_public_header_graph_for_roots(
-            targets, graph, outward, headers, roots, "", root, read_target, normalize, plan);
+            targets, graph, outward, headers, roots, "", root, read_target, normalize, plan, private_leaves);
     } catch (const std::exception &error) {
         require(mode == "reject_second_public_root_site" &&
                 std::string(error.what()).find("PUBLIC includes from the proven direct CMake link: RootB") != std::string::npos,
@@ -300,9 +307,51 @@ void test_multiple_public_roots(const std::string &mode) {
                 "Expected one header root for every proven target and no raw cross-target include settings");
 }
 
+void test_separate_private_products(const std::string &mode) {
+    std::map<std::string, std::set<std::string>> graph{
+        {"RootA", {"Shared"}}, {"RootB", {"Shared"}}, {"Shared", {"Hidden", "Detail"}},
+        {"Hidden", {}}, {"Detail", {}}
+    };
+    SourceHeaderLinkSites outward{{{"RootA", "Shared"}, 3}, {{"RootB", "Shared"}, 5}};
+    SourceHeaderLinkSites inward{{{"Shared", "Hidden"}, 7}, {{"Shared", "Detail"}, 11}};
+    const std::set<std::string> selected{"RootA", "RootB", "Shared", "Hidden", "Detail"};
+    std::string expected;
+    if (mode == "reject_private_product_public_incoming") {
+        graph.at("RootA").insert("Hidden");
+        outward.emplace(std::make_pair("RootA", "Hidden"), 13);
+        expected = "cannot also be a PUBLIC dependency";
+    } else if (mode == "reject_private_product_nonleaf") {
+        graph.at("Hidden").insert("Detail");
+        inward.emplace(std::make_pair("Hidden", "Detail"), 13);
+        expected = "must be a source leaf";
+    } else if (mode == "reject_private_product_unproven_edge") {
+        inward.erase({"Shared", "Hidden"});
+        expected = "Source edge must have exactly one proven PUBLIC or PRIVATE link";
+    }
+    try {
+        const auto leaves = selected_private_source_leaves(graph, outward, inward, selected);
+        require(expected.empty(), "Expected separate PRIVATE selection to fail");
+        require(leaves == std::set<std::string>{"Detail", "Hidden"},
+                "Expected both independently selected PRIVATE leaves, not their PUBLIC owners");
+        require(selected_private_source_leaves(graph, outward, inward, {"RootA", "RootB"}).empty(),
+                "Unselected private dependencies must not become public products");
+    } catch (const std::exception &error) {
+        require(!expected.empty() && std::string(error.what()).find(expected) != std::string::npos,
+                error.what());
+        return;
+    }
+}
+
 void run(const std::string &mode) {
+    if (mode == "plan_separate_private_products" || mode == "reject_private_product_public_incoming" ||
+        mode == "reject_private_product_nonleaf" || mode == "reject_private_product_unproven_edge") {
+        test_separate_private_products(mode);
+        return;
+    }
+
     if (mode == "multiple_public_roots" || mode == "reject_private_selected_product" ||
-        mode == "reject_missing_public_root" || mode == "reject_second_public_root_site") {
+        mode == "reject_missing_public_root" || mode == "reject_second_public_root_site" ||
+        mode == "validate_separate_private_product") {
         test_multiple_public_roots(mode);
         return;
     }

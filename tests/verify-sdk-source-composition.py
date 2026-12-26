@@ -1134,6 +1134,11 @@ def verify_private_dependency_as_separate_product(work, reference, env):
     assert not (package / 'roota/private').exists() and not (package / 'rootb/private').exists()
     assert (package / 'hidden/src/Hidden.c').read_text() == (reference / 'hidden/src/Hidden.c').read_text()
     assert (package / 'hidden/public/module.modulemap').read_text() == 'module HiddenImpl {}\n'
+    verify_private_product_consumers(work, package, env, "Reference")
+    print('PASS: a PRIVATE implementation is exposed only through an independently selected product in a reference package')
+
+
+def verify_private_product_consumers(work, package, env, label, root_only=False):
     cases = {
         'root-only': (['RootA'],
             'import RootA\n#if canImport(Hidden)\n#error("Unselected private product became importable")\n#endif\n'
@@ -1151,10 +1156,12 @@ def verify_private_dependency_as_separate_product(work, reference, env):
             'int main(void) { SharedInput in = {40}; return a_value(in) != 42 || b_value(in) != 43 || hidden_offset() != 2; }\n'),
     }
     for name, (products, swift_text, native_text) in cases.items():
-        app = work / ('MultiPublicPrivateConsumer-' + name)
+        if root_only and name != 'root-only':
+            continue
+        app = work / ('MultiPublicPrivateConsumer-' + label + '-' + name)
         deps = ', '.join('.product(name: "' + p + '", package: "Fixture")' for p in products)
         write(app, 'Package.swift', '// swift-tools-version: 5.9\nimport PackageDescription\n'
-            'let package = Package(name: "Smoke", dependencies: [.package(name: "Fixture", path: "../MultiPublicIncludingPrivate")],\n'
+            'let package = Package(name: "Smoke", dependencies: [.package(name: "Fixture", path: "../' + package.name + '")],\n'
             'targets: [.executableTarget(name: "SwiftSmoke", dependencies: [' + deps + ']), '
             '.executableTarget(name: "CSmoke", dependencies: [' + deps + '])])\n')
         write(app, 'Sources/SwiftSmoke/main.swift', swift_text)
@@ -1162,7 +1169,66 @@ def verify_private_dependency_as_separate_product(work, reference, env):
         for mode in ('debug', 'release'):
             for executable in ('SwiftSmoke', 'CSmoke'):
                 run('swift', 'run', '--package-path', app, '-c', mode, executable, env=env)
-    print('PASS: a PRIVATE implementation is exposed only through an independently selected product in a reference package')
+
+
+def verify_generated_private_products(work, source, converter, options, headers, env):
+    # Exercise both explicit and automatic selection with the actual converter.
+    cmake = (source / 'CMakeLists.txt').read_text()
+    hidden_name = 'Hidden_cmake2spm_impl'
+    for label, selected in (('Explicit', ['RootA', 'RootB', 'Hidden']), ('Automatic', [])):
+        if not selected:
+            write(source, 'CMakeLists.txt', cmake[:cmake.index('add_executable(Native ')])
+        package = work / ('GeneratedPrivateProducts' + label)
+        command = [converter, source, *selected, *options]
+        preview = run(*command, '--print-manifest')
+        if selected:
+            assert preview == run(converter, source, *reversed(selected), *options, '--print-manifest')
+        run(*command, '--stage-dir', package)
+        assert (package / 'Package.swift').read_text() == preview
+        graph = json.loads(run('swift', 'package', '--package-path', package, 'dump-package', env=env))
+        assert {node['name']: [dep['byName'][0] for dep in node['dependencies']] for node in graph['targets']} == {
+            'RootA': ['Shared'], 'RootB': ['Shared'], 'Shared': [hidden_name],
+            hidden_name: [], 'Hidden': [hidden_name]}
+        names = {'RootA', 'RootB', 'Hidden'} | ({'Shared'} if not selected else set())
+        assert {item['name']: item['targets'] for item in graph['products']} == {name: [name] for name in names}
+        by_name = {node['name']: node for node in graph['targets']}
+        assert by_name[hidden_name]['sources'] == ['src/Hidden.c'], by_name[hidden_name]
+        assert by_name['Hidden']['sources'] == ['shim.c'], by_name['Hidden']
+        assert (package / 'hidden/SwiftPMHeaders/Hidden/module.modulemap').read_text() == f'module {hidden_name} {{}}\n'
+        facade = package / 'SwiftPMPrivateProducts/Hidden/include'
+        assert (facade / 'hidden/Hidden.h').read_text() == headers['hidden'][2]
+        assert 'module Hidden {' in (facade / 'module.modulemap').read_text()
+        # Staging keeps the original source tree; prove privacy both with
+        # those headers present and after removing them. Independent client
+        # directories avoid reusing a previous SwiftPM build cache.
+        verify_private_product_consumers(work, package, env, label + '-OriginalTree', root_only=True)
+        for directory in ('roota', 'rootb', 'shared', 'hidden'):
+            shutil.rmtree(package / directory / 'include')
+        (package / 'CMakeLists.txt').unlink()
+        verify_private_product_consumers(work, package, env, label)
+        write(source, 'CMakeLists.txt', cmake)
+    collision = source / 'swiftpmprivateproducts'
+    write(collision, 'keep.txt', 'existing directory\n')
+    rejected = work / 'RejectedPrivateProductFacade'
+    result = subprocess.run([converter, source, 'RootA', 'RootB', 'Hidden', *options, '--stage-dir', rejected],
+                            capture_output=True, text=True)
+    assert result.returncode != 0 and 'Private product facade directory already exists' in result.stderr, result.stderr
+    assert not rejected.exists() and not (source / 'Package.swift').exists()
+    shutil.rmtree(collision)
+    # A CMake target may already own the deterministic implementation name.
+    write(source, 'collision/src/Collision.c', 'int collision_value(void) { return 1; }\n')
+    write(source, 'collision/include/collision/Collision.h', 'int collision_value(void);\n')
+    write(source, 'CMakeLists.txt', cmake +
+          'add_library(Hidden_cmake2spm_impl STATIC collision/src/Collision.c)\n'
+          'target_include_directories(Hidden_cmake2spm_impl PUBLIC collision/include)\n')
+    result = subprocess.run([converter, source, 'RootA', 'RootB', 'Hidden', hidden_name,
+                             *options, '--stage-dir', rejected], capture_output=True, text=True)
+    assert result.returncode != 0 and 'Private implementation module name collides' in result.stderr, result.stderr
+    assert not rejected.exists() and not (source / 'Package.swift').exists()
+    write(source, 'CMakeLists.txt', cmake)
+    shutil.rmtree(source / 'collision')
+    print('PASS: explicit and automatic conversion expose a selected PRIVATE C leaf without leaking headers')
+
 
 def verify_generated_shared_product(work, source, converter, options, headers, env, cxx=False):
     """Generate three products while compiling their shared implementation once."""
@@ -1474,8 +1540,7 @@ let package = Package(name: "Smoke",
         (['RootA', 'RootB'], ['--export-dependency-headers'], cmake,
          'Multiple-product conversion infers each library'),
         ([], options, cmake, 'Automatic PUBLIC header export requires only local static library products'),
-        ([], options, cmake[:cmake.index('add_executable(Native ')], 'only proven direct PUBLIC links'),
-        (['RootA', 'RootB', 'Hidden'], options, cmake, 'only proven direct PUBLIC links'),
+
         (['RootA', 'RootB'], options, cmake + 'target_include_directories(RootB PRIVATE hidden/include)\n',
          'PUBLIC includes from the proven direct CMake link'),
     ):
@@ -1487,6 +1552,7 @@ let package = Package(name: "Smoke",
     write(source, 'CMakeLists.txt', cmake)
     print('PASS: generated C products share one PUBLIC dependency and isolate its PRIVATE headers')
     verify_generated_shared_product(work, source, converter, options, headers, env)
+    verify_generated_private_products(work, source, converter, options, headers, env)
     verify_automatic_public_c_products(work, source, converter, options, env)
 
 

@@ -84,6 +84,12 @@ Debug and Release after the original include directories are removed.
 Synthetic C and ISO C++20 fixtures also select the shared PUBLIC dependency
 as a third product; independent consumers exercise all three products, the
 shared product alone, and one root alone in both build configurations.
+A selected PRIVATE C source leaf is also tested in reference and generated
+packages. Explicit and automatic selection are checked with separate Swift
+and C consumers of a root alone, the private-leaf product alone and all
+three products together in Debug and Release. Tests check that the original
+implementation is compiled once, private includes are not exposed through
+the root, and generated directory/module name collisions are rejected.
 Automatic selection is also tested with a four-product C graph and a pinned
 pugixml C++17 graph publishing the parser and both dependent products. Swift
 and native-language consumers verify the generated packages in Debug and Release.
