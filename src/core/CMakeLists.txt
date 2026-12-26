@@ -1,0 +1,19 @@
+add_library(cmake2spm_core STATIC
+    artifactbundle.cpp
+    cmake.cpp
+    compile_settings.cpp
+    conversion.cpp
+    discovery.cpp
+    fetchcontent.cpp
+    inferred_archive.cpp
+    files.cpp
+    manifest.cpp
+    package_map.cpp
+    public_headers.cpp
+    resources.cpp
+    xcframework.cpp
+)
+target_include_directories(cmake2spm_core PRIVATE include)
+set_target_properties(cmake2spm_core PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF
+    ARCHIVE_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}")
+target_link_libraries(cmake2spm_core PRIVATE nlohmann_json::nlohmann_json)
