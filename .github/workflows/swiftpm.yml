@@ -20,9 +20,9 @@ jobs:
       matrix:
         include:
           - os: ubuntu-24.04
-            timeout_minutes: 30
+            timeout_minutes: 40
           - os: macos-26
-            timeout_minutes: 45
+            timeout_minutes: 60
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
@@ -134,7 +134,7 @@ jobs:
           cp "$generated/runtime-data/staged/SwiftPMResources/Resources.swift" "$output/runtime-data/Resources.swift"
           cp "$generated/multi-product-selected/staged/Package.swift" "$output/multi-product-selected/Package.swift"
           cp "$generated/multi-product-automatic/staged/Package.swift" "$output/multi-product-automatic/Package.swift"
-          cases="multi-product-cpp17 multi-product-cpp20"
+          cases="multi-product-cpp17 multi-product-cpp20 multi-product-cpp-nested20"
           if [ "$RUNNER_OS" = Linux ]; then cases="$cases multi-product-cpp-math17"; fi
           for case in $cases; do
             mkdir -p "$output/$case/SwiftPMPrivateProducts/Hidden/include"
@@ -142,6 +142,9 @@ jobs:
             cp "$generated/$case/staged/SwiftPMPrivateProducts/Hidden/shim.cpp" "$output/$case/SwiftPMPrivateProducts/Hidden/shim.cpp"
             cp "$generated/$case/staged/SwiftPMPrivateProducts/Hidden/include/module.modulemap" "$output/$case/SwiftPMPrivateProducts/Hidden/include/module.modulemap"
           done
+          mkdir -p "$output/multi-product-cpp-nested20/SwiftPMPrivateProducts/Detail/include"
+          cp "$generated/multi-product-cpp-nested20/staged/SwiftPMPrivateProducts/Detail/shim.cpp" "$output/multi-product-cpp-nested20/SwiftPMPrivateProducts/Detail/shim.cpp"
+          cp "$generated/multi-product-cpp-nested20/staged/SwiftPMPrivateProducts/Detail/include/module.modulemap" "$output/multi-product-cpp-nested20/SwiftPMPrivateProducts/Detail/include/module.modulemap"
           if [ "$RUNNER_OS" = macOS ]; then
             mkdir -p "$output/mixed-sdk" "$output/mixed-sdk-private-cpp"
             cp "$generated/mixed-sdk/staged/Package.swift" "$output/mixed-sdk/Package.swift"

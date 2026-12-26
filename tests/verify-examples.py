@@ -24,12 +24,14 @@ CASES = {
     "multi-product-automatic": ("05-multi-product/SDK", None, None),
     "multi-product-cpp17": ("06-multi-product-cpp/SDK", None, None),
     "multi-product-cpp20": ("06-multi-product-cpp/SDK", None, None),
+    "multi-product-cpp-nested20": ("06-multi-product-cpp/SDK", None, None),
     "multi-product-cpp-math17": ("06-multi-product-cpp/SDK", None, None),
 }
 
 MIXED_CASES = {"mixed-sdk", "mixed-sdk-private-cpp"}
 LINUX_MATH_CASES = {"multi-product-cpp-math17"}
-CPP_PRODUCT_CASES = {"multi-product-cpp17", "multi-product-cpp20"} | LINUX_MATH_CASES
+NESTED_CPP_CASES = {"multi-product-cpp-nested20"}
+CPP_PRODUCT_CASES = {"multi-product-cpp17", "multi-product-cpp20"} | LINUX_MATH_CASES | NESTED_CPP_CASES
 MULTI_PRODUCT_CASES = {"multi-product-selected", "multi-product-automatic"} | CPP_PRODUCT_CASES
 
 
@@ -50,6 +52,8 @@ def verify(case, work, converter, manifest_only):
             args.append(f"-DCMAKE_CXX_STANDARD={case[-2:]}")
         if case in LINUX_MATH_CASES:
             args.append("-DEXAMPLE_CPP_NATIVE_MATH=ON")
+        if case in NESTED_CPP_CASES:
+            args.append("-DEXAMPLE_CPP_NESTED_PRIVATE=ON")
     else:
         args = [converter, source, target, "--headers", "include", "--stage-dir", staged]
     if case == "runtime-data":
@@ -109,6 +113,10 @@ def verify(case, work, converter, manifest_only):
         }
         if automatic:
             expected_graph["Hidden"] = [implementation]
+        if case in NESTED_CPP_CASES:
+            expected_graph[implementation] = ["Detail_cmake2spm_impl"]
+            expected_graph["Detail_cmake2spm_impl"] = []
+            expected_graph["Detail"] = ["Detail_cmake2spm_impl"]
         actual_graph = {node["name"]: [dep["byName"][0] for dep in node["dependencies"]]
                         for node in manifest["targets"]}
         if actual_graph != expected_graph:
@@ -116,6 +124,10 @@ def verify(case, work, converter, manifest_only):
         products = {name: [name] for name in ("RootA", "RootB", "Shared")}
         if automatic:
             products["Hidden"] = ["Hidden"]
+        if case in NESTED_CPP_CASES:
+            products["Detail"] = ["Detail"]
+            if (staged / "detail/SwiftPMHeaders/Detail/module.modulemap").read_text() != "module Detail_cmake2spm_impl {}\n":
+                raise RuntimeError("Nested implementation module map exposes headers")
         if {node["name"]: node["targets"] for node in manifest["products"]} != products:
             raise RuntimeError("Unexpected multi-product product list")
         if (staged / "hidden/SwiftPMHeaders/Hidden/module.modulemap").read_text() != f"module {implementation} {{}}\n":
@@ -161,6 +173,10 @@ def verify(case, work, converter, manifest_only):
         names = ["PublicConsumer"]
         if automatic:
             names += ["HiddenConsumer", "CombinedConsumer"]
+        if case in NESTED_CPP_CASES:
+            names += ["DetailConsumer", "NestedConsumer"]
+            for folder in ("roota", "rootb", "shared", "hidden", "detail"):
+                shutil.rmtree(staged / folder / "include")
         cpp = case in CPP_PRODUCT_CASES
         example_dir = "06-multi-product-cpp" if cpp else "05-multi-product"
         native_executable = "CppConsumer" if cpp else "CConsumer"
@@ -187,6 +203,14 @@ def verify(case, work, converter, manifest_only):
             env=env, text=True, capture_output=True, timeout=180)
         if rejected.returncode == 0 or "cannot find 'hidden_offset' in scope" not in rejected.stderr + rejected.stdout:
             raise RuntimeError(f"Expected private API to be inaccessible in {case}: {rejected.stderr}{rejected.stdout}")
+        if case in NESTED_CPP_CASES:
+            for name in ("PublicConsumer", "HiddenConsumer", "CombinedConsumer"):
+                rejected = subprocess.run(
+                    ["swift", "build", "--package-path", work / name, "--target", "SwiftConsumer",
+                     "-Xswiftc", "-DCHECK_PRIVATE_DETAIL_API"],
+                    env=env, text=True, capture_output=True, timeout=180)
+                if rejected.returncode == 0 or "cannot find 'detail_offset' in scope" not in rejected.stderr + rejected.stdout:
+                    raise RuntimeError(f"Expected nested private API to be inaccessible: {rejected.stderr}{rejected.stdout}")
         print(f"PASS: {case} generated, built and ran independent consumers in Debug and Release without CMake")
         return
     consumer = work / "Consumer"
@@ -225,6 +249,10 @@ def snapshot_files(case, work):
     if case in CPP_PRODUCT_CASES:
         for name in ("SwiftPMPrivateProducts/Hidden/include/module.modulemap",
                      "SwiftPMPrivateProducts/Hidden/shim.cpp"):
+            files[name] = staged / name
+    if case in NESTED_CPP_CASES:
+        for name in ("SwiftPMPrivateProducts/Detail/include/module.modulemap",
+                     "SwiftPMPrivateProducts/Detail/shim.cpp"):
             files[name] = staged / name
     return files
 

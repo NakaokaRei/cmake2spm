@@ -238,7 +238,7 @@ void test_multiple_public_roots(const std::string &mode) {
     std::set<std::string> private_leaves;
     if (mode == "validate_separate_private_product") {
         roots.insert("Hidden");
-        private_leaves = selected_private_source_leaves(graph, outward, inward, roots);
+        private_leaves = selected_private_source_products(graph, outward, inward, roots);
         require(private_leaves == std::set<std::string>{"Hidden"}, "Expected selected implementation leaf");
         roots.erase("Hidden");
     }
@@ -314,26 +314,36 @@ void test_separate_private_products(const std::string &mode) {
     };
     SourceHeaderLinkSites outward{{{"RootA", "Shared"}, 3}, {{"RootB", "Shared"}, 5}};
     SourceHeaderLinkSites inward{{{"Shared", "Hidden"}, 7}, {{"Shared", "Detail"}, 11}};
-    const std::set<std::string> selected{"RootA", "RootB", "Shared", "Hidden", "Detail"};
+    std::set<std::string> selected{"RootA", "RootB", "Shared", "Hidden", "Detail"};
     std::string expected;
     if (mode == "reject_private_product_public_incoming") {
         graph.at("RootA").insert("Hidden");
         outward.emplace(std::make_pair("RootA", "Hidden"), 13);
         expected = "cannot also be a PUBLIC dependency";
-    } else if (mode == "reject_private_product_nonleaf") {
+    } else if (mode == "plan_private_nonleaf_products") {
         graph.at("Hidden").insert("Detail");
         inward.emplace(std::make_pair("Hidden", "Detail"), 13);
-        expected = "must be a source leaf";
+    } else if (mode == "reject_private_product_public_outgoing") {
+        graph.at("Hidden").insert("Detail");
+        outward.emplace(std::make_pair("Hidden", "Detail"), 13);
+        inward.erase({"Shared", "Detail"});
+        graph.at("Shared").erase("Detail");
+        selected.erase("Detail");
+        expected = "cannot propagate a PUBLIC link";
     } else if (mode == "reject_private_product_unproven_edge") {
         inward.erase({"Shared", "Hidden"});
         expected = "Source edge must have exactly one proven PUBLIC or PRIVATE link";
     }
     try {
-        const auto leaves = selected_private_source_leaves(graph, outward, inward, selected);
+        const auto leaves = selected_private_source_products(graph, outward, inward, selected);
         require(expected.empty(), "Expected separate PRIVATE selection to fail");
         require(leaves == std::set<std::string>{"Detail", "Hidden"},
-                "Expected both independently selected PRIVATE leaves, not their PUBLIC owners");
-        require(selected_private_source_leaves(graph, outward, inward, {"RootA", "RootB"}).empty(),
+                "Expected both independently selected PRIVATE targets, not their PUBLIC owners");
+        if (mode == "plan_private_nonleaf_products") {
+            require(selected_private_source_products(graph, outward, inward, {"RootA", "RootB", "Hidden"}) ==
+                    std::set<std::string>{"Hidden"}, "Unselected nested implementation must remain private");
+        }
+        require(selected_private_source_products(graph, outward, inward, {"RootA", "RootB"}).empty(),
                 "Unselected private dependencies must not become public products");
     } catch (const std::exception &error) {
         require(!expected.empty() && std::string(error.what()).find(expected) != std::string::npos,
@@ -344,7 +354,8 @@ void test_separate_private_products(const std::string &mode) {
 
 void run(const std::string &mode) {
     if (mode == "plan_separate_private_products" || mode == "reject_private_product_public_incoming" ||
-        mode == "reject_private_product_nonleaf" || mode == "reject_private_product_unproven_edge") {
+        mode == "plan_private_nonleaf_products" || mode == "reject_private_product_public_outgoing" ||
+        mode == "reject_private_product_unproven_edge") {
         test_separate_private_products(mode);
         return;
     }

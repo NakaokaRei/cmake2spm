@@ -1,3 +1,6 @@
+#if __has_include(<detail/Detail.hpp>)
+#error Detail must stay private unless selected
+#endif
 #include <roota/RootA.hpp>
 #include <rootb/RootB.hpp>
 #include <shared/Input.hpp>

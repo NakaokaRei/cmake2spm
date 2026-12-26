@@ -123,6 +123,37 @@ void cpp_math_facade_layout() {
     check(fixture.converted.at("owner").libraries.empty(), "Owner must not duplicate linker settings");
 }
 
+void nested_facade_layout() {
+    // Both orderings of the selected IDs must preserve dependency identity.
+    for (const auto &child_id : {std::string("a-child"), std::string("z-child")}) {
+        FacadeFixture fixture;
+        auto &parent = fixture.converted.at("leaf");
+        parent.cxx = true;
+        parent.dependencies = {swift("Detail")};
+        Target child;
+        child.name = "Detail";
+        child.cxx = true;
+        child.headers = fixture.root / "detail/SwiftPMHeaders/Detail";
+        child.libraries = {".linkedLibrary(\"m\")"};
+        fixture.converted.emplace(child_id, child);
+        fixture.module_maps.emplace(child.headers / "module.modulemap", child.name);
+        fixture.private_headers[child_id].emplace("detail/Detail.hpp", fixture.root / "detail/include/detail/Detail.hpp");
+        fixture.selected.insert(child_id);
+        fixture.products.push_back(child_id);
+        fixture.plan();
+        check(parent.dependencies == Strings{swift("Detail_cmake2spm_impl")},
+              "Implementation must link the child implementation, not its facade");
+        check(fixture.converted.at(fixture.facades.at("leaf")).dependencies ==
+              Strings{swift("Hidden_cmake2spm_impl")}, "Parent facade must link only its own implementation");
+        check(fixture.converted.at(fixture.facades.at(child_id)).dependencies ==
+              Strings{swift("Detail_cmake2spm_impl")}, "Child facade must link only its own implementation");
+        check(fixture.converted.at(child_id).libraries == Strings{".linkedLibrary(\"m\")"},
+              "Native library must remain on child implementation");
+        check(fixture.converted.at(fixture.facades.at(child_id)).libraries.empty(),
+              "Child facade must not duplicate native link");
+    }
+}
+
 void rejected_facade_layout() {
     FacadeFixture fixture;
     fs::create_directory(fixture.root / "swiftpmprivateproducts");
@@ -147,6 +178,7 @@ int main(int argc, char **argv) {
         else if (name == "facade_layout") facade_layout();
         else if (name == "cpp_facade_layout") cpp_facade_layout();
         else if (name == "cpp_math_facade_layout") cpp_math_facade_layout();
+        else if (name == "nested_facade_layout") nested_facade_layout();
         else if (name == "rejected_facade_layout") rejected_facade_layout();
         else return 2;
         return 0;

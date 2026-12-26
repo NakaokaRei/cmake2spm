@@ -577,7 +577,7 @@ void detail::convert(const Options &o, bool allow_existing_ios_bundle,
     std::map<std::string, ScopedPrivateHeaderNode> private_nodes;
     std::map<std::string, std::map<fs::path, fs::path>> private_headers;
     NarrowLayoutPlan narrow_layout;
-    std::set<std::string> selected_private_leaves;
+    std::set<std::string> selected_private_products;
     std::map<std::string, std::string> private_product_facades;
     const auto private_product_directory = root / "SwiftPMPrivateProducts";
     if (o.export_dependency_headers) {
@@ -646,15 +646,15 @@ void detail::convert(const Options &o, bool allow_existing_ios_bundle,
         }
         if (public_dependency_headers.empty() && public_source_links.empty())
             fail("No direct PUBLIC CMake link with publishable dependency headers was found.");
-        // Separate selected implementation leaves from the public graph. Other
-        // products must retain their PRIVATE edges, even when those leaves are
+        // Separate selected implementation targets from the public graph. Other
+        // products must retain their PRIVATE edges, even when those targets are
         // also independently available as products.
         if (o.multiple_products && o.narrow_target_path &&
             std::any_of(narrow_private_sites.begin(), narrow_private_sites.end(),
                         [&](const auto &entry) { return public_roots.count(entry.first.second); })) {
-            selected_private_leaves = selected_private_source_leaves(
+            selected_private_products = selected_private_source_products(
                 direct_dependencies, public_source_links, narrow_private_sites, public_roots);
-            for (const auto &id : selected_private_leaves) {
+            for (const auto &id : selected_private_products) {
                 public_roots.erase(id);
                 roots.erase(converted.at(id).headers);
             }
@@ -867,7 +867,7 @@ void detail::convert(const Options &o, bool allow_existing_ios_bundle,
                 converted, direct_dependencies, public_source_links, original_public_headers,
                 public_roots, narrow_public_cxx ? cxx_standard.substr(3) : std::string{}, root,
                 [&](const std::string &id) { return read_reply(reply_file(reply, entries.at(id))); },
-                portable_key, private_nodes, selected_private_leaves);
+                portable_key, private_nodes, selected_private_products);
         }
         apply_narrow_target_layout(root, converted, {
             o.multiple_products, narrow_hidden_graph, narrow_public_graph,
@@ -875,9 +875,9 @@ void detail::convert(const Options &o, bool allow_existing_ios_bundle,
             private_nodes, private_headers, narrow_public_header_roots
         }, narrow_layout, portable_key);
     }
-    if (!selected_private_leaves.empty()) {
+    if (!selected_private_products.empty()) {
         reject_exclusion(private_product_directory, "private product facade directory");
-        plan_private_product_facades(root, private_product_directory, converted, selected_private_leaves,
+        plan_private_product_facades(root, private_product_directory, converted, selected_private_products,
                                      private_headers, staged_public_headers, public_roots, product_ids,
                                      narrow_layout.module_maps, private_product_facades, portable_key);
     }

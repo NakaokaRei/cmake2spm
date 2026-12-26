@@ -1,3 +1,6 @@
+#if canImport(Detail)
+#error("Detail facade must stay private unless selected")
+#endif
 import RootA
 import RootB
 import Shared
@@ -9,4 +12,8 @@ precondition(a_value(input) == 42 && b_value(input) == 43 && shared_value(input)
 
 #if CHECK_PRIVATE_API
 precondition(hidden_offset() == 2) // This must fail to compile.
+#endif
+
+#if CHECK_PRIVATE_DETAIL_API
+precondition(detail_offset() == 2) // This must fail to compile.
 #endif

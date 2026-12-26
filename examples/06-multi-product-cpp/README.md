@@ -63,3 +63,40 @@ See the actual [Linux C++17 math manifest](../generated/multi-product-cpp-math17
 The independent Swift and C++ consumers produce the same results as the
 original example, in Debug and Release. This option is deliberately limited
 to Linux; it does not imply arbitrary system-library mapping.
+
+## Nested PRIVATE source dependencies
+
+The optional nested configuration adds a static `Detail` library used only by
+`Hidden`. The CMake graph is:
+
+```text
+RootA ──PUBLIC──┐
+                Shared ──PRIVATE── Hidden ──PRIVATE── Detail
+RootB ──PUBLIC──┘
+```
+
+Automatic discovery exports all five products, while the original Hidden
+and Detail implementations are each compiled once. Selecting only a root
+or Hidden does not expose Detail's private header; Detail can be selected
+as its own product.
+
+```sh
+work="$(mktemp -d)"
+./build/cmake2spm examples/06-multi-product-cpp/SDK \
+  --export-dependency-headers --narrow-target-path --stage-dir "$work/staged" \
+  -DEXAMPLE_CPP_NESTED_PRIVATE=ON -DCMAKE_CXX_STANDARD=20
+cat "$work/staged/Package.swift"
+for consumer in PublicConsumer HiddenConsumer CombinedConsumer DetailConsumer NestedConsumer; do
+  cp -R "examples/06-multi-product-cpp/$consumer" "$work/"
+  swift run --package-path "$work/$consumer" SwiftConsumer
+  swift run --package-path "$work/$consumer" CppConsumer
+done
+python3 tests/verify-examples.py --case multi-product-cpp-nested20 \
+  --check-snapshots --output "$work/verified"
+```
+
+Inspect the generated [nested C++20 manifest](../generated/multi-product-cpp-nested20/Package.swift)
+and the [Detail module map](../generated/multi-product-cpp-nested20/SwiftPMPrivateProducts/Detail/include/module.modulemap).
+The nested consumers exit successfully with RootA = 42, RootB = 43,
+Hidden = 2 and Detail = 2. CI verifies both build configurations on macOS
+and Linux without the original include directories or CMake.

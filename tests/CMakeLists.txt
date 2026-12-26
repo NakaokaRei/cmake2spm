@@ -72,7 +72,7 @@ foreach(case IN ITEMS proven_local_headers unproven_link_site unproven_cpp_defin
          nested_private_provenance reject_transitive_private_include
          multiple_public_roots reject_private_selected_product reject_missing_public_root reject_second_public_root_site
          plan_separate_private_products reject_private_product_public_incoming
-         reject_private_product_nonleaf reject_private_product_unproven_edge validate_separate_private_product)
+         plan_private_nonleaf_products reject_private_product_public_outgoing reject_private_product_unproven_edge validate_separate_private_product)
     add_test(NAME public_headers.${case} COMMAND cmake2spm_public_header_tests ${case})
 endforeach()
 
@@ -90,7 +90,7 @@ set_target_properties(cmake2spm_narrow_layout_tests PROPERTIES
     CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
 target_include_directories(cmake2spm_narrow_layout_tests PRIVATE ../src/core/include)
 target_link_libraries(cmake2spm_narrow_layout_tests PRIVATE cmake2spm_core nlohmann_json::nlohmann_json)
-foreach(case IN ITEMS single_layout facade_layout cpp_facade_layout cpp_math_facade_layout rejected_facade_layout)
+foreach(case IN ITEMS single_layout facade_layout cpp_facade_layout cpp_math_facade_layout nested_facade_layout rejected_facade_layout)
     add_test(NAME narrow_layout.${case} COMMAND cmake2spm_narrow_layout_tests ${case})
 endforeach()
 

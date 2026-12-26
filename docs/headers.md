@@ -182,7 +182,7 @@ swift build --package-path ./SDKPackage
 ```
 
 This mode includes independent libraries as well as shared PUBLIC dependencies.
-In C graphs, a source leaf reached exclusively through proven PRIVATE links
+In C or C++ graphs, a source library reached exclusively through proven PRIVATE links
 can also be selected as an independent product:
 
 ```sh
@@ -202,12 +202,17 @@ private header. A consumer choosing `Hidden` can use it independently, or
 alongside the other products.
 
 This applies to explicitly selected and automatically discovered C or same-standard ISO C++17/20 source
-leaves with no other library dependencies or extra compile settings and
-with no incoming PUBLIC edge. A C++ leaf may also carry the native math
-link (`m`) resolved by CMake; it remains on the single implementation
+libraries whose outgoing source links are all proven PRIVATE, with no
+extra compile settings and no incoming PUBLIC edge. Dependencies may be
+nested: if `Hidden` links another implementation library privately, each
+can be independently selected without exposing its headers to the parent
+product. A C++ implementation may also carry the native math link (`m`)
+resolved by CMake; it remains on the single implementation
 target and is not repeated on the public facade. Other additional links
 and name or directory collisions are rejected.
-The mode still rejects selected PRIVATE non-leaves, discovered executables or shared libraries, and mixed C/C++ graphs.
+The mode still rejects PUBLIC links from a scoped PRIVATE implementation,
+ambiguous mixed-visibility edges, discovered executables or shared libraries,
+and mixed C/C++ graphs.
 Use CMake options or an explicit product subset to exclude unsupported
 targets; nothing is silently dropped.
 
