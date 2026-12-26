@@ -1,16 +1,23 @@
 add_library(cmake2spm_core STATIC
     artifactbundle.cpp
+    binary_links.cpp
     cmake.cpp
     compile_settings.cpp
     conversion.cpp
+    conversion_staging.cpp
     discovery.cpp
     fetchcontent.cpp
+    header_output.cpp
     inferred_archive.cpp
     files.cpp
     manifest.cpp
+    narrow_layout.cpp
     package_map.cpp
     public_headers.cpp
     resources.cpp
+    target_compilation.cpp
+    target_graph.cpp
+    target_selection.cpp
     xcframework.cpp
 )
 target_include_directories(cmake2spm_core PRIVATE include)

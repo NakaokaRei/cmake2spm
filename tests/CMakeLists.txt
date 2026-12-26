@@ -75,3 +75,48 @@ foreach(case IN ITEMS proven_local_headers unproven_link_site unproven_cpp_defin
          reject_private_product_nonleaf reject_private_product_unproven_edge validate_separate_private_product)
     add_test(NAME public_headers.${case} COMMAND cmake2spm_public_header_tests ${case})
 endforeach()
+
+add_executable(cmake2spm_target_selection_tests unit/target_selection_test.cpp)
+set_target_properties(cmake2spm_target_selection_tests PROPERTIES
+    CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+target_include_directories(cmake2spm_target_selection_tests PRIVATE ../src/core/include)
+target_link_libraries(cmake2spm_target_selection_tests PRIVATE cmake2spm_core nlohmann_json::nlohmann_json)
+foreach(case IN ITEMS single_target multi_target duplicate_ids)
+    add_test(NAME target_selection.${case} COMMAND cmake2spm_target_selection_tests ${case})
+endforeach()
+
+add_executable(cmake2spm_narrow_layout_tests unit/narrow_layout_test.cpp)
+set_target_properties(cmake2spm_narrow_layout_tests PROPERTIES
+    CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+target_include_directories(cmake2spm_narrow_layout_tests PRIVATE ../src/core/include)
+target_link_libraries(cmake2spm_narrow_layout_tests PRIVATE cmake2spm_core nlohmann_json::nlohmann_json)
+foreach(case IN ITEMS single_layout facade_layout rejected_facade_layout)
+    add_test(NAME narrow_layout.${case} COMMAND cmake2spm_narrow_layout_tests ${case})
+endforeach()
+
+add_executable(cmake2spm_header_output_tests unit/header_output_test.cpp)
+set_target_properties(cmake2spm_header_output_tests PROPERTIES
+    CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+target_include_directories(cmake2spm_header_output_tests PRIVATE ../src/core/include)
+target_link_libraries(cmake2spm_header_output_tests PRIVATE cmake2spm_core nlohmann_json::nlohmann_json)
+foreach(case IN ITEMS narrow_output auxiliary_rollback existing_auxiliary)
+    add_test(NAME header_output.${case} COMMAND cmake2spm_header_output_tests ${case})
+endforeach()
+
+add_executable(cmake2spm_binary_links_tests unit/binary_links_test.cpp)
+set_target_properties(cmake2spm_binary_links_tests PROPERTIES
+    CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+target_include_directories(cmake2spm_binary_links_tests PRIVATE ../src/core/include)
+target_link_libraries(cmake2spm_binary_links_tests PRIVATE cmake2spm_core nlohmann_json::nlohmann_json)
+foreach(case IN ITEMS provenance duplicate_raw duplicate_named)
+    add_test(NAME binary_links.${case} COMMAND cmake2spm_binary_links_tests ${case})
+endforeach()
+
+add_executable(cmake2spm_target_compilation_tests unit/target_compilation_test.cpp)
+set_target_properties(cmake2spm_target_compilation_tests PROPERTIES
+    CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+target_include_directories(cmake2spm_target_compilation_tests PRIVATE ../src/core/include)
+target_link_libraries(cmake2spm_target_compilation_tests PRIVATE cmake2spm_core nlohmann_json::nlohmann_json)
+foreach(case IN ITEMS compile_group unsupported_flags missing_include)
+    add_test(NAME target_compilation.${case} COMMAND cmake2spm_target_compilation_tests ${case})
+endforeach()

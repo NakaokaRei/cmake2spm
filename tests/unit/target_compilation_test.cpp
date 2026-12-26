@@ -1,0 +1,130 @@
+#include "target_compilation.hpp"
+#include "files.hpp"
+
+#include <iostream>
+#include <stdexcept>
+#include <string_view>
+
+using namespace cmake2spm;
+
+namespace {
+void check(bool condition, const char *message) {
+    if (!condition) throw std::runtime_error(message);
+}
+template<class Action>
+void rejects(Action action, std::string_view expected) {
+    try {
+        action();
+    } catch (const std::runtime_error &error) {
+        check(std::string_view(error.what()).find(expected) != std::string_view::npos, error.what());
+        return;
+    }
+    throw std::runtime_error("Expected rejection: " + std::string(expected));
+}
+
+struct Fixture {
+    TempDirectory temporary;
+    fs::path root=fs::canonical(temporary.path), build=root/"build", reply=build/"reply";
+    Options options;
+    std::string id="target", type="STATIC_LIBRARY", cxx_standard, executable_header_owner;
+    std::optional<IosDestination> ios;
+    VerifiedMacosToolchain toolchain;
+    std::vector<FetchContentSource> fetched;
+    std::map<std::string, Json> entries;
+    std::map<std::string, BinaryMapping> binaries;
+    std::map<fs::path, fs::path> staged_sources, exports;
+    std::set<fs::path> approved_headers, used_generated_sources;
+    std::vector<Json> public_interface_nodes;
+    std::map<fs::path, std::string> fetched_ids;
+    fs::path fetch_generated_include, executable_header_root, system_sqlite_include;
+    std::optional<std::size_t> executable_header_link_site;
+    std::optional<InferredArchive> inferred_archive;
+    std::set<std::string> c_dialects, converted_sources, edited_definitions, object_ids;
+    bool fetch_generated_used_by_owner=false, executable_header_used=false;
+    std::map<std::string, std::map<fs::path, bool>> public_binary_headers;
+    std::map<std::string, std::set<fs::path>> public_implicit_xcframework_headers, verified_implicit_xcframework_headers;
+    Json target;
+    std::set<fs::path> required_prebuilt_headers, raw_bundle_headers, inherited_implicit_xcframework_headers;
+    TargetBinaryLinks binary;
+    std::map<fs::path, std::pair<std::size_t,bool>> inherited_binary_includes;
+    std::map<fs::path, std::size_t> forwarded_raw_headers;
+    std::map<fs::path, bool> mapped_includes;
+    std::set<std::size_t> mapped_link_sites, fetch_link_sites;
+    std::map<std::string, std::size_t> fetch_direct_link_sites;
+    Target result;
+
+    Fixture() {
+        fs::create_directories(root/"include");
+        fs::create_directories(root/"src");
+        create_file(root/"src"/"value.c", "int value(void) { return 1; }\n");
+        target = {
+            {"sources", Json::array({Json{{"path","src/value.c"}}})},
+            {"compileGroups", Json::array({Json{
+                {"language","C"}, {"languageStandard", {{"standard","11"}}},
+                {"compileCommandFragments", Json::array({Json{{"fragment","-std=c11"}}})},
+                {"defines",Json::array({Json{{"define","FLAG=1"}}})},
+                {"includes",Json::array({Json{{"path",(root/"include").string()}}})},
+                {"sourceIndexes",Json::array({0})}
+            }})}
+        };
+        options.headers = "include";
+        result.name = "Library";
+        result.headers = root/"include";
+    }
+    void analyze() {
+        const CompilationContext context{
+            options, root, root, build, reply, id, ios, toolchain, fetched, entries, binaries,
+            staged_sources, exports, approved_headers, public_interface_nodes, fetched_ids,
+            fetch_generated_include, executable_header_root, executable_header_owner, executable_header_link_site,
+            inferred_archive, false, false, false, false, [](const fs::path &, const char *) {}
+        };
+        CompilationState state{
+            cxx_standard,c_dialects,converted_sources,edited_definitions,used_generated_sources,
+            fetch_generated_used_by_owner,executable_header_used,public_binary_headers,
+            public_implicit_xcframework_headers,verified_implicit_xcframework_headers
+        };
+        analyze_target_compilation(context, state, {
+            target,id,type,false,false,nullptr,object_ids,required_prebuilt_headers,raw_bundle_headers,binary,
+            inherited_binary_includes,inherited_implicit_xcframework_headers,forwarded_raw_headers,
+            system_sqlite_include,mapped_includes,mapped_link_sites,fetch_link_sites,fetch_direct_link_sites
+        },result);
+    }
+};
+
+void compile_group() {
+    Fixture f;
+    f.options.narrow_target_path = true;
+    f.analyze();
+    check(f.result.sources == Strings{swift("src/value.c")}, "Incorrect compiler source");
+    check(f.result.source_inputs == std::vector<fs::path>{"src/value.c"}, "Incorrect source inputs");
+    check(f.result.settings == Strings{R"(.define("FLAG", to: "1"))"}, "Incorrect compile definition");
+    check(f.c_dialects == std::set<std::string>{"c11"}, "Incorrect C dialect");
+}
+
+void unsupported_flags() {
+    Fixture f;
+    f.target["compileGroups"][0]["compileCommandFragments"][0]["fragment"] = "-std=c11 -funknown-test";
+    rejects([&] { f.analyze(); }, "Unmapped compiler flags");
+}
+
+void missing_include() {
+    Fixture f;
+    f.target["compileGroups"][0]["includes"][0]["path"] = (f.root/"missing").string();
+    rejects([&] { f.analyze(); }, "Include directory does not exist");
+}
+} // namespace
+
+int main(int argc, char **argv) {
+    if (argc != 2) return 2;
+    try {
+        const std::string_view name(argv[1]);
+        if (name == "compile_group") compile_group();
+        else if (name == "unsupported_flags") unsupported_flags();
+        else if (name == "missing_include") missing_include();
+        else return 2;
+        return 0;
+    } catch (const std::exception &error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+}

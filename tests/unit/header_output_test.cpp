@@ -1,0 +1,131 @@
+#include "header_output.hpp"
+#include "files.hpp"
+
+#include <fstream>
+#include <iostream>
+#include <iterator>
+#include <stdexcept>
+#include <string_view>
+
+using namespace cmake2spm;
+
+namespace {
+void check(bool condition, const char *message) {
+    if (!condition) throw std::runtime_error(message);
+}
+std::string read(const fs::path &file) {
+    std::ifstream stream(file);
+    check(static_cast<bool>(stream), "Missing generated file");
+    return {std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>()};
+}
+
+struct Fixture {
+    TempDirectory temporary;
+    const fs::path root = fs::canonical(temporary.path);
+    const fs::path manifest = root / "Package.swift";
+    const fs::path auxiliary = root / "SwiftPMHeaders", header_root = auxiliary / "Public";
+    const fs::path facade_directory = root / "SwiftPMPrivateProducts";
+    std::string modulemap = "module Public {}\n", umbrella = "_cmake2spm_umbrella.h", selected = "public";
+    std::map<fs::path, fs::path> exports;
+    std::map<std::string, Target> converted;
+    TargetHeaderFiles public_headers;
+    std::set<std::string> public_roots{"public"};
+    NarrowLayoutPlan layout;
+    std::map<std::string, std::string> facades;
+
+    SourcePackageFiles files(bool auxiliary_needed, bool exports_headers = false) {
+        return {root, manifest, auxiliary, header_root, facade_directory,
+                auxiliary_needed, !auxiliary_needed, false, 0, true,
+                false, exports_headers, false, modulemap, umbrella, selected, exports, converted,
+                public_headers, public_roots, layout, facades};
+    }
+};
+
+void narrow_output() {
+    Fixture f;
+    fs::create_directories(f.root / "public/src");
+    fs::create_directories(f.root / "hidden/src");
+    const auto header = f.root / "api.h";
+    create_file(header, "int value(void);\n");
+
+    Target owner;
+    owner.name = "Public";
+    owner.directory = "public";
+    const auto public_parent = f.root / "public/SwiftPMHeaders";
+    owner.headers = public_parent / "Public";
+    f.converted.emplace("public", owner);
+    f.public_headers["public"].emplace("api.h", header);
+    f.layout.header_parents.emplace(public_parent, public_parent);
+
+    Target facade;
+    facade.name = "Hidden";
+    facade.directory = "SwiftPMPrivateProducts/Hidden";
+    facade.headers = f.root / facade.directory / "include";
+    f.converted.emplace("facade", facade);
+    f.public_roots.insert("facade");
+    f.facades.emplace("hidden", "facade");
+    f.public_headers["facade"].emplace("hidden/api.h", header);
+
+    const auto hidden_parent = f.root / "hidden/SwiftPMHeaders";
+    f.layout.header_parents.emplace(hidden_parent, hidden_parent);
+    f.layout.module_maps.emplace(hidden_parent / "Hidden/module.modulemap", "Hidden_impl");
+
+    const auto private_parent = f.root / "public/SwiftPMPrivateHeaders";
+    f.layout.private_parents.insert(private_parent);
+    f.layout.private_copies.emplace(private_parent / "Hidden/api.h", header);
+
+    write_source_package_files(f.files(false), "manifest\n");
+    check(read(f.manifest) == "manifest\n", "Manifest not published");
+    check(read(owner.headers / "api.h") == read(header), "Public header copy mismatch");
+    check(read(owner.headers / f.umbrella) == "#pragma once\n#include \"api.h\"\n", "Wrong umbrella");
+    check(read(facade.headers / "hidden/api.h") == read(header), "Wrong facade header");
+    check(read(f.root / facade.directory / "shim.c") == "typedef int cmake2spm_private_product_translation_unit;\n",
+          "Missing facade shim");
+    check(read(private_parent / "Hidden/api.h") == read(header), "Wrong scoped private header");
+    check(read(hidden_parent / "Hidden/module.modulemap") == "module Hidden_impl {}\n", "Wrong private module");
+}
+
+void auxiliary_rollback() {
+    Fixture f;
+    f.exports.emplace("missing.h", f.root / "absent.h");
+    try {
+        write_source_package_files(f.files(true, true), "manifest\n");
+    } catch (const std::exception &) {
+        check(!fs::exists(f.auxiliary), "Failed auxiliary write was not rolled back");
+        check(!fs::exists(f.manifest), "Published a manifest before writing headers");
+        return;
+    }
+    throw std::runtime_error("Missing input did not fail");
+}
+
+void existing_auxiliary() {
+    Fixture f;
+    fs::create_directory(f.auxiliary);
+    create_file(f.auxiliary / "keep", "unchanged");
+    try {
+        write_source_package_files(f.files(true), "manifest\n");
+    } catch (const std::runtime_error &error) {
+        check(std::string_view(error.what()).find("refusing to overwrite") != std::string_view::npos,
+              "Wrong rejection");
+        check(read(f.auxiliary / "keep") == "unchanged", "Existing auxiliary files changed");
+        check(!fs::exists(f.manifest), "Published a manifest despite pre-existing auxiliary directory");
+        return;
+    }
+    throw std::runtime_error("Existing auxiliary directory was accepted");
+}
+} // namespace
+
+int main(int argc, char **argv) {
+    if (argc != 2) return 2;
+    try {
+        const std::string_view name(argv[1]);
+        if (name == "narrow_output") narrow_output();
+        else if (name == "auxiliary_rollback") auxiliary_rollback();
+        else if (name == "existing_auxiliary") existing_auxiliary();
+        else return 2;
+        return 0;
+    } catch (const std::exception &error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+}
