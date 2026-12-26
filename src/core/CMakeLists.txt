@@ -9,6 +9,7 @@ add_library(cmake2spm_core STATIC
     inferred_archive.cpp
     files.cpp
     manifest.cpp
+    narrow_layout.cpp
     package_map.cpp
     public_headers.cpp
     resources.cpp

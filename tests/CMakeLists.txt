@@ -84,3 +84,12 @@ target_link_libraries(cmake2spm_target_selection_tests PRIVATE cmake2spm_core nl
 foreach(case IN ITEMS single_target multi_target duplicate_ids)
     add_test(NAME target_selection.${case} COMMAND cmake2spm_target_selection_tests ${case})
 endforeach()
+
+add_executable(cmake2spm_narrow_layout_tests unit/narrow_layout_test.cpp)
+set_target_properties(cmake2spm_narrow_layout_tests PROPERTIES
+    CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+target_include_directories(cmake2spm_narrow_layout_tests PRIVATE ../src/core/include)
+target_link_libraries(cmake2spm_narrow_layout_tests PRIVATE cmake2spm_core nlohmann_json::nlohmann_json)
+foreach(case IN ITEMS single_layout facade_layout rejected_facade_layout)
+    add_test(NAME narrow_layout.${case} COMMAND cmake2spm_narrow_layout_tests ${case})
+endforeach()
