@@ -13,6 +13,7 @@ from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLES = ROOT / "examples"
+SNAPSHOTS = EXAMPLES / "generated"
 CASES = {
     "c-adder": ("01-c-adder/CAdder", "CAdder", None),
     "modular-cpp": ("02-modular-cpp", "ModularCPP", "modular_answer() == 42"),
@@ -133,6 +134,31 @@ let package = Package(name: "ExampleConsumer",
     print(f"PASS: {case} generated, built and ran in Debug and Release without CMake")
 
 
+def snapshot_files(case, work):
+    staged = work / ("CAdder" if case == "c-adder" else "staged")
+    files = {"Package.swift": staged / "Package.swift"}
+    if case == "runtime-data":
+        files["Resources.swift"] = staged / "SwiftPMResources" / "Resources.swift"
+    return files
+
+
+def sync_snapshots(cases, update):
+    # Copy only the declared generated files, never a whole staged package.
+    for case, work in cases:
+        for name, generated in snapshot_files(case, work).items():
+            snapshot = SNAPSHOTS / case / name
+            if update:
+                snapshot.parent.mkdir(parents=True, exist_ok=True)
+                snapshot.write_bytes(generated.read_bytes())
+            elif not snapshot.is_file() or snapshot.read_bytes() != generated.read_bytes():
+                raise RuntimeError(
+                    f"Generated {case}/{name} differs from {snapshot.relative_to(ROOT)}. "
+                    "Inspect the changes and rerun with --update-snapshots on a supported platform."
+                )
+        if not update:
+            print(f"PASS: {case} generated files match committed snapshots")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--case", choices=CASES, action="append", help="Run only this example; repeatable.")
@@ -140,12 +166,20 @@ def main():
     parser.add_argument("--manifest-only", action="store_true", help="Generate and parse without building.")
     parser.add_argument("--converter", type=Path,
                         default=Path(os.environ.get("CMAKE2SPM_BIN", ROOT / "build" / "cmake2spm")))
+    snapshots = parser.add_mutually_exclusive_group()
+    snapshots.add_argument("--check-snapshots", action="store_true",
+                           help="Compare verified generated files with committed snapshots.")
+    snapshots.add_argument("--update-snapshots", action="store_true",
+                           help="Refresh committed snapshots after successful consumer builds.")
     options = parser.parse_args()
+    if options.manifest_only and (options.check_snapshots or options.update_snapshots):
+        parser.error("snapshot verification and updates require consumer builds")
     if options.case and MIXED_CASES.intersection(options.case) and platform.system() != "Darwin" and not options.manifest_only:
         parser.error("mixed-sdk execution requires macOS; use --manifest-only to inspect it on Linux")
     converter = options.converter.resolve()
 
     def selected(root):
+        verified = []
         for case in dict.fromkeys(options.case or CASES):
             if case in MIXED_CASES and not options.manifest_only and platform.system() != "Darwin":
                 print(f"SKIP: {case} runtime requires macOS")
@@ -153,6 +187,9 @@ def main():
             work = root / case
             work.mkdir()
             verify(case, work, converter, options.manifest_only)
+            verified.append((case, work))
+        if options.check_snapshots or options.update_snapshots:
+            sync_snapshots(verified, options.update_snapshots)
 
     if options.output:
         root = options.output.resolve()
