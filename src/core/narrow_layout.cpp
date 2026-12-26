@@ -132,7 +132,11 @@ void plan_private_product_facades(const fs::path &root, const fs::path &private_
         const auto internal_name = name + "_cmake2spm_impl";
         if (!module_names.insert(portable_key(internal_name)).second)
             fail("Private implementation module name collides with a converted CMake target: " + internal_name);
-        if (!implementation.libraries.empty())
+        // Preserve the already translated native math link on the single
+        // implementation target. The facade must not duplicate linker settings.
+        const Strings native_math{ ".linkedLibrary(\"m\")" };
+        if (!implementation.libraries.empty() &&
+            (!implementation.cxx || implementation.libraries != native_math))
             fail("A separately selected PRIVATE source product cannot link additional libraries: " + name);
         const auto facade_id = id + "#cmake2spm-product";
         if (converted.count(facade_id))

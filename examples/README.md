@@ -17,7 +17,7 @@ commands, generated manifest, and how to run the independent consumer.
 | [03-mixed-sdk](03-mixed-sdk/README.md) | Source and XCFramework dependencies, pre-generated headers, and a PRIVATE C++ header-only dependency | [C](generated/mixed-sdk/Package.swift), [C++17](generated/mixed-sdk-private-cpp/Package.swift) | macOS |
 | [04-runtime-data](04-runtime-data/README.md) | C library with resources | [Package.swift](generated/runtime-data/Package.swift), [Resources.swift](generated/runtime-data/Resources.swift) | Linux / macOS |
 | [05-multi-product](05-multi-product/README.md) | Multiple products sharing a PUBLIC dependency; automatic discovery can expose a PRIVATE dependency as a separate product | [Selected](generated/multi-product-selected/Package.swift), [Automatic](generated/multi-product-automatic/Package.swift) | Linux / macOS |
-| [06-multi-product-cpp](06-multi-product-cpp/README.md) | A PRIVATE C++ implementation exported as a separate product (C++17 and C++20) | [C++17](generated/multi-product-cpp17/Package.swift), [C++20](generated/multi-product-cpp20/Package.swift) | Linux / macOS |
+| [06-multi-product-cpp](06-multi-product-cpp/README.md) | A PRIVATE C++ implementation exported as a separate product (C++17 and C++20) | [C++17](generated/multi-product-cpp17/Package.swift), [C++20](generated/multi-product-cpp20/Package.swift), [C++17 native math](generated/multi-product-cpp-math17/Package.swift) | Linux / macOS; math Linux only |
 
 Generated files under `examples/generated/` are actual converter output,
 not complete buildable packages. Follow each README to regenerate the

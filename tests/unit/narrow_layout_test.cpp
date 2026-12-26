@@ -110,6 +110,19 @@ void cpp_facade_layout() {
           "C++ implementation needs a C++ facade translation unit");
 }
 
+void cpp_math_facade_layout() {
+    FacadeFixture fixture;
+    auto &implementation = fixture.converted.at("leaf");
+    implementation.cxx = true;
+    implementation.libraries = {".linkedLibrary(\"m\")"};
+    fixture.plan();
+    check(implementation.libraries == Strings{".linkedLibrary(\"m\")"},
+          "The native math link must remain on the implementation");
+    const auto &facade = fixture.converted.at(fixture.facades.at("leaf"));
+    check(facade.libraries.empty(), "Facade must not duplicate linker settings");
+    check(fixture.converted.at("owner").libraries.empty(), "Owner must not duplicate linker settings");
+}
+
 void rejected_facade_layout() {
     FacadeFixture fixture;
     fs::create_directory(fixture.root / "swiftpmprivateproducts");
@@ -119,6 +132,9 @@ void rejected_facade_layout() {
     rejects([&] { fixture.plan(); }, "Private implementation module name collides");
     fixture.converted.at("owner").name = "Owner";
     fixture.converted.at("leaf").libraries = {".linkedLibrary(\"m\")"};
+    rejects([&] { fixture.plan(); }, "cannot link additional libraries");
+    fixture.converted.at("leaf").cxx = true;
+    fixture.converted.at("leaf").libraries.push_back(".linkedLibrary(\"dl\")");
     rejects([&] { fixture.plan(); }, "cannot link additional libraries");
 }
 } // namespace
@@ -130,6 +146,7 @@ int main(int argc, char **argv) {
         if (name == "single_layout") single_layout();
         else if (name == "facade_layout") facade_layout();
         else if (name == "cpp_facade_layout") cpp_facade_layout();
+        else if (name == "cpp_math_facade_layout") cpp_math_facade_layout();
         else if (name == "rejected_facade_layout") rejected_facade_layout();
         else return 2;
         return 0;

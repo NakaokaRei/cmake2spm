@@ -92,7 +92,10 @@ implementation is compiled once, private includes are not exposed through
 the root, and generated directory/module name collisions are rejected.
 The equivalent C++17 and C++20 graphs also exercise a concrete C++ value and
 out-of-line method in independent Swift and C++ consumers, with and without
-the original headers.
+the original headers. A C++17 pinned pugixml fixture also publishes a
+privately linked parser as a separate product, preserving the native Linux
+math link on its implementation target. Explicit and automatic selection
+are checked with separate, combined, and root-only consumers.
 Automatic selection is also tested with a four-product C graph and a pinned
 pugixml C++17 graph publishing the parser and both dependent products. Swift
 and native-language consumers verify the generated packages in Debug and Release.

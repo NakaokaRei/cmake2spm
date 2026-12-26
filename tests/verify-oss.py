@@ -1309,6 +1309,65 @@ def verify_private_pugixml_product_reference(work, reference, upstream, swift_en
     print("PASS: pinned pugixml PRIVATE implementation is independently selectable in a reference package", flush=True)
 
 
+def verify_generated_private_pugixml_products(work, project, upstream, converter, swift_env):
+    """Convert the actual CMake source graph and run independent product consumers."""
+    private = "SwiftPMPrivateHeaders/PugiLeaf"
+    implementation = "PugiLeaf_cmake2spm_impl"
+    blocker = work / "private-pugi-product-no-cmake"
+    blocker.mkdir()
+    (blocker / "cmake").write_text("#!/bin/sh\nexit 99\n")
+    (blocker / "cmake").chmod(0o755)
+    env = {**swift_env, "PATH": str(blocker) + os.pathsep + swift_env["PATH"]}
+    for case, targets in (("selected", ["XmlFacade", "PugiLeaf"]), ("automatic", [])):
+        stage = work / ("private-pugi-product-" + case)
+        command = [converter, str(project), *targets, "--export-dependency-headers",
+                   "--narrow-target-path", "-DBUILD_NATIVE=OFF"]
+        preview = subprocess.check_output([*command, "--print-manifest"])
+        subprocess.run([*command, "--stage-dir", str(stage)], check=True)
+        manifest = (stage / "Package.swift").read_text()
+        assert preview == manifest.encode()
+        assert manifest.count('"src/pugixml.cpp"') == 1
+        assert manifest.count('.linkedLibrary("m")') == int(sys.platform.startswith("linux"))
+        # A single implementation owns the CMake-resolved math link. The facade
+        # and its owners must not repeat it after renaming the implementation.
+        for block in manifest.split("        .target(\n")[1:]:
+            expected = f'name: "{implementation}"' in block and sys.platform.startswith("linux")
+            assert ('.linkedLibrary("m")' in block) == expected, block
+        assert (stage / "parser/SwiftPMHeaders/PugiLeaf/module.modulemap").read_text() == f"module {implementation} {{}}\n"
+        exported = stage / "SwiftPMPrivateProducts/PugiLeaf"
+        assert "requires cplusplus" in (exported / "include/module.modulemap").read_text()
+        assert (exported / "shim.cpp").is_file()
+        for path in ("src/pugixml.cpp", "LICENSE.md"):
+            assert (stage / "parser" / path).read_bytes() == (upstream / path).read_bytes()
+        for header in ("pugixml.hpp", "pugiconfig.hpp"):
+            for leaf in (exported / "include", *[stage / owner / private for owner in ("value", "count", "parser")]):
+                assert (leaf / header).read_bytes() == (upstream / "src" / header).read_bytes()
+        assert not (stage / "facade" / private).exists()
+        graph = json.loads(subprocess.check_output(
+            ["swift", "package", "--package-path", str(stage), "dump-package"], text=True, env=env))
+        assert {node["name"]: [dep["byName"][0] for dep in node["dependencies"]] for node in graph["targets"]} == {
+            "XmlFacade": ["XmlValue", "XmlCount"], "XmlValue": [implementation], "XmlCount": [implementation],
+            implementation: [], "PugiLeaf": [implementation]}
+        expected = {name: [name] for name in ("XmlFacade", "PugiLeaf")}
+        if case == "automatic":
+            expected.update({name: [name] for name in ("XmlValue", "XmlCount")})
+        assert {product["name"]: product["targets"] for product in graph["products"]} == expected
+        for part in ("value", "count", "parser", "facade"):
+            shutil.rmtree(stage / part / "include")
+        (stage / "CMakeLists.txt").unlink()
+        for label in ("root-only", "parser-only", "combined"):
+            consumer = work / ("private-pugi-product-consumer-" + case + "-" + label)
+            reference = work / ("private-pugi-export-consumer-" + label)
+            shutil.copytree(reference, consumer, ignore=shutil.ignore_patterns(".build", ".swiftpm", "Package.resolved"))
+            package = consumer / "Package.swift"
+            package.write_text(package.read_text().replace("../shared-private-pugi-export-reference", f"../{stage.name}"))
+            for mode in ("debug", "release"):
+                for executable in ("SwiftSmoke", "CppSmoke"):
+                    subprocess.run(["swift", "run", "--package-path", str(consumer),
+                                    "-c", mode, executable], env=env, check=True)
+        print(f"PASS: {case} generated private pugixml product preserves native math and private headers", flush=True)
+
+
 def verify_shared_private_pugixml_reference(work, upstream, converter, swift_env):
     """Prove that two C++ implementation owners can share one private pugixml target."""
     project = work / "shared-private-pugi-native"
@@ -1343,8 +1402,11 @@ target_link_libraries(XmlCount PRIVATE PugiLeaf)
 add_library(XmlFacade STATIC facade/src/XmlFacade.cpp)
 target_include_directories(XmlFacade PUBLIC facade/include)
 target_link_libraries(XmlFacade PUBLIC XmlValue XmlCount)
-add_executable(Native Native.cpp)
-target_link_libraries(Native PRIVATE XmlFacade)
+option(BUILD_NATIVE "Build the native CMake smoke executable" ON)
+if(BUILD_NATIVE)
+    add_executable(Native Native.cpp)
+    target_link_libraries(Native PRIVATE XmlFacade)
+endif()
 """
     write(project, "CMakeLists.txt", cmake)
     guard = ('#if __has_include(<pugixml.hpp>) || __has_include(<pugiconfig.hpp>)\n'
@@ -1485,6 +1547,7 @@ let package = Package(name: "XmlSmoke",
             subprocess.run(["swift", "run", "--package-path", str(generated_consumer), "-c", mode, executable],
                            env=swift_env, check=True)
     print("PASS: generated C++17 package isolates shared private pinned pugixml headers", flush=True)
+    verify_generated_private_pugixml_products(work, project, upstream, converter, swift_env)
 
 
 def verify_nested_private_pugixml_reference(work, upstream, converter, swift_env):
