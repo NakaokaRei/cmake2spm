@@ -134,7 +134,9 @@ jobs:
           cp "$generated/runtime-data/staged/SwiftPMResources/Resources.swift" "$output/runtime-data/Resources.swift"
           cp "$generated/multi-product-selected/staged/Package.swift" "$output/multi-product-selected/Package.swift"
           cp "$generated/multi-product-automatic/staged/Package.swift" "$output/multi-product-automatic/Package.swift"
-          for case in multi-product-cpp17 multi-product-cpp20; do
+          cases="multi-product-cpp17 multi-product-cpp20"
+          if [ "$RUNNER_OS" = Linux ]; then cases="$cases multi-product-cpp-math17"; fi
+          for case in $cases; do
             mkdir -p "$output/$case/SwiftPMPrivateProducts/Hidden/include"
             cp "$generated/$case/staged/Package.swift" "$output/$case/Package.swift"
             cp "$generated/$case/staged/SwiftPMPrivateProducts/Hidden/shim.cpp" "$output/$case/SwiftPMPrivateProducts/Hidden/shim.cpp"

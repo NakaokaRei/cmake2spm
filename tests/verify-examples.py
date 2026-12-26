@@ -24,10 +24,12 @@ CASES = {
     "multi-product-automatic": ("05-multi-product/SDK", None, None),
     "multi-product-cpp17": ("06-multi-product-cpp/SDK", None, None),
     "multi-product-cpp20": ("06-multi-product-cpp/SDK", None, None),
+    "multi-product-cpp-math17": ("06-multi-product-cpp/SDK", None, None),
 }
 
 MIXED_CASES = {"mixed-sdk", "mixed-sdk-private-cpp"}
-CPP_PRODUCT_CASES = {"multi-product-cpp17", "multi-product-cpp20"}
+LINUX_MATH_CASES = {"multi-product-cpp-math17"}
+CPP_PRODUCT_CASES = {"multi-product-cpp17", "multi-product-cpp20"} | LINUX_MATH_CASES
 MULTI_PRODUCT_CASES = {"multi-product-selected", "multi-product-automatic"} | CPP_PRODUCT_CASES
 
 
@@ -46,6 +48,8 @@ def verify(case, work, converter, manifest_only):
                 "--narrow-target-path", "--stage-dir", staged]
         if case in CPP_PRODUCT_CASES:
             args.append(f"-DCMAKE_CXX_STANDARD={case[-2:]}")
+        if case in LINUX_MATH_CASES:
+            args.append("-DEXAMPLE_CPP_NATIVE_MATH=ON")
     else:
         args = [converter, source, target, "--headers", "include", "--stage-dir", staged]
     if case == "runtime-data":
@@ -122,6 +126,14 @@ def verify(case, work, converter, manifest_only):
                 raise RuntimeError("Expected a C++ facade and C++ module map")
             if f"cxxLanguageStandard: .cxx{case[-2:]}" not in (staged / "Package.swift").read_text():
                 raise RuntimeError("The generated manifest did not preserve the C++ standard")
+            if case in LINUX_MATH_CASES:
+                manifest_text = (staged / "Package.swift").read_text()
+                if manifest_text.count('.linkedLibrary("m")') != 1:
+                    raise RuntimeError("Expected exactly one native math link")
+                for block in manifest_text.split("        .target(\n")[1:]:
+                    expected = f'name: "{implementation}"' in block
+                    if ('.linkedLibrary("m")' in block) != expected:
+                        raise RuntimeError(f"Math link not confined to the implementation: {block}")
     if manifest_only:
         print(f"PASS: {case} generated a readable SwiftPM manifest at {staged / 'Package.swift'}")
         return
@@ -251,6 +263,8 @@ def main():
         parser.error("snapshot verification and updates require consumer builds")
     if options.case and MIXED_CASES.intersection(options.case) and platform.system() != "Darwin" and not options.manifest_only:
         parser.error("mixed-sdk execution requires macOS; use --manifest-only to inspect it on Linux")
+    if options.case and LINUX_MATH_CASES.intersection(options.case) and platform.system() != "Linux":
+        parser.error("the native math example requires Linux")
     converter = options.converter.resolve()
 
     def selected(root):
@@ -258,6 +272,9 @@ def main():
         for case in dict.fromkeys(options.case or CASES):
             if case in MIXED_CASES and not options.manifest_only and platform.system() != "Darwin":
                 print(f"SKIP: {case} runtime requires macOS")
+                continue
+            if case in LINUX_MATH_CASES and platform.system() != "Linux":
+                print(f"SKIP: {case} requires Linux")
                 continue
             work = root / case
             work.mkdir()

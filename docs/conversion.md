@@ -59,7 +59,8 @@ links may also be selected as its own product; it appears once in `targets`.
 Omit target names to discover all eligible project-owned static library
 products, including shared PUBLIC dependencies and independent libraries.
 A selected C or C++ library reached exclusively through PRIVATE links can also be
-published separately if it is a source leaf with no additional link libraries.
+published separately if it is a source leaf with no additional link libraries,
+except a C++ leaf with the already translated native math link (`m`).
 Its implementation is compiled once in a private target; a separate public
 target exposes its headers only to consumers that select that product.
 This opt-in mode still rejects executables, shared libraries, other selected

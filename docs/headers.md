@@ -203,7 +203,10 @@ alongside the other products.
 
 This applies to explicitly selected and automatically discovered C or same-standard ISO C++17/20 source
 leaves with no other library dependencies or extra compile settings and
-with no incoming PUBLIC edge. Name or directory collisions are rejected.
+with no incoming PUBLIC edge. A C++ leaf may also carry the native math
+link (`m`) resolved by CMake; it remains on the single implementation
+target and is not repeated on the public facade. Other additional links
+and name or directory collisions are rejected.
 The mode still rejects selected PRIVATE non-leaves, discovered executables or shared libraries, and mixed C/C++ graphs.
 Use CMake options or an explicit product subset to exclude unsupported
 targets; nothing is silently dropped.

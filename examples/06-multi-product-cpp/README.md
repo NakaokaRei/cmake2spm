@@ -41,3 +41,25 @@ Run both configurations with independent Swift/C++ clients and check snapshots:
 python3 tests/verify-examples.py --case multi-product-cpp17 --case multi-product-cpp20 \
   --check-snapshots --output "$(mktemp -d)/example"
 ```
+
+## Native Linux math library
+
+On Linux, enable the optional `HiddenMath.cpp` implementation. CMake links
+`m` privately, and the generated manifest retains `.linkedLibrary("m")`
+on `Hidden_cmake2spm_impl` only. It does not link `m` again on the public
+facade. The math function is executed by the public and combined consumers.
+
+```sh
+work="$(mktemp -d)"
+./build/cmake2spm examples/06-multi-product-cpp/SDK \
+  --export-dependency-headers --narrow-target-path --stage-dir "$work/staged" \
+  -DCMAKE_CXX_STANDARD=17 -DEXAMPLE_CPP_NATIVE_MATH=ON
+cat "$work/staged/Package.swift"
+python3 tests/verify-examples.py --case multi-product-cpp-math17 \
+  --check-snapshots --output "$work/verified"
+```
+
+See the actual [Linux C++17 math manifest](../generated/multi-product-cpp-math17/Package.swift).
+The independent Swift and C++ consumers produce the same results as the
+original example, in Debug and Release. This option is deliberately limited
+to Linux; it does not imply arbitrary system-library mapping.
