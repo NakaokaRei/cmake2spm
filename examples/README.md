@@ -7,12 +7,28 @@ cmake -S . -B build
 cmake --build build
 ```
 
-| Example | What it demonstrates | CI runtime |
-| --- | --- | --- |
-| [01-c-adder](01-c-adder/) | One C library with a public header and a Swift consumer | Linux / macOS |
-| [02-modular-cpp](02-modular-cpp/) | One C++ library linking an internal C++ target, exposed to Swift through a C API | Linux / macOS |
-| [03-mixed-sdk](03-mixed-sdk/) | Internal libraries, a commit-pinned cJSON source checkout, a commit-pinned prebuilt archive mapped to an XCFramework, and a pre-generated header; also available with a C++17 core and a private header-only dependency | macOS |
-| [04-runtime-data](04-runtime-data/) | A C library reading a file packaged in a Swift resource bundle | Linux / macOS |
+| Example | What it demonstrates | Generated manifest | CI runtime |
+| --- | --- | --- | --- |
+| [01-c-adder](01-c-adder/) | One C library with a public header and a Swift consumer | [Package.swift](generated/c-adder/Package.swift) | Linux / macOS |
+| [02-modular-cpp](02-modular-cpp/) | One C++ library linking an internal C++ target, exposed to Swift through a C API | [Package.swift](generated/modular-cpp/Package.swift) | Linux / macOS |
+| [03-mixed-sdk](03-mixed-sdk/) | Internal libraries, a commit-pinned cJSON source checkout, a commit-pinned prebuilt archive mapped to an XCFramework, and a pre-generated header; also available with a C++17 core and a private header-only dependency | [C](generated/mixed-sdk/Package.swift), [C++17](generated/mixed-sdk-private-cpp/Package.swift) | macOS |
+| [04-runtime-data](04-runtime-data/) | A C library reading a file packaged in a Swift resource bundle | [Package.swift](generated/runtime-data/Package.swift), [Resources.swift](generated/runtime-data/Resources.swift) | Linux / macOS |
+
+The linked files are committed copies of actual converter output, not hand-written
+manifests. They live under `examples/generated/` so they cannot affect CMake
+configuration or be copied into an example's staged source tree. These files
+are for inspection; regenerate the complete package using the commands below.
+
+CI builds each supported example and compares the generated files byte-for-byte
+with these snapshots. To refresh snapshots after changing the converter, build it
+and run the following on macOS (all five cases) or Linux (three cases):
+
+```sh
+python3 tests/verify-examples.py --update-snapshots
+```
+
+Review the generated changes before committing. Use `--check-snapshots` to run
+the same comparison as CI. The mixed SDK snapshots are verified on macOS.
 
 To inspect the exact manifests from a successful [SwiftPM compatibility run](https://github.com/NakaokaRei/cmake2spm/actions/workflows/swiftpm.yml),
 sign in to GitHub and open its **Artifacts** section. Download
