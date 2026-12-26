@@ -1764,7 +1764,7 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true,
         }
     }
     const auto &primary = analyze(selected_id, false);
-    const std::set<std::string> public_roots = o.multiple_products ? selected_products
+    std::set<std::string> public_roots = o.multiple_products ? selected_products
         : std::set<std::string>{selected_id};
     std::set<std::string> public_dependency_headers;
     std::map<std::string, std::map<fs::path, fs::path>> staged_public_headers;
@@ -1775,6 +1775,9 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true,
     std::map<std::string, std::map<fs::path, fs::path>> private_headers;
     std::map<fs::path, fs::path> private_copies;
     std::set<fs::path> private_parents;
+    std::set<std::string> selected_private_leaves;
+    std::map<std::string, std::string> private_product_facades;
+    const auto private_product_directory = root / "SwiftPMPrivateProducts";
     if (o.export_dependency_headers) {
         Strings pending(public_roots.begin(), public_roots.end());
         std::set<fs::path> roots;
@@ -1841,6 +1844,19 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true,
         }
         if (public_dependency_headers.empty() && public_source_links.empty())
             fail("No direct PUBLIC CMake link with publishable dependency headers was found.");
+        // Separate selected C implementation leaves from the public graph. Other
+        // products must retain their PRIVATE edges, even when those leaves are
+        // also independently available as products.
+        if (o.multiple_products && o.narrow_target_path && !primary.cxx &&
+            std::any_of(narrow_private_sites.begin(), narrow_private_sites.end(),
+                        [&](const auto &entry) { return public_roots.count(entry.first.second); })) {
+            selected_private_leaves = selected_private_source_leaves(
+                direct_dependencies, public_source_links, narrow_private_sites, public_roots);
+            for (const auto &id : selected_private_leaves) {
+                public_roots.erase(id);
+                roots.erase(converted.at(id).headers);
+            }
+        }
         auto public_targets = public_dependency_headers;
         public_targets.insert(public_roots.begin(), public_roots.end());
         std::map<std::string, fs::path> global_header_paths;
@@ -2051,7 +2067,7 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true,
                 converted, direct_dependencies, public_source_links, original_public_headers,
                 public_roots, narrow_public_cxx ? cxx_standard.substr(3) : std::string{}, root,
                 [&](const std::string &id) { return read_reply(reply_file(reply, entries.at(id))); },
-                portable_key, private_nodes);
+                portable_key, private_nodes, selected_private_leaves);
         }
         for (auto &[id, target] : converted) {
             if (target.dynamic || target.executable || !target.object_artifacts.empty() ||
@@ -2143,6 +2159,48 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true,
             directories.push_back(path);
         }
     }
+    if (!selected_private_leaves.empty()) {
+        // This directory is independent of every original CMake target path.
+        // Reject case-insensitive collisions before changing the manifest graph.
+        reject_exclusion(private_product_directory, "private product facade directory");
+        for (const auto &entry : fs::directory_iterator(root))
+            if (portable_key(entry.path().filename()) == portable_key(private_product_directory.filename()))
+                fail("Private product facade directory already exists.");
+        std::set<fs::path> module_names;
+        for (const auto &[id, target] : converted) module_names.insert(portable_key(target.name));
+        for (const auto &id : selected_private_leaves) {
+            auto &implementation = converted.at(id);
+            const auto name = implementation.name;
+            const auto internal_name = name + "_cmake2spm_impl";
+            if (!module_names.insert(portable_key(internal_name)).second)
+                fail("Private implementation module name collides with a converted CMake target: " + internal_name);
+            if (!implementation.libraries.empty())
+                fail("A separately selected PRIVATE source product cannot link additional libraries: " + name);
+            const auto facade_id = id + "#cmake2spm-product";
+            if (converted.count(facade_id))
+                fail("Private product facade identity collides with a CMake target: " + name);
+            // Link the same implementation from every private owner, but do not
+            // expose its headers unless the consumer selects its facade product.
+            for (auto &[owner_id, owner] : converted)
+                for (auto &dependency : owner.dependencies)
+                    if (dependency == swift(name)) dependency = swift(internal_name);
+            implementation.name = internal_name;
+            narrow_module_maps.at(implementation.headers / "module.modulemap") = internal_name;
+
+            Target facade;
+            facade.name = name;
+            facade.directory = (private_product_directory / name).lexically_relative(root);
+            facade.headers = root / facade.directory / "include";
+            facade.sources = {swift("shim.c")};
+            facade.dependencies = {swift(internal_name)};
+            converted.emplace(facade_id, std::move(facade));
+            staged_public_headers.emplace(facade_id, private_headers.at(id));
+            public_roots.insert(facade_id);
+            for (auto &product : product_ids)
+                if (product == id) product = facade_id;
+            private_product_facades.emplace(id, facade_id);
+        }
+    }
     if (staged_output && converted.size() == 1 && !primary.executable && !primary.dynamic &&
         !has_fetch && binaries.empty()) {
         for (const auto &path : localized_strings_directories(root)) {
@@ -2209,6 +2267,16 @@ void convert(const Options &o, bool allow_existing_ios_bundle = true,
         for (const auto &[key, parent] : narrow_header_parents)
             if (!fs::create_directory(parent))
                 fail("Cannot reserve a narrow dependency header directory.");
+        if (!private_product_facades.empty()) {
+            if (!fs::create_directory(private_product_directory))
+                fail("Cannot reserve the private product facade directory.");
+            for (const auto &[id, facade_id] : private_product_facades) {
+                const auto directory = root / converted.at(facade_id).directory;
+                if (!fs::create_directory(directory))
+                    fail("Cannot reserve a private product facade target directory.");
+                create_file(directory / "shim.c", "typedef int cmake2spm_private_product_translation_unit;\n");
+            }
+        }
         if (narrow_public_graph)
             for (const auto &[id, headers] : staged_public_headers)
                 write_public_headers(id, converted.at(id), headers);

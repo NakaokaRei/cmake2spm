@@ -25,6 +25,13 @@ std::map<std::string, ScopedPrivateHeaderNode> plan_scoped_private_header_nodes_
     const SourceHeaderLinkSites &public_links, const SourceHeaderLinkSites &private_links,
     const std::set<std::string> &selected_ids);
 
+// A selected leaf reached exclusively by PRIVATE links can be exposed by
+// a separate public facade. Retain all other roots in the PUBLIC graph.
+std::set<std::string> selected_private_source_leaves(
+    const std::map<std::string, std::set<std::string>> &direct_dependencies,
+    const SourceHeaderLinkSites &public_links, const SourceHeaderLinkSites &private_links,
+    const std::set<std::string> &selected_ids);
+
 // Conversion must reject cycles before validating the evaluated public graph.
 void validate_narrow_public_header_graph(
     std::map<std::string, Target> &converted,
@@ -44,6 +51,7 @@ void validate_narrow_public_header_graph_for_roots(
     const std::set<std::string> &selected_ids, const std::string &public_cxx_standard, const fs::path &root,
     const std::function<Json(const std::string &)> &read_target,
     fs::path (*portable_key)(const fs::path &),
-    const std::map<std::string, ScopedPrivateHeaderNode> &private_nodes = {});
+    const std::map<std::string, ScopedPrivateHeaderNode> &private_nodes = {},
+    const std::set<std::string> &selected_private_leaves = {});
 
 } // namespace cmake2spm

@@ -58,9 +58,13 @@ for the additional constraints. A dependency reached through verified PUBLIC
 links may also be selected as its own product; it appears once in `targets`.
 Omit target names to discover all eligible project-owned static library
 products, including shared PUBLIC dependencies and independent libraries.
-This opt-in mode rejects selected products reached through PRIVATE edges,
-executables and shared libraries instead of silently omitting them. Use C
-throughout the graph, or one explicit ISO C++17 or C++20 standard throughout.
+A selected C library reached exclusively through PRIVATE links can also be
+published separately if it is a source leaf with no additional link libraries.
+Its implementation is compiled once in a private target; a separate public
+target exposes its headers only to consumers that select that product.
+This opt-in mode still rejects executables, shared libraries, other selected
+PRIVATE dependencies and mixed C/C++ graphs rather than silently omitting them.
+Use C throughout the graph, or one explicit ISO C++17 or C++20 standard throughout.
 
 ### Cyclic static-library dependencies
 

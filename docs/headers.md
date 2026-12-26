@@ -182,9 +182,32 @@ swift build --package-path ./SDKPackage
 ```
 
 This mode includes independent libraries as well as shared PUBLIC dependencies.
-It rejects a discovered executable or shared library, a selected product reached
-through a PRIVATE edge, and mixed C and C++ products. Use CMake options or an
-explicit product subset to exclude unsupported targets; nothing is silently dropped.
+In C graphs, a source leaf reached exclusively through proven PRIVATE links
+can also be selected as an independent product:
+
+```sh
+cmake2spm ./sdk RootA RootB Hidden --export-dependency-headers \
+  --narrow-target-path --stage-dir ./SDKPackage
+swift build --package-path ./SDKPackage
+```
+
+The original `Hidden.c` belongs to exactly one implementation target,
+`Hidden_cmake2spm_impl`, with an empty module map. Private owners depend on
+that target as before. An independently selected `Hidden` product has a
+separate Clang target under `SwiftPMPrivateProducts/Hidden`, exposing the
+original headers and linking the same implementation. It contains only a
+generated C translation unit, not another copy of the original source.
+A consumer choosing only `RootA` cannot import `Hidden` or include its
+private header. A consumer choosing `Hidden` can use it independently, or
+alongside the other products.
+
+This applies to explicitly selected and automatically discovered C source
+leaves with no other library dependencies or extra compile settings and
+with no incoming PUBLIC edge. Name or directory collisions are rejected.
+The mode still rejects selected PRIVATE C++ dependencies, non-leaves,
+discovered executables or shared libraries, and mixed C/C++ graphs.
+Use CMake options or an explicit product subset to exclude unsupported
+targets; nothing is silently dropped.
 
 For a C++17 graph, give each CMake target an explicit ISO C++17 language
 mode (for example, set `CMAKE_CXX_STANDARD 17`,
@@ -233,8 +256,8 @@ for C or `cxxSettings` for C++). Public headers must not include private
 headers. This preserves compile-time header visibility; it is not removal of
 files from the package.
 
-The converter rejects cycles, PRIVATE dependencies that also occur in the
-PUBLIC graph, PUBLIC links from hidden targets, unproven or ambiguous include
+The converter rejects cycles, dependencies with both PUBLIC and PRIVATE
+incoming edges, PUBLIC links from hidden targets, unproven or ambiguous include
 roots and extra compile flags or definitions. Target and include-root
 directories must be disjoint. Tests cover shared PRIVATE dependencies in C and
 C++ and nested PRIVATE dependencies in C and C++20, including an unmodified
