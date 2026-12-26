@@ -1100,6 +1100,70 @@ let package = Package(name: "Smoke",
     print('PASS: a shared PUBLIC C dependency is also importable as a separate product in a reference package')
 
 
+def verify_private_dependency_as_separate_product(work, reference, env):
+    """Probe one implementation target and a separate public facade for a PRIVATE dependency."""
+    package = work / 'MultiPublicIncludingPrivate'
+    shutil.copytree(reference, package, ignore=shutil.ignore_patterns('.build', '.swiftpm', 'Package.resolved'))
+    manifest = (package / 'Package.swift').read_text()
+    assert manifest.count('.library(name: "RootB", targets: ["RootB"])') == 1
+    manifest = manifest.replace('.library(name: "RootB", targets: ["RootB"])',
+        '.library(name: "RootB", targets: ["RootB"]),\n    .library(name: "Hidden", targets: ["Hidden"])')
+    assert manifest.count('dependencies: ["Hidden"]') == 1
+    manifest = manifest.replace('dependencies: ["Hidden"]', 'dependencies: ["HiddenImpl"]')
+    assert manifest.count('.target(name: "Hidden", path: "hidden"') == 1
+    manifest = manifest.replace('.target(name: "Hidden", path: "hidden"',
+                                '.target(name: "HiddenImpl", path: "hidden"')
+    anchor = 'publicHeadersPath: "public", cSettings: [.headerSearchPath("private")])\n])'
+    assert manifest.count(anchor) == 1
+    manifest = manifest.replace(anchor, anchor[:-3] + ',\n'
+        '    .target(name: "Hidden", dependencies: ["HiddenImpl"], path: "hidden-export",\n'
+        '            sources: ["shim.c"], publicHeadersPath: "include")\n])')
+    write(package, 'Package.swift', manifest)
+    write(package, 'hidden/public/module.modulemap', 'module HiddenImpl {}\n')
+    original = (package / 'hidden/private/hidden/Hidden.h').read_text()
+    write(package, 'hidden-export/include/hidden/Hidden.h', original)
+    write(package, 'hidden-export/include/module.modulemap', 'module Hidden { header "hidden/Hidden.h" export * }\n')
+    # No second compilation of Hidden.c and no second public definition of its symbols.
+    write(package, 'hidden-export/shim.c', 'typedef int cmake2spm_hidden_export_translation_unit;\n')
+    graph = json.loads(run('swift', 'package', '--package-path', package, 'dump-package', env=env))
+    assert {n['name']: [d['byName'][0] for d in n['dependencies']] for n in graph['targets']} == {
+        'RootA': ['Shared'], 'RootB': ['Shared'], 'Shared': ['HiddenImpl'],
+        'HiddenImpl': [], 'Hidden': ['HiddenImpl']}
+    assert [(p['name'], p['targets']) for p in graph['products']] == [
+        ('RootA', ['RootA']), ('RootB', ['RootB']), ('Hidden', ['Hidden'])]
+    assert not (package / 'roota/private').exists() and not (package / 'rootb/private').exists()
+    assert (package / 'hidden/src/Hidden.c').read_text() == (reference / 'hidden/src/Hidden.c').read_text()
+    assert (package / 'hidden/public/module.modulemap').read_text() == 'module HiddenImpl {}\n'
+    cases = {
+        'root-only': (['RootA'],
+            'import RootA\n#if canImport(Hidden)\n#error("Unselected private product became importable")\n#endif\n'
+            'precondition(a_value(SharedInput(value: 40)) == 42)\n',
+            '#include <roota/RootA.h>\n#if __has_include(<hidden/Hidden.h>)\n#error PRIVATE header escaped\n#endif\n'
+            'int main(void) { return a_value((SharedInput){40}) != 42; }\n'),
+        'hidden-only': (['Hidden'],
+            'import Hidden\nprecondition(hidden_offset() == 2)\n',
+            '#include <hidden/Hidden.h>\nint main(void) { return hidden_offset() != 2; }\n'),
+        'combined': (['RootA', 'RootB', 'Hidden'],
+            'import RootA\nimport RootB\nimport Hidden\n'
+            'let input = SharedInput(value: 40)\n'
+            'precondition(a_value(input) == 42 && b_value(input) == 43 && hidden_offset() == 2)\n',
+            '#include <roota/RootA.h>\n#include <rootb/RootB.h>\n#include <hidden/Hidden.h>\n'
+            'int main(void) { SharedInput in = {40}; return a_value(in) != 42 || b_value(in) != 43 || hidden_offset() != 2; }\n'),
+    }
+    for name, (products, swift_text, native_text) in cases.items():
+        app = work / ('MultiPublicPrivateConsumer-' + name)
+        deps = ', '.join('.product(name: "' + p + '", package: "Fixture")' for p in products)
+        write(app, 'Package.swift', '// swift-tools-version: 5.9\nimport PackageDescription\n'
+            'let package = Package(name: "Smoke", dependencies: [.package(name: "Fixture", path: "../MultiPublicIncludingPrivate")],\n'
+            'targets: [.executableTarget(name: "SwiftSmoke", dependencies: [' + deps + ']), '
+            '.executableTarget(name: "CSmoke", dependencies: [' + deps + '])])\n')
+        write(app, 'Sources/SwiftSmoke/main.swift', swift_text)
+        write(app, 'Sources/CSmoke/main.c', native_text)
+        for mode in ('debug', 'release'):
+            for executable in ('SwiftSmoke', 'CSmoke'):
+                run('swift', 'run', '--package-path', app, '-c', mode, executable, env=env)
+    print('PASS: a PRIVATE implementation is exposed only through an independently selected product in a reference package')
+
 def verify_generated_shared_product(work, source, converter, options, headers, env, cxx=False):
     """Generate three products while compiling their shared implementation once."""
     suffix = 'Cpp20' if cxx else 'C'
@@ -1358,6 +1422,7 @@ let package = Package(name: "Smoke",
             run('swift', 'run', '--package-path', consumer, '-c', mode, executable, env=env)
     print('PASS: two public C products share a public dependency and preserve private headers in a reference package')
     verify_shared_dependency_as_product(work, reference, consumer, env)
+    verify_private_dependency_as_separate_product(work, reference, env)
 
     converter = Path(__file__).resolve().parents[1] / 'build/cmake2spm'
     options = ['--export-dependency-headers', '--narrow-target-path']
