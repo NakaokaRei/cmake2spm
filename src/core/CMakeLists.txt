@@ -6,6 +6,7 @@ add_library(cmake2spm_core STATIC
     conversion_staging.cpp
     discovery.cpp
     fetchcontent.cpp
+    header_output.cpp
     inferred_archive.cpp
     files.cpp
     manifest.cpp

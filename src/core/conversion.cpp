@@ -2,6 +2,7 @@
 #include "conversion_internal.hpp"
 #include "target_selection.hpp"
 #include "narrow_layout.hpp"
+#include "header_output.hpp"
 #include "artifactbundle.hpp"
 #include "cmake.hpp"
 #include "compile_settings.hpp"
@@ -1732,8 +1733,6 @@ void detail::convert(const Options &o, bool allow_existing_ios_bundle,
     std::map<std::string, ScopedPrivateHeaderNode> private_nodes;
     std::map<std::string, std::map<fs::path, fs::path>> private_headers;
     NarrowLayoutPlan narrow_layout;
-    auto &private_copies = narrow_layout.private_copies;
-    auto &private_parents = narrow_layout.private_parents;
     std::set<std::string> selected_private_leaves;
     std::map<std::string, std::string> private_product_facades;
     const auto private_product_directory = root / "SwiftPMPrivateProducts";
@@ -1962,8 +1961,6 @@ void detail::convert(const Options &o, bool allow_existing_ios_bundle,
             if (!module_names.insert(portable_key(target.name)).second)
                 fail("--narrow-target-path requires distinct target names ignoring case: " + target.name);
     }
-    auto &narrow_header_parents = narrow_layout.header_parents;
-    auto &narrow_module_maps = narrow_layout.module_maps;
     const bool needs_auxiliary = !narrow_public_graph && (o.multiple_products
         ? std::any_of(converted.begin(), converted.end(), [&](const auto &entry) {
               return !entry.second.executable && narrow_hidden_targets.count(entry.first) == 0 &&
@@ -2082,85 +2079,14 @@ void detail::convert(const Options &o, bool allow_existing_ios_bundle,
         return;
     }
     if (resource_plan) resource_plan->write_target(root);
-    const auto write_public_headers = [&](const std::string &id, const Target &target,
-                                          const std::map<fs::path, fs::path> &headers) {
-        if (!fs::create_directory(target.headers)) fail("Cannot reserve the public header directory.");
-        std::string map = "module " + target.name + " {\n";
-        if (narrow_public_cxx) map += "  requires cplusplus\n";
-        std::string umbrella = "#pragma once\n";
-        for (const auto &[relative, source] : headers) {
-            const auto destination = target.headers / relative;
-            fs::create_directories(destination.parent_path());
-            fs::copy_file(source, destination);
-            map += "  textual header " + swift(relative.generic_string()) + "\n";
-            if (public_roots.count(id)) umbrella += "#include " + swift(relative.generic_string()) + "\n";
-        }
-        if (public_roots.count(id)) {
-            create_file(target.headers / umbrella_name, umbrella);
-            map += "  header " + swift(umbrella_name) + "\n  export *\n";
-        }
-        create_file(target.headers / "module.modulemap", map + "}\n");
-    };
-    if (!needs_auxiliary) {
-        // Generated only in the new staging tree, whose transaction handles rollback.
-        for (const auto &[key, parent] : narrow_header_parents)
-            if (!fs::create_directory(parent))
-                fail("Cannot reserve a narrow dependency header directory.");
-        if (!private_product_facades.empty()) {
-            if (!fs::create_directory(private_product_directory))
-                fail("Cannot reserve the private product facade directory.");
-            for (const auto &[id, facade_id] : private_product_facades) {
-                const auto directory = root / converted.at(facade_id).directory;
-                if (!fs::create_directory(directory))
-                    fail("Cannot reserve a private product facade target directory.");
-                create_file(directory / "shim.c", "typedef int cmake2spm_private_product_translation_unit;\n");
-            }
-        }
-        if (narrow_public_graph)
-            for (const auto &[id, headers] : staged_public_headers)
-                write_public_headers(id, converted.at(id), headers);
-        for (const auto &parent : private_parents)
-            if (!fs::create_directory(parent))
-                fail("Cannot reserve the scoped PRIVATE header staging directory.");
-        for (const auto &[destination, source] : private_copies) {
-            fs::create_directories(destination.parent_path());
-            fs::copy_file(source, destination);
-        }
-        for (const auto &[map, name] : narrow_module_maps) {
-            if ((narrow_hidden_targets.size() > 1 || !private_nodes.empty()) &&
-                !fs::create_directory(map.parent_path()))
-                fail("Cannot reserve the narrow PRIVATE dependency module map directory.");
-            create_file(map, "module " + name + " {}\n");
-        }
-        create_file(manifest, output);
-        return;
-    }
-    if (!fs::create_directory(auxiliary)) fail("SwiftPMHeaders already exists; refusing to overwrite it.");
-    try {
-        if (generate_module) create_file(auxiliary / "module.modulemap", modulemap);
-        if (export_headers) {
-            fs::create_directory(header_root);
-            for (const auto &[name, path] : exports) {
-                const auto destination = header_root / name;
-                fs::create_directories(destination.parent_path());
-                fs::copy_file(path, destination);
-            }
-        }
-        for (const auto &[id, target] : converted) {
-            if (const auto staged = staged_public_headers.find(id); staged != staged_public_headers.end()) {
-                write_public_headers(id, target, staged->second);
-            } else if (o.multiple_products ? !target.executable && target.headers.parent_path() == auxiliary
-                                           : id != selected_id) {
-                fs::create_directory(target.headers);
-                create_file(target.headers / "module.modulemap", "module " + target.name + " {}\n");
-            }
-        }
-        create_file(manifest, output);
-    } catch (...) {
-        std::error_code ignored;
-        fs::remove_all(auxiliary, ignored);
-        throw;
-    }
+    write_source_package_files({
+        root, manifest, auxiliary, header_root, private_product_directory,
+        needs_auxiliary, narrow_public_graph, narrow_public_cxx,
+        narrow_hidden_targets.size(), !private_nodes.empty(),
+        generate_module, export_headers, o.multiple_products,
+        modulemap, umbrella_name, selected_id, exports, converted, staged_public_headers,
+        public_roots, narrow_layout, private_product_facades
+    }, output);
 }
 
 } // namespace cmake2spm
