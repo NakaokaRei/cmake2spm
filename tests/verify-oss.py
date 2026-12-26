@@ -1233,6 +1233,82 @@ let package = Package(name: "XmlSmoke",
     print("PASS: generated C++17 package keeps pinned pugixml private for Swift and C++ consumers", flush=True)
 
 
+def verify_private_pugixml_product_reference(work, reference, upstream, swift_env):
+    """A real third-party parser is compiled privately but selectable as a separate product."""
+    package = work / "shared-private-pugi-export-reference"
+    shutil.copytree(reference, package, ignore=shutil.ignore_patterns(".build", ".swiftpm", "Package.resolved"))
+    manifest = (package / "Package.swift").read_text()
+    anchor = '.library(name: "XmlFacade", targets: ["XmlFacade"])'
+    assert manifest.count(anchor) == 1
+    manifest = manifest.replace(anchor, anchor + ', .library(name: "PugiLeaf", targets: ["PugiLeaf"])')
+    assert manifest.count('dependencies: ["PugiLeaf"]') == 2
+    manifest = manifest.replace('dependencies: ["PugiLeaf"]', 'dependencies: ["PugiLeafImpl"]')
+    assert manifest.count('.target(name: "PugiLeaf"') == 1
+    manifest = manifest.replace('.target(name: "PugiLeaf"', '.target(name: "PugiLeafImpl"')
+    anchor = '\n    ],\n    cxxLanguageStandard: .cxx17'
+    assert manifest.count(anchor) == 1
+    manifest = manifest.replace(anchor,
+        ',\n        .target(name: "PugiLeaf", dependencies: ["PugiLeafImpl"], path: "parser-export",\n'
+        '                sources: ["shim.cpp"], publicHeadersPath: "include")' + anchor)
+    (package / "Package.swift").write_text(manifest)
+    (package / "parser/public/module.modulemap").write_text("module PugiLeafImpl {}\n")
+    exported = package / "parser-export/include"
+    exported.mkdir(parents=True)
+    for header in ("pugiconfig.hpp", "pugixml.hpp"):
+        shutil.copyfile(upstream / "src" / header, exported / header)
+    (exported / "_cmake2spm_umbrella.h").write_text(
+        '#pragma once\n#include "pugiconfig.hpp"\n#include "pugixml.hpp"\n')
+    (exported / "module.modulemap").write_text(
+        'module PugiLeaf { requires cplusplus\n  textual header "pugiconfig.hpp"\n'
+        '  textual header "pugixml.hpp"\n  header "_cmake2spm_umbrella.h"\n  export *\n}\n')
+    (package / "parser-export/shim.cpp").write_text("typedef int cmake2spm_private_product_translation_unit;\n")
+    for path in ("src/pugixml.cpp", "LICENSE.md"):
+        assert (package / "parser" / path).read_bytes() == (upstream / path).read_bytes()
+    cases = {
+        "root-only": (["XmlFacade"],
+            'import XmlFacade\n#if canImport(PugiLeaf)\n#error("Private parser escaped")\n#endif\n'
+            'precondition(facade_value("<root><value>40</value><other/></root>") == 42)\n',
+            '#include <xmlfacade/XmlFacade.hpp>\n'
+            '#if __has_include(<pugixml.hpp>) || __has_include(<pugiconfig.hpp>)\n#error private headers escaped\n#endif\n'
+            'int main() { return facade_value("<root><value>40</value><other/></root>") != 42; }\n'),
+        "parser-only": (["PugiLeaf"],
+            'import PugiLeaf\nlet node = pugi.xml_node()\nprecondition(node.empty())\n',
+            '#include <pugixml.hpp>\nint main() { pugi::xml_document d; '
+            'return !d.load_string("<root>42</root>") || d.child("root").text().as_int() != 42; }\n'),
+        "combined": (["XmlFacade", "PugiLeaf"],
+            'import XmlFacade\nimport PugiLeaf\nlet node = pugi.xml_node()\n'
+            'precondition(node.empty() && facade_value("<root><value>40</value><other/></root>") == 42)\n',
+            '#include <xmlfacade/XmlFacade.hpp>\n#include <pugixml.hpp>\nint main() { pugi::xml_document d; '
+            'return !d.load_string("<root>42</root>") || d.child("root").text().as_int() != 42 || '
+            'facade_value("<root><value>40</value><other/></root>") != 42; }\n'),
+    }
+    for label, (products, swift_text, native_text) in cases.items():
+        consumer = work / ("private-pugi-export-consumer-" + label)
+        (consumer / "Sources/SwiftSmoke").mkdir(parents=True)
+        (consumer / "Sources/CppSmoke").mkdir(parents=True)
+        dependencies = ", ".join(f'.product(name: "{name}", package: "Fixture")' for name in products)
+        (consumer / "Package.swift").write_text(
+            '// swift-tools-version: 5.9\nimport PackageDescription\n'
+            f'let package = Package(name: "Smoke", dependencies: [.package(name: "Fixture", path: "../{package.name}")],\n'
+            f'    targets: [.executableTarget(name: "SwiftSmoke", dependencies: [{dependencies}], swiftSettings: [.interoperabilityMode(.Cxx)]),\n'
+            f'              .executableTarget(name: "CppSmoke", dependencies: [{dependencies}])], cxxLanguageStandard: .cxx17)\n')
+        (consumer / "Sources/SwiftSmoke/main.swift").write_text(swift_text)
+        (consumer / "Sources/CppSmoke/main.cpp").write_text(native_text)
+    graph = json.loads(subprocess.check_output(
+        ["swift", "package", "--package-path", str(package), "dump-package"], text=True, env=swift_env))
+    assert {node["name"]: [dep["byName"][0] for dep in node["dependencies"]] for node in graph["targets"]} == {
+        "XmlFacade": ["XmlValue", "XmlCount"], "XmlValue": ["PugiLeafImpl"], "XmlCount": ["PugiLeafImpl"],
+        "PugiLeafImpl": [], "PugiLeaf": ["PugiLeafImpl"]}
+    assert {product["name"]: product["targets"] for product in graph["products"]} == {
+        "XmlFacade": ["XmlFacade"], "PugiLeaf": ["PugiLeaf"]}
+    for label in cases:
+        for mode in ("debug", "release"):
+            for executable in ("SwiftSmoke", "CppSmoke"):
+                subprocess.run(["swift", "run", "--package-path", str(work / ("private-pugi-export-consumer-" + label)),
+                                "-c", mode, executable], env=swift_env, check=True)
+    print("PASS: pinned pugixml PRIVATE implementation is independently selectable in a reference package", flush=True)
+
+
 def verify_shared_private_pugixml_reference(work, upstream, converter, swift_env):
     """Prove that two C++ implementation owners can share one private pugixml target."""
     project = work / "shared-private-pugi-native"
@@ -1368,6 +1444,7 @@ let package = Package(name: "XmlSmoke",
             if (tree / "parser" / path).read_bytes() != (upstream / path).read_bytes():
                 raise RuntimeError("Private shared fixture changed upstream pugixml")
     print("PASS: shared private pinned pugixml works in a C++17 reference package", flush=True)
+    verify_private_pugixml_product_reference(work, reference, upstream, swift_env)
 
     stage = work / "shared-private-pugi-staged"
     command = [converter, str(project), "XmlFacade", "--headers", "facade/include",
