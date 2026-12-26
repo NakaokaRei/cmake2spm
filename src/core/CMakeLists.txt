@@ -16,6 +16,7 @@ add_library(cmake2spm_core STATIC
     public_headers.cpp
     resources.cpp
     target_compilation.cpp
+    target_graph.cpp
     target_selection.cpp
     xcframework.cpp
 )
