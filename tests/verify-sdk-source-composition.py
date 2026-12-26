@@ -1591,6 +1591,16 @@ def verify_private_cpp_product_reference(work, reference, env):
           'module Hidden { requires cplusplus\n  textual header "hidden/Hidden.hpp"\n'
           '  header "_cmake2spm_umbrella.h"\n  export *\n}\n')
     write(package, 'hidden-export/shim.cpp', 'using cmake2spm_hidden_export_translation_unit = int;\n')
+    graph = json.loads(run('swift', 'package', '--package-path', package, 'dump-package', env=env))
+    assert {n['name']: [d['byName'][0] for d in n['dependencies']] for n in graph['targets']} == {
+        'RootA': ['Shared'], 'RootB': ['Shared'], 'Shared': ['HiddenImpl'], 'HiddenImpl': [], 'Hidden': ['HiddenImpl']}
+    assert [(p['name'], p['targets']) for p in graph['products']] == [
+        ('RootA', ['RootA']), ('RootB', ['RootB']), ('Hidden', ['Hidden'])]
+    verify_private_cpp_product_consumers(work, package, env, 'Reference', '20')
+    print('PASS: a PRIVATE C++ implementation is exposed only through an independently selected product in a reference package')
+
+
+def verify_private_cpp_product_consumers(work, package, env, prefix, dialect, root_only=False):
     cases = {
         'RootOnly': (['RootA'],
             'import RootA\n#if canImport(Hidden)\n#error("Private product escaped")\n#endif\n'
@@ -1607,24 +1617,82 @@ def verify_private_cpp_product_reference(work, reference, env):
             'int main() { auto input = make_input(); return a_value(input) != 42 || b_value(input) != 43 || make_hidden_value().get() != 2; }\n'),
     }
     for label, (products, swift_text, native_text) in cases.items():
-        app = work / ('PrivateCppConsumer' + label)
+        if root_only and label != 'RootOnly':
+            continue
+        app = work / ('PrivateCppConsumer' + prefix + label)
         deps = ', '.join('.product(name: "' + p + '", package: "Fixture")' for p in products)
         write(app, 'Package.swift', '// swift-tools-version: 5.9\nimport PackageDescription\n'
               'let package = Package(name: "Smoke", dependencies: [.package(name: "Fixture", path: "../' + package.name + '")],\n'
               '    targets: [.executableTarget(name: "SwiftSmoke", dependencies: [' + deps + '], swiftSettings: [.interoperabilityMode(.Cxx)]),\n'
-              '              .executableTarget(name: "CppSmoke", dependencies: [' + deps + '])], cxxLanguageStandard: .cxx20)\n')
+              '              .executableTarget(name: "CppSmoke", dependencies: [' + deps + '])], cxxLanguageStandard: .cxx' + dialect + ')\n')
         write(app, 'Sources/SwiftSmoke/main.swift', swift_text)
         write(app, 'Sources/CppSmoke/main.cpp', native_text)
-    graph = json.loads(run('swift', 'package', '--package-path', package, 'dump-package', env=env))
-    assert {n['name']: [d['byName'][0] for d in n['dependencies']] for n in graph['targets']} == {
-        'RootA': ['Shared'], 'RootB': ['Shared'], 'Shared': ['HiddenImpl'], 'HiddenImpl': [], 'Hidden': ['HiddenImpl']}
-    assert [(p['name'], p['targets']) for p in graph['products']] == [
-        ('RootA', ['RootA']), ('RootB', ['RootB']), ('Hidden', ['Hidden'])]
     for label in cases:
+        if root_only and label != 'RootOnly':
+            continue
         for mode in ('debug', 'release'):
             for executable in ('SwiftSmoke', 'CppSmoke'):
-                run('swift', 'run', '--package-path', work / ('PrivateCppConsumer' + label), '-c', mode, executable, env=env)
-    print('PASS: a PRIVATE C++ implementation is exposed only through an independently selected product in a reference package')
+                run('swift', 'run', '--package-path', work / ('PrivateCppConsumer' + prefix + label), '-c', mode, executable, env=env)
+
+
+def verify_generated_private_cpp_products(work, source, converter, options, env):
+    """Use the same concrete C++ API and consumers with the actual generated package."""
+    hidden_name = 'Hidden_cmake2spm_impl'
+    header = ('#pragma once\nstruct HiddenValue { int value; int get() const; };\n'
+              'HiddenValue make_hidden_value();\nint hidden_offset();\n')
+    impl = ('#include <hidden/Hidden.hpp>\nint HiddenValue::get() const { return value; }\n'
+            'HiddenValue make_hidden_value() { return {2}; }\nint hidden_offset() { return make_hidden_value().get(); }\n')
+    original_cmake = (source / 'CMakeLists.txt').read_text()
+    for dialect in ('17', '20'):
+        fixture = work / ('PrivateCppSource' + dialect)
+        shutil.copytree(source, fixture)
+        cmake = original_cmake.replace('set(CMAKE_CXX_STANDARD 20)', 'set(CMAKE_CXX_STANDARD ' + dialect + ')')
+        shared = fixture / 'shared/src/Shared.cpp'
+        if dialect == '17':
+            contents = shared.read_text()
+            assert '#include <span>\n' in contents
+            contents = contents.replace('#include <span>\n', '')
+            contents = contents.replace('std::span<const int>(values).front()', 'values[0]')
+            shared.write_text(contents)
+        write(fixture, 'hidden/include/hidden/Hidden.hpp', header)
+        write(fixture, 'hidden/src/Hidden.cpp', impl)
+        for label, selected in (('Explicit', ['RootA', 'RootB', 'Hidden']), ('Automatic', [])):
+            prefix = 'Cpp' + dialect + label
+            package = work / ('GeneratedPrivateProducts' + prefix)
+            write(fixture, 'CMakeLists.txt', cmake if selected else cmake[:cmake.index('add_executable(Native ')])
+            command = [converter, fixture, *selected, *options]
+            preview = run(*command, '--print-manifest')
+            if selected:
+                assert preview == run(converter, fixture, *reversed(selected), *options, '--print-manifest')
+            run(*command, '--stage-dir', package)
+            assert (package / 'Package.swift').read_text() == preview
+            assert 'cxxLanguageStandard: .cxx' + dialect in preview and 'cSettings:' not in preview
+            graph = json.loads(run('swift', 'package', '--package-path', package, 'dump-package', env=env))
+            assert {node['name']: [dep['byName'][0] for dep in node['dependencies']] for node in graph['targets']} == {
+                'RootA': ['Shared'], 'RootB': ['Shared'], 'Shared': [hidden_name],
+                hidden_name: [], 'Hidden': [hidden_name]}
+            names = {'RootA', 'RootB', 'Hidden'} | ({'Shared'} if not selected else set())
+            assert {item['name']: item['targets'] for item in graph['products']} == {name: [name] for name in names}
+            by_name = {node['name']: node for node in graph['targets']}
+            assert by_name[hidden_name]['sources'] == ['src/Hidden.cpp'], by_name[hidden_name]
+            assert by_name['Hidden']['sources'] == ['shim.cpp'], by_name['Hidden']
+            assert (package / 'hidden/SwiftPMHeaders/Hidden/module.modulemap').read_text() == f'module {hidden_name} {{}}\n'
+            facade = package / 'SwiftPMPrivateProducts/Hidden/include'
+            assert (facade / 'hidden/Hidden.hpp').read_text() == header
+            module = (facade / 'module.modulemap').read_text()
+            assert 'module Hidden {' in module and 'requires cplusplus' in module
+            assert (package / 'hidden/src/Hidden.cpp').read_text() == impl
+            assert (fixture / 'hidden/src/Hidden.cpp').read_text() == impl
+            # Check root-only visibility with the original tree present, then
+            # all clients with only staged headers available and no CMake.
+            verify_private_cpp_product_consumers(work, package, env, prefix + 'OriginalTree', dialect, root_only=True)
+            for directory in ('roota', 'rootb', 'shared', 'hidden'):
+                shutil.rmtree(package / directory / 'include')
+            (package / 'CMakeLists.txt').unlink()
+            verify_private_cpp_product_consumers(work, package, env, prefix, dialect)
+            assert (fixture / 'hidden/include/hidden/Hidden.hpp').read_text() == header
+            assert not (fixture / 'Package.swift').exists()
+    print('PASS: explicit and automatic conversion expose selected PRIVATE C++17 and C++20 leaves without leaking headers')
 
 
 def verify_multiple_public_cpp20_products_reference(work):
@@ -1813,8 +1881,6 @@ let package = Package(name: "Smoke",
         (['RootA', 'RootB'], ['--export-dependency-headers'], cmake,
          'Multiple-product conversion infers each library'),
         ([], options, cmake, 'Automatic PUBLIC header export requires only local static library products'),
-        ([], options, cmake[:cmake.index('add_executable(Native ')], 'only proven direct PUBLIC links'),
-        (['RootA', 'RootB', 'Hidden'], options, cmake, 'only proven direct PUBLIC links'),
         (['RootA', 'RootB'], options, cmake + 'target_include_directories(RootB PRIVATE hidden/include)\n',
          'PUBLIC includes from the proven direct CMake link'),
         (['RootA', 'RootB'], options, cmake + 'set_property(TARGET RootB PROPERTY CXX_STANDARD 17)\n',
@@ -1830,6 +1896,7 @@ let package = Package(name: "Smoke",
     write(source, 'CMakeLists.txt', cmake)
     print('PASS: generated C++20 products share one PUBLIC dependency and isolate its PRIVATE headers')
     verify_generated_shared_product(work, source, converter, options, headers, env, cxx=True)
+    verify_generated_private_cpp_products(work, source, converter, options, env)
 
 
 with tempfile.TemporaryDirectory(prefix='cmake2spm-sdk-source-') as d:

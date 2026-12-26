@@ -1,0 +1,4 @@
+#include <hidden/Hidden.hpp>
+int HiddenValue::get() const { return value; }
+HiddenValue make_hidden_value() { return {2}; }
+int hidden_offset() { return make_hidden_value().get(); }
