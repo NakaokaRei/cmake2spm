@@ -6,6 +6,47 @@
 
 namespace cmake2spm {
 
+bool is_proven_public_source_link(const Json &target, const Json &link) {
+    if (!link.contains("id") || link.contains("fragment") || !is_direct_link(target, link)) return false;
+    const auto id = link.at("id").get<std::string>();
+    const auto own_edge = [&](const char *key) {
+        const auto edges = target.value(key, Json::array());
+        return std::count_if(edges.begin(), edges.end(), [&](const Json &edge) {
+            return !edge.contains("fragment") && !edge.contains("fromDependency") &&
+                   edge.value("id", "") == id && edge.contains("backtrace") &&
+                   edge.at("backtrace") == link.at("backtrace");
+        }) == 1;
+    };
+    return own_edge("compileDependencies") && own_edge("interfaceLinkLibraries") &&
+           own_edge("interfaceCompileDependencies");
+}
+
+bool has_proven_public_link_in_static_source_graph(const std::set<std::string> &roots,
+    const std::function<std::optional<Json>(const std::string &)> &read_target) {
+    bool public_edge = false;
+    Strings pending(roots.begin(), roots.end());
+    std::set<std::string> seen;
+    while (!pending.empty()) {
+        const auto id = std::move(pending.back());
+        pending.pop_back();
+        if (!seen.insert(id).second) continue;
+        const auto node = read_target(id);
+        if (!node || node->value("type", "") != "STATIC_LIBRARY" || node->value("imported", false) ||
+            populated(*node, "objectDependencies") || populated(*node, "archive"))
+            return false;
+        for (const auto &link : node->value("linkLibraries", Json::array())) {
+            if (!link.contains("id")) continue;
+            if (link.contains("fragment") || !is_direct_link(*node, link)) continue;
+            pending.push_back(link.at("id").get<std::string>());
+            // A PUBLIC chain must begin at a selected product, not inside an
+            // unselected PRIVATE implementation. Otherwise retain the existing
+            // private-only layout and its validation.
+            if (roots.count(id) && is_proven_public_source_link(*node, link)) public_edge = true;
+        }
+    }
+    return public_edge;
+}
+
 void validate_narrow_public_header_graph(
     std::map<std::string, Target> &converted,
     const std::map<std::string, std::set<std::string>> &direct_dependencies,

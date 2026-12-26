@@ -160,7 +160,9 @@ are not executed. The Linux control verifies input checks without Xcode.
 - [`tests/`](../tests/) — Python compatibility scripts and test fixtures. Root `verify.sh` remains the shell smoke-test entry point.
 
 The [example guide](../examples/README.md) shows how to generate and build each
-package. CI runs the same examples, not copies of their CMake projects.
+package. CI runs the same examples, not copies of their CMake projects. For the
+multiple-product examples, CI also compares every staged file with and without
+the explicit `--export-dependency-headers` flag.
 
 ## Source layout
 

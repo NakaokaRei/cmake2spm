@@ -79,8 +79,9 @@ void require_native_linux_destination(const fs::path &build, const std::string &
 
 } // namespace
 
-void detail::convert(const Options &o, bool allow_existing_ios_bundle,
+void detail::convert(const Options &input, bool allow_existing_ios_bundle,
                      const fs::path &staged_macos_bundle) {
+    auto o = input;
     const auto root = fs::weakly_canonical(o.project);
     Strings target_excludes;
     std::vector<fs::path> folded_target_excludes;
@@ -292,6 +293,21 @@ void detail::convert(const Options &o, bool allow_existing_ios_bundle,
     const auto &selected_products = selection.selected_products;
     const auto &package_name = selection.package_name;
     const auto &abstract_entries = selection.abstract_entries;
+    // The user already requested a target-scoped layout. Automatically select
+    // PUBLIC header staging when the evaluated source graph proves a PUBLIC
+    // link. Do not retry with a less strict layout if its validation fails.
+    if (o.multiple_products && o.narrow_target_path && !o.export_dependency_headers &&
+        !o.auto_xcframework && !auto_artifact && !package_map && binaries.empty() && !has_fetch &&
+        !resource_plan && !o.private_interfaces && !o.public_interface_headers && !o.forward_private_interfaces &&
+        !o.system_zlib && !o.system_sqlite3 && o.target_excludes.empty() &&
+        o.generated_sources.empty() && o.generated_headers.empty() && o.prebuilt_headers.empty() &&
+        has_proven_public_link_in_static_source_graph(selected_products, [&](const std::string &id) -> std::optional<Json> {
+            const auto entry = entries.find(id);
+            if (entry == entries.end()) return std::nullopt;
+            return read_reply(reply_file(reply, entry->second));
+        }))
+        o.export_dependency_headers = true;
+
     const bool uses_dynamic_macos_bundle = !staged_macos_bundle.empty();
     if (uses_dynamic_macos_bundle) {
         if (!o.auto_xcframework || !staged_output || ios || !allow_existing_ios_bundle ||
@@ -598,20 +614,8 @@ void detail::convert(const Options &o, bool allow_existing_ios_bundle,
             pending.pop_back();
             const auto caller = read_reply(reply_file(reply, entries.at(caller_id)));
             for (const auto &link : caller.value("linkLibraries", Json::array())) {
-                if (!link.contains("id") || link.contains("fragment") || !is_direct_link(caller, link))
-                    continue;
+                if (!is_proven_public_source_link(caller, link)) continue;
                 const auto id = link.at("id").get<std::string>();
-                const auto own_edge = [&](const char *key) {
-                    const auto edges = caller.value(key, Json::array());
-                    return std::count_if(edges.begin(), edges.end(), [&](const Json &edge) {
-                        return !edge.contains("fragment") && !edge.contains("fromDependency") &&
-                               edge.value("id", "") == id && edge.contains("backtrace") &&
-                               edge.at("backtrace") == link.at("backtrace");
-                    }) == 1;
-                };
-                if (!own_edge("compileDependencies") || !own_edge("interfaceLinkLibraries") ||
-                    !own_edge("interfaceCompileDependencies"))
-                    continue;
                 // The analyzed target already retains this proven binary edge. Its headers
                 // belong to the binary target, never to a staged source module.
                 if (abstract_entries.count(id) &&

@@ -352,7 +352,43 @@ void test_separate_private_products(const std::string &mode) {
     }
 }
 
+void test_inferred_public_source_graph(const std::string &mode) {
+    const auto make_target = [] {
+        return Json{{"type", "STATIC_LIBRARY"},
+                    {"backtraceGraph", {{"commands", Json::array({"target_link_libraries"})},
+                                         {"nodes", Json::array({Json{{"command", 0}}})}}}};
+    };
+    std::map<std::string, Json> graph{{"Root", make_target()}, {"Mid", make_target()}, {"Detail", make_target()}};
+    const Json outward{{"id", "Mid"}, {"backtrace", 0}};
+    const Json inward{{"id", "Detail"}, {"backtrace", 0}};
+    auto &root = graph.at("Root");
+    root["linkLibraries"] = Json::array({outward});
+    root["compileDependencies"] = Json::array({outward});
+    root["interfaceCompileDependencies"] = Json::array({outward});
+    root["interfaceLinkLibraries"] = Json::array({outward});
+    graph.at("Mid")["linkLibraries"] = Json::array({inward});
+    graph.at("Mid")["compileDependencies"] = Json::array({inward});
+    if (mode == "infer_private_only" || mode == "infer_public_below_private_root")
+        root.erase("interfaceCompileDependencies");
+    if (mode == "infer_public_below_private_root") {
+        graph.at("Mid")["interfaceLinkLibraries"] = Json::array({inward});
+        graph.at("Mid")["interfaceCompileDependencies"] = Json::array({inward});
+    }
+    if (mode == "infer_no_proven_public") root["interfaceCompileDependencies"][0]["fromDependency"] = "Other";
+    if (mode == "infer_imported_source_graph") graph.at("Detail")["imported"] = true;
+    if (mode == "infer_shared_source_graph") graph.at("Mid")["type"] = "SHARED_LIBRARY";
+    if (mode == "infer_duplicate_public_site") root["interfaceCompileDependencies"].push_back(outward);
+    if (mode == "infer_nonlocal_source_graph") graph.erase("Detail");
+    const auto actual = has_proven_public_link_in_static_source_graph({"Root"}, [&](const std::string &id) -> std::optional<Json> {
+        const auto found = graph.find(id);
+        if (found == graph.end()) return std::nullopt;
+        return found->second;
+    });
+    require(actual == (mode == "infer_proven_public_graph"), "Unexpected source-layout inference for " + mode);
+}
+
 void run(const std::string &mode) {
+    if (mode.rfind("infer_", 0) == 0) { test_inferred_public_source_graph(mode); return; }
     if (mode == "plan_separate_private_products" || mode == "reject_private_product_public_incoming" ||
         mode == "plan_private_nonleaf_products" || mode == "reject_private_product_public_outgoing" ||
         mode == "reject_private_product_unproven_edge") {

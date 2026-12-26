@@ -1161,8 +1161,9 @@ def verify_nested_private_xxhash_products(work, upstream, converter, swift_env):
     env = {**swift_env, "PATH": str(blocker) + os.pathsep + swift_env["PATH"]}
     for variant, names in (("selected", ["Root", "Decoder"]), ("automatic", [])):
         package = work / ("nested-private-xxhash-" + variant)
-        command = [str(converter), str(project), *names, "--export-dependency-headers", "--narrow-target-path"]
+        command = [str(converter), str(project), *names, "--narrow-target-path"]
         preview = subprocess.check_output([*command, "--print-manifest"])
+        assert preview == subprocess.check_output([*command, "--export-dependency-headers", "--print-manifest"])
         subprocess.run([*command, "--stage-dir", str(package)], check=True)
         manifest = (package / "Package.swift").read_text()
         assert manifest.encode() == preview
@@ -1994,9 +1995,9 @@ let package = Package(name: "XmlSmoke",
     for variant, names, modules in (("decoder", ["Root", "Decoder"], ["Decoder"]),
                                      ("all", [], ["Decoder", "Pugi"])):
         package = work / ("nested-private-products-generated-" + variant)
-        selected_command = [str(converter), str(project), *names, "--export-dependency-headers",
-                            "--narrow-target-path", "-DBUILD_NATIVE=OFF"]
+        selected_command = [str(converter), str(project), *names, "--narrow-target-path", "-DBUILD_NATIVE=OFF"]
         preview = subprocess.check_output([*selected_command, "--print-manifest"])
+        assert preview == subprocess.check_output([*selected_command, "--export-dependency-headers", "--print-manifest"])
         subprocess.run([*selected_command, "--stage-dir", str(package)], check=True)
         manifest = (package / "Package.swift").read_text()
         assert preview == manifest.encode(), manifest
@@ -2039,7 +2040,20 @@ let package = Package(name: "XmlSmoke",
         result = subprocess.run([*command, "--stage-dir", str(rejected)], capture_output=True, text=True)
         assert result.returncode != 0 and reason in result.stderr, result.stderr
         assert not rejected.exists() and not (project / "Package.swift").exists()
+        # An inferred layout must reject the same unsupported graph, never
+        # fall back to a layout that leaks headers or leave a partial package.
+        multi_reason = ("A scoped PRIVATE source target cannot propagate a PUBLIC link"
+                        if "separately scoped PRIVATE" in reason else reason)
+        for names in (["Root", "Decoder"], []):
+            for explicit in ([], ["--export-dependency-headers"]):
+                result = subprocess.run(
+                    [str(converter), str(project), *names, *explicit, "--narrow-target-path",
+                     "-DBUILD_NATIVE=OFF", "--stage-dir", str(rejected)],
+                    capture_output=True, text=True)
+                assert result.returncode != 0 and multi_reason in result.stderr, result.stderr
+                assert not rejected.exists() and not (project / "Package.swift").exists()
     print("PASS: generated C++20 package isolates nested PRIVATE pinned pugixml headers", flush=True)
+    print("PASS: inferred PUBLIC header staging rejects unsupported nested source graphs", flush=True)
 
 
 

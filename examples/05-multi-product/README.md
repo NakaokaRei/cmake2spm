@@ -19,7 +19,7 @@ three public products:
 ```sh
 work="$(mktemp -d)"
 ./build/cmake2spm examples/05-multi-product/SDK RootA RootB Shared \
-  --export-dependency-headers --narrow-target-path \
+  --narrow-target-path \
   --stage-dir "$work/staged"
 cat "$work/staged/Package.swift"
 cp -R examples/05-multi-product/PublicConsumer "$work/"
@@ -33,7 +33,7 @@ automatically, including the independently selectable `Hidden` product:
 ```sh
 work="$(mktemp -d)"
 ./build/cmake2spm examples/05-multi-product/SDK \
-  --export-dependency-headers --narrow-target-path \
+  --narrow-target-path \
   --stage-dir "$work/staged"
 cat "$work/staged/Package.swift"
 for consumer in PublicConsumer HiddenConsumer CombinedConsumer; do
@@ -62,6 +62,9 @@ that attempting to call `hidden_offset()` from the public consumer fails to comp
 python3 tests/verify-examples.py --case multi-product-selected --case multi-product-automatic \
   --check-snapshots --output "$(mktemp -d)/example"
 ```
+
+The converter infers public header staging from the evaluated PUBLIC links.
+Adding `--export-dependency-headers` explicitly produces the same staged files.
 
 Use new output directories each time. The generated snapshot files are
 linked from the [examples index](../README.md).
