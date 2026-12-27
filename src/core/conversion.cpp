@@ -759,7 +759,8 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
             fail("The executable must use one proven header-only FetchContent dependency and at most one local static library.");
     } else if (has_fetch) {
         std::set<std::string> reached;
-        Strings pending{selected_id};
+        Strings pending = o.multiple_products ? Strings(selected_products.begin(), selected_products.end())
+                                              : Strings{selected_id};
         while (!pending.empty()) {
             const auto next = std::move(pending.back());
             pending.pop_back();

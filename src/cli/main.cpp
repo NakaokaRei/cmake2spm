@@ -192,11 +192,17 @@ Options parse(int argc, char **argv) {
         if ((header_modes && !o.auto_headers) || o.executable || !o.module_name.empty() ||
             o.private_interfaces || o.public_interface_headers || (o.export_dependency_headers && !source_public_products) ||
             o.forward_private_interfaces || o.system_zlib || o.system_sqlite3 ||
-            !o.package_map.empty() || !o.extra_libraries.empty() || o.auto_fetchcontent ||
-            !o.fetchcontent_sources.empty() || !o.fetch_generated_headers.empty() ||
+            !o.package_map.empty() || !o.extra_libraries.empty() ||
+            !o.fetch_generated_headers.empty() ||
             !o.generated_headers.empty() || !o.generated_sources.empty() || !o.prebuilt_headers.empty() ||
             has_local_resources || !o.configured_resources.empty() || !o.compile_definition_edits.empty())
             fail("Multiple-product conversion infers each library's headers. Use single-target mode for target-specific options.");
+        if (o.auto_fetchcontent && !o.fetchcontent_sources.empty())
+            fail("--auto-fetchcontent and --fetchcontent-source are mutually exclusive.");
+        if ((o.auto_fetchcontent || !o.fetchcontent_sources.empty()) &&
+            (o.narrow_target_path || o.export_dependency_headers || o.auto_xcframework || auto_artifact ||
+             (o.stage_dir.empty() && !o.print_manifest)))
+            fail("Multiple-product FetchContent conversion requires staged or preview conversion without alternative layout or binary mapping options.");
         if (o.print_manifest && !o.stage_dir.empty())
             fail("--print-manifest uses a disposable copy; do not combine it with --stage-dir.");
         if (!o.stage_excludes.empty() && o.stage_dir.empty() && !o.print_manifest)
