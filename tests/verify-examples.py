@@ -26,6 +26,7 @@ CASES = {
     "multi-product-cpp20": ("06-multi-product-cpp/SDK", None, None),
     "multi-product-cpp-nested20": ("06-multi-product-cpp/SDK", None, None),
     "multi-product-cpp-math17": ("06-multi-product-cpp/SDK", None, None),
+    "public-source-sdk": ("07-public-source-sdk/SDK", None, None),
 }
 
 MIXED_CASES = {"mixed-sdk", "mixed-sdk-private-cpp"}
@@ -44,7 +45,7 @@ def verify(case, work, converter, manifest_only):
     source = work / "input"
     shutil.copytree(EXAMPLES / example, source)
     staged = work / ("CAdder" if case == "c-adder" else "staged")
-    if case in MULTI_PRODUCT_CASES:
+    if case in MULTI_PRODUCT_CASES or case == "public-source-sdk":
         targets = ["RootA", "RootB", "Shared"] if case == "multi-product-selected" else []
         args = [converter, source, *targets, "--stage-dir", staged]
         if case in CPP_PRODUCT_CASES:
@@ -78,7 +79,7 @@ def verify(case, work, converter, manifest_only):
     if case == "mixed-sdk-private-cpp":
         args += ["--private-interfaces", "-DEXAMPLE_SDK_PRIVATE_CPP=ON"]
     run(*args)
-    if case in MULTI_PRODUCT_CASES:
+    if case in MULTI_PRODUCT_CASES or case == "public-source-sdk":
         # Compare every staged file before SwiftPM produces build artifacts.
         def snapshot(directory):
             return {file.relative_to(directory): file.read_bytes()
@@ -162,6 +163,16 @@ def verify(case, work, converter, manifest_only):
                     expected = f'name: "{implementation}"' in block
                     if ('.linkedLibrary("m")' in block) != expected:
                         raise RuntimeError(f"Math link not confined to the implementation: {block}")
+    if case == "public-source-sdk":
+        graph = {node["name"]: [dep["byName"][0] for dep in node["dependencies"]]
+                 for node in manifest["targets"]}
+        if graph != {"SDK": ["Transform"], "Transform": ["Value"], "Value": []}:
+            raise RuntimeError(f"Unexpected PUBLIC source SDK graph: {graph}")
+        if {node["name"]: node["targets"] for node in manifest["products"]} != {
+                name: [name] for name in graph}:
+            raise RuntimeError("Unexpected PUBLIC source SDK products")
+        if any(node["path"] == "." for node in manifest["targets"]):
+            raise RuntimeError("Expected narrow target paths for the PUBLIC source SDK")
     if manifest_only:
         print(f"PASS: {case} generated a readable SwiftPM manifest at {staged / 'Package.swift'}")
         return
@@ -185,6 +196,19 @@ def verify(case, work, converter, manifest_only):
     (blocker / "cmake").write_text("#!/bin/sh\nexit 99\n")
     (blocker / "cmake").chmod(0o755)
     env = {**os.environ, "PATH": str(blocker) + os.pathsep + os.environ["PATH"]}
+    if case == "public-source-sdk":
+        # Prove the staged public headers, not the original include directories,
+        # provide the transitive API for both native and Swift consumers.
+        for folder in ("sdk", "transform", "value"):
+            shutil.rmtree(staged / folder / "include")
+        consumer = work / "Consumer"
+        shutil.copytree(EXAMPLES / "07-public-source-sdk" / "Consumer", consumer)
+        for config in ("debug", "release"):
+            for executable in ("SwiftConsumer", "CConsumer"):
+                run("swift", "run", "--package-path", consumer, "-c", config,
+                    executable, env=env)
+        print(f"PASS: {case} generated, built and ran independent consumers in Debug and Release without CMake")
+        return
     if case in MULTI_PRODUCT_CASES:
         names = ["PublicConsumer"]
         if automatic:
@@ -262,6 +286,10 @@ def snapshot_files(case, work):
     files = {"Package.swift": staged / "Package.swift"}
     if case == "runtime-data":
         files["Resources.swift"] = staged / "SwiftPMResources" / "Resources.swift"
+    if case == "public-source-sdk":
+        for name in ("SDK", "Transform", "Value"):
+            relative = f"{name.lower()}/SwiftPMHeaders/{name}/module.modulemap"
+            files[relative] = staged / relative
     if case in CPP_PRODUCT_CASES:
         for name in ("SwiftPMPrivateProducts/Hidden/include/module.modulemap",
                      "SwiftPMPrivateProducts/Hidden/shim.cpp"):
@@ -290,10 +318,26 @@ def sync_snapshots(cases, update):
             print(f"PASS: {case} generated files match committed snapshots")
 
 
+def archive_verified_examples(cases, destination):
+    # Keep the artifact layout aligned with the committed generated files.
+    # Only include examples actually verified by the runner on this platform.
+    destination.mkdir()
+    for case, work in cases:
+        for name, generated in snapshot_files(case, work).items():
+            if generated.is_symlink() or not generated.is_file():
+                raise RuntimeError(f"Expected a regular generated file for {case}/{name}")
+            target = destination / case / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(generated, target)
+    print("PASS: archived verified generated example files", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--case", choices=CASES, action="append", help="Run only this example; repeatable.")
     parser.add_argument("--output", type=Path, help="Save inputs and generated packages in a new directory.")
+    parser.add_argument("--artifacts", type=Path,
+                        help="Copy checked generated files to a new artifact directory.")
     parser.add_argument("--manifest-only", action="store_true", help="Generate and parse without building.")
     parser.add_argument("--converter", type=Path,
                         default=Path(os.environ.get("CMAKE2SPM_BIN", ROOT / "build" / "cmake2spm")))
@@ -303,6 +347,11 @@ def main():
     snapshots.add_argument("--update-snapshots", action="store_true",
                            help="Refresh committed snapshots after successful consumer builds.")
     options = parser.parse_args()
+    if options.artifacts:
+        if not options.check_snapshots:
+            parser.error("--artifacts requires --check-snapshots")
+        if options.artifacts.exists() or options.artifacts.is_symlink():
+            parser.error("--artifacts must name a new directory")
     if options.manifest_only and (options.check_snapshots or options.update_snapshots):
         parser.error("snapshot verification and updates require consumer builds")
     if options.case and MIXED_CASES.intersection(options.case) and platform.system() != "Darwin" and not options.manifest_only:
@@ -326,6 +375,8 @@ def main():
             verified.append((case, work))
         if options.check_snapshots or options.update_snapshots:
             sync_snapshots(verified, options.update_snapshots)
+        if options.artifacts:
+            archive_verified_examples(verified, options.artifacts.resolve())
 
     if options.output:
         root = options.output.resolve()

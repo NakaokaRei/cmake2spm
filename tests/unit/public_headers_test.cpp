@@ -391,7 +391,7 @@ void test_inferred_public_source_graph(const std::string &mode) {
 void test_default_public_layout(const std::string &mode) {
     TempDirectory source, build;
     const auto root = fs::canonical(source.path);
-    const bool cxx = mode == "default_cxx_native_math";
+    const bool cxx = mode == "default_cxx_native_math" || mode == "default_public_only_cpp";
     std::map<std::string, Json> graph;
     std::set<std::string> roots{"Root", "Detail"};
     if (mode == "default_automatic") roots.insert("Mid");
@@ -430,7 +430,12 @@ void test_default_public_layout(const std::string &mode) {
         caller["dependencies"].push_back(Json{{"id", dependency}});
     };
     link("Root", "Mid", true);
-    link("Mid", "Detail", false);
+    const bool public_only = mode == "default_public_only_c" || mode == "default_public_only_cpp";
+    link("Mid", "Detail", public_only);
+    if (public_only) {
+        roots.insert("Mid");
+        graph.at("Root")["compileGroups"][0]["includes"].push_back(include_at(root / "Detail/include", 0));
+    }
     graph.at("Root")["dependencies"].push_back(Json{{"id", "Detail"}});
     if (cxx) graph.at("Detail")["linkLibraries"].push_back(Json{{"fragment", "m"}, {"backtrace", 0}});
     if (mode == "default_extra_include") {
@@ -453,7 +458,8 @@ void test_default_public_layout(const std::string &mode) {
             return found == graph.end() ? std::nullopt : std::optional<Json>(found->second);
         }, normalize);
     require(actual == (mode == "default_selected" || mode == "default_automatic" ||
-                       mode == "default_cxx_native_math" || mode == "default_single_selected"), "Unexpected default layout selection for " + mode);
+                       mode == "default_cxx_native_math" || mode == "default_single_selected" ||
+                       mode == "default_public_only_c" || mode == "default_public_only_cpp"), "Unexpected default layout selection for " + mode);
     require(!fs::exists(root / "Package.swift"), "Default layout preflight must not write a package");
 }
 

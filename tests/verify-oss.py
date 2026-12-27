@@ -2030,6 +2030,53 @@ let package = Package(name: "XmlSmoke",
         (package / "CMakeLists.txt").unlink()
         verify_nested_private_products_clients(work, package, graph, products, variant, "generated", env)
         print(f"PASS: nested PRIVATE pugixml source products are independently selectable in the {variant} generated package", flush=True)
+    # Reuse the pinned real parser in a fully PUBLIC source graph. The
+    # consumer selects only Root, but must be able to call the transitive
+    # C++ API through its public headers without the original include roots.
+    public_project = work / "public-pugi-native"
+    shutil.copytree(project, public_project)
+    public_cmake = cmake.replace("target_link_libraries(Decoder PRIVATE Pugi)",
+                                 "target_link_libraries(Decoder PUBLIC Pugi)").replace(
+                                     "target_link_libraries(Mid PRIVATE Decoder)",
+                                     "target_link_libraries(Mid PUBLIC Decoder)")
+    write(public_project, "CMakeLists.txt", public_cmake)
+    write(public_project, "mid/include/mid/Mid.hpp",
+          headers["mid"][2].replace("#include <span>", "#include <span>\n#include <decoder/Decoder.hpp>"))
+    write(public_project, "decoder/include/decoder/Decoder.hpp",
+          headers["decoder"][2].replace("#pragma once", "#pragma once\n#include <pugixml.hpp>"))
+    write(public_project, "root/src/Root.cpp", sources["root/src/Root.cpp"].replace(guard(decoder, *pugi), ""))
+    write(public_project, "mid/src/Mid.cpp", sources["mid/src/Mid.cpp"].replace(guard(*pugi), ""))
+    public_command = [str(converter), str(public_project), "-DBUILD_NATIVE=OFF"]
+    public_stage = work / "public-pugi-staged"
+    public_explicit = work / "public-pugi-explicit"
+    subprocess.run([*public_command, "--stage-dir", str(public_stage)], check=True)
+    subprocess.run([*public_command, "--narrow-target-path", "--export-dependency-headers",
+                    "--stage-dir", str(public_explicit)], check=True)
+    def staged_snapshot(path):
+        return {file.relative_to(path): file.read_bytes()
+                for file in path.rglob("*") if file.is_file()}
+    assert staged_snapshot(public_stage) == staged_snapshot(public_explicit)
+    assert subprocess.check_output([*public_command, "--print-manifest"]) == (public_stage / "Package.swift").read_bytes()
+    manifest = (public_stage / "Package.swift").read_text()
+    assert 'path: "."' not in manifest and "SwiftPMPrivateProducts" not in manifest, manifest
+    assert manifest.count('.linkedLibrary("m")') == int(sys.platform.startswith("linux")), manifest
+    for name in ("root", "mid", "decoder", "pugi"):
+        shutil.rmtree(public_stage / name / "include")
+    (public_stage / "CMakeLists.txt").unlink()
+    public_consumer = work / "public-pugi-consumer"
+    write(public_consumer, "Package.swift", (consumer / "Package.swift").read_text().replace(
+        "../nested-private-pugi-reference", "../public-pugi-staged"))
+    write(public_consumer, "Sources/SwiftSmoke/main.swift",
+          "import Root\nprecondition(root_answer() == 42)\n")
+    write(public_consumer, "Sources/CppSmoke/main.cpp",
+          "#include <root/Root.hpp>\n"
+          'int main() { pugi::xml_document doc; return root_answer() == 42 && '
+          'decode_offset() == 2 && doc.load_string("<root/>") ? 0 : 1; }\n')
+    for mode in ("debug", "release"):
+        for executable in ("SwiftSmoke", "CppSmoke"):
+            subprocess.run(["swift", "run", "--package-path", str(public_consumer), "-c", mode, executable],
+                           env=env, check=True)
+    print("PASS: default staged layout preserves a transitive PUBLIC pinned pugixml API", flush=True)
     # Eligible staged and preview conversions use a narrow layout; in-place
     # conversion retains the existing layout.
     inplace = work / "nested-private-pugi-in-place"

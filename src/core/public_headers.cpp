@@ -54,7 +54,7 @@ bool can_infer_narrow_public_layout(const std::set<std::string> &roots,
     const fs::path &root, const fs::path &build_root,
     const std::function<std::optional<Json>(const std::string &)> &read_target,
     fs::path (*portable_key)(const fs::path &)) {
-    // Only change the default for the proven mixed PUBLIC/PRIVATE case. All
+    // Only change the default for a proven graph with PUBLIC links. All
     // other graphs keep their existing layout; no conversion attempt or write
     // occurs in this selection step.
     std::map<std::string, Json> replies;
@@ -183,7 +183,7 @@ bool can_infer_narrow_public_layout(const std::set<std::string> &roots,
                 target.settings.push_back(setting);
             }
         }
-        if (dialects.size() != 1 || public_links.empty() || private_links.empty()) return false;
+        if (dialects.size() != 1 || public_links.empty()) return false;
         const auto selected_private = selected_private_source_products(direct, public_links, private_links, roots);
         auto public_roots = roots;
         for (const auto &id : selected_private) {
