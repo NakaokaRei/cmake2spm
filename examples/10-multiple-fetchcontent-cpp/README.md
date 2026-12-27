@@ -1,7 +1,10 @@
 # Multiple C++ products sharing a fetched dependency
 
 Alpha and Beta are C++20 static libraries with independent public headers.
-Both privately link one pinned pugixml v1.15 source library.
+Both privately link one pinned pugixml v1.15 source library. The example's
+CMake project explicitly links the native math library to pugixml on Unix.
+C++ compiler drivers normally supply that library implicitly, but a Swift
+consumer's linker needs the dependency to be declared.
 
 ```text
 Alpha ── PRIVATE ──┐

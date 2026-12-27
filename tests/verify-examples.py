@@ -290,6 +290,9 @@ def verify(case, work, converter, manifest_only):
         contents = (staged / "Package.swift").read_text()
         if contents.count("SwiftPMFetchContent/pugi_vendor/src/pugixml.cpp") != 1 or ".cxx20" not in contents:
             raise RuntimeError("Expected one C++20 pugixml implementation")
+        pugi_target = contents.split('name: "pugixml_static"', 1)[1]
+        if contents.count('.linkedLibrary("m")') != 1 or '.linkedLibrary("m")' not in pugi_target:
+            raise RuntimeError("Expected the declared Unix native math link on pugixml")
         offline_input = work / "offline-input"
         shutil.copytree(source, offline_input)
         shutil.copytree(staged / "SwiftPMFetchContent/pugi_vendor",

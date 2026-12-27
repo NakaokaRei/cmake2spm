@@ -30,7 +30,7 @@ let package = Package(
             sources: ["SwiftPMFetchContent/pugi_vendor/src/pugixml.cpp"],
             publicHeadersPath: "SwiftPMHeaders/pugixml_static",
             cxxSettings: [.headerSearchPath("SwiftPMFetchContent/pugi_vendor/src")],
-            linkerSettings: []
+            linkerSettings: [.linkedLibrary("m")]
         )
     ],
     cxxLanguageStandard: .cxx20

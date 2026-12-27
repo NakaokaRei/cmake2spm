@@ -11,6 +11,11 @@ FetchContent_Declare(pugi_vendor
  URL_HASH SHA256=b39647064d9e28297a34278bfb897092bf33b7c487906ddfc094c9e8868bddcb
 )
 FetchContent_MakeAvailable(pugi_vendor)
+# The C++ compiler driver normally supplies the math library on Unix.
+# Declare it on the target so non-C++ drivers (including swiftc) link it too.
+if(UNIX)
+ target_link_libraries(pugixml-static PRIVATE m)
+endif()
 foreach(t Alpha Beta)
  add_library(${t} STATIC src/${t}.cpp)
  target_include_directories(${t} PUBLIC include/${t})
