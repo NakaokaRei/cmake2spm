@@ -46,7 +46,7 @@ def verify(case, work, converter, manifest_only):
     staged = work / ("CAdder" if case == "c-adder" else "staged")
     if case in MULTI_PRODUCT_CASES:
         targets = ["RootA", "RootB", "Shared"] if case == "multi-product-selected" else []
-        args = [converter, source, *targets, "--narrow-target-path", "--stage-dir", staged]
+        args = [converter, source, *targets, "--stage-dir", staged]
         if case in CPP_PRODUCT_CASES:
             args.append(f"-DCMAKE_CXX_STANDARD={case[-2:]}")
         if case in LINUX_MATH_CASES:
@@ -80,17 +80,21 @@ def verify(case, work, converter, manifest_only):
     run(*args)
     if case in MULTI_PRODUCT_CASES:
         # Compare every staged file before SwiftPM produces build artifacts.
-        explicit = work / "explicit-staged"
-        explicit_args = list(args)
-        explicit_args[explicit_args.index("--stage-dir") + 1] = explicit
-        run(*explicit_args, "--export-dependency-headers")
         def snapshot(directory):
             return {file.relative_to(directory): file.read_bytes()
                     for file in directory.rglob("*") if file.is_file()}
-        if snapshot(staged) != snapshot(explicit):
-            raise RuntimeError(f"Implicit PUBLIC header staging differs for {case}")
-        shutil.rmtree(explicit)
+        expected = snapshot(staged)
+        for mode, flags in (("narrow", ["--narrow-target-path"]),
+                            ("explicit", ["--narrow-target-path", "--export-dependency-headers"])):
+            alternate = work / (mode + "-staged")
+            alternate_args = list(args)
+            alternate_args[alternate_args.index("--stage-dir") + 1] = alternate
+            run(*alternate_args, *flags)
+            if snapshot(alternate) != expected:
+                raise RuntimeError(f"Default PUBLIC header staging differs for {case}: {mode}")
+            shutil.rmtree(alternate)
         print(f"PASS: {case} inferred PUBLIC header staging matches explicit staging", flush=True)
+        print(f"PASS: {case} default staged layout matches explicit layout", flush=True)
     manifest = json.loads(run("swift", "package", "--package-path", staged, "dump-package",
                               stdout=subprocess.PIPE).stdout)
     if case in MIXED_CASES:

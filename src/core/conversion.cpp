@@ -293,6 +293,23 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
     const auto &selected_products = selection.selected_products;
     const auto &package_name = selection.package_name;
     const auto &abstract_entries = selection.abstract_entries;
+    const auto read_local_target = [&](const std::string &id) -> std::optional<Json> {
+        const auto entry = entries.find(id);
+        if (entry == entries.end()) return std::nullopt;
+        return read_reply(reply_file(reply, entry->second));
+    };
+    // Infer the narrow layout only for a staged or preview graph proven by a
+    // read-only preflight; the normal conversion validation still applies.
+    if (o.multiple_products && !o.narrow_target_path && !o.export_dependency_headers &&
+        (staged_output || o.print_manifest) && cmake_root == root &&
+        !o.auto_xcframework && !auto_artifact && !package_map && binaries.empty() && !has_fetch &&
+        !resource_plan && !o.private_interfaces && !o.public_interface_headers && !o.forward_private_interfaces &&
+        !o.system_zlib && !o.system_sqlite3 && o.target_excludes.empty() &&
+        o.generated_sources.empty() && o.generated_headers.empty() && o.prebuilt_headers.empty() &&
+        o.omit.empty() && !o.omit_standard_flags && o.compile_definition_edits.empty() &&
+        o.extra_libraries.empty() && o.headers.empty() && o.header.empty() && o.exported_headers.empty() &&
+        can_infer_narrow_public_layout(selected_products, root, build_root, read_local_target, portable_key))
+        o.narrow_target_path = true;
     // The user already requested a target-scoped layout. Automatically select
     // PUBLIC header staging when the evaluated source graph proves a PUBLIC
     // link. Do not retry with a less strict layout if its validation fails.
@@ -301,11 +318,7 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
         !resource_plan && !o.private_interfaces && !o.public_interface_headers && !o.forward_private_interfaces &&
         !o.system_zlib && !o.system_sqlite3 && o.target_excludes.empty() &&
         o.generated_sources.empty() && o.generated_headers.empty() && o.prebuilt_headers.empty() &&
-        has_proven_public_link_in_static_source_graph(selected_products, [&](const std::string &id) -> std::optional<Json> {
-            const auto entry = entries.find(id);
-            if (entry == entries.end()) return std::nullopt;
-            return read_reply(reply_file(reply, entry->second));
-        }))
+        has_proven_public_link_in_static_source_graph(selected_products, read_local_target))
         o.export_dependency_headers = true;
 
     const bool uses_dynamic_macos_bundle = !staged_macos_bundle.empty();

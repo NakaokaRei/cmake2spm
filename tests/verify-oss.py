@@ -1161,9 +1161,10 @@ def verify_nested_private_xxhash_products(work, upstream, converter, swift_env):
     env = {**swift_env, "PATH": str(blocker) + os.pathsep + swift_env["PATH"]}
     for variant, names in (("selected", ["Root", "Decoder"]), ("automatic", [])):
         package = work / ("nested-private-xxhash-" + variant)
-        command = [str(converter), str(project), *names, "--narrow-target-path"]
+        command = [str(converter), str(project), *names]
         preview = subprocess.check_output([*command, "--print-manifest"])
-        assert preview == subprocess.check_output([*command, "--export-dependency-headers", "--print-manifest"])
+        assert preview == subprocess.check_output([*command, "--narrow-target-path", "--print-manifest"])
+        assert preview == subprocess.check_output([*command, "--narrow-target-path", "--export-dependency-headers", "--print-manifest"])
         subprocess.run([*command, "--stage-dir", str(package)], check=True)
         manifest = (package / "Package.swift").read_text()
         assert manifest.encode() == preview
@@ -1995,9 +1996,10 @@ let package = Package(name: "XmlSmoke",
     for variant, names, modules in (("decoder", ["Root", "Decoder"], ["Decoder"]),
                                      ("all", [], ["Decoder", "Pugi"])):
         package = work / ("nested-private-products-generated-" + variant)
-        selected_command = [str(converter), str(project), *names, "--narrow-target-path", "-DBUILD_NATIVE=OFF"]
+        selected_command = [str(converter), str(project), *names, "-DBUILD_NATIVE=OFF"]
         preview = subprocess.check_output([*selected_command, "--print-manifest"])
-        assert preview == subprocess.check_output([*selected_command, "--export-dependency-headers", "--print-manifest"])
+        assert preview == subprocess.check_output([*selected_command, "--narrow-target-path", "--print-manifest"])
+        assert preview == subprocess.check_output([*selected_command, "--narrow-target-path", "--export-dependency-headers", "--print-manifest"])
         subprocess.run([*selected_command, "--stage-dir", str(package)], check=True)
         manifest = (package / "Package.swift").read_text()
         assert preview == manifest.encode(), manifest
@@ -2028,6 +2030,15 @@ let package = Package(name: "XmlSmoke",
         (package / "CMakeLists.txt").unlink()
         verify_nested_private_products_clients(work, package, graph, products, variant, "generated", env)
         print(f"PASS: nested PRIVATE pugixml source products are independently selectable in the {variant} generated package", flush=True)
+    # Eligible staged and preview conversions use a narrow layout; in-place
+    # conversion retains the existing layout.
+    inplace = work / "nested-private-pugi-in-place"
+    shutil.copytree(project, inplace)
+    subprocess.run([str(converter), str(inplace), "Root", "Decoder", "-DBUILD_NATIVE=OFF"], check=True)
+    assert 'path: "."' in (inplace / "Package.swift").read_text()
+    assert not (inplace / "SwiftPMPrivateProducts").exists()
+    single = [str(converter), str(project), "Root", "-DBUILD_NATIVE=OFF", "--print-manifest"]
+    assert subprocess.check_output(single) == subprocess.check_output([*single, "--narrow-target-path", "--export-dependency-headers"])
     for variant, reason in (
         (cmake + "target_include_directories(Mid PRIVATE pugi/include)\n",
          "PUBLIC includes from the proven direct CMake link"),
@@ -2045,6 +2056,9 @@ let package = Package(name: "XmlSmoke",
         multi_reason = ("A scoped PRIVATE source target cannot propagate a PUBLIC link"
                         if "separately scoped PRIVATE" in reason else reason)
         for names in (["Root", "Decoder"], []):
+            preview = subprocess.check_output(
+                [str(converter), str(project), *names, "-DBUILD_NATIVE=OFF", "--print-manifest"], text=True)
+            assert 'path: "."' in preview and "SwiftPMPrivateProducts" not in preview
             for explicit in ([], ["--export-dependency-headers"]):
                 result = subprocess.run(
                     [str(converter), str(project), *names, *explicit, "--narrow-target-path",
@@ -2054,6 +2068,7 @@ let package = Package(name: "XmlSmoke",
                 assert not rejected.exists() and not (project / "Package.swift").exists()
     print("PASS: generated C++20 package isolates nested PRIVATE pinned pugixml headers", flush=True)
     print("PASS: inferred PUBLIC header staging rejects unsupported nested source graphs", flush=True)
+    print("PASS: default layout preserves in-place and unsupported graph layouts", flush=True)
 
 
 
