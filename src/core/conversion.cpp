@@ -255,7 +255,9 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
     if (o.private_interfaces || o.public_interface_headers || o.forward_private_interfaces)
         add_interface_probe(build_root, defines, o.public_interface_headers || o.forward_private_interfaces);
     if (o.system_sqlite3) add_sqlite_probe(build_root, defines);
-    configure(cmake_root, build.path, defines, o.print_manifest);
+    // Use the same canonical build root that the File API validation uses.
+    // macOS TMPDIR (and user-selected temp directories) can be symlink aliases.
+    configure(cmake_root, build_root, defines, o.print_manifest);
     std::unique_ptr<TempDirectory> replay_build;
     if (!has_fetch && can_infer_normal_fetchcontent(o, original_source) &&
         fs::is_directory(build_root / "_deps")) {

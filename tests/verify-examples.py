@@ -251,6 +251,18 @@ def verify(case, work, converter, manifest_only):
         if (source / "SwiftPMFetchContent").exists() or (source / "Package.swift").exists():
             raise RuntimeError("Conversion modified the original project")
         print(f"PASS: {case} automatic and explicit product selection agree", flush=True)
+        if case == "automatic-fetchcontent":
+            real_temp = work / "real-temp"
+            real_temp.mkdir()
+            alias_temp = work / "alias-temp"
+            alias_temp.symlink_to(real_temp, target_is_directory=True)
+            alias_preview = run(converter, source, "--print-manifest",
+                                env={**os.environ, "TMPDIR": str(alias_temp)},
+                                stdout=subprocess.PIPE).stdout
+            if alias_preview != (staged / "Package.swift").read_text():
+                raise RuntimeError("Automatic FetchContent resolution changed with an aliased temporary directory")
+            print("PASS: automatic-fetchcontent canonicalizes an aliased temporary build directory", flush=True)
+
         # Stage an already available checkout without asking CMake to download
         # it again. The fetched target must remain the same private target.
         offline_input = work / "offline-input"
