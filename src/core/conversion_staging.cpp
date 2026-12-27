@@ -31,7 +31,7 @@ void convert_staged(Options options, bool allow_existing_ios_bundle = true) {
         copy_checkout(source, staged, options.stage_excludes,
                       allow_versioned_macos ? &versioned_macos_bundle : nullptr);
         options.project = staged;
-        detail::convert(options, allow_existing_ios_bundle, versioned_macos_bundle);
+        detail::convert(options, allow_existing_ios_bundle, versioned_macos_bundle, source);
     } catch (...) {
         std::error_code ignored;
         fs::remove_all(staged, ignored);

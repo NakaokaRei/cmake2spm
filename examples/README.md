@@ -22,6 +22,8 @@ commands, generated manifest, and how to run the independent consumer.
 | [08-private-source-sdk](08-private-source-sdk/README.md) | Automatic scope for PRIVATE-only source dependencies, SDK-only and independent products | [Automatic](generated/private-source-sdk-auto/Package.swift), [SDK only](generated/private-source-sdk-single/Package.swift) | Linux / macOS |
 | [09-multiple-fetchcontent](09-multiple-fetchcontent/README.md) | Independent products share a verified PRIVATE FetchContent source dependency | [Package.swift](generated/multiple-fetchcontent/Package.swift) | Linux / macOS |
 | [10-multiple-fetchcontent-cpp](10-multiple-fetchcontent-cpp/README.md) | Independent C++20 products share a PRIVATE pugixml source dependency | [Package.swift](generated/multiple-fetchcontent-cpp20/Package.swift) | Linux / macOS |
+| [11-automatic-fetchcontent](11-automatic-fetchcontent/README.md) | Normal CMake dependency resolution with automatic pinned source staging | [Package.swift](generated/automatic-fetchcontent/Package.swift) | Linux / macOS |
+| [12-configured-fetchcontent](12-configured-fetchcontent/README.md) | Automatically discover two pinned C/C++ dependencies with project configuration | [Package.swift](generated/configured-fetchcontent/Package.swift) | Linux / macOS |
 
 Generated files under `examples/generated/` are actual converter output,
 not complete buildable packages. Follow each README to regenerate the

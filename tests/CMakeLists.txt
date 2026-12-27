@@ -127,3 +127,13 @@ target_link_libraries(cmake2spm_target_compilation_tests PRIVATE cmake2spm_core 
 foreach(case IN ITEMS compile_group unsupported_flags missing_include)
     add_test(NAME target_compilation.${case} COMMAND cmake2spm_target_compilation_tests ${case})
 endforeach()
+
+add_executable(cmake2spm_fetch_resolution_tests unit/fetch_resolution_test.cpp)
+set_target_properties(cmake2spm_fetch_resolution_tests PROPERTIES
+    CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+target_include_directories(cmake2spm_fetch_resolution_tests PRIVATE ../src/core/include)
+target_link_libraries(cmake2spm_fetch_resolution_tests PRIVATE cmake2spm_core nlohmann_json::nlohmann_json)
+foreach(case IN ITEMS matching changed_graph changed_link_site changed_source_tree changed_fetched_tree
+         reject_imported reject_generated reject_build_include reject_symlink reject_same_tree configured_discovery)
+    add_test(NAME fetch_resolution.${case} COMMAND cmake2spm_fetch_resolution_tests ${case})
+endforeach()
