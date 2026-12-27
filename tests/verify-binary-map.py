@@ -759,7 +759,9 @@ target_link_libraries(AssetFixture PRIVATE "${{asset_library}}")
     run(*args, *manual, *mapped, "--stage-dir", str(manual_staged), timeout=120)
     assert (manual_staged / "Package.swift").read_text() == manifest
 
-    reject("no-map", "requires an existing source subdirectory", manual)
+    # A manual source root may now use a nested CMake SOURCE_SUBDIR. A
+    # payload without a mapping must still be rejected at its raw link input.
+    reject("no-map", "Unsupported link relationship", manual)
     reject("no-auto-map", "explicitly mapped binary payload", auto)
     if git_payload:
         write_map(automatic_path)
