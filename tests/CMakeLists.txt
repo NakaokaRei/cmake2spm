@@ -78,7 +78,7 @@ foreach(case IN ITEMS proven_local_headers unproven_link_site unproven_cpp_defin
          default_selected default_automatic default_single_selected default_cxx_native_math default_extra_include
          default_compile_definition default_reserved_directory default_unproven_edge
          default_hidden_public default_private_only default_extra_dependency default_generated_source
-         default_duplicate_header)
+         default_duplicate_header default_public_only_c default_public_only_cpp)
     add_test(NAME public_headers.${case} COMMAND cmake2spm_public_header_tests ${case})
 endforeach()
 

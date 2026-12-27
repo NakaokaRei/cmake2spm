@@ -18,6 +18,7 @@ commands, generated manifest, and how to run the independent consumer.
 | [04-runtime-data](04-runtime-data/README.md) | C library with resources | [Package.swift](generated/runtime-data/Package.swift), [Resources.swift](generated/runtime-data/Resources.swift) | Linux / macOS |
 | [05-multi-product](05-multi-product/README.md) | Multiple products sharing a PUBLIC dependency; automatic discovery can expose a PRIVATE dependency as a separate product | [Selected](generated/multi-product-selected/Package.swift), [Automatic](generated/multi-product-automatic/Package.swift) | Linux / macOS |
 | [06-multi-product-cpp](06-multi-product-cpp/README.md) | A PRIVATE C++ implementation exported as a separate product (C++17 and C++20) | [C++17](generated/multi-product-cpp17/Package.swift), [C++20](generated/multi-product-cpp20/Package.swift), [C++17 native math](generated/multi-product-cpp-math17/Package.swift), [Nested C++20](generated/multi-product-cpp-nested20/Package.swift) | Linux / macOS; math Linux only |
+| [07-public-source-sdk](07-public-source-sdk/README.md) | Automatically stage transitive PUBLIC source dependencies | [Package.swift](generated/public-source-sdk/Package.swift) | Linux / macOS |
 
 Generated files under `examples/generated/` are actual converter output,
 not complete buildable packages. Follow each README to regenerate the
@@ -38,4 +39,5 @@ changes before committing. Mixed SDK runtime requires macOS.
 Exact output and toolchain versions are also archived by each successful
 [SwiftPM compatibility workflow](https://github.com/NakaokaRei/cmake2spm/actions/workflows/swiftpm.yml)
 as `example-manifests-ubuntu-24.04` and `example-manifests-macos-26`.
-Artifacts expire after 30 days.
+The runner copies the verified generated files to the artifact automatically;
+no separate per-example workflow entries are required. Artifacts expire after 30 days.

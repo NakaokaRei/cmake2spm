@@ -52,7 +52,10 @@ jobs:
       - name: Verify cmake2spm can build itself with SwiftPM
         run: python tests/verify-self-host.py
       - name: Build and run repository examples
-        run: python tests/verify-examples.py --check-snapshots --output "$RUNNER_TEMP/cmake2spm-example-builds"
+        run: |
+          python tests/verify-examples.py --check-snapshots \
+            --output "$RUNNER_TEMP/cmake2spm-example-builds" \
+            --artifacts "$RUNNER_TEMP/cmake2spm-example-manifests"
       - name: Verify private header-only INTERFACE libraries
         run: python tests/verify-private-interfaces.py
       - name: Verify public header-only INTERFACE libraries
@@ -122,34 +125,9 @@ jobs:
         run: python tests/verify-xcframework-pack.py
       - name: Verify a previously generated header
         run: python3 tests/verify-prebuilt-header.py
-      - name: Collect tested example manifests
+      - name: Record toolchain versions for tested examples
         run: |
-          generated="$RUNNER_TEMP/cmake2spm-example-builds"
           output="$RUNNER_TEMP/cmake2spm-example-manifests"
-          mkdir -p "$output/c-adder" "$output/modular-cpp" "$output/runtime-data" \
-            "$output/multi-product-selected" "$output/multi-product-automatic"
-          cp "$generated/c-adder/CAdder/Package.swift" "$output/c-adder/Package.swift"
-          cp "$generated/modular-cpp/staged/Package.swift" "$output/modular-cpp/Package.swift"
-          cp "$generated/runtime-data/staged/Package.swift" "$output/runtime-data/Package.swift"
-          cp "$generated/runtime-data/staged/SwiftPMResources/Resources.swift" "$output/runtime-data/Resources.swift"
-          cp "$generated/multi-product-selected/staged/Package.swift" "$output/multi-product-selected/Package.swift"
-          cp "$generated/multi-product-automatic/staged/Package.swift" "$output/multi-product-automatic/Package.swift"
-          cases="multi-product-cpp17 multi-product-cpp20 multi-product-cpp-nested20"
-          if [ "$RUNNER_OS" = Linux ]; then cases="$cases multi-product-cpp-math17"; fi
-          for case in $cases; do
-            mkdir -p "$output/$case/SwiftPMPrivateProducts/Hidden/include"
-            cp "$generated/$case/staged/Package.swift" "$output/$case/Package.swift"
-            cp "$generated/$case/staged/SwiftPMPrivateProducts/Hidden/shim.cpp" "$output/$case/SwiftPMPrivateProducts/Hidden/shim.cpp"
-            cp "$generated/$case/staged/SwiftPMPrivateProducts/Hidden/include/module.modulemap" "$output/$case/SwiftPMPrivateProducts/Hidden/include/module.modulemap"
-          done
-          mkdir -p "$output/multi-product-cpp-nested20/SwiftPMPrivateProducts/Detail/include"
-          cp "$generated/multi-product-cpp-nested20/staged/SwiftPMPrivateProducts/Detail/shim.cpp" "$output/multi-product-cpp-nested20/SwiftPMPrivateProducts/Detail/shim.cpp"
-          cp "$generated/multi-product-cpp-nested20/staged/SwiftPMPrivateProducts/Detail/include/module.modulemap" "$output/multi-product-cpp-nested20/SwiftPMPrivateProducts/Detail/include/module.modulemap"
-          if [ "$RUNNER_OS" = macOS ]; then
-            mkdir -p "$output/mixed-sdk" "$output/mixed-sdk-private-cpp"
-            cp "$generated/mixed-sdk/staged/Package.swift" "$output/mixed-sdk/Package.swift"
-            cp "$generated/mixed-sdk-private-cpp/staged/Package.swift" "$output/mixed-sdk-private-cpp/Package.swift"
-          fi
           {
             printf 'Commit: %s\nRunner: %s (%s)\n' "$GITHUB_SHA" "$RUNNER_OS" "$RUNNER_ARCH"
             swift --version
