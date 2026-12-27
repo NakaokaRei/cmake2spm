@@ -24,6 +24,8 @@ commands, generated manifest, and how to run the independent consumer.
 | [10-multiple-fetchcontent-cpp](10-multiple-fetchcontent-cpp/README.md) | Independent C++20 products share a PRIVATE pugixml source dependency | [Package.swift](generated/multiple-fetchcontent-cpp20/Package.swift) | Linux / macOS |
 | [11-automatic-fetchcontent](11-automatic-fetchcontent/README.md) | Normal CMake dependency resolution with automatic pinned source staging | [Package.swift](generated/automatic-fetchcontent/Package.swift) | Linux / macOS |
 | [12-configured-fetchcontent](12-configured-fetchcontent/README.md) | Automatically discover two pinned C/C++ dependencies with project configuration | [Package.swift](generated/configured-fetchcontent/Package.swift) | Linux / macOS |
+| [13-fetchcontent-source-subdir](13-fetchcontent-source-subdir/README.md) | Pinned xxHash with a nested CMake source entry point | [Package.swift](generated/fetchcontent-source-subdir/Package.swift) | Linux / macOS |
+| [14-nested-fetchcontent-source-subdir](14-nested-fetchcontent-source-subdir/README.md) | Local fetched target with corresponding nested CMake source/build directories | [Package.swift](generated/nested-fetchcontent-source-subdir/Package.swift) | Linux / macOS |
 
 Generated files under `examples/generated/` are actual converter output,
 not complete buildable packages. Follow each README to regenerate the

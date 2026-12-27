@@ -426,6 +426,16 @@ automatic acquisition with conflicting toolchain, project-hook, or FetchContent
 overrides. See the [automatic FetchContent example](../examples/11-automatic-fetchcontent/README.md)
 and [configured C/C++ example](../examples/12-configured-fetchcontent/README.md).
 
+Pinned source dependencies may use a canonical relative CMake
+`SOURCE_SUBDIR` for one static target declared in that subdirectory or a nested
+source directory whose binary-directory suffix corresponds exactly. The converter keeps the source root separate from the
+evaluated CMake source location and verifies both. An existing local source
+checkout without a root CMakeLists.txt can use the actual evaluated
+subdirectory when the dependency's build root is proven. See the
+[xxHash SOURCE_SUBDIR example](../examples/13-fetchcontent-source-subdir/README.md).
+See the [nested local source example](../examples/14-nested-fetchcontent-source-subdir/README.md).
+Arbitrary custom source and build directories remain unsupported.
+
 An executable can use the same acquisition mode with
 `--executable --private-interfaces`. The executable or one directly linked
 project-owned static library can privately use a single proven header-only
