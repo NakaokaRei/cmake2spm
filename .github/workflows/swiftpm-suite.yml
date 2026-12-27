@@ -1,0 +1,169 @@
+name: SwiftPM test suite
+
+on:
+  workflow_call:
+    inputs:
+      os:
+        required: true
+        type: string
+      suite:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test
+    runs-on: ${{ inputs.os }}
+    timeout-minutes: ${{ inputs.os == 'macos-26' && 60 || 40 }}
+    steps:
+      - name: Validate test suite selection
+        env:
+          SUITE: ${{ inputs.suite }}
+          DESTINATION: ${{ inputs.os }}
+        run: |
+          case "$SUITE" in core|oss|sdk) ;; *) exit 1 ;; esac
+          case "$DESTINATION" in ubuntu-24.04|macos-26) ;; *) exit 1 ;; esac
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+      - name: Install CMake and Ninja
+        run: python -m pip install --disable-pip-version-check cmake==4.5.1 ninja==1.13.0
+      - name: Install SQLite3 development files
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libsqlite3-dev
+      - name: Print toolchain versions
+        run: |
+          swift --version
+          cmake --version
+          ninja --version
+          python --version
+      - name: Build the C++ converter
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --parallel
+      - name: Run C++ unit tests
+        if: ${{ inputs.suite == 'core' }}
+        run: ctest --test-dir build --output-on-failure
+      - name: Verify cmake2spm can build itself with SwiftPM
+        if: ${{ inputs.suite == 'core' }}
+        run: python tests/verify-self-host.py
+      - name: Build and run repository examples
+        id: verify_examples
+        if: ${{ inputs.suite == 'core' }}
+        run: |
+          python tests/verify-examples.py --check-snapshots \
+            --output "$RUNNER_TEMP/cmake2spm-example-builds" \
+            --artifacts "$RUNNER_TEMP/cmake2spm-example-manifests"
+      - name: Verify private header-only INTERFACE libraries
+        if: ${{ inputs.suite == 'core' }}
+        run: python tests/verify-private-interfaces.py
+      - name: Verify public header-only INTERFACE libraries
+        if: ${{ inputs.suite == 'core' }}
+        run: |
+          python tests/verify-public-interface.py
+          python tests/verify-public-cxx-interface.py
+      - name: Verify a static target with C and C++ sources
+        if: ${{ inputs.suite == 'core' }}
+        run: python tests/verify-mixed-language.py
+      - name: Verify multiple CMake products in one package
+        if: ${{ inputs.suite == 'core' }}
+        run: python tests/verify-multiple-products.py
+      - name: Verify explicit CMake system library links
+        if: ${{ inputs.suite == 'core' }}
+        run: python tests/verify-system-links.py
+      - name: Verify a static library with system SQLite3
+        if: ${{ inputs.suite == 'core' }}
+        run: python tests/verify-system-sqlite3.py
+      - name: Verify explicitly bundled runtime resources
+        if: ${{ inputs.suite == 'core' }}
+        run: python tests/verify-resources.py
+      - name: Verify SwiftPM target-only exclusions
+        if: ${{ inputs.suite == 'core' }}
+        run: python tests/verify-target-exclude.py
+      - name: Verify compile input diagnostics
+        if: ${{ inputs.suite == 'core' }}
+        run: python tests/verify-compile-diagnostics.py
+      - name: Verify runtime resources with local generated and prebuilt headers
+        if: ${{ inputs.suite == 'core' }}
+        run: python tests/verify-resource-headers.py
+      - name: Verify runtime resources with a mapped static XCFramework
+        if: ${{ inputs.suite == 'core' && (runner.os == 'macOS') }}
+        run: python tests/verify-resource-binary.py
+      - name: Verify the bundled C fixture
+        if: ${{ inputs.suite == 'core' }}
+        run: sh verify.sh
+      - name: Record toolchain versions for tested examples
+        id: record_example_toolchains
+        if: ${{ !cancelled() && inputs.suite == 'core' && steps.verify_examples.outcome == 'success' }}
+        run: |
+          output="$RUNNER_TEMP/cmake2spm-example-manifests"
+          {
+            printf 'Commit: %s\nAttempt: %s\nRunner: %s (%s)\n' "$GITHUB_SHA" "$GITHUB_RUN_ATTEMPT" "$RUNNER_OS" "$RUNNER_ARCH"
+            swift --version
+            cmake --version
+          } > "$output/toolchains.txt"
+      - name: Upload tested example manifests
+        if: ${{ !cancelled() && inputs.suite == 'core' && steps.verify_examples.outcome == 'success' && steps.record_example_toolchains.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: example-manifests-${{ inputs.os }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/cmake2spm-example-manifests
+          if-no-files-found: error
+          retention-days: 30
+      - name: Test C, C++ and staged libraries with SwiftPM
+        if: ${{ inputs.suite == 'oss' }}
+        run: python tests/verify-oss.py
+      - name: Verify a mapped SwiftPM package over HTTPS
+        if: ${{ inputs.suite == 'sdk' }}
+        run: python tests/verify-https-package.py
+      - name: Verify a staged FetchContent dependency
+        if: ${{ inputs.suite == 'sdk' }}
+        run: python tests/verify-fetchcontent.py
+      - name: Verify transitive XCFramework mappings
+        if: ${{ inputs.suite == 'sdk' && (runner.os == 'macOS') }}
+        run: python3 tests/verify-binary-map.py
+      - name: Verify inferred static archive packaging
+        if: ${{ inputs.suite == 'sdk' }}
+        run: python3 tests/verify-inferred-archive.py
+      - name: Verify public source headers and private INTERFACE forwarding
+        if: ${{ inputs.suite == 'sdk' }}
+        run: python tests/verify-sdk-source-composition.py
+      - name: Verify combined source and XCFramework dependencies
+        if: ${{ inputs.suite == 'sdk' && (runner.os == 'macOS') }}
+        run: python tests/verify-sdk-composition.py
+      - name: Verify Apple SDK selection for static XCFramework slices
+        if: ${{ inputs.suite == 'sdk' && (runner.os == 'macOS') }}
+        run: python tests/verify-apple-slices.py
+      - name: Pack and consume a Linux static library artifact bundle
+        if: ${{ inputs.suite == 'sdk' && (runner.os == 'Linux') }}
+        run: python3 tests/verify-linux-artifactbundle.py
+      - name: Verify a CMake-inferred Linux artifact bundle
+        if: ${{ inputs.suite == 'sdk' && (runner.os == 'Linux') }}
+        run: python3 tests/verify-inferred-linux-artifact.py
+      - name: Verify inferred binary packaging with xxHash
+        if: ${{ inputs.suite == 'sdk' }}
+        run: python tests/verify-inferred-xxhash.py --bin build/cmake2spm
+
+      - name: Verify public C++ headers of an iOS XCFramework with pugixml
+        if: ${{ inputs.suite == 'sdk' && (runner.os == 'macOS') }}
+        run: python tests/verify-ios-pugixml.py --bin build/cmake2spm
+      - name: Probe existing dynamic iOS XCFramework linkage
+        if: ${{ inputs.suite == 'sdk' && (runner.os == 'macOS') }}
+        run: python tests/probe-ios-dynamic-xcframework.py
+      - name: Probe a versioned dynamic macOS XCFramework
+        if: ${{ inputs.suite == 'sdk' && (runner.os == 'macOS') }}
+        run: python tests/probe-macos-dynamic-xcframework.py
+      - name: Pack and consume a generated static XCFramework
+        if: ${{ inputs.suite == 'sdk' && (runner.os == 'macOS') }}
+        run: python tests/verify-xcframework-pack.py
+      - name: Verify a previously generated header
+        if: ${{ inputs.suite == 'sdk' }}
+        run: python3 tests/verify-prebuilt-header.py

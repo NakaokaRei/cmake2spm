@@ -37,8 +37,11 @@ Use `--case` to select specific examples (see their READMEs) or omit
 change, run `python3 tests/verify-examples.py --update-snapshots`. Review the
 changes before committing. Mixed SDK runtime requires macOS.
 
-Exact output and toolchain versions are also archived by each successful
+Exact output and toolchain versions are also archived by the
 [SwiftPM compatibility workflow](https://github.com/NakaokaRei/cmake2spm/actions/workflows/swiftpm.yml)
-as `example-manifests-ubuntu-24.04` and `example-manifests-macos-26`.
-The runner copies the verified generated files to the artifact automatically;
-no separate per-example workflow entries are required. Artifacts expire after 30 days.
+as `example-manifests-ubuntu-24.04-attempt-N` and
+`example-manifests-macos-26-attempt-N`, where N is the workflow run attempt.
+The artifact records the commit and toolchain versions. A verified example
+artifact may be retained even if a separate compatibility suite fails; it
+does not certify the entire workflow. The runner copies the verified files
+automatically, and artifacts expire after 30 days.
