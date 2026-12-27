@@ -26,6 +26,7 @@ commands, generated manifest, and how to run the independent consumer.
 | [12-configured-fetchcontent](12-configured-fetchcontent/README.md) | Automatically discover two pinned C/C++ dependencies with project configuration | [Package.swift](generated/configured-fetchcontent/Package.swift) | Linux / macOS |
 | [13-fetchcontent-source-subdir](13-fetchcontent-source-subdir/README.md) | Pinned xxHash with a nested CMake source entry point | [Package.swift](generated/fetchcontent-source-subdir/Package.swift) | Linux / macOS |
 | [14-nested-fetchcontent-source-subdir](14-nested-fetchcontent-source-subdir/README.md) | Local fetched target with corresponding nested CMake source/build directories | [Package.swift](generated/nested-fetchcontent-source-subdir/Package.swift) | Linux / macOS |
+| [15-fetched-system-includes](15-fetched-system-includes/README.md) | Explicit conversion of PRIVATE fetched SYSTEM include roots from real GoogleTest | [Package.swift](generated/fetched-system-includes/Package.swift) | Linux / macOS |
 
 Generated files under `examples/generated/` are actual converter output,
 not complete buildable packages. Follow each README to regenerate the

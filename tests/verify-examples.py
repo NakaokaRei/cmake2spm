@@ -35,6 +35,7 @@ CASES = {
     "configured-fetchcontent": ("12-configured-fetchcontent/SDK", None, None),
     "fetchcontent-source-subdir": ("13-fetchcontent-source-subdir/SDK", None, None),
     "nested-fetchcontent-source-subdir": ("14-nested-fetchcontent-source-subdir/SDK", None, None),
+    "fetched-system-includes": ("15-fetched-system-includes/SDK", None, None),
 }
 
 PRIVATE_SOURCE_CASES = {"private-source-sdk-auto", "private-source-sdk-single"}
@@ -66,6 +67,11 @@ def verify(case, work, converter, manifest_only):
     elif case in PRIVATE_SOURCE_CASES:
         targets = ["SDK"] if case.endswith("-single") else []
         args = [converter, source, *targets, "--stage-dir", staged]
+    elif case == "fetched-system-includes":
+        args = [converter, source, "--stage-dir", staged, "-DCMAKE_BUILD_TYPE=SwiftPM",
+                "--omit-standard-flags", "--omit-flag=-Wundef", "--omit-flag=-Wno-error=dangling-else",
+                "--omit-flag=-fexceptions", "--omit-flag=-Wno-missing-field-initializers",
+                "--treat-fetched-system-includes-as-normal"]
     elif case == "nested-fetchcontent-source-subdir":
         args = [converter, source, "--stage-dir", staged, "--fetchcontent-source", "tiny_vendor=vendor/tiny"]
     elif case == "fetchcontent-source-subdir":
@@ -419,6 +425,31 @@ def verify(case, work, converter, manifest_only):
         if run(*preview_args, "--print-manifest", stdout=subprocess.PIPE).stdout != (staged / "Package.swift").read_text():
             raise RuntimeError("Nested local source-subdirectory preview differs")
         print("PASS: nested-fetchcontent-source-subdir default and explicit local staging agree", flush=True)
+    if case == "fetched-system-includes":
+        graph = {node["name"]: [d["byName"][0] for d in node["dependencies"]]
+                 for node in manifest["targets"]}
+        if graph != {"TestSDK": ["gtest"], "gtest": []}:
+            raise RuntimeError(f"Unexpected fetched SYSTEM root graph: {graph}")
+        if {p["name"]: p["targets"] for p in manifest["products"]} != {"TestSDK": ["TestSDK"]}:
+            raise RuntimeError("gtest must remain internal")
+        contents = (staged / "Package.swift").read_text()
+        if "unsafeFlags" in contents or ".cxx17" not in contents:
+            raise RuntimeError("SYSTEM include conversion must not use unsafeFlags")
+        if contents.count('.linkedLibrary("m")') != 1 or '.linkedLibrary("m")' not in contents.split('name: "gtest"', 1)[1]:
+            raise RuntimeError("Expected native Unix math linkage on the fetched gtest target")
+        if (staged / "SwiftPMHeaders/gtest/module.modulemap").read_text() != "module gtest {}\n":
+            raise RuntimeError("PRIVATE gtest API is exposed")
+        preview_args = [x for x in args if x not in ("--stage-dir", staged)]
+        if run(*preview_args, "--print-manifest", stdout=subprocess.PIPE).stdout != contents:
+            raise RuntimeError("Fetched SYSTEM include automatic preview differs")
+        rejected_dir = work / "no-system-optin"
+        rejected = subprocess.run([converter, source, "--stage-dir", rejected_dir,
+                                   *[arg for arg in args[4:] if arg != "--treat-fetched-system-includes-as-normal"]],
+                                  capture_output=True, text=True, timeout=180)
+        if (rejected.returncode == 0 or "External or system include directories are not supported" not in rejected.stderr
+                or rejected_dir.exists()):
+            raise RuntimeError(f"Fetched SYSTEM include changed semantics without opt-in: {rejected.stderr}")
+        print("PASS: fetched-system-includes rejects silent semantics changes and preview matches", flush=True)
     if manifest_only:
         print(f"PASS: {case} generated a readable SwiftPM manifest at {staged / 'Package.swift'}")
         return
@@ -442,6 +473,21 @@ def verify(case, work, converter, manifest_only):
     (blocker / "cmake").write_text("#!/bin/sh\nexit 99\n")
     (blocker / "cmake").chmod(0o755)
     env = {**os.environ, "PATH": str(blocker) + os.pathsep + os.environ["PATH"]}
+    if case == "fetched-system-includes":
+        (staged / "SwiftPMFetchContent/gtest_vendor/CMakeLists.txt").unlink()
+        (staged / "SwiftPMFetchContent/gtest_vendor/googletest/CMakeLists.txt").unlink()
+        consumer = work / "Consumer"
+        shutil.copytree(EXAMPLES / "15-fetched-system-includes" / "Consumer", consumer)
+        for config in ("debug", "release"):
+            for executable in ("SwiftConsumer", "CppConsumer"):
+                run("swift", "run", "--package-path", consumer, "-c", config, executable, env=env)
+        rejected = subprocess.run(
+            ["swift", "build", "--package-path", consumer, "--target", "SwiftConsumer",
+             "-Xswiftc", "-DCHECK_PRIVATE_API"], env=env, text=True, capture_output=True, timeout=180)
+        if rejected.returncode == 0 or "cannot find 'testing' in scope" not in rejected.stdout + rejected.stderr:
+            raise RuntimeError(f"Unexpected private GoogleTest API: {rejected.stderr}")
+        print("PASS: fetched-system-includes generated, built and ran independent consumers in Debug and Release without CMake")
+        return
     if case == "nested-fetchcontent-source-subdir":
         for mode in ("staged", "default"):
             tree = work / mode
@@ -744,6 +790,9 @@ def snapshot_files(case, work):
     files = {"Package.swift": staged / "Package.swift"}
     if case == "runtime-data":
         files["Resources.swift"] = staged / "SwiftPMResources" / "Resources.swift"
+    if case == "fetched-system-includes":
+        relative = "SwiftPMHeaders/gtest/module.modulemap"
+        files[relative] = staged / relative
     if case == "nested-fetchcontent-source-subdir":
         relative = "SwiftPMHeaders/TinyValue/module.modulemap"
         files[relative] = staged / relative

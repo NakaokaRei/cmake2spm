@@ -30,6 +30,7 @@ struct Options {
     bool system_zlib = false;
     bool system_sqlite3 = false;
     bool auto_fetchcontent = false;
+    bool treat_fetched_system_includes_as_normal = false;
     fs::path project, stage_dir, package_map;
     std::string target, module_name, headers, configuration, cmake_source = ".";
     std::string macos_minimum;

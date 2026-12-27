@@ -76,7 +76,7 @@ struct Fixture {
             options, root, root, build, reply, id, ios, toolchain, fetched, entries, binaries,
             staged_sources, exports, approved_headers, public_interface_nodes, fetched_ids,
             fetch_generated_include, executable_header_root, executable_header_owner, executable_header_link_site,
-            inferred_archive, false, false, false, false, [](const fs::path &, const char *) {}
+            inferred_archive, false, !fetched.empty(), false, false, [](const fs::path &, const char *) {}
         };
         CompilationState state{
             cxx_standard,c_dialects,converted_sources,edited_definitions,used_generated_sources,
@@ -90,6 +90,59 @@ struct Fixture {
         },result);
     }
 };
+
+void add_fetched_system_include(Fixture &f, bool published_system = true, std::size_t site = 7) {
+    const auto source = f.root / "vendor";
+    const auto headers = source / "include";
+    fs::create_directories(headers);
+    fs::create_directories(f.reply);
+    f.options.multiple_products = true;
+    f.fetched.push_back({source, f.build / "_deps/vendor-build", false});
+    f.fetched_ids.emplace(source, "vendor");
+    f.fetch_direct_link_sites.emplace("vendor", 7);
+    f.entries.emplace("vendor", Json{{"jsonFile", "vendor.json"}});
+    create_file(f.reply / "vendor.json", Json{{"interfaceIncludes", Json::array({
+        Json{{"path", headers.string()}, {"isSystem", published_system}}})}}.dump());
+    f.target["compileGroups"][0]["includes"].push_back(
+        Json{{"path",headers.string()},{"isSystem",true},{"backtrace",site}});
+}
+
+void fetched_system_include() {
+    Fixture f;
+    add_fetched_system_include(f);
+    f.options.treat_fetched_system_includes_as_normal = true;
+    f.analyze();
+    check(f.result.settings == Strings{R"(.headerSearchPath("vendor/include"))",
+                                       R"(.define("FLAG", to: "1"))"},
+          "Proven local system include was not emitted in order");
+}
+
+void reject_fetched_system_include() {
+    Fixture disabled;
+    add_fetched_system_include(disabled);
+    rejects([&] { disabled.analyze(); }, "External or system include");
+    Fixture wrong_site;
+    add_fetched_system_include(wrong_site, true, 8);
+    wrong_site.options.treat_fetched_system_includes_as_normal = true;
+    rejects([&] { wrong_site.analyze(); }, "External or system include");
+    Fixture wrong_producer;
+    add_fetched_system_include(wrong_producer, false);
+    wrong_producer.options.treat_fetched_system_includes_as_normal = true;
+    rejects([&] { wrong_producer.analyze(); }, "External or system include");
+    Fixture order;
+    add_fetched_system_include(order);
+    order.options.treat_fetched_system_includes_as_normal = true;
+    fs::create_directory(order.root / "other");
+    order.target["compileGroups"][0]["includes"].push_back(
+        Json{{"path",(order.root/"other").string()}});
+    rejects([&] { order.analyze(); }, "ordinary-before-system");
+    Fixture external;
+    add_fetched_system_include(external);
+    external.options.treat_fetched_system_includes_as_normal = true;
+    TempDirectory another;
+    external.target["compileGroups"][0]["includes"][1]["path"] = fs::canonical(another.path).string();
+    rejects([&] { external.analyze(); }, "External or system include");
+}
 
 void compile_group() {
     Fixture f;
@@ -121,6 +174,8 @@ int main(int argc, char **argv) {
         if (name == "compile_group") compile_group();
         else if (name == "unsupported_flags") unsupported_flags();
         else if (name == "missing_include") missing_include();
+        else if (name == "fetched_system_include") fetched_system_include();
+        else if (name == "reject_fetched_system_include") reject_fetched_system_include();
         else return 2;
         return 0;
     } catch (const std::exception &error) {

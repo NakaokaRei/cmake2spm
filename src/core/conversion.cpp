@@ -272,6 +272,8 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
         }
     }
 
+    if (o.treat_fetched_system_includes_as_normal && (!has_fetch || !o.multiple_products))
+        fail("--treat-fetched-system-includes-as-normal requires resolved fetched static source targets.");
     if (resource_plan) resource_plan->add_configured(build_root, o.configured_resources);
     std::map<fs::path, std::string> raw_binary_paths;
     for (const auto &[key, mapping] : binaries) {
