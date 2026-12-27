@@ -2,6 +2,7 @@
 
 #include "conversion.hpp"
 
+#include <map>
 #include <vector>
 
 namespace cmake2spm {
@@ -11,6 +12,9 @@ struct FetchContentSource {
     fs::path build;
     bool binary_only = false;
 };
+
+std::map<std::string, fs::path> observe_normal_fetchcontent(const fs::path &root,
+                                                           const fs::path &build, const Strings &defines);
 
 Strings acquire_fetchcontent(const fs::path &root, const fs::path &cmake_root, const Strings &defines,
                               const std::vector<fs::path> &explicit_archives);

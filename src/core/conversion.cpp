@@ -10,6 +10,7 @@
 #include "cmake.hpp"
 #include "compile_settings.hpp"
 #include "fetchcontent.hpp"
+#include "fetch_resolution.hpp"
 #include "files.hpp"
 #include "public_headers.hpp"
 #include "inferred_archive.hpp"
@@ -25,6 +26,7 @@
 #include <fstream>
 #include <iostream>
 #include <map>
+#include <memory>
 #include <optional>
 #include <regex>
 #include <set>
@@ -80,7 +82,7 @@ void require_native_linux_destination(const fs::path &build, const std::string &
 } // namespace
 
 void detail::convert(const Options &input, bool allow_existing_ios_bundle,
-                     const fs::path &staged_macos_bundle) {
+                     const fs::path &staged_macos_bundle, const fs::path &original_source) {
     auto o = input;
     const auto root = fs::weakly_canonical(o.project);
     Strings target_excludes;
@@ -217,7 +219,7 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
     if ((!o.fetchcontent_sources.empty() || o.auto_fetchcontent) && package_map)
         fail("FetchContent staging only supports binaryTarget package mappings.");
     const TempDirectory build;
-    const auto build_root = fs::canonical(build.path);
+    auto build_root = fs::canonical(build.path);
     auto defines = o.defines;
     std::vector<fs::path> explicit_archives;
     for (const auto &[key, mapping] : binaries)
@@ -225,16 +227,20 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
             explicit_archives.push_back(root / fs::path(key.substr(5)));
     const auto fetch_specs = o.auto_fetchcontent ? acquire_fetchcontent(root, cmake_root, defines, explicit_archives)
         : o.fetchcontent_sources;
-    const auto fetched = prepare_fetchcontent(fetch_specs, root, build_root, defines, explicit_archives);
+    auto fetched = prepare_fetchcontent(fetch_specs, root, build_root, defines, explicit_archives);
     std::set<fs::path> used_payloads;
-    for (const auto &snapshot : fetched) {
-        reject_exclusion(snapshot.source, "FetchContent source tree");
-        const auto prefix = resource_path_key(snapshot.source.lexically_relative(root)) + "/";
-        const auto item = local_resource_paths.lower_bound(prefix);
-        if (item != local_resource_paths.end() && item->rfind(prefix, 0) == 0)
-            fail("Runtime resource overlaps a FetchContent source tree: " + *item);
-    }
-    const bool has_fetch = !fetched.empty();
+    const auto validate_fetched_exclusions = [&] {
+        for (const auto &snapshot : fetched) {
+            reject_exclusion(snapshot.source, "FetchContent source tree");
+            const auto prefix = resource_path_key(snapshot.source.lexically_relative(root)) + "/";
+            const auto item = local_resource_paths.lower_bound(prefix);
+            if (item != local_resource_paths.end() && item->rfind(prefix, 0) == 0)
+                fail("Runtime resource overlaps a FetchContent source tree: " + *item);
+        }
+    };
+
+    validate_fetched_exclusions();
+    bool has_fetch = !fetched.empty();
     const bool fetch_header_executable = has_fetch && o.executable;
     if (fetch_header_executable && (fetched.size() != 1 || fetched.front().binary_only))
         fail("An executable requires one fetched header-only source dependency.");
@@ -250,6 +256,19 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
         add_interface_probe(build_root, defines, o.public_interface_headers || o.forward_private_interfaces);
     if (o.system_sqlite3) add_sqlite_probe(build_root, defines);
     configure(cmake_root, build.path, defines, o.print_manifest);
+    std::unique_ptr<TempDirectory> replay_build;
+    if (!has_fetch && can_infer_normal_fetchcontent(o, original_source) &&
+        fs::is_directory(build_root / "_deps")) {
+        replay_build = std::make_unique<TempDirectory>();
+        const auto replay_root = fs::canonical(replay_build->path);
+        fetched = infer_normal_fetchcontent(o, original_source, root, build_root, replay_root);
+        if (!fetched.empty()) {
+            build_root = replay_root;
+            has_fetch = true;
+            validate_fetched_exclusions();
+        }
+    }
+
     if (resource_plan) resource_plan->add_configured(build_root, o.configured_resources);
     std::map<fs::path, std::string> raw_binary_paths;
     for (const auto &[key, mapping] : binaries) {
@@ -279,7 +298,7 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
     const auto staged_sources = stage_generated_sources(root, build_root, o.generated_sources);
     std::set<fs::path> used_generated_sources;
     const auto exports = select_exports(root, o.exported_headers);
-    const auto reply = build.path / ".cmake/api/v1/reply";
+    const auto reply = build_root / ".cmake/api/v1/reply";
     std::string generator;
     const auto configuration = read_configuration(reply, o.configuration, (o.executable || o.multiple_products) ? &generator : nullptr,
                                                   auto_artifact ? "--auto-artifactbundle" : o.auto_xcframework ? "--auto-xcframework" : (package_map || !binaries.empty()) ? "--package-map" : o.auto_headers ? "--auto-headers" :

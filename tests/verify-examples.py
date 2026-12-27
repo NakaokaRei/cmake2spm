@@ -31,6 +31,8 @@ CASES = {
     "private-source-sdk-single": ("08-private-source-sdk/SDK", None, None),
     "multiple-fetchcontent": ("09-multiple-fetchcontent/SDK", None, None),
     "multiple-fetchcontent-cpp20": ("10-multiple-fetchcontent-cpp/SDK", None, None),
+    "automatic-fetchcontent": ("11-automatic-fetchcontent/SDK", None, None),
+    "configured-fetchcontent": ("12-configured-fetchcontent/SDK", None, None),
 }
 
 PRIVATE_SOURCE_CASES = {"private-source-sdk-auto", "private-source-sdk-single"}
@@ -62,6 +64,11 @@ def verify(case, work, converter, manifest_only):
     elif case in PRIVATE_SOURCE_CASES:
         targets = ["SDK"] if case.endswith("-single") else []
         args = [converter, source, *targets, "--stage-dir", staged]
+    elif case == "configured-fetchcontent":
+        args = [converter, source, "--stage-dir", staged, "-DCMAKE_POLICY_VERSION_MINIMUM=3.5",
+                "-DCMAKE_BUILD_TYPE=SwiftPM", "--omit-flag=-fvisibility=hidden", "--omit-flag=-fPIC"]
+    elif case == "automatic-fetchcontent":
+        args = [converter, source, "--stage-dir", staged]
     elif case == "multiple-fetchcontent-cpp20":
         args = [converter, source, "--auto-fetchcontent", "--stage-dir", staged,
                 "-DCMAKE_BUILD_TYPE=SwiftPM", "-DCMAKE_CXX_SCAN_FOR_MODULES=OFF", "--omit-flag=-fPIC"]
@@ -94,7 +101,7 @@ def verify(case, work, converter, manifest_only):
     if case == "mixed-sdk-private-cpp":
         args += ["--private-interfaces", "-DEXAMPLE_SDK_PRIVATE_CPP=ON"]
     run(*args)
-    if case in {"multiple-fetchcontent", "multiple-fetchcontent-cpp20"}:
+    if case in {"multiple-fetchcontent", "multiple-fetchcontent-cpp20", "automatic-fetchcontent", "configured-fetchcontent"}:
         acquired_files = {file.relative_to(staged): file.read_bytes()
                           for file in staged.rglob("*") if file.is_file()}
     if case in MULTI_PRODUCT_CASES or case == "public-source-sdk":
@@ -215,7 +222,7 @@ def verify(case, work, converter, manifest_only):
                 raise RuntimeError(f"PRIVATE implementation exposes {name} headers")
         if (staged / "sdk/SwiftPMPrivateHeaders/Detail").exists():
             raise RuntimeError("Nested PRIVATE header escaped")
-    if case == "multiple-fetchcontent":
+    if case in {"multiple-fetchcontent", "automatic-fetchcontent"}:
         graph = {node["name"]: [d["byName"][0] for d in node["dependencies"]]
                  for node in manifest["targets"]}
         if graph != {"Alpha": ["cjson"], "Beta": ["cjson"], "cjson": []}:
@@ -233,6 +240,8 @@ def verify(case, work, converter, manifest_only):
         explicit = work / "explicit"
         explicit_args = list(args)
         explicit_args[explicit_args.index("--stage-dir") + 1] = explicit
+        if case == "automatic-fetchcontent":
+            explicit_args.append("--auto-fetchcontent")
         run(*explicit_args[:2], "Alpha", "Beta", *explicit_args[2:])
         if (explicit / "Package.swift").read_bytes() != (staged / "Package.swift").read_bytes():
             raise RuntimeError("Explicit products differ from automatically discovered products")
@@ -241,7 +250,7 @@ def verify(case, work, converter, manifest_only):
             raise RuntimeError("Fetched source differs across conversions")
         if (source / "SwiftPMFetchContent").exists() or (source / "Package.swift").exists():
             raise RuntimeError("Conversion modified the original project")
-        print("PASS: multiple-fetchcontent automatic and explicit product selection agree", flush=True)
+        print(f"PASS: {case} automatic and explicit product selection agree", flush=True)
         # Stage an already available checkout without asking CMake to download
         # it again. The fetched target must remain the same private target.
         offline_input = work / "offline-input"
@@ -254,6 +263,8 @@ def verify(case, work, converter, manifest_only):
                         "--fetchcontent-source", "json_vendor=SwiftPMFetchContent/json_vendor",
                         "-DCMAKE_POLICY_VERSION_MINIMUM=3.5", "-DCMAKE_BUILD_TYPE=SwiftPM",
                         "--omit-flag=-fvisibility=hidden"]
+        if case == "automatic-fetchcontent":
+            offline_args = offline_args[:4]
         run(*offline_args, "--stage-dir", offline)
         offline_files = {file.relative_to(offline): file.read_bytes()
                          for file in offline.rglob("*") if file.is_file()}
@@ -277,7 +288,7 @@ def verify(case, work, converter, manifest_only):
                 raise RuntimeError(f"Expected local FetchContent options rejection: {expected}")
         if (work / "conflicting-fetch").exists():
             raise RuntimeError("Conflicting FetchContent options created output")
-        print("PASS: multiple-fetchcontent local source and acquired source stage identically", flush=True)
+        print(f"PASS: {case} local source and acquired source stage identically", flush=True)
     if case == "multiple-fetchcontent-cpp20":
         graph = {node["name"]: [d["byName"][0] for d in node["dependencies"]]
                  for node in manifest["targets"]}
@@ -306,6 +317,41 @@ def verify(case, work, converter, manifest_only):
         if offline_files != acquired_files:
             raise RuntimeError("C++ FetchContent downloaded and local staging differ")
         print("PASS: multiple-fetchcontent-cpp20 automatic and explicit local source staging agree", flush=True)
+    if case == "configured-fetchcontent":
+        graph = {node["name"]: [dep["byName"][0] for dep in node["dependencies"]]
+                 for node in manifest["targets"]}
+        if graph != {"JSONSDK": ["cjson"], "XMLSDK": ["pugixml_static"],
+                     "cjson": [], "pugixml_static": []}:
+            raise RuntimeError(f"Unexpected mixed fetched source graph: {graph}")
+        if {p["name"]: p["targets"] for p in manifest["products"]} != {
+                "JSONSDK": ["JSONSDK"], "XMLSDK": ["XMLSDK"]}:
+            raise RuntimeError("Fetched source targets must remain internal")
+        contents = (staged / "Package.swift").read_text()
+        if ".cxx17" not in contents or contents.count(".linkedLibrary(\"m\")") != 2:
+            raise RuntimeError("Expected preserved C++17 and separate native libm linkage for each fetched target")
+        for dep in ("cjson", "pugixml_static"):
+            if (staged / f"SwiftPMHeaders/{dep}/module.modulemap").read_text() != f"module {dep} {{}}\n":
+                raise RuntimeError(f"Private fetched API exposed: {dep}")
+        preview_args = [x for x in args if x not in ("--stage-dir", staged)]
+        preview = run(*preview_args, "--print-manifest", stdout=subprocess.PIPE)
+        if preview.stdout != contents:
+            raise RuntimeError("Configured automatic preview differs")
+        offline_input = work / "offline-input"
+        shutil.copytree(source, offline_input)
+        for name in ("json_vendor", "pugi_vendor"):
+            shutil.copytree(staged / "SwiftPMFetchContent" / name,
+                            offline_input / "SwiftPMFetchContent" / name)
+        offline = work / "offline"
+        offline_args = [converter, offline_input, "JSONSDK", "XMLSDK",
+                        "--fetchcontent-source", "json_vendor=SwiftPMFetchContent/json_vendor",
+                        "--fetchcontent-source", "pugi_vendor=SwiftPMFetchContent/pugi_vendor",
+                        *args[4:]]
+        run(*offline_args, "--stage-dir", offline)
+        offline_files = {file.relative_to(offline): file.read_bytes()
+                         for file in offline.rglob("*") if file.is_file()}
+        if offline_files != acquired_files:
+            raise RuntimeError("Configured normal acquisition and explicit local replay differ")
+        print("PASS: configured-fetchcontent automatic preview and explicit two-source replay agree", flush=True)
     if manifest_only:
         print(f"PASS: {case} generated a readable SwiftPM manifest at {staged / 'Package.swift'}")
         return
@@ -329,6 +375,30 @@ def verify(case, work, converter, manifest_only):
     (blocker / "cmake").write_text("#!/bin/sh\nexit 99\n")
     (blocker / "cmake").chmod(0o755)
     env = {**os.environ, "PATH": str(blocker) + os.pathsep + os.environ["PATH"]}
+    if case == "configured-fetchcontent":
+        for mode in ("staged", "offline"):
+            tree = work / mode
+            if mode == "offline":
+                (tree / "CMakeLists.txt").unlink()
+            for name in ("json_vendor", "pugi_vendor"):
+                (tree / "SwiftPMFetchContent" / name / "CMakeLists.txt").unlink()
+            consumer = work / (mode + "-consumer")
+            shutil.copytree(EXAMPLES / "12-configured-fetchcontent" / "Consumer", consumer)
+            package = consumer / "Package.swift"
+            package.write_text(package.read_text().replace('"../staged"', f'"../{mode}"')
+                               .replace('package: "staged"', f'package: "{mode}"'))
+            for config in ("debug", "release"):
+                for executable in ("SwiftConsumer", "CppConsumer", "SwiftXMLConsumer", "CppXMLConsumer"):
+                    run("swift", "run", "--package-path", consumer, "-c", config, executable, env=env)
+            for flag, expected in (("CHECK_PRIVATE_JSON", "cannot find 'cJSON_Version' in scope"),
+                                   ("CHECK_PRIVATE_XML", "cannot find 'pugi' in scope")):
+                rejected = subprocess.run(
+                    ["swift", "build", "--package-path", consumer, "--target", "SwiftConsumer",
+                     "-Xswiftc", "-D" + flag], env=env, text=True, capture_output=True, timeout=180)
+                if rejected.returncode == 0 or expected not in rejected.stdout + rejected.stderr:
+                    raise RuntimeError(f"Unexpected private API availability: {rejected.stderr}")
+        print("PASS: configured-fetchcontent generated, built and ran independent consumers in Debug and Release without CMake")
+        return
     if case == "multiple-fetchcontent-cpp20":
         for mode in ("staged", "offline"):
             tree = work / mode
@@ -350,10 +420,10 @@ def verify(case, work, converter, manifest_only):
                 raise RuntimeError(f"pugixml API is unexpectedly public: {rejected.stdout}{rejected.stderr}")
         print("PASS: multiple-fetchcontent-cpp20 generated, built and ran independent consumers in Debug and Release without CMake")
         return
-    if case == "multiple-fetchcontent":
+    if case in {"multiple-fetchcontent", "automatic-fetchcontent"}:
         (staged / "SwiftPMFetchContent/json_vendor/CMakeLists.txt").unlink()
         consumer = work / "Consumer"
-        shutil.copytree(EXAMPLES / "09-multiple-fetchcontent" / "Consumer", consumer)
+        shutil.copytree(EXAMPLES / Path(example).parent / "Consumer", consumer)
         for config in ("debug", "release"):
             for executable in ("SwiftConsumer", "CConsumer"):
                 run("swift", "run", "--package-path", consumer, "-c", config, executable, env=env)
@@ -365,14 +435,14 @@ def verify(case, work, converter, manifest_only):
         (offline / "CMakeLists.txt").unlink()
         (offline / "SwiftPMFetchContent/json_vendor/CMakeLists.txt").unlink()
         offline_consumer = work / "OfflineConsumer"
-        shutil.copytree(EXAMPLES / "09-multiple-fetchcontent" / "Consumer", offline_consumer)
+        shutil.copytree(EXAMPLES / Path(example).parent / "Consumer", offline_consumer)
         package = offline_consumer / "Package.swift"
         package.write_text(package.read_text().replace('"../staged"', '"../offline"')
                            .replace('package: "staged"', 'package: "offline"'))
         for config in ("debug", "release"):
             for executable in ("SwiftConsumer", "CConsumer"):
                 run("swift", "run", "--package-path", offline_consumer, "-c", config, executable, env=env)
-        print("PASS: multiple-fetchcontent local source package builds without CMake", flush=True)
+        print(f"PASS: {case} local source package builds without CMake", flush=True)
         # Verify the supported subset rejects PUBLIC outward links, project-owned
         # interlinks, and public includes directly naming the fetched source.
         original = (source / "CMakeLists.txt").read_text()
@@ -393,10 +463,47 @@ def verify(case, work, converter, manifest_only):
             invalid_args[1] = variant
             invalid_args[invalid_args.index("--stage-dir") + 1] = output
             rejected = subprocess.run(invalid_args, text=True, capture_output=True, timeout=180)
-            if rejected.returncode == 0 or expected not in rejected.stderr or output.exists():
+            proof_rejected = case == "automatic-fetchcontent" and (
+                "Normal CMake target graph differs" in rejected.stderr)
+            if rejected.returncode == 0 or (expected not in rejected.stderr and not proof_rejected) or output.exists():
                 raise RuntimeError(f"Expected rejected FetchContent graph: {expected}")
-        print("PASS: multiple-fetchcontent rejects unsupported graphs without creating output", flush=True)
-        print("PASS: multiple-fetchcontent generated, built and ran independent consumers in Debug and Release without CMake")
+        if case == "automatic-fetchcontent":
+            for index, (body, expected) in enumerate((
+                (original + "\nif(CMAKE_PROJECT_TOP_LEVEL_INCLUDES OR FETCHCONTENT_FULLY_DISCONNECTED)\n"
+                 " target_compile_definitions(Alpha PRIVATE HOOK_CHANGED=1)\nendif()\n",
+                 "Normal CMake target graph differs"),
+                ("\n".join(line for line in original.splitlines() if "URL_HASH SHA256=" not in line) + "\n",
+                 "requires a single HTTPS URL and a SHA256 URL_HASH"),
+            )):
+                variant = work / f"invalid-normal-{index}"
+                shutil.copytree(source, variant)
+                (variant / "CMakeLists.txt").write_text(body)
+                output = work / f"normal-rejected-{index}"
+                rejected = subprocess.run([converter, variant, "--stage-dir", output],
+                                          capture_output=True, text=True, timeout=180)
+                if rejected.returncode == 0 or expected not in rejected.stderr or output.exists():
+                    raise RuntimeError(f"Expected unsafe normal acquisition rejection: {expected}: {rejected.stderr}")
+            installed_input = work / "installed-dependency"
+            shutil.copytree(source, installed_input)
+            installed = installed_input / "installed"
+            installed.mkdir()
+            (installed / "json_vendorConfig.cmake").write_text(
+                "add_library(cjson INTERFACE IMPORTED)\nset(json_vendor_FOUND TRUE)\n")
+            installed_cmake = original.replace(
+                "FetchContent_Declare(json_vendor",
+                'set(json_vendor_DIR "${CMAKE_CURRENT_LIST_DIR}/installed")\nFetchContent_Declare(json_vendor').replace(
+                "eacfd23f92900fe1f8ccd988c1662f30454562\n)",
+                "eacfd23f92900fe1f8ccd988c1662f30454562\n    FIND_PACKAGE_ARGS CONFIG\n)")
+            (installed_input / "CMakeLists.txt").write_text(installed_cmake)
+            output = work / "installed-rejected"
+            rejected = subprocess.run([converter, installed_input, "--stage-dir", output],
+                                      capture_output=True, text=True, timeout=180)
+            if (rejected.returncode == 0 or "Unsupported imported CMake dependency: cjson" not in rejected.stderr
+                    or "[download" in rejected.stdout + rejected.stderr or output.exists()):
+                raise RuntimeError(f"Installed dependency resolution was changed: {rejected.stderr}")
+            print("PASS: automatic-fetchcontent rejects changed normal graph, unpinned acquisition and installed dependency substitution", flush=True)
+        print(f"PASS: {case} rejects unsupported graphs without creating output", flush=True)
+        print(f"PASS: {case} generated, built and ran independent consumers in Debug and Release without CMake")
         return
     if case in PRIVATE_SOURCE_CASES:
         for folder in ("sdk", "transform", "detail"):
@@ -505,10 +612,14 @@ def snapshot_files(case, work):
     files = {"Package.swift": staged / "Package.swift"}
     if case == "runtime-data":
         files["Resources.swift"] = staged / "SwiftPMResources" / "Resources.swift"
+    if case == "configured-fetchcontent":
+        for name in ("cjson", "pugixml_static"):
+            relative = f"SwiftPMHeaders/{name}/module.modulemap"
+            files[relative] = staged / relative
     if case == "multiple-fetchcontent-cpp20":
         relative = "SwiftPMHeaders/pugixml_static/module.modulemap"
         files[relative] = staged / relative
-    if case == "multiple-fetchcontent":
+    if case in {"multiple-fetchcontent", "automatic-fetchcontent"}:
         relative = "SwiftPMHeaders/cjson/module.modulemap"
         files[relative] = staged / relative
     if case in PRIVATE_SOURCE_CASES:

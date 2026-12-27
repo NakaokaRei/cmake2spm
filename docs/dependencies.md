@@ -413,6 +413,19 @@ not converted; for projects confirmed to use ordinary headers and no C++
 module imports, pass `-DCMAKE_CXX_SCAN_FOR_MODULES=OFF` explicitly. This
 option is not inferred automatically.
 
+For a narrow staged or preview conversion of independent static source-library
+products, the converter can also discover pinned HTTPS FetchContent source
+dependencies without an acquisition flag. It evaluates the normal CMake graph,
+observes actual pinned source acquisition in a separate configuration, and
+requires the offline replay to preserve the source files and evaluated graph.
+It does not select a different installed package, infer compiler flag
+omissions, or automatically handle custom providers, external/generated inputs
+or C++ language modules. This subset accepts ordinary project options,
+selected CMake language/build settings, and explicitly requested compiler-flag omissions. It does not infer
+automatic acquisition with conflicting toolchain, project-hook, or FetchContent
+overrides. See the [automatic FetchContent example](../examples/11-automatic-fetchcontent/README.md)
+and [configured C/C++ example](../examples/12-configured-fetchcontent/README.md).
+
 An executable can use the same acquisition mode with
 `--executable --private-interfaces`. The executable or one directly linked
 project-owned static library can privately use a single proven header-only

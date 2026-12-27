@@ -58,6 +58,9 @@ function(_cmake2spm_observe method name)
   set(observation "${name}")
   if("GIT_REPOSITORY" IN_LIST keywords OR "GIT_TAG" IN_LIST keywords
      OR "GIT_SUBMODULES" IN_LIST keywords OR "GIT_SUBMODULES_RECURSE" IN_LIST keywords)
+    if(_cmake2spm_normal_resolution)
+      message(FATAL_ERROR "Automatic FetchContent discovery currently requires pinned HTTPS archives")
+    endif()
     string(LENGTH "${dep_GIT_TAG}" commit_length)
     if("URL" IN_LIST keywords OR "URL_HASH" IN_LIST keywords OR "DOWNLOAD_EXTRACT_TIMESTAMP" IN_LIST keywords
        OR NOT dep_GIT_REPOSITORY MATCHES "^https://[A-Za-z0-9.-]+/[A-Za-z0-9/_.+~-]+[.]git$"
@@ -85,8 +88,11 @@ function(_cmake2spm_observe method name)
      OR NOT dep_BINARY_DIR STREQUAL "${base}/${lower}-build"
      OR IS_SYMLINK "${dep_SOURCE_DIR}" OR IS_SYMLINK "${dep_BINARY_DIR}"
      OR FETCHCONTENT_FULLY_DISCONNECTED OR FETCHCONTENT_UPDATES_DISCONNECTED
-     OR NOT FETCHCONTENT_TRY_FIND_PACKAGE_MODE STREQUAL "NEVER"
-     OR NOT CMAKE_TLS_VERIFY)
+     OR (_cmake2spm_normal_resolution AND DEFINED FETCHCONTENT_TRY_FIND_PACKAGE_MODE
+         AND NOT FETCHCONTENT_TRY_FIND_PACKAGE_MODE STREQUAL "OPT_IN")
+     OR (_cmake2spm_normal_resolution AND DEFINED CMAKE_TLS_VERIFY AND NOT CMAKE_TLS_VERIFY)
+     OR (NOT _cmake2spm_normal_resolution AND
+         (NOT FETCHCONTENT_TRY_FIND_PACKAGE_MODE STREQUAL "NEVER" OR NOT CMAKE_TLS_VERIFY)))
     message(FATAL_ERROR "--auto-fetchcontent requires fresh default FetchContent paths and acquisition settings")
   endif()
   include(FetchContent)
@@ -112,13 +118,60 @@ function(_cmake2spm_observe method name)
   endif()
   set_property(GLOBAL PROPERTY "_cmake2spm_fetch_identity_${lower}" "${identity}")
   set_property(GLOBAL APPEND PROPERTY _cmake2spm_fetch_names "${lower}")
-  file(APPEND "${seen}" "${observation}\n")
+  if(_cmake2spm_normal_resolution)
+    file(APPEND "${seen}" "${name}\n")
+  else()
+    file(APPEND "${seen}" "${observation}\n")
+  endif()
 endfunction()
 cmake_language(SET_DEPENDENCY_PROVIDER _cmake2spm_observe
   SUPPORTED_METHODS FETCHCONTENT_MAKEAVAILABLE_SERIAL)
+if(_cmake2spm_normal_resolution)
+  function(_cmake2spm_require_materialized)
+    include(FetchContent)
+    get_property(names GLOBAL PROPERTY _cmake2spm_fetch_names)
+    foreach(name IN LISTS names)
+      FetchContent_GetProperties("${name}" POPULATED populated SOURCE_DIR source BINARY_DIR build)
+      set(base "${CMAKE_BINARY_DIR}/_deps")
+      if(NOT populated OR NOT source STREQUAL "${base}/${name}-src"
+         OR NOT build STREQUAL "${base}/${name}-build"
+         OR NOT IS_DIRECTORY "${source}" OR NOT IS_DIRECTORY "${build}"
+         OR IS_SYMLINK "${source}" OR IS_SYMLINK "${build}"
+         OR NOT EXISTS "${source}/CMakeLists.txt" OR IS_SYMLINK "${source}/CMakeLists.txt")
+        message(FATAL_ERROR "Normal CMake resolution did not acquire a supported source dependency")
+      endif()
+    endforeach()
+  endfunction()
+  cmake_language(DEFER CALL _cmake2spm_require_materialized)
+endif()
 )cmake";
 
 } // namespace
+
+std::map<std::string, fs::path> observe_normal_fetchcontent(const fs::path &root,
+                                                           const fs::path &build, const Strings &defines) {
+    const auto script = build / "observe-normal-fetch.cmake";
+    create_file(script, std::string("set(_cmake2spm_normal_resolution TRUE)\n") + provider);
+    auto settings = defines;
+    settings.push_back("CMAKE_PROJECT_TOP_LEVEL_INCLUDES:FILEPATH=" + script.string());
+    configure(root, build, settings, true);
+    std::ifstream observation(build / "cmake2spm-fetch-name");
+    if (!observation) fail("No supported FetchContent requests were observed in the normal configuration.");
+    std::map<std::string, fs::path> result;
+    for (std::string name; std::getline(observation, name);) {
+        if (!std::regex_match(name, std::regex("[A-Za-z][A-Za-z0-9_]*")))
+            fail("Invalid FetchContent source observation.");
+        std::transform(name.begin(), name.end(), name.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        const auto path = build / "_deps" / (name + "-src");
+        if (path != fs::canonical(path) || !fs::is_directory(path) ||
+            !result.emplace(name, path).second)
+            fail("Invalid or duplicate materialized FetchContent source.");
+    }
+    if (!observation.eof() || result.empty())
+        fail("No supported FetchContent source requests were observed.");
+    return result;
+}
 
 Strings acquire_fetchcontent(const fs::path &root, const fs::path &cmake_root, const Strings &defines,
                               const std::vector<fs::path> &explicit_archives) {
@@ -141,7 +194,7 @@ Strings acquire_fetchcontent(const fs::path &root, const fs::path &cmake_root, c
         fail("--auto-fetchcontent cannot use semicolons in CMake paths.");
     const auto include = scratch / "observe-fetch.cmake";
     const auto base = scratch / "_deps";
-    create_file(include, provider);
+    create_file(include, std::string("set(_cmake2spm_normal_resolution FALSE)\n") + provider);
     auto settings = defines;
     settings.push_back("CMAKE_PROJECT_TOP_LEVEL_INCLUDES:FILEPATH=" + include.string());
     settings.push_back("FETCHCONTENT_BASE_DIR:PATH=" + base.string());
