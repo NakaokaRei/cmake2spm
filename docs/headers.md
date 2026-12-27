@@ -126,8 +126,7 @@ XCFramework slice.
 
 For staged conversion or manifest preview, a conservative read-only preflight
 can automatically select this layout when multiple selected or discovered local
-static source libraries have proven PUBLIC links and only compatible PRIVATE
-links, disjoint source
+static source libraries have proven PUBLIC or PRIVATE links, disjoint source
 and header directories, a common supported language standard, and no extra
 compile settings or unsupported dependencies. Other graphs retain their
 previous layout. In-place conversion remains unchanged.

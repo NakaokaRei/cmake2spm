@@ -391,11 +391,11 @@ void test_inferred_public_source_graph(const std::string &mode) {
 void test_default_public_layout(const std::string &mode) {
     TempDirectory source, build;
     const auto root = fs::canonical(source.path);
-    const bool cxx = mode == "default_cxx_native_math" || mode == "default_public_only_cpp";
+    const bool cxx = mode == "default_cxx_native_math" || mode == "default_public_only_cpp" || mode == "default_private_only_cpp";
     std::map<std::string, Json> graph;
     std::set<std::string> roots{"Root", "Detail"};
-    if (mode == "default_automatic") roots.insert("Mid");
-    if (mode == "default_single_selected") roots.erase("Detail");
+    if (mode == "default_automatic" || mode == "default_private_only_automatic") roots.insert("Mid");
+    if (mode == "default_single_selected" || mode == "default_private_only_unselected") roots.erase("Detail");
     for (const std::string name : {"Root", "Mid", "Detail"}) {
         const auto folder = root / name;
         fs::create_directories(folder / "include");
@@ -447,19 +447,35 @@ void test_default_public_layout(const std::string &mode) {
     if (mode == "default_reserved_directory") fs::create_directories(root / "Mid/SwiftPMHeaders");
     if (mode == "default_unproven_edge") graph.at("Mid").erase("interfaceLinkLibraries");
     if (mode == "default_hidden_public") graph.at("Mid")["interfaceCompileDependencies"] = graph.at("Mid")["compileDependencies"];
-    if (mode == "default_private_only") graph.at("Root").erase("interfaceCompileDependencies");
+    if (mode.rfind("default_private_only", 0) == 0 || mode == "default_public_below_private_root")
+        graph.at("Root").erase("interfaceCompileDependencies");
+    if (mode == "default_public_below_private_root")
+        graph.at("Mid")["interfaceCompileDependencies"] = graph.at("Mid")["compileDependencies"];
+    if (mode == "default_no_links") {
+        graph.at("Root").erase("linkLibraries");
+        graph.at("Root").erase("compileDependencies");
+        graph.at("Root").erase("interfaceLinkLibraries");
+        graph.at("Root").erase("interfaceCompileDependencies");
+        graph.at("Root").erase("dependencies");
+        graph.at("Root")["compileGroups"][0]["includes"].erase(1);
+        roots = {"Root"};
+    }
     if (mode == "default_extra_dependency") graph.at("Mid")["dependencies"].push_back(Json{{"id", "Utility"}});
     if (mode == "default_generated_source") graph.at("Detail")["sources"][0]["isGenerated"] = true;
     if (mode == "default_duplicate_header")
         create_file(root / "Root/include/Detail.h", "int other(void);\n");
-    const auto actual = can_infer_narrow_public_layout(roots, root, build.path,
+    const auto actual = infer_scoped_source_layout(roots, root, build.path,
         [&](const std::string &id) -> std::optional<Json> {
             const auto found = graph.find(id);
             return found == graph.end() ? std::nullopt : std::optional<Json>(found->second);
         }, normalize);
-    require(actual == (mode == "default_selected" || mode == "default_automatic" ||
+    const bool public_case = mode == "default_selected" || mode == "default_automatic" ||
                        mode == "default_cxx_native_math" || mode == "default_single_selected" ||
-                       mode == "default_public_only_c" || mode == "default_public_only_cpp"), "Unexpected default layout selection for " + mode);
+                       mode == "default_public_only_c" || mode == "default_public_only_cpp";
+    const auto expected = public_case ? ScopedSourceLayout::public_dependencies
+        : mode.rfind("default_private_only", 0) == 0 ? ScopedSourceLayout::private_dependencies
+                                         : ScopedSourceLayout::none;
+    require(actual == expected, "Unexpected default layout selection for " + mode);
     require(!fs::exists(root / "Package.swift"), "Default layout preflight must not write a package");
 }
 

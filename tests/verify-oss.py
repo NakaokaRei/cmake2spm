@@ -1150,6 +1150,73 @@ target_link_libraries(Root PUBLIC Mid)
     write("root/src/Root.c",'#include <root/Root.h>\n'+guard("xxhash.h","decoder/Decoder.h")+'uint32_t root_checksum(void) { return mid_checksum(); }\n')
 
 
+def verify_private_only_oss_graph(work, project, converter, env, cpp):
+    """Prove a real PRIVATE-only graph gets scoped automatic output."""
+    label = "pugixml" if cpp else "xxhash"
+    ext, header = ("cpp", "hpp") if cpp else ("c", "h")
+    project_copy = work / ("private-only-" + label + "-source")
+    shutil.copytree(project, project_copy)
+    cmake_file = project_copy / "CMakeLists.txt"
+    cmake_file.write_text(cmake_file.read_text().replace("target_link_libraries(Root PUBLIC Mid)",
+                                                        "target_link_libraries(Root PRIVATE Mid)"))
+    root_header = project_copy / f"root/include/root/Root.{header}"
+    root_header.write_text(root_header.read_text().replace(f"#include <mid/Mid.{header}>\n", ""))
+    root_source = project_copy / f"root/src/Root.{ext}"
+    root_source.write_text(root_source.read_text().replace(f"#include <root/Root.{header}>\n",
+        f"#include <root/Root.{header}>\n#include <mid/Mid.{header}>\n"))
+    stage = work / ("private-only-" + label + "-staged")
+    command = [str(converter), str(project_copy), *(["-DBUILD_NATIVE=OFF"] if cpp else [])]
+    preview = subprocess.check_output([*command, "--print-manifest"])
+    subprocess.run([*command, "--stage-dir", str(stage)], check=True)
+    manifest = (stage / "Package.swift").read_text()
+    assert manifest.encode() == preview and 'path: "."' not in manifest, manifest
+    leaf, directory = ("Pugi", "pugi") if cpp else ("XXHash", "vendor/xxhash")
+    for name, folder in (("Mid", "mid"), ("Decoder", "decoder"), (leaf, directory)):
+        assert (stage / folder / "SwiftPMHeaders" / name / "module.modulemap").read_text() == (
+            f"module {name}_cmake2spm_impl {{}}\n")
+        assert (stage / "SwiftPMPrivateProducts" / name / f"shim.{ext}").is_file()
+    assert {p.name for p in (stage / "root/SwiftPMPrivateHeaders").iterdir()} == {"Mid"}
+    assert manifest.count(f'sources: ["src/{"pugixml.cpp" if cpp else "xxhash.c"}"]') == 1, manifest
+    for folder in ("root", "mid", "decoder", directory):
+        shutil.rmtree(stage / folder / "include")
+    (stage / "CMakeLists.txt").unlink()
+    consumer = work / ("private-only-" + label + "-consumer")
+    swift_settings = ", swiftSettings: [.interoperabilityMode(.Cxx)]" if cpp else ""
+    standard = ", cxxLanguageStandard: .cxx20" if cpp else ""
+    native = "CppSmoke" if cpp else "CSmoke"
+    consumer.mkdir()
+    (consumer / "Package.swift").write_text(f"""// swift-tools-version: 5.9
+import PackageDescription
+let package = Package(name: "PrivateSmoke",
+    dependencies: [.package(path: "../{stage.name}")],
+    targets: [
+        .executableTarget(name: "SwiftSmoke", dependencies: [.product(name: "Root", package: "{stage.name}")]{swift_settings}),
+        .executableTarget(name: "{native}", dependencies: [.product(name: "Root", package: "{stage.name}")])
+    ]{standard}
+)
+""")
+    root_call = "root_answer() == 42" if cpp else "root_checksum() == 0x02CC5D05"
+    private_call = "decode_offset" if cpp else "decoder_checksum"
+    swift = f"import Root\nprecondition({root_call})\n#if CHECK_PRIVATE\n_ = {private_call}()\n#endif\n"
+    indicators = [f"mid/Mid.{header}", f"decoder/Decoder.{header}", "pugixml.hpp" if cpp else "xxhash.h"]
+    native_code = f"#include <root/Root.{header}>\n" + ''.join(
+        f"#if __has_include(<{h}>)\n#error PRIVATE header escaped\n#endif\n" for h in indicators)
+    native_code += f"int main() {{ return {root_call} ? 0 : 1; }}\n"
+    for name, body in (("SwiftSmoke/main.swift", swift), (f"{native}/main.{ext}", native_code)):
+        dest = consumer / "Sources" / name
+        dest.parent.mkdir(parents=True)
+        dest.write_text(body)
+    for config in ("debug", "release"):
+        for executable in ("SwiftSmoke", native):
+            subprocess.run(["swift", "run", "--package-path", str(consumer), "-c", config, executable],
+                           env=env, check=True)
+    rejected = subprocess.run(
+        ["swift", "build", "--package-path", str(consumer), "--target", "SwiftSmoke",
+         "-Xswiftc", "-DCHECK_PRIVATE"], env=env, capture_output=True, text=True)
+    assert rejected.returncode != 0 and f"cannot find '{private_call}' in scope" in rejected.stdout + rejected.stderr
+    print(f"PASS: {label} PRIVATE-only source graph automatically scopes transitive implementation headers", flush=True)
+
+
 def verify_nested_private_xxhash_products(work, upstream, converter, swift_env):
     """Convert an actual C source graph with a PRIVATE intermediate independently selected."""
     project = work / "nested-private-xxhash-source"
@@ -1230,6 +1297,7 @@ def verify_nested_private_xxhash_products(work, upstream, converter, swift_env):
                                          "-Xswiftc", "-DCHECK_PRIVATE_HASH"], env=env, text=True, capture_output=True)
                 assert result.returncode != 0 and "cannot find 'XXH32' in scope" in result.stderr + result.stdout, result.stderr
         print(f"PASS: nested PRIVATE xxHash C products are independently selectable in the {variant} generated package", flush=True)
+    verify_private_only_oss_graph(work, project, converter, env, False)
 
 
 def verify_scoped_private_pugixml(work, upstream, converter, swift_env):
@@ -2030,6 +2098,7 @@ let package = Package(name: "XmlSmoke",
         (package / "CMakeLists.txt").unlink()
         verify_nested_private_products_clients(work, package, graph, products, variant, "generated", env)
         print(f"PASS: nested PRIVATE pugixml source products are independently selectable in the {variant} generated package", flush=True)
+    verify_private_only_oss_graph(work, project, converter, env, True)
     # Reuse the pinned real parser in a fully PUBLIC source graph. The
     # consumer selects only Root, but must be able to call the transitive
     # C++ API through its public headers without the original include roots.

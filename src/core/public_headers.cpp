@@ -50,12 +50,12 @@ bool has_proven_public_link_in_static_source_graph(const std::set<std::string> &
     return public_edge;
 }
 
-bool can_infer_narrow_public_layout(const std::set<std::string> &roots,
+ScopedSourceLayout infer_scoped_source_layout(const std::set<std::string> &roots,
     const fs::path &root, const fs::path &build_root,
     const std::function<std::optional<Json>(const std::string &)> &read_target,
     fs::path (*portable_key)(const fs::path &)) {
-    // Only change the default for a proven graph with PUBLIC links. All
-    // other graphs keep their existing layout; no conversion attempt or write
+    // Only change the default for a proven graph with at least one source link.
+    // Other graphs keep their existing layout; no conversion attempt or write
     // occurs in this selection step.
     std::map<std::string, Json> replies;
     std::map<std::string, Target> targets;
@@ -66,7 +66,6 @@ bool can_infer_narrow_public_layout(const std::set<std::string> &roots,
     std::set<fs::path> directories, header_paths, module_names, sources;
     Strings pending(roots.begin(), roots.end());
     try {
-        if (!has_proven_public_link_in_static_source_graph(roots, read_target)) return false;
         const auto directory_available = [&](const fs::path &parent, const fs::path &name) {
             return std::none_of(fs::directory_iterator(parent), fs::directory_iterator(), [&](const auto &entry) {
                 return portable_key(entry.path().filename()) == portable_key(name);
@@ -74,7 +73,7 @@ bool can_infer_narrow_public_layout(const std::set<std::string> &roots,
         };
         if (!directory_available(root, "SwiftPMPrivateProducts") ||
             !directory_available(root, "SwiftPMHeaders") ||
-            !directory_available(root, "SwiftPMPrivateHeaders")) return false;
+            !directory_available(root, "SwiftPMPrivateHeaders")) return ScopedSourceLayout::none;
         while (!pending.empty()) {
             const auto id = std::move(pending.back());
             pending.pop_back();
@@ -82,21 +81,21 @@ bool can_infer_narrow_public_layout(const std::set<std::string> &roots,
             const auto info = read_target(id);
             if (!info || info->value("type", "") != "STATIC_LIBRARY" || info->value("imported", false) ||
                 populated(*info, "objectDependencies") || populated(*info, "archive") ||
-                populated(*info, "orderDependencies")) return false;
+                populated(*info, "orderDependencies")) return ScopedSourceLayout::none;
             replies.emplace(id, *info);
             auto &target = targets[id];
             target.name = info->at("name").get<std::string>();
             if (!std::regex_match(target.name, std::regex("[A-Za-z_][A-Za-z0-9_]*")) ||
-                !module_names.insert(portable_key(target.name)).second) return false;
+                !module_names.insert(portable_key(target.name)).second) return ScopedSourceLayout::none;
             const auto groups = info->value("compileGroups", Json::array());
-            if (groups.size() != 1) return false;
+            if (groups.size() != 1) return ScopedSourceLayout::none;
             const auto &group = groups.at(0);
             const auto language = group.value("language", "");
-            if (language != "C" && language != "CXX") return false;
+            if (language != "C" && language != "CXX") return ScopedSourceLayout::none;
             target.cxx = language == "CXX";
             const auto standard = group.value("languageStandard", Json::object()).value("standard", "");
             if (populated(group, "defines") || populated(group, "precompileHeaders") ||
-                populated(group, "sysroot")) return false;
+                populated(group, "sysroot")) return ScopedSourceLayout::none;
             Strings flags;
             for (const auto &fragment : group.value("compileCommandFragments", Json::array())) {
                 const auto tokens = split_flags(fragment.at("fragment").get<std::string>());
@@ -105,7 +104,7 @@ bool can_infer_narrow_public_layout(const std::set<std::string> &roots,
             strip_native_arch(flags);
             validate_compile_standard(target.cxx, standard, target.name);
             const auto dialect = consume_compile_standard(flags, target.cxx, standard, target.name);
-            if (!flags.empty() || (target.cxx && dialect != "cxx17" && dialect != "cxx20")) return false;
+            if (!flags.empty() || (target.cxx && dialect != "cxx17" && dialect != "cxx20")) return ScopedSourceLayout::none;
             dialects.emplace(target.cxx, dialect);
             target.headers = read_public_include(*info, root, build_root);
             headers.emplace(id, target.headers);
@@ -113,46 +112,46 @@ bool can_infer_narrow_public_layout(const std::set<std::string> &roots,
             for (const auto &entry : fs::recursive_directory_iterator(target.headers)) {
                 const auto relative = entry.path().lexically_relative(target.headers);
                 if (entry.is_symlink() || (!entry.is_directory() && !entry.is_regular_file()) ||
-                    !std::regex_match(relative.generic_string(), std::regex("[A-Za-z0-9_./+-]+"))) return false;
+                    !std::regex_match(relative.generic_string(), std::regex("[A-Za-z0-9_./+-]+"))) return ScopedSourceLayout::none;
                 if (entry.is_directory()) continue;
                 if (!header_extension(entry.path()) ||
                     portable_key(relative) == "_cmake2spm_umbrella.h" ||
-                    !header_paths.insert(portable_key(relative)).second) return false;
+                    !header_paths.insert(portable_key(relative)).second) return ScopedSourceLayout::none;
                 ++header_count;
             }
-            if (!header_count) return false;
+            if (!header_count) return ScopedSourceLayout::none;
             std::vector<fs::path> inputs{target.headers.lexically_relative(root)};
             const auto &source_entries = info->at("sources");
             for (const auto &entry : source_entries) {
-                if (entry.value("isGenerated", false) || entry.value("compileGroupIndex", -1) != 0) return false;
+                if (entry.value("isGenerated", false) || entry.value("compileGroupIndex", -1) != 0) return ScopedSourceLayout::none;
                 const auto path = (root / entry.at("path").get<std::string>()).lexically_normal();
                 if (path != fs::canonical(path) || !within(root, path) || !fs::is_regular_file(path) ||
-                    !sources.insert(portable_key(path)).second) return false;
+                    !sources.insert(portable_key(path)).second) return ScopedSourceLayout::none;
                 const auto ext = path.extension();
-                if (target.cxx ? (ext != ".cpp" && ext != ".cc" && ext != ".cxx") : ext != ".c") return false;
+                if (target.cxx ? (ext != ".cpp" && ext != ".cc" && ext != ".cxx") : ext != ".c") return ScopedSourceLayout::none;
                 inputs.push_back(path.parent_path().lexically_relative(root));
                 target.source_inputs.push_back(path.lexically_relative(root));
             }
-            if (target.source_inputs.empty()) return false;
+            if (target.source_inputs.empty()) return ScopedSourceLayout::none;
             const auto directory = common_target_directory(inputs);
-            if (!directory) return false;
+            if (!directory) return ScopedSourceLayout::none;
             const auto key = portable_key(*directory);
             if (std::any_of(directories.begin(), directories.end(), [&](const auto &other) {
                     return within(other, key) || within(key, other);
                 }) || !directory_available(root / *directory, "SwiftPMHeaders") ||
-                !directory_available(root / *directory, "SwiftPMPrivateHeaders")) return false;
+                !directory_available(root / *directory, "SwiftPMPrivateHeaders")) return ScopedSourceLayout::none;
             directories.insert(key);
             auto &edges = direct[id];
             for (const auto &link : info->value("linkLibraries", Json::array())) {
-                if (!is_direct_link(*info, link)) return false;
+                if (!is_direct_link(*info, link)) return ScopedSourceLayout::none;
                 if (link.contains("fragment")) {
                     if (!target.cxx || link.contains("id") || link.at("fragment") != "m" ||
-                        !target.libraries.empty()) return false;
+                        !target.libraries.empty()) return ScopedSourceLayout::none;
                     target.libraries.push_back(".linkedLibrary(\"m\")");
                     continue;
                 }
                 const auto dependency = link.at("id").get<std::string>();
-                if (!edges.insert(dependency).second) return false;
+                if (!edges.insert(dependency).second) return ScopedSourceLayout::none;
                 const auto site = link.at("backtrace").get<std::size_t>();
                 const auto edge_at = [&](const char *key) {
                     const auto candidates = info->value(key, Json::array());
@@ -162,13 +161,13 @@ bool can_infer_narrow_public_layout(const std::set<std::string> &roots,
                                edge.at("backtrace") == link.at("backtrace");
                     }) == 1;
                 };
-                if (!edge_at("compileDependencies") || !edge_at("interfaceLinkLibraries")) return false;
+                if (!edge_at("compileDependencies") || !edge_at("interfaceLinkLibraries")) return ScopedSourceLayout::none;
                 if (is_proven_public_source_link(*info, link)) public_links.emplace(std::make_pair(id, dependency), site);
                 else {
                     const auto public_compile = info->value("interfaceCompileDependencies", Json::array());
                     if (std::any_of(public_compile.begin(), public_compile.end(), [&](const auto &edge) {
                             return edge.value("id", "") == dependency;
-                        })) return false;
+                        })) return ScopedSourceLayout::none;
                     private_links.emplace(std::make_pair(id, dependency), site);
                 }
                 target.dependencies.push_back(dependency);
@@ -179,16 +178,19 @@ bool can_infer_narrow_public_layout(const std::set<std::string> &roots,
                 if (roots.count(id) && include == target.headers) continue;
                 const auto relative = include.lexically_relative(root);
                 const auto setting = ".headerSearchPath(" + swift(relative.generic_string()) + ")";
-                if (!target.include_settings.emplace(setting, relative).second) return false;
+                if (!target.include_settings.emplace(setting, relative).second) return ScopedSourceLayout::none;
                 target.settings.push_back(setting);
             }
         }
-        if (dialects.size() != 1 || public_links.empty()) return false;
+        if (dialects.size() != 1 || (public_links.empty() && private_links.empty()))
+            return ScopedSourceLayout::none;
+        if (!public_links.empty() && !has_proven_public_link_in_static_source_graph(roots, read_target))
+            return ScopedSourceLayout::none;
         const auto selected_private = selected_private_source_products(direct, public_links, private_links, roots);
         auto public_roots = roots;
         for (const auto &id : selected_private) {
             public_roots.erase(id);
-            if (module_names.count(portable_key(targets.at(id).name + "_cmake2spm_impl"))) return false;
+            if (module_names.count(portable_key(targets.at(id).name + "_cmake2spm_impl"))) return ScopedSourceLayout::none;
         }
         const auto scoped = plan_scoped_private_header_nodes_for_roots(direct, public_links, private_links, public_roots);
         for (const auto &[id, info] : replies) {
@@ -202,15 +204,16 @@ bool can_infer_narrow_public_layout(const std::set<std::string> &roots,
                 if (reachable.insert(next).second)
                     work.insert(work.end(), direct.at(next).begin(), direct.at(next).end());
             }
-            if (declared != reachable) return false;
+            if (declared != reachable) return ScopedSourceLayout::none;
         }
         const auto &[cxx, dialect] = *dialects.begin();
         validate_narrow_public_header_graph_for_roots(targets, direct, public_links, headers, public_roots,
             cxx ? dialect.substr(3) : std::string{}, root,
             [&](const std::string &id) { return replies.at(id); }, portable_key, scoped, selected_private);
-        return true;
+        return public_links.empty() ? ScopedSourceLayout::private_dependencies
+                                    : ScopedSourceLayout::public_dependencies;
     } catch (const std::exception &) {
-        return false;
+        return ScopedSourceLayout::none;
     }
 }
 

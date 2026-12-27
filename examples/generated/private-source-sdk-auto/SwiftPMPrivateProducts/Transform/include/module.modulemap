@@ -1,0 +1,5 @@
+module Transform {
+  textual header "transform/Transform.h"
+  header "_cmake2spm_umbrella.h"
+  export *
+}

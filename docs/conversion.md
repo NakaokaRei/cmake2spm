@@ -51,12 +51,12 @@ targets in this layout or specify conflicting C/C++ dialects at the package
 level. Select a subset when the CMake project builds several variants from
 the same source files.
 
-For eligible staged multiple-product graphs with proven PUBLIC local static source
-links (and optionally compatible PRIVATE links), the converter selects the narrow target paths and scoped
+For eligible staged multiple-product graphs with proven PUBLIC or PRIVATE local static
+source links, the converter selects the narrow target paths and scoped
 public/private header layout automatically. Other graphs retain their existing
 layout. To explicitly request the narrow layout, use `--narrow-target-path`
 with inferred public header directories; `--export-dependency-headers` remains
-supported. In-place conversion does not infer the narrow layout. See
+supported. In-place conversion does not infer the narrow layout. For a graph connected only by PRIVATE links, the default staged or preview conversion scopes implementation headers and creates separate products only when selected. The explicit narrow and PUBLIC-export options retain their previous behavior. See
 [the supported PUBLIC dependency graphs](headers.md#narrow-target-paths-with-public-static-dependencies)
 for the additional constraints. A dependency reached through verified PUBLIC
 links may also be selected as its own product; it appears once in `targets`.
