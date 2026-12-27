@@ -33,6 +33,8 @@ CASES = {
     "multiple-fetchcontent-cpp20": ("10-multiple-fetchcontent-cpp/SDK", None, None),
     "automatic-fetchcontent": ("11-automatic-fetchcontent/SDK", None, None),
     "configured-fetchcontent": ("12-configured-fetchcontent/SDK", None, None),
+    "fetchcontent-source-subdir": ("13-fetchcontent-source-subdir/SDK", None, None),
+    "nested-fetchcontent-source-subdir": ("14-nested-fetchcontent-source-subdir/SDK", None, None),
 }
 
 PRIVATE_SOURCE_CASES = {"private-source-sdk-auto", "private-source-sdk-single"}
@@ -64,6 +66,10 @@ def verify(case, work, converter, manifest_only):
     elif case in PRIVATE_SOURCE_CASES:
         targets = ["SDK"] if case.endswith("-single") else []
         args = [converter, source, *targets, "--stage-dir", staged]
+    elif case == "nested-fetchcontent-source-subdir":
+        args = [converter, source, "--stage-dir", staged, "--fetchcontent-source", "tiny_vendor=vendor/tiny"]
+    elif case == "fetchcontent-source-subdir":
+        args = [converter, source, "--stage-dir", staged, "-DCMAKE_BUILD_TYPE=SwiftPM"]
     elif case == "configured-fetchcontent":
         args = [converter, source, "--stage-dir", staged, "-DCMAKE_POLICY_VERSION_MINIMUM=3.5",
                 "-DCMAKE_BUILD_TYPE=SwiftPM", "--omit-flag=-fvisibility=hidden", "--omit-flag=-fPIC"]
@@ -101,7 +107,9 @@ def verify(case, work, converter, manifest_only):
     if case == "mixed-sdk-private-cpp":
         args += ["--private-interfaces", "-DEXAMPLE_SDK_PRIVATE_CPP=ON"]
     run(*args)
-    if case in {"multiple-fetchcontent", "multiple-fetchcontent-cpp20", "automatic-fetchcontent", "configured-fetchcontent"}:
+    if case in {"multiple-fetchcontent", "multiple-fetchcontent-cpp20", "automatic-fetchcontent",
+                "configured-fetchcontent", "fetchcontent-source-subdir",
+                "nested-fetchcontent-source-subdir"}:
         acquired_files = {file.relative_to(staged): file.read_bytes()
                           for file in staged.rglob("*") if file.is_file()}
     if case in MULTI_PRODUCT_CASES or case == "public-source-sdk":
@@ -364,6 +372,53 @@ def verify(case, work, converter, manifest_only):
         if offline_files != acquired_files:
             raise RuntimeError("Configured normal acquisition and explicit local replay differ")
         print("PASS: configured-fetchcontent automatic preview and explicit two-source replay agree", flush=True)
+    if case == "fetchcontent-source-subdir":
+        graph = {node["name"]: [d["byName"][0] for d in node["dependencies"]]
+                 for node in manifest["targets"]}
+        if graph != {"HashSDK": ["xxhash"], "xxhash": []}:
+            raise RuntimeError(f"Unexpected source-subdirectory target graph: {graph}")
+        if {p["name"]: p["targets"] for p in manifest["products"]} != {"HashSDK": ["HashSDK"]}:
+            raise RuntimeError("xxHash must remain an internal compilation target")
+        if (staged / "SwiftPMHeaders/xxhash/module.modulemap").read_text() != "module xxhash {}\n":
+            raise RuntimeError("PRIVATE xxHash headers are exposed")
+        contents = (staged / "Package.swift").read_text()
+        preview_args = [x for x in args if x not in ("--stage-dir", staged)]
+        if run(*preview_args, "--print-manifest", stdout=subprocess.PIPE).stdout != contents:
+            raise RuntimeError("Source-subdirectory automatic preview differs")
+        explicit = work / "explicit"
+        run(converter, source, "--auto-fetchcontent", "--stage-dir", explicit, *args[4:])
+        offline_input = work / "offline-input"
+        shutil.copytree(source, offline_input)
+        shutil.copytree(staged / "SwiftPMFetchContent/hash_vendor",
+                        offline_input / "SwiftPMFetchContent/hash_vendor")
+        offline = work / "offline"
+        run(converter, offline_input, "--fetchcontent-source", "hash_vendor=SwiftPMFetchContent/hash_vendor",
+            "--stage-dir", offline, *args[4:])
+        for variant in (explicit, offline):
+            if {file.relative_to(variant): file.read_bytes() for file in variant.rglob("*") if file.is_file()} != acquired_files:
+                raise RuntimeError("Source-subdirectory staged trees differ")
+        if (source / "SwiftPMFetchContent").exists() or (source / "Package.swift").exists():
+            raise RuntimeError("Source-subdirectory conversion modified original source")
+        print("PASS: fetchcontent-source-subdir automatic preview and explicit acquisition/local replay agree", flush=True)
+    if case == "nested-fetchcontent-source-subdir":
+        graph = {node["name"]: [d["byName"][0] for d in node["dependencies"]]
+                 for node in manifest["targets"]}
+        if graph != {"NestedSDK": ["TinyValue"], "TinyValue": []}:
+            raise RuntimeError(f"Unexpected nested source-subdirectory graph: {graph}")
+        if {p["name"]: p["targets"] for p in manifest["products"]} != {"NestedSDK": ["NestedSDK"]}:
+            raise RuntimeError("TinyValue must remain internal")
+        if (staged / "SwiftPMHeaders/TinyValue/module.modulemap").read_text() != "module TinyValue {}\n":
+            raise RuntimeError("PRIVATE TinyValue API is exposed")
+        default = work / "default"
+        run(converter, source, "--stage-dir", default)
+        default_files = {file.relative_to(default): file.read_bytes()
+                         for file in default.rglob("*") if file.is_file()}
+        if default_files != acquired_files:
+            raise RuntimeError("Nested local default and explicit source output differ")
+        preview_args = [x for x in args if x not in ("--stage-dir", staged)]
+        if run(*preview_args, "--print-manifest", stdout=subprocess.PIPE).stdout != (staged / "Package.swift").read_text():
+            raise RuntimeError("Nested local source-subdirectory preview differs")
+        print("PASS: nested-fetchcontent-source-subdir default and explicit local staging agree", flush=True)
     if manifest_only:
         print(f"PASS: {case} generated a readable SwiftPM manifest at {staged / 'Package.swift'}")
         return
@@ -387,6 +442,71 @@ def verify(case, work, converter, manifest_only):
     (blocker / "cmake").write_text("#!/bin/sh\nexit 99\n")
     (blocker / "cmake").chmod(0o755)
     env = {**os.environ, "PATH": str(blocker) + os.pathsep + os.environ["PATH"]}
+    if case == "nested-fetchcontent-source-subdir":
+        for mode in ("staged", "default"):
+            tree = work / mode
+            if mode == "default":
+                (tree / "CMakeLists.txt").unlink()
+            (tree / "vendor/tiny/cmake/CMakeLists.txt").unlink()
+            (tree / "vendor/tiny/cmake/lib/CMakeLists.txt").unlink()
+            consumer = work / (mode + "-consumer")
+            shutil.copytree(EXAMPLES / "14-nested-fetchcontent-source-subdir" / "Consumer", consumer)
+            package = consumer / "Package.swift"
+            package.write_text(package.read_text().replace('"../staged"', f'"../{mode}"')
+                               .replace('package: "staged"', f'package: "{mode}"'))
+            for config in ("debug", "release"):
+                for executable in ("SwiftConsumer", "CConsumer"):
+                    run("swift", "run", "--package-path", consumer, "-c", config, executable, env=env)
+            rejected = subprocess.run(
+                ["swift", "build", "--package-path", consumer, "--target", "SwiftConsumer",
+                 "-Xswiftc", "-DCHECK_PRIVATE_API"], env=env, text=True, capture_output=True, timeout=180)
+            if rejected.returncode == 0 or "cannot find 'tiny_value' in scope" not in rejected.stdout + rejected.stderr:
+                raise RuntimeError(f"Unexpected private TinyValue API: {rejected.stderr}")
+        invalid = work / "custom-binary-dir"
+        shutil.copytree(source, invalid)
+        (invalid / "vendor/tiny/cmake/CMakeLists.txt").write_text("add_subdirectory(lib unrelated)\n")
+        output = work / "rejected-custom-dir"
+        rejected = subprocess.run([converter, invalid, "--stage-dir", output,
+                                   "--fetchcontent-source", "tiny_vendor=vendor/tiny"],
+                                  capture_output=True, text=True, timeout=60)
+        if (rejected.returncode == 0 or "expected build directory" not in rejected.stderr or output.exists()):
+            raise RuntimeError(f"Custom nested build directory was accepted: {rejected.stderr}")
+        print("PASS: nested-fetchcontent-source-subdir rejects non-corresponding binary directory", flush=True)
+        print("PASS: nested-fetchcontent-source-subdir generated, built and ran independent consumers in Debug and Release without CMake")
+        return
+    if case == "fetchcontent-source-subdir":
+        for mode in ("staged", "offline"):
+            tree = work / mode
+            if mode == "offline":
+                (tree / "CMakeLists.txt").unlink()
+            (tree / "SwiftPMFetchContent/hash_vendor/cmake_unofficial/CMakeLists.txt").unlink()
+            consumer = work / (mode + "-consumer")
+            shutil.copytree(EXAMPLES / "13-fetchcontent-source-subdir" / "Consumer", consumer)
+            package = consumer / "Package.swift"
+            package.write_text(package.read_text().replace('"../staged"', f'"../{mode}"')
+                               .replace('package: "staged"', f'package: "{mode}"'))
+            for config in ("debug", "release"):
+                for executable in ("SwiftConsumer", "CConsumer"):
+                    run("swift", "run", "--package-path", consumer, "-c", config, executable, env=env)
+            rejected = subprocess.run(
+                ["swift", "build", "--package-path", consumer, "--target", "SwiftConsumer",
+                 "-Xswiftc", "-DCHECK_PRIVATE_API"], env=env, text=True, capture_output=True, timeout=180)
+            if rejected.returncode == 0 or "cannot find 'XXH32' in scope" not in rejected.stdout + rejected.stderr:
+                raise RuntimeError(f"Unexpected private xxHash API: {rejected.stderr}")
+        for name, subdir in (("parent", "../cmake_unofficial"), ("absolute", "/tmp")):
+            invalid = work / f"invalid-subdir-{name}"
+            shutil.copytree(source, invalid)
+            cmake = invalid / "CMakeLists.txt"
+            cmake.write_text(cmake.read_text().replace("SOURCE_SUBDIR cmake_unofficial", "SOURCE_SUBDIR " + subdir))
+            output = work / f"rejected-subdir-{name}"
+            rejected = subprocess.run([converter, invalid, "--auto-fetchcontent", "--stage-dir", output, *args[4:]],
+                                      capture_output=True, text=True, timeout=180)
+            if (rejected.returncode == 0 or "canonical relative SOURCE_SUBDIR" not in " ".join(rejected.stderr.split())
+                    or output.exists() or "[download" in rejected.stdout + rejected.stderr):
+                raise RuntimeError(f"Unsafe SOURCE_SUBDIR was not rejected before acquisition: {rejected.stderr}")
+        print("PASS: fetchcontent-source-subdir rejects parent and absolute source subdirectories", flush=True)
+        print("PASS: fetchcontent-source-subdir generated, built and ran independent consumers in Debug and Release without CMake")
+        return
     if case == "configured-fetchcontent":
         for mode in ("staged", "offline"):
             tree = work / mode
@@ -624,6 +744,12 @@ def snapshot_files(case, work):
     files = {"Package.swift": staged / "Package.swift"}
     if case == "runtime-data":
         files["Resources.swift"] = staged / "SwiftPMResources" / "Resources.swift"
+    if case == "nested-fetchcontent-source-subdir":
+        relative = "SwiftPMHeaders/TinyValue/module.modulemap"
+        files[relative] = staged / relative
+    if case == "fetchcontent-source-subdir":
+        relative = "SwiftPMHeaders/xxhash/module.modulemap"
+        files[relative] = staged / relative
     if case == "configured-fetchcontent":
         for name in ("cjson", "pugixml_static"):
             relative = f"SwiftPMHeaders/{name}/module.modulemap"

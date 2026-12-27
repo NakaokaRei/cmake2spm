@@ -114,9 +114,14 @@ const Target &TargetGraphAnalyzer::analyze(const std::string &id, bool object_ed
         const auto target_build = fs::weakly_canonical(build_root / paths.at("build").get<std::string>());
         for (const auto &snapshot : fetched) {
             if (!within(snapshot.source, target_source) && !within(snapshot.build, target_build)) continue;
-            if (snapshot.binary_only || origin || target_source != snapshot.source ||
-                target_build != snapshot.build || id == selected_id)
+            const auto entry_source = resolved_fetch_cmake_source(snapshot.source, snapshot.build,
+                                                                  target_source, target_build);
+            const auto expected_source = snapshot.cmake_source.empty() ? snapshot.source : snapshot.cmake_source;
+            if (snapshot.binary_only || origin || !entry_source ||
+                (!snapshot.infer_source_subdir && *entry_source != expected_source) || id == selected_id)
                 fail("FetchContent target does not match the staged source and expected build directory.");
+            if (!o.fetch_generated_headers.empty() && target_build != snapshot.build)
+                fail("Generated FetchContent headers require the root dependency build directory.");
             const auto [entry, inserted] = fetched_ids.emplace(snapshot.source, id);
             if (!inserted && entry->second != id)
                 fail("FetchContent staging supports exactly one linked target per declared source.");

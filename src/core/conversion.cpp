@@ -225,9 +225,10 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
     for (const auto &[key, mapping] : binaries)
         if (key.rfind("file:", 0) == 0)
             explicit_archives.push_back(root / fs::path(key.substr(5)));
-    const auto fetch_specs = o.auto_fetchcontent ? acquire_fetchcontent(root, cmake_root, defines, explicit_archives)
+    FetchSubdirs acquired_subdirs;
+    const auto fetch_specs = o.auto_fetchcontent ? acquire_fetchcontent(root, cmake_root, defines, explicit_archives, acquired_subdirs)
         : o.fetchcontent_sources;
-    auto fetched = prepare_fetchcontent(fetch_specs, root, build_root, defines, explicit_archives);
+    auto fetched = prepare_fetchcontent(fetch_specs, root, build_root, defines, explicit_archives, acquired_subdirs);
     std::set<fs::path> used_payloads;
     const auto validate_fetched_exclusions = [&] {
         for (const auto &snapshot : fetched) {

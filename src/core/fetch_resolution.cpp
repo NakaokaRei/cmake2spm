@@ -265,7 +265,7 @@ std::map<std::string, std::string> native_toolchain_metadata(const fs::path &bui
 
 FetchRoots discover_resolved_fetch_sources(const Json &configuration, const fs::path &reply,
                                            const fs::path &source, const fs::path &build,
-                                           const std::set<std::string> &products) {
+                                           const std::set<std::string> &products, FetchSubdirs *subdirs) {
     canonical_directory(source);
     canonical_directory(build);
     const auto targets = read_targets(configuration, reply);
@@ -278,15 +278,23 @@ FetchRoots discover_resolved_fetch_sources(const Json &configuration, const fs::
         const auto sp = canonical_directory(source / paths.at("source").get<std::string>());
         const auto bp = canonical_directory(build / paths.at("build").get<std::string>());
         if (within(base, sp) || within(base, bp)) {
-            const auto spelling = sp.filename().string();
+            const auto relative = sp.lexically_relative(base);
             std::smatch match;
-            if (roots.count(id) || sp.parent_path() != base ||
-                !std::regex_match(spelling, match, std::regex("([a-z][a-z0-9_]*)-src")) ||
-                bp != base / (match[1].str() + "-build") ||
-                !fs::is_regular_file(fs::symlink_status(sp / "CMakeLists.txt")))
+            const auto spelling = relative.empty() ? std::string{} : relative.begin()->string();
+            if (roots.count(id) || !within(base,sp) || relative.empty() ||
+                !std::regex_match(spelling, match, std::regex("([a-z][a-z0-9_]*)-src")))
                 fail("Unsupported fetched target source or build location.");
             const auto name = match[1].str();
-            if (!result.emplace(name, sp).second)
+            const auto root = base / (name + "-src");
+            const auto entry = resolved_fetch_cmake_source(root, base / (name + "-build"), sp, bp);
+            if (!entry) fail("Unsupported fetched target source or build location.");
+            const auto relative_subdir = *entry == root ? fs::path{} : entry->lexically_relative(root);
+            if (!relative_subdir.empty() &&
+                (!subdirs || !std::regex_match(relative_subdir.generic_string(),
+                   std::regex("([A-Za-z0-9_][A-Za-z0-9_.-]*/)*[A-Za-z0-9_][A-Za-z0-9_.-]*"))))
+                fail("Unsupported fetched target source subdirectory.");
+            if (!result.emplace(name, root).second ||
+                (subdirs && !subdirs->emplace(name, relative_subdir).second))
                 fail("Automatic FetchContent resolution requires one static target per source.");
         } else if (!within(source, sp) || !within(build, bp)) {
             fail("Unowned CMake target in automatic FetchContent resolution.");
@@ -387,6 +395,7 @@ std::vector<FetchContentSource> infer_normal_fetchcontent(const Options &o,
     normal.build = normal_build;
     normal.reply = normal_build / ".cmake/api/v1/reply";
     std::string generator;
+    FetchSubdirs normal_subdirs;
     // An unsupported graph keeps the existing conversion path; do not use
     // a discovery failure to force acquisition or choose another dependency.
     try {
@@ -396,7 +405,7 @@ std::vector<FetchContentSource> infer_normal_fetchcontent(const Options &o,
         for (const auto &id : selection.selected_products)
             normal.products.insert(selection.entries.at(id).at("name").get<std::string>());
         normal.fetched = discover_resolved_fetch_sources(normal.configuration, normal.reply,
-                                                         source, normal_build, normal.products);
+                                                         source, normal_build, normal.products, &normal_subdirs);
     } catch (const std::runtime_error &) {
         return {};
     }
@@ -413,7 +422,10 @@ std::vector<FetchContentSource> infer_normal_fetchcontent(const Options &o,
     fs::create_directory(observed.source);
     fs::create_directory(observed.build);
     copy_checkout(original_source, observed.source, o.stage_excludes);
-    observed.fetched = observe_normal_fetchcontent(observed.source, observed.build, o.defines);
+    FetchSubdirs observed_subdirs;
+    observed.fetched = observe_normal_fetchcontent(observed.source, observed.build, o.defines, observed_subdirs);
+    if (normal_subdirs != observed_subdirs)
+        fail("Observed FetchContent SOURCE_SUBDIR does not match the normal target source location.");
     observed.reply = observed.build / ".cmake/api/v1/reply";
     observed.products = normal.products;
     std::string observed_generator;
@@ -439,7 +451,7 @@ std::vector<FetchContentSource> infer_normal_fetchcontent(const Options &o,
         replay.fetched.emplace(name, staged);
     }
     auto defines = o.defines;
-    auto fetched = prepare_fetchcontent(specs, source, replay_build, defines, {});
+    auto fetched = prepare_fetchcontent(specs, source, replay_build, defines, {}, observed_subdirs);
     configure(source, replay_build, defines, o.print_manifest);
     std::string replay_generator;
     replay.configuration = read_configuration(replay.reply, o.configuration, &replay_generator,

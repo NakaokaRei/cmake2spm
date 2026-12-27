@@ -134,6 +134,6 @@ set_target_properties(cmake2spm_fetch_resolution_tests PROPERTIES
 target_include_directories(cmake2spm_fetch_resolution_tests PRIVATE ../src/core/include)
 target_link_libraries(cmake2spm_fetch_resolution_tests PRIVATE cmake2spm_core nlohmann_json::nlohmann_json)
 foreach(case IN ITEMS matching changed_graph changed_link_site changed_source_tree changed_fetched_tree
-         reject_imported reject_generated reject_build_include reject_symlink reject_same_tree configured_discovery)
+         reject_imported reject_generated reject_build_include reject_symlink reject_same_tree configured_discovery source_subdirectory nested_source_subdirectory)
     add_test(NAME fetch_resolution.${case} COMMAND cmake2spm_fetch_resolution_tests ${case})
 endforeach()

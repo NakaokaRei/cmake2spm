@@ -22,7 +22,7 @@ struct FetchResolution {
 
 FetchRoots discover_resolved_fetch_sources(const Json &configuration, const fs::path &reply,
                                            const fs::path &source, const fs::path &build,
-                                           const std::set<std::string> &products);
+                                           const std::set<std::string> &products, FetchSubdirs *subdirs = nullptr);
 void require_matching_fetch_resolutions(const FetchResolution &normal, const FetchResolution &other);
 bool can_infer_normal_fetchcontent(const Options &options, const fs::path &original_source);
 std::vector<FetchContentSource> infer_normal_fetchcontent(const Options &options,

@@ -165,6 +165,77 @@ void reject_symlink() {
     rejects([&] { f.match(); },"Noncanonical or non-regular");
 }
 
+void source_subdirectory() {
+    Fixture f;
+    for (const auto *value : {&f.normal, &f.replay}) {
+        const auto root = value->fetched.at("vendor");
+        const auto subdir = root / "cmake";
+        fs::create_directory(subdir);
+        fs::rename(root / "CMakeLists.txt", subdir / "CMakeLists.txt");
+        Fixture::mutate(*value, "vendor.json", [&](Json &target) {
+            target["paths"]["source"] = subdir.string();
+            target["backtraceGraph"]["files"][0] = (subdir / "CMakeLists.txt").string();
+            target["compileGroups"][0]["includes"][0]["path"] = (subdir / "..").string();
+        });
+    }
+    FetchSubdirs subdirs;
+    const auto roots = discover_resolved_fetch_sources(f.normal.configuration, f.normal.reply,
+        f.normal.source, f.normal.build, f.normal.products, &subdirs);
+    check(roots == f.normal.fetched && subdirs == FetchSubdirs{{"vendor","cmake"}},
+          "Fetched root and declared CMake subdirectory were not distinguished");
+    f.match();
+    Strings defines;
+    const auto fetched = prepare_fetchcontent({"vendor=SwiftPMFetchContent/vendor"},
+        f.replay.source, f.replay.build, defines, {}, subdirs);
+    check(fetched.size() == 1 && fetched[0].source == f.replay.fetched.at("vendor") &&
+          fetched[0].cmake_source == f.replay.fetched.at("vendor") / "cmake",
+          "Wrong staged source root or CMake source subdirectory");
+    Strings local_defines;
+    const auto local = prepare_fetchcontent({"vendor=SwiftPMFetchContent/vendor"},
+        f.replay.source, f.replay.build, local_defines, {});
+    check(local.size() == 1 && local[0].infer_source_subdir && !local[0].binary_only,
+          "Explicit local source without a root CMakeLists must be checked against its evaluated target");
+    rejects([&] { Strings fresh; prepare_fetchcontent({"vendor=SwiftPMFetchContent/vendor"},
+        f.replay.source, f.replay.build, fresh, {}, {{"vendor","../cmake"}}); },
+        "Invalid FetchContent source subdirectory");
+    rejects([&] { Strings fresh; prepare_fetchcontent({"vendor=SwiftPMFetchContent/vendor"},
+        f.replay.source, f.replay.build, fresh, {}, {{"vendor","/tmp"}}); },
+        "Invalid FetchContent source subdirectory");
+}
+
+void nested_source_subdirectory() {
+    Fixture f;
+    for (const auto *value : {&f.normal, &f.replay}) {
+        const auto root = value->fetched.at("vendor");
+        const auto entry = root / "cmake";
+        const auto target = entry / "lib";
+        const auto build = value->build / "_deps/vendor-build/lib";
+        fs::create_directories(target);
+        fs::create_directories(build);
+        fs::rename(root / "CMakeLists.txt", entry / "CMakeLists.txt");
+        create_file(target / "CMakeLists.txt", "# nested target");
+        Fixture::mutate(*value, "vendor.json", [&](Json &object) {
+            object["paths"]["source"] = target.string();
+            object["paths"]["build"] = build.string();
+            object["backtraceGraph"]["files"][0] = (target / "CMakeLists.txt").string();
+        });
+    }
+    FetchSubdirs subdirs;
+    const auto roots = discover_resolved_fetch_sources(f.normal.configuration, f.normal.reply,
+        f.normal.source, f.normal.build, f.normal.products, &subdirs);
+    check(roots == f.normal.fetched && subdirs == FetchSubdirs{{"vendor","cmake"}},
+          "Nested target did not recover the CMake entry directory");
+    f.match();
+    const auto bad = f.normal.build / "_deps/vendor-build/custom";
+    fs::create_directory(bad);
+    Fixture::mutate(f.normal, "vendor.json", [&](Json &target) {
+        target["paths"]["build"] = bad.string();
+    });
+    rejects([&] { FetchSubdirs invalid; discover_resolved_fetch_sources(f.normal.configuration,
+        f.normal.reply,f.normal.source,f.normal.build,f.normal.products,&invalid); },
+        "Unsupported fetched target source or build location");
+}
+
 void configured_discovery() {
     Options options;
     options.multiple_products = true;
@@ -204,6 +275,8 @@ int main(int argc, char **argv) {
         else if (name == "reject_symlink") reject_symlink();
         else if (name == "reject_same_tree") reject_same_tree();
         else if (name == "configured_discovery") configured_discovery();
+        else if (name == "source_subdirectory") source_subdirectory();
+        else if (name == "nested_source_subdirectory") nested_source_subdirectory();
         else return 2;
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';
