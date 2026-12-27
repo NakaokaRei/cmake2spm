@@ -27,8 +27,11 @@ CASES = {
     "multi-product-cpp-nested20": ("06-multi-product-cpp/SDK", None, None),
     "multi-product-cpp-math17": ("06-multi-product-cpp/SDK", None, None),
     "public-source-sdk": ("07-public-source-sdk/SDK", None, None),
+    "private-source-sdk-auto": ("08-private-source-sdk/SDK", None, None),
+    "private-source-sdk-single": ("08-private-source-sdk/SDK", None, None),
 }
 
+PRIVATE_SOURCE_CASES = {"private-source-sdk-auto", "private-source-sdk-single"}
 MIXED_CASES = {"mixed-sdk", "mixed-sdk-private-cpp"}
 LINUX_MATH_CASES = {"multi-product-cpp-math17"}
 NESTED_CPP_CASES = {"multi-product-cpp-nested20"}
@@ -54,6 +57,9 @@ def verify(case, work, converter, manifest_only):
             args.append("-DEXAMPLE_CPP_NATIVE_MATH=ON")
         if case in NESTED_CPP_CASES:
             args.append("-DEXAMPLE_CPP_NESTED_PRIVATE=ON")
+    elif case in PRIVATE_SOURCE_CASES:
+        targets = ["SDK"] if case.endswith("-single") else []
+        args = [converter, source, *targets, "--stage-dir", staged]
     else:
         args = [converter, source, target, "--headers", "include", "--stage-dir", staged]
     if case == "runtime-data":
@@ -96,6 +102,11 @@ def verify(case, work, converter, manifest_only):
             shutil.rmtree(alternate)
         print(f"PASS: {case} inferred PUBLIC header staging matches explicit staging", flush=True)
         print(f"PASS: {case} default staged layout matches explicit layout", flush=True)
+    if case in PRIVATE_SOURCE_CASES:
+        preview = run(converter, source, *targets, "--print-manifest", stdout=subprocess.PIPE)
+        if preview.stdout != (staged / "Package.swift").read_text():
+            raise RuntimeError("PRIVATE source SDK preview differs from staged manifest")
+        print(f"PASS: {case} default scoped layout matches preview", flush=True)
     manifest = json.loads(run("swift", "package", "--package-path", staged, "dump-package",
                               stdout=subprocess.PIPE).stdout)
     if case in MIXED_CASES:
@@ -173,6 +184,25 @@ def verify(case, work, converter, manifest_only):
             raise RuntimeError("Unexpected PUBLIC source SDK products")
         if any(node["path"] == "." for node in manifest["targets"]):
             raise RuntimeError("Expected narrow target paths for the PUBLIC source SDK")
+    if case in PRIVATE_SOURCE_CASES:
+        auto = case.endswith("-auto")
+        impl = lambda name: name + "_cmake2spm_impl" if auto else name
+        graph = {node["name"]: [dep["byName"][0] for dep in node["dependencies"]]
+                 for node in manifest["targets"]}
+        expected = {"SDK": [impl("Transform")], impl("Transform"): [impl("Detail")], impl("Detail"): []}
+        products = {"SDK": ["SDK"]}
+        if auto:
+            for name in ("Transform", "Detail"):
+                expected[name] = [impl(name)]
+                products[name] = [name]
+        if graph != expected or {p["name"]: p["targets"] for p in manifest["products"]} != products:
+            raise RuntimeError(f"Unexpected PRIVATE source product graph: {graph}")
+        for name in ("Transform", "Detail"):
+            scope = staged / name.lower() / "SwiftPMHeaders" / name / "module.modulemap"
+            if scope.read_text() != f"module {impl(name)} {{}}\n":
+                raise RuntimeError(f"PRIVATE implementation exposes {name} headers")
+        if (staged / "sdk/SwiftPMPrivateHeaders/Detail").exists():
+            raise RuntimeError("Nested PRIVATE header escaped")
     if manifest_only:
         print(f"PASS: {case} generated a readable SwiftPM manifest at {staged / 'Package.swift'}")
         return
@@ -196,6 +226,23 @@ def verify(case, work, converter, manifest_only):
     (blocker / "cmake").write_text("#!/bin/sh\nexit 99\n")
     (blocker / "cmake").chmod(0o755)
     env = {**os.environ, "PATH": str(blocker) + os.pathsep + os.environ["PATH"]}
+    if case in PRIVATE_SOURCE_CASES:
+        for folder in ("sdk", "transform", "detail"):
+            shutil.rmtree(staged / folder / "include")
+        names = ["Consumer", "CombinedConsumer"] if auto else ["Consumer"]
+        for name in names:
+            consumer = work / name
+            shutil.copytree(EXAMPLES / "08-private-source-sdk" / name, consumer)
+            for config in ("debug", "release"):
+                for executable in ("SwiftConsumer", "CConsumer"):
+                    run("swift", "run", "--package-path", consumer, "-c", config, executable, env=env)
+        rejected = subprocess.run(
+            ["swift", "build", "--package-path", work / "Consumer", "--target", "SwiftConsumer",
+             "-Xswiftc", "-DCHECK_PRIVATE_API"], env=env, text=True, capture_output=True, timeout=180)
+        if rejected.returncode == 0 or "cannot find 'transform_answer' in scope" not in rejected.stdout + rejected.stderr:
+            raise RuntimeError("PRIVATE SDK consumer unexpectedly exposes Transform API")
+        print(f"PASS: {case} generated, built and ran independent consumers in Debug and Release without CMake")
+        return
     if case == "public-source-sdk":
         # Prove the staged public headers, not the original include directories,
         # provide the transitive API for both native and Swift consumers.
@@ -286,6 +333,15 @@ def snapshot_files(case, work):
     files = {"Package.swift": staged / "Package.swift"}
     if case == "runtime-data":
         files["Resources.swift"] = staged / "SwiftPMResources" / "Resources.swift"
+    if case in PRIVATE_SOURCE_CASES:
+        for name in ("SDK", "Transform", "Detail"):
+            relative = f"{name.lower()}/SwiftPMHeaders/{name}/module.modulemap"
+            files[relative] = staged / relative
+        if case.endswith("-auto"):
+            for name in ("Transform", "Detail"):
+                for suffix in ("shim.c", "include/module.modulemap"):
+                    relative = f"SwiftPMPrivateProducts/{name}/{suffix}"
+                    files[relative] = staged / relative
     if case == "public-source-sdk":
         for name in ("SDK", "Transform", "Value"):
             relative = f"{name.lower()}/SwiftPMHeaders/{name}/module.modulemap"

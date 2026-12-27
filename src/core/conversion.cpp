@@ -300,6 +300,7 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
     };
     // Infer the narrow layout only for a staged or preview graph proven by a
     // read-only preflight; the normal conversion validation still applies.
+    bool inferred_private_only = false;
     if (o.multiple_products && !o.narrow_target_path && !o.export_dependency_headers &&
         (staged_output || o.print_manifest) && cmake_root == root &&
         !o.auto_xcframework && !auto_artifact && !package_map && binaries.empty() && !has_fetch &&
@@ -307,9 +308,14 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
         !o.system_zlib && !o.system_sqlite3 && o.target_excludes.empty() &&
         o.generated_sources.empty() && o.generated_headers.empty() && o.prebuilt_headers.empty() &&
         o.omit.empty() && !o.omit_standard_flags && o.compile_definition_edits.empty() &&
-        o.extra_libraries.empty() && o.headers.empty() && o.header.empty() && o.exported_headers.empty() &&
-        can_infer_narrow_public_layout(selected_products, root, build_root, read_local_target, portable_key))
-        o.narrow_target_path = true;
+        o.extra_libraries.empty() && o.headers.empty() && o.header.empty() && o.exported_headers.empty()) {
+        const auto layout = infer_scoped_source_layout(selected_products, root, build_root, read_local_target, portable_key);
+        if (layout != ScopedSourceLayout::none) {
+            o.narrow_target_path = true;
+            o.export_dependency_headers = true;
+            inferred_private_only = layout == ScopedSourceLayout::private_dependencies;
+        }
+    }
     // The user already requested a target-scoped layout. Automatically select
     // PUBLIC header staging when the evaluated source graph proves a PUBLIC
     // link. Do not retry with a less strict layout if its validation fails.
@@ -661,7 +667,7 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
                 pending.push_back(id);
             }
         }
-        if (public_dependency_headers.empty() && public_source_links.empty())
+        if (public_dependency_headers.empty() && public_source_links.empty() && !inferred_private_only)
             fail("No direct PUBLIC CMake link with publishable dependency headers was found.");
         // Separate selected implementation targets from the public graph. Other
         // products must retain their PRIVATE edges, even when those targets are
