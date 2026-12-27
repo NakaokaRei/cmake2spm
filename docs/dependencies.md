@@ -397,6 +397,22 @@ once; compile-only and build-order-only relationships cannot establish a link.
 SwiftPM then builds the staged sources without CMake, a separate dependency
 manifest, or another download. Different projects may need their own CMake options.
 
+You can also omit target names with `--auto-fetchcontent` or
+`--fetchcontent-source NAME=DIR` for independent project-owned static library
+products using verified direct PRIVATE links to fetched source targets.
+The latter takes existing local source directories and keeps CMake's replay
+offline, rather than downloading the sources again. Fetched targets remain internal, not separate
+products. Each acquired source must be reached by at least one selected
+product; shared dependencies are emitted once. This mode rejects PUBLIC
+fetched links and interlinks between project-owned libraries. See the
+[multiple-product cJSON example](../examples/09-multiple-fetchcontent/README.md)
+and the [C++20 pugixml example](../examples/10-multiple-fetchcontent-cpp/README.md).
+CMake 4.5 can introduce a standard library module dependency for C++20 and
+newer sources when module scanning is enabled. C++ language modules are
+not converted; for projects confirmed to use ordinary headers and no C++
+module imports, pass `-DCMAKE_CXX_SCAN_FOR_MODULES=OFF` explicitly. This
+option is not inferred automatically.
+
 An executable can use the same acquisition mode with
 `--executable --private-interfaces`. The executable or one directly linked
 project-owned static library can privately use a single proven header-only

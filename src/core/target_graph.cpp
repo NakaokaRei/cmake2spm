@@ -160,6 +160,12 @@ const Target &TargetGraphAnalyzer::analyze(const std::string &id, bool object_ed
             : auxiliary / result.name;
     }
 
+    if (has_fetch && o.multiple_products && published &&
+        std::any_of(fetched.begin(), fetched.end(), [&](const auto &snapshot) {
+            return within(snapshot.source, result.headers) || within(result.headers, snapshot.source);
+        }))
+        fail("Multiple-product FetchContent cannot publish a fetched source include directory: " + result.name);
+
     if (o.system_sqlite3 && (id != selected_id || type != "STATIC_LIBRARY"))
         fail("--system-sqlite3 requires a standalone static C library.");
     if (o.system_zlib && id == selected_id && type != "STATIC_LIBRARY")
@@ -539,12 +545,29 @@ const Target &TargetGraphAnalyzer::analyze(const std::string &id, bool object_ed
                 if (!object_ids.count(dependency_id)) {
                     if (forwarded_leaves.count(dependency_id))
                         fail("A forwarded static library is also linked directly: " + dependency_id);
+                    if (has_fetch && o.multiple_products && !is_fetched && selected_products.count(dependency_id))
+                        fail("Multiple-product FetchContent supports only independent project-owned static libraries and fetched dependencies.");
                     if (has_fetch && dependency_id == selected_id)
                         fail("FetchContent library may not link the selected root.");
                     const auto &source_dep = analyze(dependency_id, false);
-                    if (is_fetched && std::none_of(fetched_ids.begin(), fetched_ids.end(),
-                        [&](const auto &source) { return source.second == dependency_id; }))
+                    const bool dependency_is_fetched = std::any_of(fetched_ids.begin(), fetched_ids.end(),
+                        [&](const auto &source) { return source.second == dependency_id; });
+                    if (is_fetched && !dependency_is_fetched)
                         fail("A FetchContent library may not link back into project-owned code.");
+                    if (has_fetch && o.multiple_products && !is_fetched) {
+                        // Initially restrict multiple products to independently selected
+                        // local static libraries using proven PRIVATE fetched links.
+                        if (!published || !dependency_is_fetched)
+                            fail("Multiple-product FetchContent supports only independent project-owned static libraries and fetched dependencies.");
+                        if (std::string_view(key) == "linkLibraries" &&
+                            (!is_direct_link(target, link) ||
+                             !binary_linker.one_edge_at("compileDependencies", dependency_id, link.at("backtrace").get<std::size_t>()) ||
+                             !binary_linker.one_edge_at("interfaceLinkLibraries", dependency_id, link.at("backtrace").get<std::size_t>()) ||
+                             std::any_of(public_compile.begin(), public_compile.end(), [&](const Json &edge) {
+                                 return edge.value("id", "") == dependency_id;
+                             })))
+                            fail("Multiple-product FetchContent requires a proven direct PRIVATE source link.");
+                    }
                     add_dependency(dependency_id, source_dep);
                     if (o.narrow_target_path &&
                         std::string_view(key) == "linkLibraries" && is_direct_link(target, link) &&

@@ -20,6 +20,8 @@ commands, generated manifest, and how to run the independent consumer.
 | [06-multi-product-cpp](06-multi-product-cpp/README.md) | A PRIVATE C++ implementation exported as a separate product (C++17 and C++20) | [C++17](generated/multi-product-cpp17/Package.swift), [C++20](generated/multi-product-cpp20/Package.swift), [C++17 native math](generated/multi-product-cpp-math17/Package.swift), [Nested C++20](generated/multi-product-cpp-nested20/Package.swift) | Linux / macOS; math Linux only |
 | [07-public-source-sdk](07-public-source-sdk/README.md) | Automatically stage transitive PUBLIC source dependencies | [Package.swift](generated/public-source-sdk/Package.swift) | Linux / macOS |
 | [08-private-source-sdk](08-private-source-sdk/README.md) | Automatic scope for PRIVATE-only source dependencies, SDK-only and independent products | [Automatic](generated/private-source-sdk-auto/Package.swift), [SDK only](generated/private-source-sdk-single/Package.swift) | Linux / macOS |
+| [09-multiple-fetchcontent](09-multiple-fetchcontent/README.md) | Independent products share a verified PRIVATE FetchContent source dependency | [Package.swift](generated/multiple-fetchcontent/Package.swift) | Linux / macOS |
+| [10-multiple-fetchcontent-cpp](10-multiple-fetchcontent-cpp/README.md) | Independent C++20 products share a PRIVATE pugixml source dependency | [Package.swift](generated/multiple-fetchcontent-cpp20/Package.swift) | Linux / macOS |
 
 Generated files under `examples/generated/` are actual converter output,
 not complete buildable packages. Follow each README to regenerate the
