@@ -101,7 +101,15 @@ public:
             const auto &target = targets.at(id);
             validate_inputs(target);
             const auto &backtraces = target.at("backtraceGraph");
-            result[target.at("name").get<std::string>()] = normalize(target, backtraces, resolution.source);
+            auto node = normalize(target, backtraces, resolution.source);
+            // CMake's dependencies field describes the build graph (including
+            // transitive dependencies), not link or header lookup order. Its
+            // array order can vary with the evaluated opaque target IDs.
+            // Compare the normalized entries, preserving every ID/backtrace
+            // and duplicate. Never reorder compile/include/link arrays.
+            if (node.contains("dependencies"))
+                std::sort(node["dependencies"].begin(), node["dependencies"].end());
+            result[target.at("name").get<std::string>()] = std::move(node);
         }
         return result;
     }

@@ -79,7 +79,16 @@ foreach(case IN ITEMS proven_local_headers unproven_link_site unproven_cpp_defin
          default_compile_definition default_reserved_directory default_unproven_edge
          default_hidden_public default_private_only default_extra_dependency default_generated_source
          default_duplicate_header default_public_only_c default_public_only_cpp default_private_only_cpp default_private_only_automatic
-         default_private_only_unselected default_public_below_private_root default_no_links)
+         default_private_only_unselected default_public_below_private_root default_no_links
+         fetched_public_c_proven fetched_public_c_wrong_site fetched_public_c_private_edge
+         fetched_public_c_transitive_public fetched_public_c_export_definition fetched_public_c_cpp
+         fetched_public_c_inherited_definition fetched_public_c_compile_option
+         fetched_public_c_duplicate_header fetched_public_c_extra_link
+         fetched_graph_deep fetched_graph_diamond fetched_graph_wrong_site fetched_graph_wrong_order
+         fetched_graph_extra_include fetched_graph_mixed_nonleaf fetched_graph_collision
+         fetched_graph_private_edge fetched_graph_cycle fetched_graph_file_dir_collision fetched_graph_unselected
+         fetched_graph_cpp17 fetched_graph_cpp20 fetched_graph_cpp_mixed fetched_graph_cpp_mismatch
+         fetched_graph_cpp_gnu fetched_graph_cpp_extra_flag fetched_graph_cpp_implicit)
     add_test(NAME public_headers.${case} COMMAND cmake2spm_public_header_tests ${case})
 endforeach()
 
@@ -133,7 +142,7 @@ set_target_properties(cmake2spm_fetch_resolution_tests PROPERTIES
     CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
 target_include_directories(cmake2spm_fetch_resolution_tests PRIVATE ../src/core/include)
 target_link_libraries(cmake2spm_fetch_resolution_tests PRIVATE cmake2spm_core nlohmann_json::nlohmann_json)
-foreach(case IN ITEMS matching changed_graph changed_link_site changed_source_tree changed_fetched_tree
+foreach(case IN ITEMS matching build_dependency_order changed_graph changed_link_site changed_source_tree changed_fetched_tree
          reject_imported reject_generated reject_build_include reject_symlink reject_same_tree configured_discovery source_subdirectory nested_source_subdirectory)
     add_test(NAME fetch_resolution.${case} COMMAND cmake2spm_fetch_resolution_tests ${case})
 endforeach()

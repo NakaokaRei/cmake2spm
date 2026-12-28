@@ -1,4 +1,5 @@
 #include "target_graph.hpp"
+#include "fetched_public_headers.hpp"
 #include "files.hpp"
 
 #include <algorithm>
@@ -550,9 +551,7 @@ const Target &TargetGraphAnalyzer::analyze(const std::string &id, bool object_ed
                 if (!object_ids.count(dependency_id)) {
                     if (forwarded_leaves.count(dependency_id))
                         fail("A forwarded static library is also linked directly: " + dependency_id);
-                    if (has_fetch && o.multiple_products && !is_fetched && selected_products.count(dependency_id))
-                        fail("Multiple-product FetchContent supports only independent project-owned static libraries and fetched dependencies.");
-                    if (has_fetch && dependency_id == selected_id)
+                    if (has_fetch && dependency_id == selected_id && (is_fetched || !o.multiple_products))
                         fail("FetchContent library may not link the selected root.");
                     const auto &source_dep = analyze(dependency_id, false);
                     const bool dependency_is_fetched = std::any_of(fetched_ids.begin(), fetched_ids.end(),
@@ -560,11 +559,23 @@ const Target &TargetGraphAnalyzer::analyze(const std::string &id, bool object_ed
                     if (is_fetched && !dependency_is_fetched)
                         fail("A FetchContent library may not link back into project-owned code.");
                     if (has_fetch && o.multiple_products && !is_fetched) {
-                        // Initially restrict multiple products to independently selected
-                        // local static libraries using proven PRIVATE fetched links.
-                        if (!published || !dependency_is_fetched)
-                            fail("Multiple-product FetchContent supports only independent project-owned static libraries and fetched dependencies.");
-                        if (std::string_view(key) == "linkLibraries" &&
+                        // Prove the complete local PUBLIC header closure once
+                        // per consumer. Fetched links must remain PRIVATE.
+                        bool proven_local_public = false;
+                        if (published && !dependency_is_fetched && selected_products.count(dependency_id)) {
+                            const auto [proof, inserted] = fetched_public_graph_proofs.try_emplace(id, false);
+                            if (inserted)
+                                proof->second = proven_fetched_graph_public_source_links(id, selected_products,
+                                    [&](const std::string &node) {
+                                        return read_reply(reply_file(reply, entries.at(node)));
+                                    }, [&](const Json &node) {
+                                        return read_public_include(node, root, build_root);
+                                    });
+                            proven_local_public = proof->second && is_proven_public_source_link(target, link);
+                        }
+                        if (!published || (!dependency_is_fetched && !proven_local_public))
+                            fail("Multiple-product FetchContent supports only independent project-owned static libraries and fetched dependencies, or a proven local PUBLIC C/C++ product link.");
+                        if (dependency_is_fetched && std::string_view(key) == "linkLibraries" &&
                             (!is_direct_link(target, link) ||
                              !binary_linker.one_edge_at("compileDependencies", dependency_id, link.at("backtrace").get<std::size_t>()) ||
                              !binary_linker.one_edge_at("interfaceLinkLibraries", dependency_id, link.at("backtrace").get<std::size_t>()) ||

@@ -403,8 +403,9 @@ products using verified direct PRIVATE links to fetched source targets.
 The latter takes existing local source directories and keeps CMake's replay
 offline, rather than downloading the sources again. Fetched targets remain internal, not separate
 products. Each acquired source must be reached by at least one selected
-product; shared dependencies are emitted once. This mode rejects PUBLIC
-fetched links and interlinks between project-owned libraries. See the
+product; shared dependencies are emitted once. PUBLIC fetched links remain
+unsupported. Most interlinks between project-owned libraries are rejected
+except for the proven local C case below. See the
 [multiple-product cJSON example](../examples/09-multiple-fetchcontent/README.md)
 and the [C++20 pugixml example](../examples/10-multiple-fetchcontent-cpp/README.md).
 CMake 4.5 can introduce a standard library module dependency for C++20 and
@@ -413,7 +414,7 @@ not converted; for projects confirmed to use ordinary headers and no C++
 module imports, pass `-DCMAKE_CXX_SCAN_FOR_MODULES=OFF` explicitly. This
 option is not inferred automatically.
 
-For a narrow staged or preview conversion of independent static source-library
+For a narrow staged or preview conversion of supported static source-library
 products, the converter can also discover pinned HTTPS FetchContent source
 dependencies without an acquisition flag. It evaluates the normal CMake graph,
 observes actual pinned source acquisition in a separate configuration, and
@@ -425,6 +426,21 @@ selected CMake language/build settings, and explicitly requested compiler-flag o
 automatic acquisition with conflicting toolchain, project-hook, or FetchContent
 overrides. See the [automatic FetchContent example](../examples/11-automatic-fetchcontent/README.md)
 and [configured C/C++ example](../examples/12-configured-fetchcontent/README.md).
+
+Selected static C or C++ libraries may form an acyclic graph of PUBLIC
+links while leaf products privately link fetched compiled source libraries.
+The evaluated public include roots must match the ordered transitive
+closure of proven direct CMake links. Shared dependencies are visited once.
+Public header roots must be disjoint and relative header names must not
+collide. A C++ closure must use the same explicit ISO C++17 or C++20
+standard in every local compilation group. Exported compiler settings,
+mixed C/C++ local closures, local PRIVATE links, and a nonleaf that mixes
+PUBLIC local and fetched links are not inferred by this mode. The selected
+libraries remain separate SwiftPM products. See the
+[direct local PUBLIC link](../examples/17-public-source-fetchcontent/README.md),
+[C dependency diamond](../examples/18-public-fetchcontent-diamond/README.md)
+and [C++17/C++20 dependency diamond](../examples/19-public-fetchcontent-cpp/README.md)
+examples.
 
 Pinned source dependencies may use a canonical relative CMake
 `SOURCE_SUBDIR` for one static target declared in that subdirectory or a nested

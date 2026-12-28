@@ -1,4 +1,5 @@
 #include "public_headers.hpp"
+#include "fetched_public_headers.hpp"
 #include "files.hpp"
 
 #include <iostream>
@@ -479,7 +480,152 @@ void test_default_public_layout(const std::string &mode) {
     require(!fs::exists(root / "Package.swift"), "Default layout preflight must not write a package");
 }
 
+void test_fetched_public_c_link(const std::string &mode) {
+    const TempDirectory tmp;
+    const auto consumer_headers = tmp.path / "root/include";
+    const auto producer_headers = tmp.path / "leaf/include";
+    fs::create_directories(consumer_headers);
+    fs::create_directories(producer_headers);
+    create_file(consumer_headers / "root.h", "#pragma once\n");
+    create_file(producer_headers / "leaf.h", "#pragma once\n");
+    const Json link = {{"id", "Leaf"}, {"backtrace", 0}};
+    Json producer = {{"name", "Leaf"}, {"type", "STATIC_LIBRARY"},
+        {"compileGroups", Json::array({Json{{"language", "C"}}})}};
+    Json consumer = {{"name", "Root"}, {"type", "STATIC_LIBRARY"},
+        {"backtraceGraph", {{"commands", Json::array({"target_link_libraries"})},
+                            {"nodes", Json::array({Json{{"command", 0}}})}}},
+        {"linkLibraries", Json::array({link})},
+        {"compileDependencies", Json::array({link})},
+        {"interfaceCompileDependencies", Json::array({link})},
+        {"interfaceLinkLibraries", Json::array({link})},
+        {"compileGroups", Json::array({Json{{"language", "C"}, {"includes",
+            Json::array({include_at(consumer_headers, 2), include_at(producer_headers, 0)})}}})}};
+    if (mode == "fetched_public_c_wrong_site")
+        consumer["compileGroups"][0]["includes"][1]["backtrace"] = 1;
+    else if (mode == "fetched_public_c_private_edge")
+        consumer.erase("interfaceCompileDependencies");
+    else if (mode == "fetched_public_c_transitive_public")
+        producer["interfaceCompileDependencies"] = Json::array({Json{{"id","Other"}}});
+    else if (mode == "fetched_public_c_export_definition")
+        producer["interfaceDefines"] = Json::array({Json{{"define","MODE=1"}}});
+    else if (mode == "fetched_public_c_inherited_definition")
+        consumer["compileGroups"][0]["defines"] = Json::array({Json{{"define","MODE=1"}}});
+    else if (mode == "fetched_public_c_compile_option")
+        producer["compileGroups"][0]["compileCommandFragments"] = Json::array({Json{{"fragment","-Wall"}}});
+    else if (mode == "fetched_public_c_cpp")
+        producer["compileGroups"][0]["language"] = "CXX";
+    else if (mode == "fetched_public_c_duplicate_header")
+        create_file(producer_headers / "ROOT.h", "#pragma once\n");
+    else if (mode == "fetched_public_c_extra_link")
+        consumer["linkLibraries"].push_back(Json{{"id", "Other"}, {"backtrace", 0}});
+    const bool proven = proven_fetched_graph_public_source_links("Root", {"Root", "Leaf"},
+        [&](const std::string &id) { return id == "Root" ? consumer : producer; },
+        [&](const Json &node) { return node.at("name") == "Root" ? consumer_headers : producer_headers; });
+    require(proven == (mode == "fetched_public_c_proven"), "Unexpected local PUBLIC C proof result: " + mode);
+}
+
+void test_fetched_public_c_graph(const std::string &mode) {
+    const TempDirectory tmp;
+    std::map<std::string, Json> targets;
+    std::map<std::string, fs::path> roots;
+    std::set<std::string> published;
+    const auto construct = [&](const std::string &name, const Strings &direct) {
+        published.insert(name);
+        const auto header = tmp.path / name / "include";
+        fs::create_directories(header);
+        create_file(header / (name + ".h"), "#pragma once\n");
+        roots[name] = header;
+        auto &target = targets[name];
+        target = {{"name",name}, {"type","STATIC_LIBRARY"},
+            {"backtraceGraph", {{"commands", Json::array({"target_link_libraries"})},
+                                {"nodes", Json::array({Json{{"command",0}}, Json{{"command",0}}})}}},
+            {"compileGroups", Json::array({Json{{"language","C"},
+                {"includes", Json::array({include_at(header, 2)})}}})}};
+        for (std::size_t i = 0; i < direct.size(); ++i) {
+            const Json edge = {{"id", direct[i]}, {"backtrace", i}};
+            for (const auto *field : {"linkLibraries","compileDependencies","interfaceLinkLibraries",
+                                       "interfaceCompileDependencies"})
+                target[field].push_back(edge);
+        }
+    };
+    const auto add_include = [&](const std::string &owner, const std::string &dep, std::size_t site) {
+        targets.at(owner)["compileGroups"][0]["includes"].push_back(include_at(roots.at(dep),site));
+    };
+    if (mode == "fetched_graph_deep") {
+        constexpr std::size_t depth = 64;
+        for (std::size_t i = 0; i < depth; ++i) {
+            const auto name = "Depth" + std::to_string(i);
+            construct(name, i ? Strings{"Depth" + std::to_string(i-1)} : Strings{});
+            for (std::size_t j = i; j > 0; --j) add_include(name,"Depth"+std::to_string(j-1),0);
+        }
+        const bool proven = proven_fetched_graph_public_source_links("Depth63",published,
+            [&](const std::string &id){return targets.at(id);},
+            [&](const Json &node){return roots.at(node.at("name").get<std::string>());});
+        require(proven,"Expected arbitrary deep local PUBLIC graph");
+        return;
+    }
+    construct("A", {});
+    targets.at("A")["linkLibraries"] = Json::array({Json{{"id","Fetched"},{"backtrace",0}}});
+    construct("B", {"A"}); add_include("B", "A", 0);
+    construct("C", {"A"}); add_include("C", "A", 0);
+    construct("D", {"B","C"});
+    add_include("D","B",0); add_include("D","A",0); add_include("D","C",1);
+    if (mode == "fetched_graph_wrong_site") targets["D"]["compileGroups"][0]["includes"][2]["backtrace"] = 1;
+    else if (mode == "fetched_graph_wrong_order")
+        std::swap(targets["D"]["compileGroups"][0]["includes"][1],targets["D"]["compileGroups"][0]["includes"][2]);
+    else if (mode == "fetched_graph_extra_include") add_include("D","A",1);
+    else if (mode == "fetched_graph_mixed_nonleaf")
+        targets["B"]["linkLibraries"].push_back({{"id","Fetched"},{"backtrace",0}});
+    else if (mode == "fetched_graph_collision") create_file(roots.at("C") / "a.h", "#pragma once\n");
+    else if (mode == "fetched_graph_file_dir_collision") {
+        fs::create_directory(roots.at("C") / "a.h");
+        create_file(roots.at("C") / "a.h/other.h", "#pragma once\n");
+    }
+    else if (mode == "fetched_graph_unselected") published.erase("B");
+    else if (mode == "fetched_graph_private_edge") targets["C"].erase("interfaceCompileDependencies");
+    else if (mode == "fetched_graph_cycle") {
+        const Json edge = {{"id","D"},{"backtrace",0}};
+        for (const auto *field : {"linkLibraries","compileDependencies","interfaceLinkLibraries",
+                                   "interfaceCompileDependencies"})
+            targets["A"][field] = Json::array({edge});
+    }
+    if (mode.rfind("fetched_graph_cpp",0) == 0) {
+        const auto standard = mode == "fetched_graph_cpp17" ? "17" : "20";
+        for (auto &[id, target] : targets) {
+            auto &group = target["compileGroups"][0];
+            group["language"] = "CXX";
+            group["languageStandard"] = {{"standard",standard}};
+            group["compileCommandFragments"] = Json::array({Json{{"fragment", std::string("-std=c++") + standard}}});
+            fs::rename(roots.at(id) / (id + ".h"), roots.at(id) / (id + ".hpp"));
+        }
+        if (mode == "fetched_graph_cpp_mixed") targets["A"]["compileGroups"][0]["language"] = "C";
+        else if (mode == "fetched_graph_cpp_mismatch") {
+            targets["A"]["compileGroups"][0]["languageStandard"]["standard"] = "17";
+            targets["A"]["compileGroups"][0]["compileCommandFragments"][0]["fragment"] = "-std=c++17";
+        } else if (mode == "fetched_graph_cpp_gnu")
+            targets["A"]["compileGroups"][0]["compileCommandFragments"][0]["fragment"] = "-std=gnu++20";
+        else if (mode == "fetched_graph_cpp_extra_flag")
+            targets["D"]["compileGroups"][0]["compileCommandFragments"].push_back({{"fragment","-Wall"}});
+        else if (mode == "fetched_graph_cpp_implicit")
+            targets["D"]["compileGroups"][0].erase("compileCommandFragments");
+    }
+    const bool proven = proven_fetched_graph_public_source_links("D",published,
+        [&](const std::string &id){return targets.at(id);},
+        [&](const Json &node){return roots.at(node.at("name").get<std::string>());});
+    require(proven == (mode == "fetched_graph_diamond" || mode == "fetched_graph_cpp17" || mode == "fetched_graph_cpp20"),"Unexpected PUBLIC graph proof: " + mode);
+}
+
 void run(const std::string &mode) {
+    if (mode.rfind("fetched_graph_",0) == 0) {
+        test_fetched_public_c_graph(mode);
+        return;
+    }
+
+    if (mode.rfind("fetched_public_c_", 0) == 0) {
+        test_fetched_public_c_link(mode);
+        return;
+    }
+
     if (mode.rfind("default_", 0) == 0) { test_default_public_layout(mode); return; }
     if (mode.rfind("infer_", 0) == 0) { test_inferred_public_source_graph(mode); return; }
     if (mode == "plan_separate_private_products" || mode == "reject_private_product_public_incoming" ||

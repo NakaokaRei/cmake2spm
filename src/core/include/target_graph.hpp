@@ -53,6 +53,7 @@ private:
     BinaryLinkState &binary_state;
     CompilationState &compilation_state;
     std::set<std::string> active;
+    std::map<std::string, bool> fetched_public_graph_proofs;
     Strings active_path;
 };
 

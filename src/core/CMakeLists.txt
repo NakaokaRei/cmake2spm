@@ -8,6 +8,7 @@ add_library(cmake2spm_core STATIC
     discovery.cpp
     fetchcontent.cpp
     fetch_resolution.cpp
+    fetched_public_headers.cpp
     header_output.cpp
     inferred_archive.cpp
     files.cpp
