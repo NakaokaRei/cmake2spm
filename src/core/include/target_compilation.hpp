@@ -54,6 +54,7 @@ struct TargetCompilationInputs {
     const std::map<fs::path, bool> &mapped_includes;
     const std::set<std::size_t> &mapped_link_sites, &fetch_link_sites;
     const std::map<std::string, std::size_t> &fetch_direct_link_sites;
+    std::optional<std::pair<fs::path, std::size_t>> native_zlib_include;
 };
 
 // Render supported compile groups, source inputs and compiler settings.

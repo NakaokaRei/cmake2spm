@@ -4,6 +4,7 @@
 #include "target_compilation.hpp"
 #include "target_graph.hpp"
 #include "narrow_layout.hpp"
+#include "native_zlib.hpp"
 #include "header_output.hpp"
 #include "artifactbundle.hpp"
 #include "binary_links.hpp"
@@ -256,6 +257,17 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
     if (o.private_interfaces || o.public_interface_headers || o.forward_private_interfaces)
         add_interface_probe(build_root, defines, o.public_interface_headers || o.forward_private_interfaces);
     if (o.system_sqlite3) add_sqlite_probe(build_root, defines);
+    // Use evidence from this actual configure, not a second configure that
+    // might select a different imported location. The probe is inert unless
+    // CMake exposes the native FindZLIB import from the project root.
+    if ((staged_output || o.print_manifest) && o.multiple_products &&
+        !o.executable && !o.system_zlib && !o.system_sqlite3 &&
+        !o.auto_xcframework && o.artifact_triple.empty() && !package_map && binaries.empty() &&
+        !has_fetch && !resource_plan && !o.private_interfaces && !o.public_interface_headers &&
+        !o.forward_private_interfaces && !o.narrow_target_path && !o.export_dependency_headers &&
+        o.generated_headers.empty() && o.generated_sources.empty() && o.prebuilt_headers.empty() &&
+        o.extra_libraries.empty() && o.omit.empty() && !o.omit_standard_flags)
+        o.probe_native_zlib = add_native_zlib_probe(build_root, defines);
     // Use the same canonical build root that the File API validation uses.
     // macOS TMPDIR (and user-selected temp directories) can be symlink aliases.
     configure(cmake_root, build_root, defines, o.print_manifest);

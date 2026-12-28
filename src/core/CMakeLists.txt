@@ -14,6 +14,7 @@ add_library(cmake2spm_core STATIC
     files.cpp
     manifest.cpp
     narrow_layout.cpp
+    native_zlib.cpp
     package_map.cpp
     public_headers.cpp
     resources.cpp

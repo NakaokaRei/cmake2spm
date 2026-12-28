@@ -590,8 +590,26 @@ cJSON and pugixml together without dependency-specific command-line inputs.
 
 ## Link the destination toolchain's zlib
 
-If the selected static library links the imported `ZLIB::ZLIB` target supplied by
-CMake's `FindZLIB` module, explicitly opt in with `--system-zlib`:
+For one ordinary static C product in a staged conversion or preview,
+cmake2spm can automatically link the native toolchain's zlib when
+CMake's own `FindZLIB` module resolves `ZLIB::ZLIB` as a direct PRIVATE
+dependency. Other direct native linker entries may be `m` and, on Linux,
+`dl`; the link order must be preserved:
+
+```sh
+./build/cmake2spm MyProject --stage-dir MyPackage
+```
+
+The actual evaluated CMake configuration must prove the native library,
+header directory and unchanged imported usage requirements. All provided
+imported configurations must identify the same native library. Alternate
+toolchains, custom archives, PUBLIC links and forwarding are rejected
+rather than silently mapped. See [native zlib](../examples/25-native-zlib/README.md)
+and the [unmodified libspng example](../examples/26-libspng/README.md),
+which links both zlib and the system math library.
+
+For explicit single-target conversion, retain the existing opt-in
+`--system-zlib` behavior:
 
 ```sh
 ./build/cmake2spm MyProject MyLibrary --headers include --system-zlib

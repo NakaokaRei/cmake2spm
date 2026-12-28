@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 4.5)
+project(ZlibSDK LANGUAGES C)
+find_package(ZLIB REQUIRED MODULE)
+add_library(ZlibSDK STATIC compression.c)
+target_include_directories(ZlibSDK PUBLIC include)
+target_link_libraries(ZlibSDK PRIVATE ZLIB::ZLIB)
