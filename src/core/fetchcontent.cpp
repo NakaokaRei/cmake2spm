@@ -61,11 +61,9 @@ function(_cmake2spm_observe method name)
     endif()
   endif()
   set(observation "${name}")
+  set(git_observation "")
   if("GIT_REPOSITORY" IN_LIST keywords OR "GIT_TAG" IN_LIST keywords
      OR "GIT_SUBMODULES" IN_LIST keywords OR "GIT_SUBMODULES_RECURSE" IN_LIST keywords)
-    if(_cmake2spm_normal_resolution)
-      message(FATAL_ERROR "Automatic FetchContent discovery currently requires pinned HTTPS archives")
-    endif()
     string(LENGTH "${dep_GIT_TAG}" commit_length)
     if("URL" IN_LIST keywords OR "URL_HASH" IN_LIST keywords OR "DOWNLOAD_EXTRACT_TIMESTAMP" IN_LIST keywords
        OR NOT dep_GIT_REPOSITORY MATCHES "^https://[A-Za-z0-9.-]+/[A-Za-z0-9/_.+~-]+[.]git$"
@@ -78,7 +76,8 @@ function(_cmake2spm_observe method name)
     endif()
     string(TOLOWER "${dep_GIT_TAG}" git_commit)
     set(observation "${name}|${git_commit}|${dep_GIT_REPOSITORY}")
-    string(SHA256 identity "git|${git_commit}|${dep_GIT_REPOSITORY}")
+    set(git_observation "${observation}")
+    string(SHA256 identity "git|${git_commit}|${dep_GIT_REPOSITORY}|${dep_SOURCE_SUBDIR}")
   else()
     string(LENGTH "${dep_URL_HASH}" hash_length)
     if(NOT dep_URL MATCHES "^https://[A-Za-z0-9.-]+/[A-Za-z0-9/_.%+~-]+$"
@@ -126,6 +125,9 @@ function(_cmake2spm_observe method name)
   set_property(GLOBAL PROPERTY "_cmake2spm_fetch_subdir_${lower}" "${dep_SOURCE_SUBDIR}")
   if(_cmake2spm_normal_resolution)
     file(APPEND "${seen}" "${name}|${dep_SOURCE_SUBDIR}\n")
+    if(NOT git_observation STREQUAL "")
+      file(APPEND "${CMAKE_BINARY_DIR}/cmake2spm-fetch-git" "${git_observation}\n")
+    endif()
   else()
     file(APPEND "${seen}" "${observation}\n")
     if(NOT "${dep_SOURCE_SUBDIR}" STREQUAL "")
@@ -193,7 +195,8 @@ std::optional<fs::path> resolved_fetch_cmake_source(const fs::path &source_root,
 }
 
 std::map<std::string, fs::path> observe_normal_fetchcontent(const fs::path &root,
-                                                           const fs::path &build, const Strings &defines, FetchSubdirs &subdirs) {
+                                                           const fs::path &build, const Strings &defines, FetchSubdirs &subdirs,
+                                                           FetchGitPins &git_pins) {
     const auto script = build / "observe-normal-fetch.cmake";
     create_file(script, std::string("set(_cmake2spm_normal_resolution TRUE)\n") + provider);
     auto settings = defines;
@@ -221,6 +224,23 @@ std::map<std::string, fs::path> observe_normal_fetchcontent(const fs::path &root
     }
     if (!observation.eof() || result.empty())
         fail("No supported FetchContent source requests were observed.");
+    const auto git_record = build / "cmake2spm-fetch-git";
+    if (exists_any(git_record)) {
+        if (!fs::is_regular_file(fs::symlink_status(git_record)))
+            fail("Invalid normal FetchContent Git observation.");
+        std::ifstream git_reader(git_record);
+        static const std::regex git_row(R"(^([A-Za-z][A-Za-z0-9_]*)[|]([0-9a-f]{40})[|](https://[A-Za-z0-9.-]+/[A-Za-z0-9/_.+~-]+[.]git)$)");
+        for (std::string row; std::getline(git_reader, row);) {
+            std::smatch fields;
+            if (!std::regex_match(row, fields, git_row))
+                fail("Invalid normal FetchContent Git observation.");
+            auto name = fields[1].str();
+            for (auto &c : name) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            if (!result.count(name) || !git_pins.emplace(name, std::make_pair(fields[2].str(), fields[3].str())).second)
+                fail("Invalid or duplicate normal FetchContent Git observation.");
+        }
+        if (!git_reader.eof() || git_pins.empty()) fail("Invalid normal FetchContent Git observation.");
+    }
     return result;
 }
 

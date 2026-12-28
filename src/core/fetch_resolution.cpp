@@ -202,12 +202,16 @@ using Files = std::map<std::string, fs::path>;
 Files source_files(const FetchResolution &resolution, const Normalizer &normalizer) {
     Files result;
     std::size_t entries = 0;
-    const auto scan = [&](const fs::path &root, bool local) {
+    const auto scan = [&](const fs::path &root, bool local, bool verified_git) {
         canonical_directory(root);
         for (auto entry = fs::recursive_directory_iterator(root);
              entry != fs::recursive_directory_iterator(); ++entry) {
             if (++entries > 100000) fail("Too many source files in automatic FetchContent resolution.");
             const auto file = entry->path();
+            if (verified_git && file == root / ".git") {
+                entry.disable_recursion_pending();
+                continue;
+            }
             bool nested = false;
             if (local)
                 for (const auto &[name, fetched] : resolution.fetched)
@@ -224,8 +228,9 @@ Files source_files(const FetchResolution &resolution, const Normalizer &normaliz
             if (!result.emplace(key, file).second) fail("Ambiguous source path in FetchContent resolution.");
         }
     };
-    scan(resolution.source, true);
-    for (const auto &[name, root] : resolution.fetched) scan(root, false);
+    scan(resolution.source, true, false);
+    for (const auto &[name, root] : resolution.fetched)
+        scan(root, false, resolution.git_pins.count(name) && root == resolution.build / "_deps" / (name + "-src"));
     return result;
 }
 std::map<std::string, std::string> native_toolchain_metadata(const fs::path &build) {
@@ -327,7 +332,7 @@ void require_matching_fetch_resolutions(const FetchResolution &normal, const Fet
         for (std::size_t j = i + 1; j < roots.size(); ++j)
             if (overlap(roots[i], roots[j]))
                 fail("FetchContent resolution requires independent configured source and build trees.");
-    if (normal.products != other.products || normal.fetched.empty() ||
+    if (normal.products != other.products || normal.git_pins != other.git_pins || normal.fetched.empty() ||
         normal.fetched.size() != other.fetched.size())
         fail("FetchContent resolution requires independent configured source trees and matching products.");
     for (const auto &[name, root] : normal.fetched) {
@@ -341,7 +346,18 @@ void require_matching_fetch_resolutions(const FetchResolution &normal, const Fet
             fail("FetchContent resolution requires independent, matching fetched sources.");
         canonical_directory(root);
         canonical_directory(found->second);
+        const auto pin = normal.git_pins.find(name);
+        if (pin != normal.git_pins.end()) {
+            const auto &[commit, url] = pin->second;
+            verify_git_snapshot(root, commit, url);
+            if (found->second == other.build / "_deps" / (name + "-src"))
+                verify_git_snapshot(found->second, commit, url);
+            else if (exists_any(found->second / ".git"))
+                fail("Staged FetchContent Git sources must not carry repository metadata.");
+        }
     }
+    for (const auto &[name, pin] : normal.git_pins)
+        if (!normal.fetched.count(name)) fail("Git pin does not identify a reached FetchContent source.");
     const Normalizer a(normal), b(other);
     if (a.graph() != b.graph())
         fail("Normal CMake target graph differs from the FetchContent replay.");
@@ -436,7 +452,8 @@ std::vector<FetchContentSource> infer_normal_fetchcontent(const Options &o,
     fs::create_directory(observed.build);
     copy_checkout(original_source, observed.source, o.stage_excludes);
     FetchSubdirs observed_subdirs;
-    observed.fetched = observe_normal_fetchcontent(observed.source, observed.build, o.defines, observed_subdirs);
+    observed.fetched = observe_normal_fetchcontent(observed.source, observed.build, o.defines, observed_subdirs, observed.git_pins);
+    normal.git_pins = observed.git_pins;
     if (normal_subdirs != observed_subdirs)
         fail("Observed FetchContent SOURCE_SUBDIR does not match the normal target source location.");
     observed.reply = observed.build / ".cmake/api/v1/reply";
@@ -456,6 +473,7 @@ std::vector<FetchContentSource> infer_normal_fetchcontent(const Options &o,
     replay.build = replay_build;
     replay.reply = replay_build / ".cmake/api/v1/reply";
     replay.products = normal.products;
+    replay.git_pins = observed.git_pins;
     for (const auto &[name, root] : observed.fetched) {
         const auto staged = destination / name;
         if (!fs::create_directory(staged)) fail("Cannot stage observed FetchContent source.");

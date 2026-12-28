@@ -33,6 +33,8 @@ commands, generated manifest, and how to run the independent consumer.
 | [20-mixed-public-fetchcontent-cpp](20-mixed-public-fetchcontent-cpp/README.md) | C++20 PUBLIC products with direct PRIVATE pugixml links at multiple graph depths | [Package.swift](generated/mixed-public-fetchcontent-cpp20/Package.swift) | Linux / macOS |
 | [21-multiple-targets-fetchcontent](21-multiple-targets-fetchcontent/README.md) | One local fetched source with two linked internal static targets | [Package.swift](generated/multiple-targets-fetchcontent/Package.swift) | Linux / macOS |
 | [22-multiple-targets-gmock](22-multiple-targets-gmock/README.md) | One real pinned archive builds GoogleMock and GoogleTest as internal targets | [Package.swift](generated/fetched-multitarget-gmock/Package.swift) | Linux / macOS |
+| [23-normal-pinned-git](23-normal-pinned-git/README.md) | Automatic acquisition of a commit-pinned Git dependency with two local products | [Package.swift](generated/normal-pinned-git/Package.swift) | Linux / macOS |
+| [24-normal-git-source-subdir](24-normal-git-source-subdir/README.md) | Commit-pinned xxHash Git checkout with a nested CMake source entry | [Package.swift](generated/normal-pinned-git-subdir/Package.swift) | Linux / macOS |
 
 Generated files under `examples/generated/` are actual converter output,
 not complete buildable packages. Follow each README to regenerate the

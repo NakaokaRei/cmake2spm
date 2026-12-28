@@ -8,7 +8,7 @@
 
 namespace cmake2spm {
 
-// Narrow source-only graph proof; not yet used by the conversion entry point.
+// Narrow source-only graph proof for automatic normal dependency resolution.
 using FetchRoots = std::map<std::string, fs::path>;
 
 struct FetchResolution {
@@ -18,6 +18,7 @@ struct FetchResolution {
     fs::path build;
     FetchRoots fetched;
     std::set<std::string> products; // target names, not File API IDs
+    FetchGitPins git_pins;
 };
 
 FetchRoots discover_resolved_fetch_sources(const Json &configuration, const fs::path &reply,

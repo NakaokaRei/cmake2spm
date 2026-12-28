@@ -43,6 +43,8 @@ CASES = {
     "mixed-public-fetchcontent-cpp20": ("20-mixed-public-fetchcontent-cpp/SDK", None, None),
     "multiple-targets-fetchcontent": ("21-multiple-targets-fetchcontent/SDK", None, None),
     "fetched-multitarget-gmock": ("22-multiple-targets-gmock/SDK", None, None),
+    "normal-pinned-git": ("23-normal-pinned-git/SDK", None, None),
+    "normal-pinned-git-subdir": ("24-normal-git-source-subdir/SDK", None, None),
 }
 
 PUBLIC_CPP_FETCH_CASES = {"public-fetchcontent-cpp17", "public-fetchcontent-cpp20", "mixed-public-fetchcontent-cpp20"}
@@ -94,7 +96,7 @@ def verify(case, work, converter, manifest_only):
         args = [converter, source, "--fetchcontent-source", "tiny_vendor=vendor/tiny", "--stage-dir", staged]
     elif case == "nested-fetchcontent-source-subdir":
         args = [converter, source, "--stage-dir", staged, "--fetchcontent-source", "tiny_vendor=vendor/tiny"]
-    elif case == "fetchcontent-source-subdir":
+    elif case in {"fetchcontent-source-subdir", "normal-pinned-git-subdir"}:
         args = [converter, source, "--stage-dir", staged, "-DCMAKE_BUILD_TYPE=SwiftPM"]
     elif case == "configured-fetchcontent":
         args = [converter, source, "--stage-dir", staged, "-DCMAKE_POLICY_VERSION_MINIMUM=3.5",
@@ -103,7 +105,7 @@ def verify(case, work, converter, manifest_only):
         args = [converter, source, "--stage-dir", staged, "-DCMAKE_BUILD_TYPE=SwiftPM",
                 f"-DCMAKE_CXX_STANDARD={case[-2:]}", "-DCMAKE_CXX_SCAN_FOR_MODULES=OFF",
                 "--omit-flag=-fPIC"]
-    elif case == "automatic-fetchcontent" or case in PUBLIC_FETCH_CASES:
+    elif case in {"automatic-fetchcontent", "normal-pinned-git"} or case in PUBLIC_FETCH_CASES:
         args = [converter, source, "--stage-dir", staged]
     elif case == "multiple-fetchcontent-cpp20":
         args = [converter, source, "--auto-fetchcontent", "--stage-dir", staged,
@@ -138,7 +140,7 @@ def verify(case, work, converter, manifest_only):
         args += ["--private-interfaces", "-DEXAMPLE_SDK_PRIVATE_CPP=ON"]
     run(*args)
     if case in {"multiple-fetchcontent", "multiple-fetchcontent-cpp20", "automatic-fetchcontent",
-                "configured-fetchcontent", "fetchcontent-source-subdir",
+                "configured-fetchcontent", "fetchcontent-source-subdir", "normal-pinned-git-subdir",
                 "nested-fetchcontent-source-subdir"}:
         acquired_files = {file.relative_to(staged): file.read_bytes()
                           for file in staged.rglob("*") if file.is_file()}
@@ -401,7 +403,9 @@ def verify(case, work, converter, manifest_only):
         if offline_files != acquired_files:
             raise RuntimeError("Configured normal acquisition and explicit local replay differ")
         print("PASS: configured-fetchcontent automatic preview and explicit two-source replay agree", flush=True)
-    if case == "fetchcontent-source-subdir":
+    if case in {"fetchcontent-source-subdir", "normal-pinned-git-subdir"}:
+        if case == "normal-pinned-git-subdir" and any(path.name == ".git" for path in staged.rglob("*")):
+            raise RuntimeError("Git metadata escaped nested source staging")
         graph = {node["name"]: [d["byName"][0] for d in node["dependencies"]]
                  for node in manifest["targets"]}
         if graph != {"HashSDK": ["xxhash"], "xxhash": []}:
@@ -428,7 +432,7 @@ def verify(case, work, converter, manifest_only):
                 raise RuntimeError("Source-subdirectory staged trees differ")
         if (source / "SwiftPMFetchContent").exists() or (source / "Package.swift").exists():
             raise RuntimeError("Source-subdirectory conversion modified original source")
-        print("PASS: fetchcontent-source-subdir automatic preview and explicit acquisition/local replay agree", flush=True)
+        print(f"PASS: {case} automatic preview and explicit acquisition/local replay agree", flush=True)
     if case == "nested-fetchcontent-source-subdir":
         graph = {node["name"]: [d["byName"][0] for d in node["dependencies"]]
                  for node in manifest["targets"]}
@@ -581,6 +585,51 @@ def verify(case, work, converter, manifest_only):
         if rejected.returncode == 0 or "Overlapping source files across linked targets" not in rejected.stderr or rejected_dir.exists():
             raise RuntimeError(f"Duplicate fetched source ownership accepted: {rejected.stderr}")
         print("PASS: multiple-targets-fetchcontent preview matches and overlapping sources rejected", flush=True)
+    if case == "normal-pinned-git":
+        graph = {node["name"]: [dep["byName"][0] for dep in node["dependencies"]]
+                 for node in manifest["targets"]}
+        if graph != {"Alpha": ["cjson"], "Beta": ["cjson"], "cjson": []} or \
+                {p["name"]: p["targets"] for p in manifest["products"]} != {"Alpha": ["Alpha"], "Beta": ["Beta"]}:
+            raise RuntimeError(f"Unexpected normal Git source graph: {graph}")
+        if any(path.name == ".git" for path in staged.rglob("*")):
+            raise RuntimeError("Git metadata escaped staging")
+        if (staged / "SwiftPMHeaders/cjson/module.modulemap").read_text() != "module cjson {}\n":
+            raise RuntimeError("Private Git source headers escaped")
+        def tree(directory):
+            return {f.relative_to(directory): f.read_bytes() for f in directory.rglob("*") if f.is_file()}
+        expected = tree(staged)
+        preview = run(converter, source, "--print-manifest", stdout=subprocess.PIPE)
+        if preview.stdout != (staged / "Package.swift").read_text():
+            raise RuntimeError("Normal Git preview differs")
+        explicit = work / "explicit"
+        run(converter, source, "Alpha", "Beta", "--auto-fetchcontent", "--stage-dir", explicit)
+        offline_input = work / "offline-input"
+        shutil.copytree(source, offline_input)
+        shutil.copytree(staged / "SwiftPMFetchContent", offline_input / "SwiftPMFetchContent")
+        offline = work / "offline"
+        run(converter, offline_input, "Alpha", "Beta", "--fetchcontent-source",
+            "json_vendor=SwiftPMFetchContent/json_vendor", "--stage-dir", offline)
+        if tree(explicit) != expected or tree(offline) != expected:
+            raise RuntimeError("Normal Git acquisition and explicit/local replay trees differ")
+        print("PASS: normal-pinned-git preview and exact explicit/offline source trees agree", flush=True)
+        original = (source / "CMakeLists.txt").read_text()
+        variants = (
+            (original.replace("c859b25da02955fef659d658b8f324b5cde87be3", "v1.7.19"),
+             "Git requires one HTTPS Git URL and a full commit SHA"),
+            (original.replace('GIT_SUBMODULES "" GIT_SUBMODULES_RECURSE FALSE', ''),
+             "Git requires explicit GIT_SUBMODULES"),
+            (original + '\nfile(APPEND "${json_vendor_SOURCE_DIR}/cJSON.h" "\n/* modified checkout */\n")\n',
+             "FetchContent Git checkout differs from the pinned, clean source tree"),
+        )
+        for index, (body, diagnostic) in enumerate(variants):
+            variant = work / f"git-negative-{index}"
+            shutil.copytree(source, variant)
+            (variant / "CMakeLists.txt").write_text(body)
+            output = work / f"git-rejected-{index}"
+            rejected = subprocess.run([converter, variant, "--stage-dir", output], text=True, capture_output=True, timeout=180)
+            if rejected.returncode == 0 or diagnostic not in rejected.stderr or output.exists():
+                raise RuntimeError(f"Expected rejected normal Git source: {rejected.stderr}")
+        print("PASS: normal-pinned-git rejects noncommit, implicit submodules, and modified checkout", flush=True)
     if manifest_only:
         print(f"PASS: {case} generated a readable SwiftPM manifest at {staged / 'Package.swift'}")
         return
@@ -647,6 +696,19 @@ def verify(case, work, converter, manifest_only):
             raise RuntimeError(f"Unexpected private GoogleTest API: {rejected.stderr}")
         print(f"PASS: {case} generated, built and ran independent consumers in Debug and Release without CMake")
         return
+    if case == "normal-pinned-git":
+        (staged / "SwiftPMFetchContent/json_vendor/CMakeLists.txt").unlink()
+        consumer = work / "Consumer"
+        shutil.copytree(EXAMPLES / "23-normal-pinned-git" / "Consumer", consumer)
+        for config in ("debug", "release"):
+            for executable in ("SwiftConsumer", "CConsumer"):
+                run("swift", "run", "--package-path", consumer, "-c", config, executable, env=env)
+        rejected = subprocess.run(["swift", "build", "--package-path", consumer, "--target", "SwiftConsumer",
+                                   "-Xswiftc", "-DCHECK_PRIVATE_API"], env=env, text=True, capture_output=True, timeout=180)
+        if rejected.returncode == 0 or "cannot find 'cJSON_Version' in scope" not in rejected.stdout + rejected.stderr:
+            raise RuntimeError("Private Git dependency API leaked")
+        print("PASS: normal-pinned-git generated, built and ran independent consumers in Debug and Release without CMake")
+        return
     if case == "multiple-targets-fetchcontent":
         for path in ("vendor/tiny/CMakeLists.txt", "vendor/tiny/inner/CMakeLists.txt", "vendor/tiny/outer/CMakeLists.txt"):
             (staged / path).unlink()
@@ -693,14 +755,14 @@ def verify(case, work, converter, manifest_only):
         print("PASS: nested-fetchcontent-source-subdir rejects non-corresponding binary directory", flush=True)
         print("PASS: nested-fetchcontent-source-subdir generated, built and ran independent consumers in Debug and Release without CMake")
         return
-    if case == "fetchcontent-source-subdir":
+    if case in {"fetchcontent-source-subdir", "normal-pinned-git-subdir"}:
         for mode in ("staged", "offline"):
             tree = work / mode
             if mode == "offline":
                 (tree / "CMakeLists.txt").unlink()
             (tree / "SwiftPMFetchContent/hash_vendor/cmake_unofficial/CMakeLists.txt").unlink()
             consumer = work / (mode + "-consumer")
-            shutil.copytree(EXAMPLES / "13-fetchcontent-source-subdir" / "Consumer", consumer)
+            shutil.copytree(EXAMPLES / Path(example).parent / "Consumer", consumer)
             package = consumer / "Package.swift"
             package.write_text(package.read_text().replace('"../staged"', f'"../{mode}"')
                                .replace('package: "staged"', f'package: "{mode}"'))
@@ -723,8 +785,8 @@ def verify(case, work, converter, manifest_only):
             if (rejected.returncode == 0 or "canonical relative SOURCE_SUBDIR" not in " ".join(rejected.stderr.split())
                     or output.exists() or "[download" in rejected.stdout + rejected.stderr):
                 raise RuntimeError(f"Unsafe SOURCE_SUBDIR was not rejected before acquisition: {rejected.stderr}")
-        print("PASS: fetchcontent-source-subdir rejects parent and absolute source subdirectories", flush=True)
-        print("PASS: fetchcontent-source-subdir generated, built and ran independent consumers in Debug and Release without CMake")
+        print(f"PASS: {case} rejects parent and absolute source subdirectories", flush=True)
+        print(f"PASS: {case} generated, built and ran independent consumers in Debug and Release without CMake")
         return
     if case == "configured-fetchcontent":
         for mode in ("staged", "offline"):
@@ -974,7 +1036,7 @@ def snapshot_files(case, work):
     if case == "nested-fetchcontent-source-subdir":
         relative = "SwiftPMHeaders/TinyValue/module.modulemap"
         files[relative] = staged / relative
-    if case == "fetchcontent-source-subdir":
+    if case in {"fetchcontent-source-subdir", "normal-pinned-git-subdir"}:
         relative = "SwiftPMHeaders/xxhash/module.modulemap"
         files[relative] = staged / relative
     if case == "configured-fetchcontent":
@@ -984,7 +1046,7 @@ def snapshot_files(case, work):
     if case == "multiple-fetchcontent-cpp20":
         relative = "SwiftPMHeaders/pugixml_static/module.modulemap"
         files[relative] = staged / relative
-    if case in {"multiple-fetchcontent", "automatic-fetchcontent"} | (PUBLIC_FETCH_CASES - PUBLIC_CPP_FETCH_CASES):
+    if case in {"multiple-fetchcontent", "automatic-fetchcontent", "normal-pinned-git"} | (PUBLIC_FETCH_CASES - PUBLIC_CPP_FETCH_CASES):
         relative = "SwiftPMHeaders/cjson/module.modulemap"
         files[relative] = staged / relative
     if case in PUBLIC_CPP_FETCH_CASES:

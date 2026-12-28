@@ -2,10 +2,16 @@
 #include "files.hpp"
 
 #include <algorithm>
+#include <cerrno>
+#include <fstream>
+#include <spawn.h>
+#include <sys/wait.h>
 #include <functional>
 #include <iostream>
 #include <stdexcept>
 #include <string_view>
+
+extern char **environ;
 
 using namespace cmake2spm;
 
@@ -175,6 +181,61 @@ void multiple_targets_one_source() {
     },"disagree on the declared source subdirectory");
 }
 
+void fixture_command(Strings command) {
+    std::vector<char *> argv;
+    for (auto &value : command) argv.push_back(value.data());
+    argv.push_back(nullptr);
+    pid_t pid;
+    check(posix_spawnp(&pid, argv[0], nullptr, nullptr, argv.data(), environ) == 0,
+          "Could not start Git fixture command");
+    int status;
+    while (waitpid(pid, &status, 0) < 0)
+        check(errno == EINTR, "Could not wait for Git fixture command");
+    check(WIFEXITED(status) && WEXITSTATUS(status) == 0, "Git fixture command failed");
+}
+
+void verified_git_source() {
+    Fixture f;
+    const auto source = f.normal.fetched.at("vendor");
+    const std::string url = "https://example.invalid/vendor.git";
+    fixture_command({"git", "-C", source.string(), "init", "-q", "-b", "pinned"});
+    fixture_command({"git", "-C", source.string(), "add", "."});
+    fixture_command({"git", "-C", source.string(), "-c", "user.name=Fixture",
+         "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "Fixture"});
+    fixture_command({"git", "-C", source.string(), "remote", "add", "origin", url});
+    std::ifstream head(source / ".git/refs/heads/pinned");
+    std::string commit;
+    std::getline(head,commit);
+    check(commit.size()==40,"Expected fixture commit ID");
+    f.normal.git_pins.emplace("vendor",std::make_pair(commit,url));
+    f.replay.git_pins = f.normal.git_pins;
+    f.match();
+    f.replay.git_pins.at("vendor").first = std::string(40,'0');
+    rejects([&] { f.match(); }, "matching products");
+    f.replay.git_pins = f.normal.git_pins;
+    auto wrong = f.normal.git_pins;
+    wrong.at("vendor").first = std::string(40,'0');
+    f.normal.git_pins = wrong;
+    f.replay.git_pins = wrong;
+    rejects([&] { f.match(); }, "cmake failed");
+    f.normal.git_pins.at("vendor").first = commit;
+    f.replay.git_pins = f.normal.git_pins;
+    fixture_command({"git", "-C", source.string(), "remote", "set-url", "origin", "https://example.invalid/other.git"});
+    rejects([&] { f.match(); }, "cmake failed");
+    fixture_command({"git", "-C", source.string(), "remote", "set-url", "origin", url});
+    create_file(source / "untracked.h", "#define UNTRACKED 1");
+    rejects([&] { f.match(); }, "cmake failed");
+    fs::remove(source / "untracked.h");
+    f.match();
+    const auto shallow = f.root / "shallow";
+    fixture_command({"git", "-c", "protocol.file.allow=always", "clone", "-q", "--depth", "1",
+                     "file://" + source.string(), shallow.string()});
+    fixture_command({"git", "-C", shallow.string(), "remote", "set-url", "origin", url});
+    rejects([&] { verify_git_snapshot(shallow,commit,url); }, "cmake failed");
+    fs::create_directory(f.replay.fetched.at("vendor") / ".git");
+    rejects([&] { f.match(); }, "must not carry repository metadata");
+}
+
 void changed_graph() {
     Fixture f;
     Fixture::mutate(f.replay,"root.json",[](Json &target) {
@@ -341,6 +402,7 @@ int main(int argc, char **argv) {
         if (name == "matching") matching();
         else if (name == "build_dependency_order") build_dependency_order();
         else if (name == "multiple_targets_one_source") multiple_targets_one_source();
+        else if (name == "verified_git_source") verified_git_source();
         else if (name == "changed_graph") changed_graph();
         else if (name == "changed_link_site") changed_link_site();
         else if (name == "changed_source_tree") changed_source_tree();
