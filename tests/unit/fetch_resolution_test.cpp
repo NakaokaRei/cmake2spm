@@ -1,6 +1,7 @@
 #include "fetch_resolution.hpp"
 #include "files.hpp"
 
+#include <algorithm>
 #include <functional>
 #include <iostream>
 #include <stdexcept>
@@ -99,6 +100,42 @@ void matching() {
     Fixture f;
     check(f.discover() == f.normal.fetched,"Wrong fetched source");
     f.match();
+}
+
+void build_dependency_order() {
+    Fixture f;
+    for (auto *resolution : {&f.normal, &f.replay}) {
+        auto helper = read_reply(resolution->reply / "root.json");
+        const auto helper_id = "Helper-" + helper.at("id").get<std::string>();
+        helper["id"] = helper_id;
+        helper["name"] = "Helper";
+        helper["sources"] = Json::array({Json{{"path", "src/Helper.c"}, {"compileGroupIndex", 0}}});
+        helper["compileGroups"] = Json::array({Json{{"language", "C"}}});
+        for (const auto *field : {"dependencies", "compileDependencies", "linkLibraries", "interfaceLinkLibraries"})
+            helper.erase(field);
+        create_file(resolution->source / "src/Helper.c", "int helper(void) { return 0; }");
+        create_file(resolution->reply / "helper.json", helper.dump());
+        resolution->configuration["targets"].push_back({{"name", "Helper"}, {"id", helper_id},
+            {"jsonFile", "helper.json"}});
+        Fixture::mutate(*resolution, "root.json", [&](Json &node) {
+            const Json edge = {{"id", helper_id}, {"backtrace", 1}};
+            node["dependencies"].push_back(edge);
+            node["linkLibraries"].push_back(edge);
+            node["interfaceLinkLibraries"].push_back(edge);
+            node["compileDependencies"].push_back(edge);
+            if (resolution == &f.replay) std::reverse(node["dependencies"].begin(), node["dependencies"].end());
+        });
+    }
+    f.match();
+    Fixture::mutate(f.replay, "root.json", [](Json &node) {
+        std::reverse(node["linkLibraries"].begin(), node["linkLibraries"].end());
+    });
+    rejects([&] { f.match(); }, "target graph differs");
+    Fixture::mutate(f.replay, "root.json", [](Json &node) {
+        std::reverse(node["linkLibraries"].begin(), node["linkLibraries"].end());
+        node["dependencies"].erase(node["dependencies"].begin());
+    });
+    rejects([&] { f.match(); }, "target graph differs");
 }
 
 void changed_graph() {
@@ -265,6 +302,7 @@ int main(int argc, char **argv) {
     try {
         const std::string_view name(argv[1]);
         if (name == "matching") matching();
+        else if (name == "build_dependency_order") build_dependency_order();
         else if (name == "changed_graph") changed_graph();
         else if (name == "changed_link_site") changed_link_site();
         else if (name == "changed_source_tree") changed_source_tree();

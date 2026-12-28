@@ -27,6 +27,9 @@ commands, generated manifest, and how to run the independent consumer.
 | [13-fetchcontent-source-subdir](13-fetchcontent-source-subdir/README.md) | Pinned xxHash with a nested CMake source entry point | [Package.swift](generated/fetchcontent-source-subdir/Package.swift) | Linux / macOS |
 | [14-nested-fetchcontent-source-subdir](14-nested-fetchcontent-source-subdir/README.md) | Local fetched target with corresponding nested CMake source/build directories | [Package.swift](generated/nested-fetchcontent-source-subdir/Package.swift) | Linux / macOS |
 | [15-fetched-system-includes](15-fetched-system-includes/README.md) | Explicit conversion of PRIVATE fetched SYSTEM include roots from real GoogleTest | [Package.swift](generated/fetched-system-includes/Package.swift) | Linux / macOS |
+| [17-public-source-fetchcontent](17-public-source-fetchcontent/README.md) | Two local C products with a PUBLIC link and an internal PRIVATE cJSON dependency | [Package.swift](generated/public-source-fetchcontent/Package.swift) | Linux / macOS |
+| [18-public-fetchcontent-diamond](18-public-fetchcontent-diamond/README.md) | Multi-level PUBLIC C dependencies share a PRIVATE fetched implementation | [Package.swift](generated/public-fetchcontent-diamond/Package.swift) | Linux / macOS |
+| [19-public-fetchcontent-cpp](19-public-fetchcontent-cpp/README.md) | C++17/C++20 PUBLIC dependency diamond with a PRIVATE pugixml source dependency | [C++17](generated/public-fetchcontent-cpp17/Package.swift), [C++20](generated/public-fetchcontent-cpp20/Package.swift) | Linux / macOS |
 
 Generated files under `examples/generated/` are actual converter output,
 not complete buildable packages. Follow each README to regenerate the
