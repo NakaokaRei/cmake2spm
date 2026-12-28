@@ -19,6 +19,33 @@ Json zlib_configured_graph(const fs::path &build, const std::string &requested, 
             if (target.at("id") != id || targets.contains(id))
                 fail("Ambiguous native zlib replay target.");
             if (has_zlib && plain_imported_zlib(target)) *has_zlib = true;
+            // CMake inserts build-directory rpaths when an executable links
+            // an in-tree shared library. Different temporary build roots are
+            // expected; compare only the generated rpath relative to each
+            // root, preserving every suffix, external path and other flag.
+            // User-authored fragments (which carry a backtrace) are unchanged.
+            if (target.contains("link")) {
+                auto &fragments = target["link"]["commandFragments"];
+                for (auto &fragment : fragments) {
+                    if (fragment.value("role", "") != "libraries" || fragment.contains("backtrace")) continue;
+                    auto value = fragment.value("fragment", "");
+                    constexpr const char *prefix = "-Wl,-rpath,";
+                    if (value.rfind(prefix, 0) != 0) continue;
+                    const auto root = build.generic_string();
+                    Json paths = Json::array();
+                    std::size_t start = std::char_traits<char>::length(prefix);
+                    while (true) {
+                        const auto end = value.find(':', start);
+                        const auto path = value.substr(start, end - start);
+                        if (path == root || path.rfind(root + "/", 0) == 0)
+                            paths.push_back(Json{{"relativeToBuild", path.substr(root.size())}});
+                        else paths.push_back(path);
+                        if (end == std::string::npos) break;
+                        start = end + 1;
+                    }
+                    fragment["fragment"] = Json{{"generatedRpath", paths}};
+                }
+            }
             if (target.contains("dependencies"))
                 std::sort(target["dependencies"].begin(), target["dependencies"].end());
             targets[id] = std::move(target);

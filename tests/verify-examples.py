@@ -253,6 +253,27 @@ def verify(case, work, converter, manifest_only):
                                       text=True, capture_output=True, timeout=180)
             if rejected.returncode == 0 or destination.exists() or "Unsupported imported CMake dependency" not in rejected.stderr:
                 raise RuntimeError(f"Unproven automatic native zlib accepted: {rejected.stderr}")
+        # A selected static library may coexist with ordinary shared
+        # libraries and executables. CMake's generated build-tree rpath
+        # changes with the temporary configure directory, not the graph.
+        shared_source = work / "with-shared-and-executable"
+        shutil.copytree(source, shared_source)
+        (shared_source / "example.c").write_text("int main(void) { return 0; }\n")
+        with (shared_source / "CMakeLists.txt").open("a") as file:
+            file.write("\nadd_library(shared SHARED compression.c)\n"
+                       "target_include_directories(shared PRIVATE include)\n"
+                       "target_link_libraries(shared PRIVATE ZLIB::ZLIB)\n"
+                       "add_executable(example example.c)\n"
+                       "target_link_libraries(example PRIVATE shared)\n")
+        selected = [converter, shared_source, "ZlibSDK", "--print-manifest", *args[4:]]
+        if run(*selected, stdout=subprocess.PIPE).stdout != contents:
+            raise RuntimeError("Shared/executable build rpath changed selected static manifest")
+        with (shared_source / "CMakeLists.txt").open("a") as file:
+            file.write("\nif(CMAKE_PROJECT_TOP_LEVEL_INCLUDES)\n"
+                       " set_target_properties(example PROPERTIES BUILD_RPATH /cmake2spm-unproven-rpath)\nendif()\n")
+        rejected = subprocess.run(selected, capture_output=True, text=True, timeout=180)
+        if rejected.returncode == 0 or "Normal CMake target graph differs" not in rejected.stderr:
+            raise RuntimeError(f"Hook-dependent rpath accepted: {rejected.stderr}")
         # The inspection hook must not alter the evaluated original project.
         hook_source = work / "reject-hook-dependent"
         shutil.copytree(source, hook_source)
