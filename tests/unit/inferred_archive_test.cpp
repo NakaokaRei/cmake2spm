@@ -1,0 +1,206 @@
+#include "inferred_archive.hpp"
+#include "files.hpp"
+
+#include <iostream>
+#include <cstdlib>
+#include <stdexcept>
+#include <string_view>
+
+using namespace cmake2spm;
+using Json = nlohmann::json;
+
+namespace {
+void check(bool ok, const char *message) {
+    if (!ok) throw std::runtime_error(message);
+}
+
+struct Fixture {
+    TempDirectory temporary;
+    fs::path root = fs::canonical(temporary.path);
+    Json consumer{{"type","STATIC_LIBRARY"},
+        {"backtraceGraph",{{"commands",Json::array({"target_link_libraries"})},
+            {"nodes",Json::array({Json{{"file",0}},Json{{"command",0},{"file",0},{"parent",0}}})}}},
+        {"linkLibraries",Json::array()}, {"interfaceLinkLibraries",Json::array()},
+        {"compileDependencies",Json::array()},
+        {"compileGroups",Json::array({Json{{"language","C"},{"includes",Json::array()}}})}};
+    std::vector<Json> imports;
+
+    void add(const std::string &name) {
+        const auto relative = fs::path("vendor") / name / "headers";
+        const auto headers = root / relative;
+        const auto header = name + ".h";
+        const auto archive = root / "vendor" / name / ("lib" + name + ".a");
+        fs::create_directories(headers);
+        create_file(headers / header, "int value(void);\n");
+        create_file(headers / "module.modulemap", "module " + name + " { header \"" + header + "\" export * }\n");
+        create_file(archive, "!<arch>\n"); // Metadata only, never packaged or linked.
+        Json link{{"id",name},{"backtrace",1}};
+        for (const auto *key : {"linkLibraries","interfaceLinkLibraries","compileDependencies"})
+            consumer[key].push_back(link);
+        consumer["compileGroups"][0]["includes"].push_back(Json{{"path",headers.string()},{"backtrace",1}});
+        imports.push_back(Json{{"id",name},{"name",name},{"type","STATIC_LIBRARY"},{"abstract",true},{"imported",true},
+            {"fileSets",Json::array({Json{{"type","HEADERS"},{"visibility","INTERFACE"},
+                                 {"baseDirectories",Json::array({relative.generic_string()})}}})},
+            {"interfaceIncludes",Json::array({Json{{"path",headers.string()}}})},
+            {"interfaceSources",Json::array({Json{{"path",(relative/header).generic_string()},
+                {"fileSetIndex",0},{"fileSetIndexes",Json::array({0})}}})},
+            {"artifacts",Json::array({Json{{"path",archive.string()}}})}});
+    }
+    InferredArchives infer() const { return infer_private_archives(root, consumer, imports, "Wrapper"); }
+};
+} // namespace
+
+int main(int argc, char **argv) {
+    try {
+        if (argc != 2) throw std::runtime_error("Expected case");
+        Fixture f;
+        f.add("First");
+        f.add("Second");
+        f.add("Third");
+        check(f.infer().size() == 3, "Expected each imported archive to be inferred");
+        const std::string_view which = argv[1];
+        if (which == "three") return 0;
+        if (which == "unknown_proof" || which == "unknown_configured_proof" ||
+            which == "unknown_missing" || which == "unknown_extra_line" ||
+            which == "unknown_nonroot" || which == "unknown_wrong_extension" ||
+            which == "unknown_config_path" || which == "unknown_mismatch" ||
+            which == "unknown_unsupported" || which == "unknown_duplicate_target" ||
+            which == "unknown_incomplete_config" || which == "unknown_implicit_mapping" ||
+            which == "unknown_cache_mapping") {
+            auto candidate = f.imports[0];
+            const auto path = candidate.at("artifacts")[0].at("path").get<std::string>();
+            candidate.erase("artifacts");
+            candidate["type"] = "UNKNOWN_LIBRARY";
+            candidate["paths"] = Json{{"source","."},{"build","."}};
+            const auto build = f.root / "build";
+            fs::create_directory(build);
+            create_file(build / "CMakeCache.txt", which == "unknown_cache_mapping" ?
+                "CMAKE_MAP_IMPORTED_CONFIG_RELEASE:UNINITIALIZED=DEBUG\n" : "// ordinary configure\n");
+            const auto evidence = build / "cmake2spm-unknown-archives.jsonl";
+            std::string trace = Json{{"version",{{"major",1},{"minor",2}}}}.dump() + "\n";
+            const auto event = [&](const std::string &command, const std::vector<std::string> &args) {
+                trace += Json{{"cmd", command},{"args",args}}.dump() + "\n";
+            };
+            if (which == "unknown_implicit_mapping")
+                event("set", {"CMAKE_MAP_IMPORTED_CONFIG_RELEASE","DEBUG"});
+            event("add_library", {"First","UNKNOWN","IMPORTED"});
+            if (which == "unknown_duplicate_target") event("add_library", {"First","UNKNOWN","IMPORTED"});
+            if (which == "unknown_configured_proof" || which == "unknown_incomplete_config") {
+                event("set_target_properties", {"First","PROPERTIES","IMPORTED_CONFIGURATIONS","DEBUG;RELEASE",
+                    "IMPORTED_LOCATION_RELEASE",path,"SYSTEM","FALSE"});
+                if (which == "unknown_configured_proof")
+                    event("set_property", {"TARGET","First","PROPERTY","IMPORTED_LOCATION_DEBUG",path});
+            } else {
+                const auto shared = f.root / "vendor/First/libFirst.so";
+                const auto other = f.root / "vendor/First/libOther.a";
+                create_file(shared, "not an archive");
+                create_file(other, "!<arch>\n");
+                event("set_target_properties", {"First","PROPERTIES","IMPORTED_LOCATION",
+                    which == "unknown_wrong_extension" ? shared.string() : path,"SYSTEM","FALSE"});
+                if (which == "unknown_mismatch")
+                    event("set_property", {"TARGET","First","PROPERTY","IMPORTED_LOCATION_DEBUG",other.string()});
+                if (which == "unknown_unsupported")
+                    event("set_property", {"TARGET","First","PROPERTY","MAP_IMPORTED_CONFIG_RELEASE","DEBUG"});
+            }
+            if (which == "unknown_extra_line") trace += "not json\n";
+            if (which != "unknown_missing") create_file(evidence, trace);
+            if (which == "unknown_nonroot") candidate["paths"]["source"] = "subdir";
+            if (which == "unknown_proof" || which == "unknown_configured_proof") {
+                const auto resolved = resolve_unknown_archive(candidate, build, "Release");
+                check(resolved.at("id") == candidate.at("id") &&
+                      resolved.at("artifacts")[0].at("path") == path,
+                      "Expected exact evaluated archive path and imported target identity");
+                f.imports[0] = resolved;
+                check(f.infer().at("First").archive == path, "Expected existing static archive validation");
+                return 0;
+            }
+            try {
+                (void)resolve_unknown_archive(candidate, build,
+                    which == "unknown_config_path" ? ".." : "Release");
+            } catch (const std::runtime_error &) { return 0; }
+            throw std::runtime_error("Unproven UNKNOWN IMPORTED archive accepted");
+        }
+
+        if (which == "include_directory" || which == "directory_extra" || which == "directory_symlink" ||
+            which == "directory_sources" || which == "directory_cxx" || which == "directory_multiple") {
+            f.imports[0].erase("fileSets");
+            f.imports[0].erase("interfaceSources");
+            const auto headers = f.root / "vendor/First/headers";
+            const auto map = headers / "module.modulemap";
+            fs::remove(map);
+            if (which == "include_directory") {
+                fs::create_directory(headers / "detail");
+                create_file(headers / "detail/Types.h", "typedef int value_t;\n");
+                const auto inferred = f.infer().at("First");
+                check(inferred.directory_headers && inferred.exported_headers ==
+                      std::set<fs::path>{"First.h","detail/Types.h"}, "Expected complete public C include tree");
+                check(inferred.generated_modulemap ==
+                      "module First {\n  header \"First.h\"\n  header \"detail/Types.h\"\n  export *\n}\n",
+                      "Expected a map containing the exact inferred headers");
+                return 0;
+            }
+            if (which == "directory_extra") create_file(headers / "readme.txt", "unexpected");
+            else if (which == "directory_symlink") fs::create_symlink(headers / "First.h", headers / "Alias.h");
+            else if (which == "directory_sources") f.imports[0]["interfaceSources"] = Json::array({Json{{"path","other.h"}}});
+            else if (which == "directory_cxx") f.consumer["compileGroups"][0]["language"] = "CXX";
+            else if (which == "directory_multiple")
+                f.imports[0]["interfaceIncludes"].push_back(Json{{"path",(f.root/"vendor/Second/headers").string()}});
+        }
+        if (which == "generate_map" || which == "ambiguous_map_name" || which == "cxx_map" ||
+            which == "symlink_map" || which == "nested_map") {
+            const auto map = f.root / "vendor/First/headers/module.modulemap";
+            fs::remove(map);
+            if (which == "generate_map") {
+                const auto result = f.infer();
+                check(result.at("First").generated_modulemap == "module First {\n  header \"First.h\"\n  export *\n}\n",
+                      "Expected canonical generated module map");
+                check(!fs::exists(map), "Module map must not be written to the CMake source");
+                check(result.at("Second").generated_modulemap.empty(), "Existing module map must be preserved");
+                return 0;
+            }
+            if (which == "ambiguous_map_name") {
+                const auto archive = f.root / "vendor/First/libOther.a";
+                create_file(archive, "!<arch>\n");
+                f.imports[0]["artifacts"][0]["path"] = archive.string();
+            } else if (which == "cxx_map") f.consumer["compileGroups"][0]["language"] = "CXX";
+            else if (which == "nested_map") {
+                fs::create_directory(map.parent_path() / "nested");
+                create_file(map.parent_path() / "nested/module.modulemap", "module Other {}\n");
+            } else fs::create_symlink("nonexistent.modulemap", map);
+        }
+        const char *expected = nullptr;
+        if (which == "directory_extra") expected = "must contain only C .h headers";
+        else if (which == "directory_symlink") expected = "unsafe or ambiguous entry";
+        else if (which == "directory_sources") expected = "may not have other interface sources";
+        else if (which == "directory_cxx") expected = "ordinary C consumer";
+        else if (which == "directory_multiple") expected = "one ordinary include directory";
+        else if (which == "ambiguous_map_name") expected = "matching imported target and archive names";
+        else if (which == "cxx_map") expected = "ordinary C consumer";
+        else if (which == "symlink_map") expected = "root module.modulemap is required";
+        else if (which == "nested_map") expected = "cannot replace another declared module map";
+        else if (which == "archive_collision") {
+            f.imports[1]["artifacts"] = f.imports[0]["artifacts"];
+            expected = "duplicate inferred archive path";
+        } else if (which == "module_collision") {
+            const auto map = f.root / "vendor/Second/headers/module.modulemap";
+            fs::remove(map);
+            create_file(map, "module first { header \"Second.h\" export * }\n");
+            expected = "duplicate or colliding inferred binary module";
+        } else if (which == "header_shadow") {
+            create_file(f.root / "vendor/Second/headers/first.h", "#error shadowed header\n");
+            expected = "colliding inferred archive public header names";
+        } else if (which == "public_link") {
+            f.consumer["interfaceCompileDependencies"] = Json::array({Json{{"id","Second"},{"backtrace",1}}});
+            expected = "public header dependency needs explicit mapping";
+        } else throw std::runtime_error("Unknown test");
+        try { (void)f.infer(); }
+        catch (const std::runtime_error &error) {
+            check(std::string_view(error.what()).find(expected) != std::string_view::npos, error.what());
+            return 0;
+        }
+        throw std::runtime_error("Unproven inferred archive accepted");
+    } catch (const std::exception &error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+}

@@ -37,6 +37,8 @@ commands, generated manifest, and how to run the independent consumer.
 | [24-normal-git-source-subdir](24-normal-git-source-subdir/README.md) | Commit-pinned xxHash Git checkout with a nested CMake source entry | [Package.swift](generated/normal-pinned-git-subdir/Package.swift) | Linux / macOS |
 | [25-native-zlib](25-native-zlib/README.md) | Resolve a directly linked native zlib import automatically | [Package.swift](generated/native-zlib/Package.swift) | Linux / macOS |
 | [26-libspng](26-libspng/README.md) | Unmodified real libspng v0.7.4 with native zlib and math links | [Package.swift](generated/libspng-native-zlib/Package.swift) | Linux / macOS |
+| [27-multiple-inferred-archives](27-multiple-inferred-archives/README.md) | Infer two native static archive artifacts directly from a CMake target | [Linux Package.swift](generated/multiple-inferred-linux-archives/Package.swift), [generated module maps](generated/multiple-inferred-linux-generated-maps/Package.swift) | Linux / macOS and iOS SDK integration tests |
+| [28-find-library-native-archive](28-find-library-native-archive/README.md) | Infer a find_library-resolved STATIC or UNKNOWN imported C archive from its public include tree | [STATIC Linux Package.swift](generated/find-library-native-archive/Package.swift), [UNKNOWN Linux Package.swift](generated/find-library-unknown-archive/Package.swift), [configured UNKNOWN Package.swift](generated/find-library-configured-archive/Package.swift), [module map](generated/find-library-native-archive/SwiftPMBinaryArtifacts/number.artifactbundle/include/module.modulemap) | Linux / macOS integration test |
 
 Generated files under `examples/generated/` are actual converter output,
 not complete buildable packages. Follow each README to regenerate the

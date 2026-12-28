@@ -1,0 +1,5 @@
+module number {
+  header "number/types.h"
+  header "number.h"
+  export *
+}

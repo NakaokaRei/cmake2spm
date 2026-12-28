@@ -43,9 +43,7 @@ const Target &TargetGraphAnalyzer::analyze(const std::string &id, bool object_ed
     auto &public_interface_nodes = state.public_interface_nodes;
     const auto &prove_header_only_interface = context.prove_header_only_interface;
     const auto &abstract_entries = context.selection.abstract_entries;
-    const auto &inferred_archive = context.compilation.inferred_archive;
-    const auto &inferred_id = context.inferred_id;
-    const auto &inferred_key = context.inferred_key;
+    const auto &inferred_archives = context.compilation.inferred_archives;
     const auto &raw_binary_paths = context.raw_binary_paths;
     auto &processed_forwarder = state.processed_forwarder;
     auto &executable_header_link_site = state.executable_header_link_site;
@@ -337,13 +335,16 @@ const Target &TargetGraphAnalyzer::analyze(const std::string &id, bool object_ed
                 const auto abstract = abstract_entries.find(dependency_id);
                 if (abstract != abstract_entries.end()) {
                     if (public_header_dependencies.count(dependency_id)) continue;
-                    if (inferred_archive && id == selected_id && dependency_id == inferred_id) {
+                    if (const auto inferred = inferred_archives.find(dependency_id);
+                        id == selected_id && inferred != inferred_archives.end()) {
+                        const auto &archive = inferred->second.archive;
                         if (std::string_view(key) != "linkLibraries") {
-                            if (!used_raw_links.count(inferred_archive->archive))
+                            if (!used_raw_links.count(archive))
                                 fail("Expected the direct link before its inferred archive interface.");
                             continue;
                         }
-                        const auto headers = binary_linker.add_raw(inferred_archive->archive, inferred_key);
+                        const auto inferred_key = "file:" + archive.lexically_relative(root).generic_string();
+                        const auto headers = binary_linker.add_raw(archive, inferred_key);
                         if (!forwarded_raw_headers.emplace(headers, link.at("backtrace").get<std::size_t>()).second)
                             fail("Ambiguous inferred archive header root.");
                         continue;
@@ -747,8 +748,9 @@ const Target &TargetGraphAnalyzer::analyze(const std::string &id, bool object_ed
         for (const auto *key : {"compileDependencies", "interfaceCompileDependencies"}) {
             for (const auto &edge : target.value(key, Json::array())) {
                 const auto dependency_id = edge.at("id").get<std::string>();
-                if (inferred_archive && id == selected_id && dependency_id == inferred_id &&
-                    std::string_view(key) == "compileDependencies" && used_raw_links.count(inferred_archive->archive))
+                if (const auto inferred = inferred_archives.find(dependency_id);
+                    id == selected_id && inferred != inferred_archives.end() &&
+                    std::string_view(key) == "compileDependencies" && used_raw_links.count(inferred->second.archive))
                     continue;
                 if (object_ids.count(dependency_id) || result.reachable.count(dependency_id) || binary_links.count(dependency_id)
                     || (std::string_view(key) == "compileDependencies" && private_interface_links.count(dependency_id))

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cerrno>
+#include <cctype>
 #include <cstdlib>
 #include <fstream>
 #include <stdexcept>
@@ -241,6 +242,34 @@ void require_matching_staged_packages(const fs::path &left, const fs::path &righ
     for (const auto &[path, type] : second)
         if (!first.count(path))
             fail("Staged iOS packages have different files: " + path.generic_string());
+}
+
+std::set<fs::path> matching_staged_xcframework_names(const fs::path &left, const fs::path &right) {
+    const auto names = [](const fs::path &package) {
+        const auto directory = package / "SwiftPMBinaryArtifacts";
+        if (package != fs::canonical(package) ||
+            fs::symlink_status(directory).type() != fs::file_type::directory ||
+            fs::weakly_canonical(directory) != directory)
+            fail("Expected a canonical SwiftPMBinaryArtifacts directory in each staged iOS package.");
+        std::set<fs::path> entries;
+        std::set<std::string> folded;
+        for (const auto &entry : fs::directory_iterator(directory)) {
+            const auto name = entry.path().filename();
+            if (name.extension() != ".xcframework" ||
+                entry.symlink_status().type() != fs::file_type::directory)
+                fail("Expected only XCFramework directories within each staged iOS package.");
+            auto key = name.generic_string();
+            std::transform(key.begin(), key.end(), key.begin(),
+                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            if (!folded.insert(key).second || !entries.insert(name).second)
+                fail("Duplicate XCFramework names within the staged iOS package.");
+        }
+        if (entries.empty()) fail("No staged XCFramework for iOS packaging.");
+        return entries;
+    };
+    const auto device = names(left);
+    if (device != names(right)) fail("The staged device and Simulator XCFramework names differ.");
+    return device;
 }
 
 namespace {

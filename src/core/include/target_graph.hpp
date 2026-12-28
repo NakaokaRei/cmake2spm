@@ -13,7 +13,7 @@ struct TargetGraphContext {
     const fs::path &auxiliary, &header_root;
     const std::optional<PackageMapping> &package_map;
     const Json &configuration;
-    const std::string &generator, &inferred_id, &inferred_key;
+    const std::string &generator;
     const std::map<fs::path, std::string> &raw_binary_paths;
     const std::map<std::string, std::set<fs::path>> &supplied_headers;
     std::function<bool(const std::string &)> has_interface_proof;

@@ -142,7 +142,8 @@ let package = Package(name: "Smoke", dependencies: [.package(path: "../stage")],
     print("PASS: inferred XCFramework builds without a mapping file in Debug and Release", flush=True)
 
 
-def link_ios_consumer(work, sdk, triple, consumer_env, package_path="../generated"):
+def link_ios_consumer(work, sdk, triple, consumer_env, package_path="../generated",
+                      module="Wrapper", assertion="wrapper_value() == 42"):
     consumer = work / "consumer"
     src = consumer / "Sources" / "Smoke"
     src.mkdir(parents=True)
@@ -152,8 +153,8 @@ let package = Package(name: "Smoke", platforms: [.iOS("16.0")],
     dependencies: [.package(path: "PACKAGE_PATH")],
     targets: [.executableTarget(name: "Smoke",
         dependencies: [.product(name: "Wrapper", package: "generated")])])
-'''.replace("PACKAGE_PATH", package_path))
-    (src / "main.swift").write_text("import Wrapper\nprecondition(wrapper_value() == 42)\n")
+'''.replace("PACKAGE_PATH", package_path).replace("Wrapper", module))
+    (src / "main.swift").write_text(f"import {module}\nprecondition({assertion})\n")
     sdk_root = run("xcrun", "--sdk", sdk, "--show-sdk-path", capture_output=True).stdout.strip()
     for mode in ("debug", "release"):
         sw = ["swift", "build", "--package-path", consumer, "-c", mode, "--sdk", sdk_root,
@@ -314,8 +315,216 @@ endif()
           flush=True)
 
 
+def verify_multiple_macos(work):
+    """The same declared-header source fixture packages two actual Mach-O archives."""
+    work.mkdir()
+    fixture = ROOT / "examples/27-multiple-inferred-archives"
+    source = work / "source"
+    shutil.copytree(fixture / "SDK", source)
+    run("python3", fixture / "prepare.py", source)
+    stage = work / "staged"
+    args = [BIN, source, "ArchiveSDK", "--headers", "include", "--auto-xcframework",
+            "-DCMAKE_OSX_ARCHITECTURES=arm64"]
+    run(*args, "--stage-dir", stage)
+    contents = (stage / "Package.swift").read_text()
+    assert 'dependencies: ["Second", "First"]' in contents
+    assert run(*args, "--print-manifest", capture_output=True).stdout == contents
+    for name in ("First", "Second"):
+        relative = f"SwiftPMBinaryArtifacts/{name}.xcframework"
+        assert f'.binaryTarget(name: "{name}", path: "{relative}")' in contents
+        bundle = stage / relative
+        slices = plistlib.loads((bundle / "Info.plist").read_bytes())["AvailableLibraries"]
+        assert len(slices) == 1 and slices[0]["SupportedPlatform"] == "macos"
+        info = slices[0]
+        variant = bundle / info["LibraryIdentifier"]
+        assert (variant / info["LibraryPath"]).read_bytes() == (source / f"Vendor/{name}/lib{name}.a").read_bytes()
+        assert sorted(f.name for f in (variant / info["HeadersPath"]).iterdir()) == [name + ".h", "module.modulemap"]
+    shutil.rmtree(stage / "Vendor")
+    (stage / "CMakeLists.txt").unlink()
+    consumer = work / "Consumer"
+    shutil.copytree(fixture / "Consumer", consumer)
+    blocked = work / "blocked"
+    blocked.mkdir()
+    shim = blocked / "cmake"
+    shim.write_text("#!/bin/sh\nexit 97\n")
+    shim.chmod(0o755)
+    env = {**os.environ, "PATH": str(blocked) + os.pathsep + os.environ["PATH"]}
+    for mode in ("debug", "release"):
+        for executable in ("SwiftConsumer", "CConsumer"):
+            run("swift", "run", "--package-path", consumer, "-c", mode, executable, env=env)
+    print("VERIFIED-MULTI-ARCHIVE-MACOS-BEGIN")
+    print(contents, end="")
+    print("VERIFIED-MULTI-ARCHIVE-MACOS-END", flush=True)
+    print("PASS: multiple inferred macOS XCFrameworks build without mapping JSON or original archives in Debug and Release")
+
+    # Infer a missing module map from the same proven C FILE_SET without
+    # modifying the existing other map or the source checkout.
+    (source / "Vendor/Second/headers/module.modulemap").unlink()
+    generated = work / "generated-map"
+    generated.mkdir()
+    new_stage = generated / "staged"
+    run(*args, "--stage-dir", new_stage)
+    assert (new_stage / "Package.swift").read_text() == contents
+    assert not (source / "Vendor/Second/headers/module.modulemap").exists()
+    second = new_stage / "SwiftPMBinaryArtifacts/Second.xcframework"
+    info, = plistlib.loads((second / "Info.plist").read_bytes())["AvailableLibraries"]
+    new_map = second / info["LibraryIdentifier"] / info["HeadersPath"] / "module.modulemap"
+    assert new_map.read_text() == 'module Second {\n  header "Second.h"\n  export *\n}\n'
+    shutil.rmtree(new_stage / "Vendor")
+    (new_stage / "CMakeLists.txt").unlink()
+    new_consumer = generated / "Consumer"
+    shutil.copytree(fixture / "Consumer", new_consumer)
+    for mode in ("debug", "release"):
+        for executable in ("SwiftConsumer", "CConsumer"):
+            run("swift", "run", "--package-path", new_consumer, "-c", mode, executable, env=env)
+    print("PASS: inferred macOS module map from declared C headers builds without rewriting the input")
+
+
+def verify_multiple_ios(work):
+    """Each CMake-selected archive independently gets a device+Simulator pair."""
+    work.mkdir()
+    fixture = ROOT / "examples/27-multiple-inferred-archives"
+    source = work / "source"
+    shutil.copytree(fixture / "SDK", source)
+    destinations = (("iphoneos", "arm64-apple-ios16.0", "ios-arm64"),
+                    ("iphonesimulator", "arm64-apple-ios16.0-simulator", "ios-arm64-simulator"))
+    run("python3", fixture / "prepare.py", source, "--ios")
+    archives = {(name, sdk): source / "Vendor" / name / sdk / f"lib{name}.a"
+                for name in ("First", "Second") for sdk, _, _ in destinations}
+    cmake_file = source / "CMakeLists.txt"
+    cmake = cmake_file.read_text()
+    # A second negative fixture deliberately changes one public header
+    # across destinations, with both versions present in the same source tree.
+    # The first bundle may already be successfully combined when the second
+    # pair fails; no partially combined package may become visible.
+    second = source / "Vendor/Second"
+    for sdk, _, _ in destinations:
+        root = second / f"{sdk}-headers"
+        shutil.copytree(second / "headers", root)
+        with (root / "Second.h").open("a") as header:
+            header.write(f"// synthetic {sdk} header difference\n")
+    cmake = cmake.replace('    target_sources(Dependency::${name} INTERFACE FILE_SET HEADERS', r"""
+    set(header_root "${CMAKE_CURRENT_SOURCE_DIR}/Vendor/${name}/headers")
+    if(TEST_HEADER_MISMATCH AND name STREQUAL "Second")
+        set(header_root "${CMAKE_CURRENT_SOURCE_DIR}/Vendor/Second/${archive_sdk}-headers")
+    endif()
+    target_sources(Dependency::${name} INTERFACE FILE_SET HEADERS""").replace(
+        'BASE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/Vendor/${name}/headers"',
+        'BASE_DIRS "${header_root}"').replace(
+        'FILES "${CMAKE_CURRENT_SOURCE_DIR}/Vendor/${name}/headers/${name}.h"',
+        'FILES "${header_root}/${name}.h"')
+    cmake_file.write_text(cmake)
+    output = work / "generated"
+    configure_env = {**os.environ, "CMAKE_GENERATOR": "Ninja"}
+    args = [BIN, source, "ArchiveSDK", "--headers", "include", "--auto-xcframework",
+            "--ios-device-and-simulator", "--stage-dir", output,
+            "-DCMAKE_OSX_DEPLOYMENT_TARGET=16.0", "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_C_FLAGS_RELEASE="]
+    wrong = archives["Second", "iphonesimulator"]
+    correct = wrong.read_bytes()
+    shutil.copyfile(archives["Second", "iphoneos"], wrong)
+    rejected = subprocess.run(args, capture_output=True, text=True, env=configure_env)
+    assert rejected.returncode and "Mach-O platform does not match" in rejected.stderr, rejected.stderr
+    assert not output.exists() and not list(work.glob("cmake2spm-*"))
+    wrong.write_bytes(correct)
+    rejected = subprocess.run([*args, "-DTEST_HEADER_MISMATCH=ON"], capture_output=True, text=True, env=configure_env)
+    assert rejected.returncode and "XCFramework headers differ" in rejected.stderr, rejected.stderr
+    assert not output.exists() and not list(work.glob("cmake2spm-*"))
+    run(*args, env=configure_env)
+    contents = (output / "Package.swift").read_text()
+    assert 'platforms: [.iOS("16.0")]' in contents and 'dependencies: ["Second", "First"]' in contents
+    for name in ("First", "Second"):
+        relative = f"SwiftPMBinaryArtifacts/{name}.xcframework"
+        assert f'.binaryTarget(name: "{name}", path: "{relative}")' in contents
+        bundle = output / relative
+        info = {item["LibraryIdentifier"]:item
+                for item in plistlib.loads((bundle / "Info.plist").read_bytes())["AvailableLibraries"]}
+        assert set(info) == {"ios-arm64", "ios-arm64-simulator"}, info
+        for sdk, triple, identifier in destinations:
+            variant = bundle / identifier
+            assert (variant / info[identifier]["LibraryPath"]).read_bytes() == archives[name, sdk].read_bytes()
+            assert sorted(f.name for f in (variant / info[identifier]["HeadersPath"]).iterdir()) == [name + ".h", "module.modulemap"]
+    assert not list(work.glob("cmake2spm-*")) and not (source / "SwiftPMBinaryArtifacts").exists()
+    shutil.rmtree(output / "Vendor")
+    (output / "CMakeLists.txt").unlink()
+    blocked = work / "blocked"
+    blocked.mkdir()
+    shim = blocked / "cmake"
+    shim.write_text("#!/bin/sh\nexit 97\n")
+    shim.chmod(0o755)
+    env = {**os.environ, "PATH": str(blocked) + os.pathsep + os.environ["PATH"]}
+    for sdk, triple, identifier in destinations:
+        packet = work / sdk
+        packet.mkdir()
+        link_ios_consumer(packet, sdk, triple, env, "../../generated", "ArchiveSDK", "archive_answer() == 42")
+    print("VERIFIED-MULTI-ARCHIVE-IOS-BEGIN")
+    print(contents, end="")
+    print("VERIFIED-MULTI-ARCHIVE-IOS-END", flush=True)
+    print("PASS: two inferred iOS XCFrameworks each contain verified device and Simulator slices and link independently")
+
+
+def verify_find_library_directory_macos(work, unknown=False, configured=False):
+    work.mkdir()
+    fixture = ROOT / "examples/28-find-library-native-archive"
+    source = work / "source"
+    shutil.copytree(fixture / "SDK", source)
+    run("python3", fixture / "prepare.py", source)
+    stage = work / "staged"
+    args = [BIN, source, "FindArchiveSDK", "--headers", "include", "--auto-xcframework",
+            "-DCMAKE_OSX_ARCHITECTURES=arm64"]
+    if unknown:
+        args.append("-DEXAMPLE_UNKNOWN_IMPORT=ON")
+    if configured:
+        args += ["-DEXAMPLE_CONFIGURED_IMPORT=ON", "-DCMAKE_BUILD_TYPE=Release",
+                     "-DCMAKE_C_FLAGS_RELEASE=", "-DCMAKE_C_FLAGS_DEBUG="]
+    run(*args, "--stage-dir", stage)
+    manifest = (stage / "Package.swift").read_text()
+    assert '.binaryTarget(name: "number", path: "SwiftPMBinaryArtifacts/number.xcframework")' in manifest
+    assert run(*args, "--print-manifest", capture_output=True).stdout == manifest
+    bundle = stage / "SwiftPMBinaryArtifacts/number.xcframework"
+    info, = plistlib.loads((bundle / "Info.plist").read_bytes())["AvailableLibraries"]
+    variant = bundle / info["LibraryIdentifier"]
+    assert (variant / info["LibraryPath"]).read_bytes() == (source / "Vendor/lib/libnumber.a").read_bytes()
+    headers = variant / info["HeadersPath"]
+    assert (headers / "module.modulemap").read_text() == 'module number {\n  header "number/types.h"\n  header "number.h"\n  export *\n}\n'
+    assert {p.relative_to(headers).as_posix() for p in headers.rglob("*") if p.is_file()} == {
+        "number.h", "number/types.h", "module.modulemap"}
+    assert not (source / "Vendor/include/module.modulemap").exists()
+    shutil.rmtree(stage / "Vendor")
+    (stage / "CMakeLists.txt").unlink()
+    blocked = work / "blocked"
+    blocked.mkdir()
+    shim = blocked / "cmake"
+    shim.write_text("#!/bin/sh\nexit 97\n")
+    shim.chmod(0o755)
+    env = {**os.environ, "PATH": str(blocked) + os.pathsep + os.environ["PATH"]}
+    consumer = work / "Consumer"
+    shutil.copytree(fixture / "Consumer", consumer)
+    for mode in ("debug", "release"):
+        for executable in ("SwiftConsumer", "CConsumer"):
+            run("swift", "run", "--package-path", consumer, "-c", mode, executable, env=env)
+    if configured:
+        alternate = [arg for arg in args if arg != "-DCMAKE_BUILD_TYPE=Release"]
+        assert run(*alternate, "-DCMAKE_BUILD_TYPE=Debug", "--print-manifest", capture_output=True).stdout == manifest
+    marker = ("VERIFIED-FIND-LIBRARY-CONFIGURED-MACOS" if configured else
+              "VERIFIED-FIND-LIBRARY-UNKNOWN-MACOS" if unknown else "VERIFIED-FIND-LIBRARY-MACOS")
+    print(marker + "-BEGIN")
+    print(manifest, end="")
+    print(marker + "-END", flush=True)
+    if configured:
+        print("PASS: find_library configured UNKNOWN imported archive builds on macOS in Debug and Release")
+    elif unknown:
+        print("PASS: find_library UNKNOWN imported archive with inferred C headers builds on macOS")
+    else:
+        print("PASS: find_library mapped imported archive with inferred C headers builds on macOS")
+
+
 with tempfile.TemporaryDirectory(prefix="cmake2spm-inferred-archive-") as directory:
     workspace = Path(directory).resolve()
     verify(workspace)
     if platform.system() == "Darwin" and platform.machine() == "arm64":
         verify_ios(workspace / "ios")
+        verify_multiple_macos(workspace / "multiple-macos")
+        verify_multiple_ios(workspace / "multiple-ios")
+        verify_find_library_directory_macos(workspace / "find-library-macos")
+        verify_find_library_directory_macos(workspace / "find-library-unknown-macos", unknown=True)
+        verify_find_library_directory_macos(workspace / "find-library-configured-macos", unknown=True, configured=True)
