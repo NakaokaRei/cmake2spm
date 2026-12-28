@@ -6,6 +6,117 @@
 #include <cstdlib>
 
 namespace cmake2spm {
+namespace {
+Json zlib_configured_graph(const fs::path &build, const std::string &requested, bool *has_zlib) {
+    const auto reply = build / ".cmake/api/v1/reply";
+    std::string generator;
+    auto configuration = read_configuration(reply, requested, &generator);
+    Json targets = Json::object();
+    for (const auto *key : {"targets", "abstractTargets"}) {
+        for (auto &entry : configuration[key]) {
+            auto target = read_reply(reply_file(reply, entry));
+            const auto id = entry.at("id").get<std::string>();
+            if (target.at("id") != id || targets.contains(id))
+                fail("Ambiguous native zlib replay target.");
+            if (has_zlib && plain_imported_zlib(target)) *has_zlib = true;
+            if (target.contains("dependencies"))
+                std::sort(target["dependencies"].begin(), target["dependencies"].end());
+            targets[id] = std::move(target);
+            entry.erase("jsonFile");
+        }
+    }
+    for (auto &directory : configuration["directories"]) directory.erase("jsonFile");
+    return Json{{"generator", generator}, {"configuration", configuration}, {"targets", targets}};
+}
+} // namespace
+
+bool configured_native_zlib_candidate(const fs::path &build, const std::string &requested) {
+    try {
+        bool has_zlib = false;
+        (void)zlib_configured_graph(build, requested, &has_zlib);
+        return has_zlib;
+    } catch (const std::exception &) { return false; }
+}
+
+void require_matching_native_zlib_graphs(const fs::path &normal, const fs::path &probed,
+                                         const std::string &requested) {
+    if (zlib_configured_graph(normal, requested, nullptr) != zlib_configured_graph(probed, requested, nullptr))
+        fail("Normal CMake target graph differs from the native zlib probe replay.");
+}
+
+namespace {
+// A static library's File API graph does not expose IMPORTED_LOCATION.
+// Compare expanded target property writes in the original and inspected
+// configure, and accept only writes by CMake's own FindZLIB module.
+Json native_zlib_import_writes(const fs::path &trace, const fs::path &module) {
+    const auto reject = [] {
+        fail("Unsupported imported CMake dependency: ZLIB::ZLIB. Native zlib import properties are not proven.");
+    };
+    if (!fs::is_regular_file(trace) || fs::file_size(trace) > 128 * 1024 * 1024) reject();
+    std::ifstream input(trace);
+    Json writes = Json::array();
+    std::string line;
+    bool created = false;
+    while (std::getline(input, line)) {
+        const auto event = Json::parse(line, nullptr, false);
+        if (!event.is_object()) reject();
+        if (event.contains("version")) continue;
+        const auto command = event.value("cmd", "");
+        const auto args = event.value("args", Strings{});
+        if (args.empty()) continue;
+        auto target_list_contains_zlib = [](const std::string &value) {
+            for (std::size_t start = 0; start < value.size();) {
+                const auto end = value.find(';', start);
+                if (value.substr(start, end - start) == "ZLIB::ZLIB") return true;
+                if (end == std::string::npos) break;
+                start = end + 1;
+            }
+            return false;
+        };
+        bool writes_target = false;
+        if (command == "set_target_properties") {
+            for (auto it = args.begin(); it != args.end() && *it != "PROPERTIES"; ++it)
+                writes_target |= target_list_contains_zlib(*it);
+        } else if (command == "set_property" && args.front() == "TARGET") {
+            for (auto it = args.begin() + 1; it != args.end() && *it != "PROPERTY"; ++it)
+                writes_target |= target_list_contains_zlib(*it);
+        } else if (command == "add_library" || command.rfind("target_", 0) == 0) {
+            writes_target = args.front() == "ZLIB::ZLIB";
+        }
+        if (!writes_target) continue;
+        if (fs::weakly_canonical(event.at("file").get<std::string>()) != module) reject();
+        if (command == "add_library") {
+            if (created || args != Strings{"ZLIB::ZLIB", "UNKNOWN", "IMPORTED"}) reject();
+            created = true;
+        } else if (!created || (command != "set_target_properties" && command != "set_property")) {
+            reject();
+        }
+        writes.push_back(Json{{"command", command}, {"args", args}});
+    }
+    if (input.bad() || !created || writes.size() < 3) reject();
+    return writes;
+}
+} // namespace
+
+void require_matching_native_zlib_imports(const fs::path &normal_trace, const fs::path &probe_trace,
+                                          const fs::path &build, const std::string &requested) {
+    const auto reply = build / ".cmake/api/v1/reply";
+    auto configuration = read_configuration(reply, requested);
+    fs::path module;
+    for (const auto &entry : configuration["abstractTargets"]) {
+        const auto target = read_reply(reply_file(reply, entry));
+        if (!plain_imported_zlib(target)) continue;
+        const auto &graph = target.at("backtraceGraph");
+        const auto &node = graph.at("nodes").at(target.at("backtrace").get<std::size_t>());
+        const auto path = fs::weakly_canonical(graph.at("files").at(node.at("file").get<std::size_t>()).get<std::string>());
+        if (!module.empty() && module != path)
+            fail("Unsupported imported CMake dependency: ZLIB::ZLIB. Ambiguous FindZLIB provenance.");
+        module = path;
+    }
+    if (module.empty() || native_zlib_import_writes(normal_trace, module) != native_zlib_import_writes(probe_trace, module))
+        fail("Unsupported imported CMake dependency: ZLIB::ZLIB. Normal native zlib import differs from probe replay.");
+}
+
 bool add_native_zlib_probe(const fs::path &build, Strings &defines) {
     if (const auto *existing = std::getenv("CMAKE_PROJECT_TOP_LEVEL_INCLUDES"); existing && *existing) return false;
     for (const auto &define : defines)

@@ -103,12 +103,17 @@ Json read_plist_json(const fs::path &plist) {
 }
 
 void configure(const fs::path &source, const fs::path &build, const Strings &defines,
-               bool diagnostics_to_stderr) {
+               bool diagnostics_to_stderr, const fs::path &trace) {
     const auto query = build / ".cmake/api/v1/query/codemodel-v2";
     fs::create_directories(query.parent_path());
     create_file(query, "");
     Strings command{"cmake", "-S", source.string(), "-B", build.string()};
     for (const auto &d : defines) command.push_back("-D" + d);
+    if (!trace.empty()) {
+        command.push_back("--trace-expand");
+        command.push_back("--trace-format=json-v1");
+        command.push_back("--trace-redirect=" + trace.string());
+    }
     run(command, diagnostics_to_stderr);
 }
 

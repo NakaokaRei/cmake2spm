@@ -253,6 +253,31 @@ def verify(case, work, converter, manifest_only):
                                       text=True, capture_output=True, timeout=180)
             if rejected.returncode == 0 or destination.exists() or "Unsupported imported CMake dependency" not in rejected.stderr:
                 raise RuntimeError(f"Unproven automatic native zlib accepted: {rejected.stderr}")
+        # The inspection hook must not alter the evaluated original project.
+        hook_source = work / "reject-hook-dependent"
+        shutil.copytree(source, hook_source)
+        with (hook_source / "CMakeLists.txt").open("a") as file:
+            file.write("\nif(CMAKE_PROJECT_TOP_LEVEL_INCLUDES)\n"
+                       " target_compile_definitions(ZlibSDK PRIVATE HOOK_CHANGED=1)\nendif()\n")
+        hook_output = work / "reject-hook-output"
+        rejected = subprocess.run([converter, hook_source, "--stage-dir", hook_output, *args[4:]],
+                                  text=True, capture_output=True, timeout=180)
+        if rejected.returncode == 0 or hook_output.exists() or "Normal CMake target graph differs from the native zlib probe replay" not in rejected.stderr:
+            raise RuntimeError(f"Hook-dependent native zlib graph accepted: {rejected.stderr}")
+        # An imported location can change without changing a static library's
+        # File API graph. Refuse a hook that hides the original custom archive.
+        location_source = work / "reject-hook-location"
+        shutil.copytree(source, location_source)
+        (location_source / "libcustom.a").write_bytes(b"!<arch>\n")
+        with (location_source / "CMakeLists.txt").open("a") as file:
+            file.write("\nif(NOT CMAKE_PROJECT_TOP_LEVEL_INCLUDES)\n"
+                       " set_target_properties(ZLIB::ZLIB PROPERTIES IMPORTED_LOCATION_RELEASE "
+                       '\"${CMAKE_CURRENT_SOURCE_DIR}/libcustom.a\")\nendif()\n')
+        location_output = work / "reject-location-output"
+        rejected = subprocess.run([converter, location_source, "--stage-dir", location_output, *args[4:]],
+                                  text=True, capture_output=True, timeout=180)
+        if rejected.returncode == 0 or location_output.exists() or "Unsupported imported CMake dependency" not in rejected.stderr:
+            raise RuntimeError(f"Hook-dependent imported zlib location accepted: {rejected.stderr}")
         # Force CMake to resolve an unrelated archive with the same imported
         # target name. The converter must not substitute the native zlib.
         rejected_source = work / "reject-custom"

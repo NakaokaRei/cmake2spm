@@ -257,17 +257,15 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
     if (o.private_interfaces || o.public_interface_headers || o.forward_private_interfaces)
         add_interface_probe(build_root, defines, o.public_interface_headers || o.forward_private_interfaces);
     if (o.system_sqlite3) add_sqlite_probe(build_root, defines);
-    // Use evidence from this actual configure, not a second configure that
-    // might select a different imported location. The probe is inert unless
-    // CMake exposes the native FindZLIB import from the project root.
-    if ((staged_output || o.print_manifest) && o.multiple_products &&
+    // Always evaluate the ordinary configure before adding any automatic
+    // inspection hook. A project may branch on CMAKE_PROJECT_TOP_LEVEL_INCLUDES.
+    const bool eligible_native_zlib_probe = (staged_output || o.print_manifest) && o.multiple_products &&
         !o.executable && !o.system_zlib && !o.system_sqlite3 &&
         !o.auto_xcframework && o.artifact_triple.empty() && !package_map && binaries.empty() &&
         !has_fetch && !resource_plan && !o.private_interfaces && !o.public_interface_headers &&
         !o.forward_private_interfaces && !o.narrow_target_path && !o.export_dependency_headers &&
         o.generated_headers.empty() && o.generated_sources.empty() && o.prebuilt_headers.empty() &&
-        o.extra_libraries.empty() && o.omit.empty() && !o.omit_standard_flags)
-        o.probe_native_zlib = add_native_zlib_probe(build_root, defines);
+        o.extra_libraries.empty() && o.omit.empty() && !o.omit_standard_flags;
     // Use the same canonical build root that the File API validation uses.
     // macOS TMPDIR (and user-selected temp directories) can be symlink aliases.
     configure(cmake_root, build_root, defines, o.print_manifest);
@@ -284,6 +282,26 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
         }
     }
 
+    std::unique_ptr<TempDirectory> zlib_build;
+    if (eligible_native_zlib_probe && !has_fetch && !fs::is_directory(build_root / "_deps") &&
+        configured_native_zlib_candidate(build_root, o.configuration)) {
+        zlib_build = std::make_unique<TempDirectory>();
+        const auto probe_root = fs::canonical(zlib_build->path);
+        auto probe_defines = defines;
+        if (add_native_zlib_probe(probe_root, probe_defines)) {
+            const TempDirectory trace_build;
+            const auto trace_root = fs::canonical(trace_build.path);
+            const auto normal_trace = trace_root / "native-zlib-trace.jsonl";
+            const auto probe_trace = probe_root / "native-zlib-trace.jsonl";
+            configure(cmake_root, trace_root, defines, o.print_manifest, normal_trace);
+            require_matching_native_zlib_graphs(build_root, trace_root, o.configuration);
+            configure(cmake_root, probe_root, probe_defines, o.print_manifest, probe_trace);
+            require_matching_native_zlib_graphs(build_root, probe_root, o.configuration);
+            require_matching_native_zlib_imports(normal_trace, probe_trace, probe_root, o.configuration);
+            build_root = probe_root;
+            o.probe_native_zlib = true;
+        }
+    }
     if (o.treat_fetched_system_includes_as_normal && (!has_fetch || !o.multiple_products))
         fail("--treat-fetched-system-includes-as-normal requires resolved fetched static source targets.");
     if (resource_plan) resource_plan->add_configured(build_root, o.configured_resources);
