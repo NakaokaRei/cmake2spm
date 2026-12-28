@@ -30,6 +30,7 @@ commands, generated manifest, and how to run the independent consumer.
 | [17-public-source-fetchcontent](17-public-source-fetchcontent/README.md) | Two local C products with a PUBLIC link and an internal PRIVATE cJSON dependency | [Package.swift](generated/public-source-fetchcontent/Package.swift) | Linux / macOS |
 | [18-public-fetchcontent-diamond](18-public-fetchcontent-diamond/README.md) | Multi-level PUBLIC C dependencies share a PRIVATE fetched implementation | [Package.swift](generated/public-fetchcontent-diamond/Package.swift) | Linux / macOS |
 | [19-public-fetchcontent-cpp](19-public-fetchcontent-cpp/README.md) | C++17/C++20 PUBLIC dependency diamond with a PRIVATE pugixml source dependency | [C++17](generated/public-fetchcontent-cpp17/Package.swift), [C++20](generated/public-fetchcontent-cpp20/Package.swift) | Linux / macOS |
+| [20-mixed-public-fetchcontent-cpp](20-mixed-public-fetchcontent-cpp/README.md) | C++20 PUBLIC products with direct PRIVATE pugixml links at multiple graph depths | [Package.swift](generated/mixed-public-fetchcontent-cpp20/Package.swift) | Linux / macOS |
 
 Generated files under `examples/generated/` are actual converter output,
 not complete buildable packages. Follow each README to regenerate the

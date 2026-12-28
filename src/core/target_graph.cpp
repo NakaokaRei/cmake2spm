@@ -570,6 +570,24 @@ const Target &TargetGraphAnalyzer::analyze(const std::string &id, bool object_ed
                                         return read_reply(reply_file(reply, entries.at(node)));
                                     }, [&](const Json &node) {
                                         return read_public_include(node, root, build_root);
+                                    }, [&](const std::string &node) -> std::optional<fs::path> {
+                                        if (!entries.count(node) || selected_products.count(node)) return {};
+                                        const auto info = read_reply(reply_file(reply, entries.at(node)));
+                                        if (info.value("type", "") != "STATIC_LIBRARY" ||
+                                            info.value("imported", false) || !info.contains("paths")) return {};
+                                        const auto &paths = info.at("paths");
+                                        const auto source = fs::weakly_canonical(cmake_root / paths.at("source").get<std::string>());
+                                        const auto build = fs::weakly_canonical(build_root / paths.at("build").get<std::string>());
+                                        std::optional<fs::path> owner;
+                                        for (const auto &snapshot : fetched) {
+                                            if (!within(snapshot.source, source) && !within(snapshot.build, build)) continue;
+                                            const auto entry_source = resolved_fetch_cmake_source(snapshot.source, snapshot.build, source, build);
+                                            const auto expected_source = snapshot.cmake_source.empty() ? snapshot.source : snapshot.cmake_source;
+                                            if (snapshot.binary_only || owner || !entry_source ||
+                                                (!snapshot.infer_source_subdir && *entry_source != expected_source)) return {};
+                                            owner = snapshot.source;
+                                        }
+                                        return owner;
                                     });
                             proven_local_public = proof->second && is_proven_public_source_link(target, link);
                         }

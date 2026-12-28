@@ -88,7 +88,11 @@ foreach(case IN ITEMS proven_local_headers unproven_link_site unproven_cpp_defin
          fetched_graph_extra_include fetched_graph_mixed_nonleaf fetched_graph_collision
          fetched_graph_private_edge fetched_graph_cycle fetched_graph_file_dir_collision fetched_graph_unselected
          fetched_graph_cpp17 fetched_graph_cpp20 fetched_graph_cpp_mixed fetched_graph_cpp_mismatch
-         fetched_graph_cpp_gnu fetched_graph_cpp_extra_flag fetched_graph_cpp_implicit)
+         fetched_graph_cpp_gnu fetched_graph_cpp_extra_flag fetched_graph_cpp_implicit
+         fetched_graph_private_fetched_proven fetched_graph_private_fetched_wrong_site
+         fetched_graph_private_fetched_public fetched_graph_private_fetched_unproven_origin
+         fetched_graph_private_fetched_collision fetched_graph_private_fetched_system
+         fetched_graph_private_fetched_wrong_path fetched_graph_private_fetched_wrong_order)
     add_test(NAME public_headers.${case} COMMAND cmake2spm_public_header_tests ${case})
 endforeach()
 

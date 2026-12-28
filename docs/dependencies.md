@@ -428,18 +428,24 @@ overrides. See the [automatic FetchContent example](../examples/11-automatic-fet
 and [configured C/C++ example](../examples/12-configured-fetchcontent/README.md).
 
 Selected static C or C++ libraries may form an acyclic graph of PUBLIC
-links while leaf products privately link fetched compiled source libraries.
+links while fetched compiled source dependencies remain PRIVATE.
 The evaluated public include roots must match the ordered transitive
 closure of proven direct CMake links. Shared dependencies are visited once.
 Public header roots must be disjoint and relative header names must not
 collide. A C++ closure must use the same explicit ISO C++17 or C++20
 standard in every local compilation group. Exported compiler settings,
-mixed C/C++ local closures, local PRIVATE links, and a nonleaf that mixes
-PUBLIC local and fetched links are not inferred by this mode. The selected
-libraries remain separate SwiftPM products. See the
+mixed C/C++ local closures and local PRIVATE links are not inferred by
+this mode. A nonleaf may additionally link a verified fetched static
+library privately: its ordinary include directories must be actual
+public include roots of that fetched target, with the exact direct
+PRIVATE link provenance and CMake include order. System, generated,
+manual, inherited fetched include roots or collisions with local public
+headers remain unsupported in this mixed case. The selected libraries
+remain separate SwiftPM products. See the
 [direct local PUBLIC link](../examples/17-public-source-fetchcontent/README.md),
 [C dependency diamond](../examples/18-public-fetchcontent-diamond/README.md)
-and [C++17/C++20 dependency diamond](../examples/19-public-fetchcontent-cpp/README.md)
+[C++17/C++20 dependency diamond](../examples/19-public-fetchcontent-cpp/README.md),
+and [mixed local PUBLIC and direct PRIVATE fetched links](../examples/20-mixed-public-fetchcontent-cpp/README.md)
 examples.
 
 Pinned source dependencies may use a canonical relative CMake

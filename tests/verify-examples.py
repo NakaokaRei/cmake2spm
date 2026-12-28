@@ -40,9 +40,10 @@ CASES = {
     "public-fetchcontent-diamond": ("18-public-fetchcontent-diamond/SDK", None, None),
     "public-fetchcontent-cpp17": ("19-public-fetchcontent-cpp/SDK", None, None),
     "public-fetchcontent-cpp20": ("19-public-fetchcontent-cpp/SDK", None, None),
+    "mixed-public-fetchcontent-cpp20": ("20-mixed-public-fetchcontent-cpp/SDK", None, None),
 }
 
-PUBLIC_CPP_FETCH_CASES = {"public-fetchcontent-cpp17", "public-fetchcontent-cpp20"}
+PUBLIC_CPP_FETCH_CASES = {"public-fetchcontent-cpp17", "public-fetchcontent-cpp20", "mixed-public-fetchcontent-cpp20"}
 PUBLIC_FETCH_CASES = {"public-source-fetchcontent", "public-fetchcontent-diamond"} | PUBLIC_CPP_FETCH_CASES
 PRIVATE_SOURCE_CASES = {"private-source-sdk-auto", "private-source-sdk-single"}
 MIXED_CASES = {"mixed-sdk", "mixed-sdk-private-cpp"}
@@ -477,6 +478,8 @@ def verify(case, work, converter, manifest_only):
         expected_graph = {"Alpha": [dependency], "Beta": ["Alpha"], dependency: []}
         if case != "public-source-fetchcontent":
             expected_graph.update({"Gamma": ["Beta"], "Delta": ["Alpha"], "Omega": ["Gamma", "Delta"]})
+        if case == "mixed-public-fetchcontent-cpp20":
+            expected_graph.update({"Beta": ["Alpha", dependency], "Omega": ["Gamma", dependency, "Delta"]})
         if graph != expected_graph:
             raise RuntimeError(f"Unexpected local PUBLIC / fetched PRIVATE graph: {graph}")
         selected = sorted(name for name in expected_graph if name != dependency)
@@ -511,7 +514,7 @@ def verify(case, work, converter, manifest_only):
         print(f"PASS: {case} preview and explicit/offline staging match", flush=True)
         original = (source / "CMakeLists.txt").read_text()
         mutations = (
-            original.replace("target_link_libraries(Beta PUBLIC Alpha)", "target_link_libraries(Beta PRIVATE Alpha)"),
+            original.replace("target_link_libraries(Beta PUBLIC Alpha", "target_link_libraries(Beta PRIVATE Alpha"),
             original + "\ntarget_compile_definitions(Alpha PUBLIC EXPORTED=1)\n",
             original.replace("target_include_directories(Beta PUBLIC beta/include)",
                              "target_include_directories(Beta PUBLIC beta/include PRIVATE alpha/include)")
@@ -519,6 +522,9 @@ def verify(case, work, converter, manifest_only):
         if case != "public-source-fetchcontent":
             mutations += (original.replace("target_include_directories(Omega PUBLIC omega/include)",
                                            "target_include_directories(Omega PUBLIC omega/include PRIVATE alpha/include)"),)
+        if case == "mixed-public-fetchcontent-cpp20":
+            mutations += (original.replace("target_link_libraries(Beta PUBLIC Alpha PRIVATE pugixml::static)",
+                                           "target_link_libraries(Beta PUBLIC Alpha pugixml::static)"),)
         for n, body in enumerate(mutations):
             variant = work / f"public-local-negative-{n}"
             shutil.copytree(source, variant)

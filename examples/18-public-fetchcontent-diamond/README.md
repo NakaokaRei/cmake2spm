@@ -39,7 +39,7 @@ This mode covers verified C static-library graphs with only PUBLIC local
 links and PRIVATE fetched dependencies at the leaves. It rejects cycles,
 unproven or ambiguous public headers, local PRIVATE links, and extra
 exported compiler settings. See the [C++ example](../19-public-fetchcontent-cpp/README.md)
-for explicit ISO C++17/C++20 graphs. The conversion command does not need
+for explicit ISO C++17/C++20 graphs. The [mixed-link example](../20-mixed-public-fetchcontent-cpp/README.md) also exercises direct PRIVATE fetched links in nonleaf products. The conversion command does not need
 target names or dependency acquisition options.
 
 ```sh
