@@ -124,7 +124,7 @@ set_target_properties(cmake2spm_target_compilation_tests PROPERTIES
     CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
 target_include_directories(cmake2spm_target_compilation_tests PRIVATE ../src/core/include)
 target_link_libraries(cmake2spm_target_compilation_tests PRIVATE cmake2spm_core nlohmann_json::nlohmann_json)
-foreach(case IN ITEMS compile_group unsupported_flags missing_include)
+foreach(case IN ITEMS compile_group unsupported_flags missing_include fetched_system_include reject_fetched_system_include)
     add_test(NAME target_compilation.${case} COMMAND cmake2spm_target_compilation_tests ${case})
 endforeach()
 

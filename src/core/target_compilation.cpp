@@ -62,6 +62,32 @@ std::set<fs::path> validate_public_interface_exports(const std::vector<Json> &no
     return roots;
 }
 
+bool proven_private_fetched_system_include(const CompilationContext &context,
+    const TargetCompilationInputs &inputs, const Json &include, const fs::path &path) {
+    // System include semantics are different from SwiftPM headerSearchPath.
+    // Accept this specifically requested tradeoff for direct private fetched
+    // links only, never for external/toolchain include directories.
+    if (!context.options.multiple_products ||
+        !context.has_fetch || inputs.is_fetched || inputs.type != "STATIC_LIBRARY" ||
+        !include.value("isSystem", false) || !include.contains("backtrace") || include.contains("languages") ||
+        fs::path(include.at("path").get<std::string>()) != path ||
+        !within(context.root, path) || !fs::is_directory(path))
+        return false;
+    std::size_t matches = 0;
+    for (const auto &source : context.fetched) {
+        if (source.binary_only || !within(source.source,path)) continue;
+        const auto owner = context.fetched_ids.find(source.source);
+        if (owner == context.fetched_ids.end()) return false;
+        const auto site = inputs.fetch_direct_link_sites.find(owner->second);
+        if (site == inputs.fetch_direct_link_sites.end() ||
+            site->second != include.at("backtrace").get<std::size_t>()) return false;
+        const auto producer = read_reply(reply_file(context.reply, context.entries.at(owner->second)));
+        for (const auto &published : producer.value("interfaceIncludes", Json::array()))
+            if (published.value("isSystem",false) && !published.contains("languages") &&
+                fs::path(published.at("path").get<std::string>()) == path) ++matches;
+    }
+    return matches == 1;
+}
 } // namespace
 
 void analyze_target_compilation(const CompilationContext &context, CompilationState &state,
@@ -278,7 +304,10 @@ void analyze_target_compilation(const CompilationContext &context, CompilationSt
             if (includes != public_header_roots)
                 fail("--public-interface-headers requires exactly its public roots on the compile command.");
         }
+        bool treated_system_include = false;
         for (const auto &include : group.value("includes", Json::array())) {
+            if (treated_system_include && !include.value("isSystem",false))
+                fail("Cannot preserve ordinary-before-system include ordering for fetched headers.");
             auto path = fs::weakly_canonical(include.at("path").get<std::string>());
             reject_exclusion(path, "header search directory");
             if (!system_sqlite_include.empty() && path == system_sqlite_include &&
@@ -379,8 +408,18 @@ void analyze_target_compilation(const CompilationContext &context, CompilationSt
                     fail("Cross-FetchContent include requires a public source directory from a proven direct link: " +
                          path.string());
             }
-            if (include.value("isSystem", false) || !within(root, path))
+            const bool local_system = include.value("isSystem", false) &&
+                proven_private_fetched_system_include(context, inputs, include, path);
+            if (local_system && !o.treat_fetched_system_includes_as_normal)
+                fail("External or system include directories are not supported. This proven fetched SYSTEM include "
+                     "can be treated as an ordinary include with --treat-fetched-system-includes-as-normal.");
+            if ((include.value("isSystem", false) && !local_system) || !within(root, path))
                 fail("External or system include directories are not supported.");
+            if (local_system) {
+                treated_system_include = true;
+                std::cerr << "Treating fetched SYSTEM include as ordinary headerSearchPath: "
+                          << path.lexically_relative(root).generic_string() << '\n';
+            }
             const auto relative_include = path.lexically_relative(root).generic_string();
             if (!fs::exists(path))
                 fail("Include directory does not exist for " + result.name + ": " + relative_include);

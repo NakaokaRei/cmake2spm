@@ -436,6 +436,15 @@ subdirectory when the dependency's build root is proven. See the
 See the [nested local source example](../examples/14-nested-fetchcontent-source-subdir/README.md).
 Arbitrary custom source and build directories remain unsupported.
 
+For independently selected static-library products, an explicit
+`--treat-fetched-system-includes-as-normal` option can turn SYSTEM include
+roots from a proven direct PRIVATE fetched source dependency into ordinary
+SwiftPM header search paths. It does not preserve SYSTEM-specific diagnostics
+or lookup relative to toolchain system include paths, so it is not inferred.
+External include directories, transitive or ambiguous include provenance, and
+reordered system and ordinary include lists remain rejected. See the
+[GoogleTest example](../examples/15-fetched-system-includes/README.md).
+
 An executable can use the same acquisition mode with
 `--executable --private-interfaces`. The executable or one directly linked
 project-owned static library can privately use a single proven header-only

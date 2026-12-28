@@ -15,7 +15,7 @@ using cmake2spm::Strings;
 
 const char *usage =
     "Usage: cmake2spm PROJECT TARGET (--auto-headers | --headers DIR | --header FILE... | --export-header FILE[=DEST]... | --executable) "
-    "[--system-zlib | --system-sqlite3 | --package-map FILE | --auto-xcframework [--ios-device-and-simulator] | --auto-artifactbundle TRIPLE --artifact-version VERSION] [--auto-fetchcontent | --fetchcontent-source NAME=DIR ...] [--cmake-source DIR] [--configuration NAME] [--module-name NAME] [--macos-minimum VERSION] [--link-library NAME[@linux|@macos] ...] "
+    "[--system-zlib | --system-sqlite3 | --package-map FILE | --auto-xcframework [--ios-device-and-simulator] | --auto-artifactbundle TRIPLE --artifact-version VERSION] [--auto-fetchcontent | --fetchcontent-source NAME=DIR ...] [--treat-fetched-system-includes-as-normal] [--cmake-source DIR] [--configuration NAME] [--module-name NAME] [--macos-minimum VERSION] [--link-library NAME[@linux|@macos] ...] "
     "[--stage-dir NEW_DIR --stage-exclude DIR ... --target-exclude DIR ... --narrow-target-path --generated-header BUILD_HEADER[=STAGED_ALIAS] ... --generated-source BUILD_C_FILE ...] "
     "[--private-interfaces | --public-interface-headers] [--forward-private-interfaces] [--export-dependency-headers] [--fetch-generated-header NAME ...] [--prebuilt-header UTILITY=HEADER ...] [--resource FILE ...] [--resource-dir DIR ...] [--resource-extension EXT ...] [--configured-resource BUILD_FILE ...] [-DNAME=VALUE ...] [--omit-flag=FLAG ...] [--omit-standard-flags] [--omit-define NAME ...] [--define NAME=VALUE ...] [--print-manifest]\n"
     "       cmake2spm PROJECT [TARGET ...] [--stage-dir NEW_DIR | --print-manifest] [CMake options]\n"
@@ -103,6 +103,7 @@ Options parse(int argc, char **argv) {
         else if (option == "--fetch-generated-header") o.fetch_generated_headers.push_back(value());
         else if (option == "--omit-flag") o.omit.push_back(value());
         else if (arg == "--omit-standard-flags") o.omit_standard_flags = true;
+        else if (arg == "--treat-fetched-system-includes-as-normal") o.treat_fetched_system_includes_as_normal = true;
         else if (option == "--omit-define" || option == "--define") {
             const auto spec = value();
             const auto equal = spec.find('=');
@@ -134,6 +135,11 @@ Options parse(int argc, char **argv) {
         if (d.empty() || d.find('=') == std::string::npos) fail("Expected -DNAME=VALUE");
     if (!o.resource_extensions.empty() && !has_local_resources && o.configured_resources.empty())
         fail("--resource-extension requires --resource, --resource-dir or --configured-resource.");
+    if (o.treat_fetched_system_includes_as_normal &&
+        (o.list_targets || o.executable || o.auto_xcframework || !o.artifact_triple.empty() ||
+         o.narrow_target_path || o.export_dependency_headers || !o.package_map.empty() ||
+         (o.stage_dir.empty() && !o.print_manifest)))
+        fail("--treat-fetched-system-includes-as-normal requires staged or preview source-library conversion.");
     if (!o.target_excludes.empty() && (o.list_targets || (o.stage_dir.empty() && !o.print_manifest)))
         fail("--target-exclude requires staged conversion or --print-manifest.");
     if (o.narrow_target_path && (o.list_targets || o.executable ||
@@ -213,6 +219,8 @@ Options parse(int argc, char **argv) {
         o.auto_headers = true;
         return o;
     }
+    if (o.treat_fetched_system_includes_as_normal)
+        fail("--treat-fetched-system-includes-as-normal requires inferred product headers.");
     if (o.export_dependency_headers &&
         (o.executable || o.public_interface_headers || o.system_zlib || o.system_sqlite3 ||
          o.auto_fetchcontent || !o.fetchcontent_sources.empty() ||
