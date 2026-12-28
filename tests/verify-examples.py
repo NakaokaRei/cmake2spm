@@ -8,7 +8,9 @@ from pathlib import Path
 import platform
 import shutil
 import subprocess
+import tarfile
 import tempfile
+import urllib.request
 from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -45,6 +47,8 @@ CASES = {
     "fetched-multitarget-gmock": ("22-multiple-targets-gmock/SDK", None, None),
     "normal-pinned-git": ("23-normal-pinned-git/SDK", None, None),
     "normal-pinned-git-subdir": ("24-normal-git-source-subdir/SDK", None, None),
+    "native-zlib": ("25-native-zlib/SDK", None, None),
+    "libspng-native-zlib": ("26-libspng", None, None),
 }
 
 PUBLIC_CPP_FETCH_CASES = {"public-fetchcontent-cpp17", "public-fetchcontent-cpp20", "mixed-public-fetchcontent-cpp20"}
@@ -73,7 +77,23 @@ def dump_manifest(package):
 def verify(case, work, converter, manifest_only):
     example, target, assertion = CASES[case]
     source = work / "input"
-    shutil.copytree(EXAMPLES / example, source)
+    if case == "libspng-native-zlib":
+        # Use an unmodified real project; no downloaded upstream source is
+        # committed to the examples tree.
+        archive = work / "libspng.tar.gz"
+        commit = "fb768002d4288590083a476af628e51c3f1d47cd"
+        digest = "d656813290d70a750b69e768323ff3b3875adf8c2e8c2fdb4e57ca1467abf86a"
+        with urllib.request.urlopen(f"https://codeload.github.com/randy408/libspng/tar.gz/{commit}", timeout=60) as f:
+            archive.write_bytes(f.read(5_000_001))
+        if hashlib.sha256(archive.read_bytes()).hexdigest() != digest:
+            raise RuntimeError("libspng archive SHA-256 mismatch")
+        with tarfile.open(archive) as f:
+            f.extractall(work, filter="data")
+        (work / f"libspng-{commit}").rename(source)
+        original = {file.relative_to(source): file.read_bytes()
+                    for file in source.rglob("*") if file.is_file()}
+    else:
+        shutil.copytree(EXAMPLES / example, source)
     staged = work / ("CAdder" if case == "c-adder" else "staged")
     if case in MULTI_PRODUCT_CASES or case == "public-source-sdk":
         targets = ["RootA", "RootB", "Shared"] if case == "multi-product-selected" else []
@@ -84,6 +104,15 @@ def verify(case, work, converter, manifest_only):
             args.append("-DEXAMPLE_CPP_NATIVE_MATH=ON")
         if case in NESTED_CPP_CASES:
             args.append("-DEXAMPLE_CPP_NESTED_PRIVATE=ON")
+    elif case in {"native-zlib", "libspng-native-zlib"}:
+        args = [converter, source, "--stage-dir", staged]
+        if case == "libspng-native-zlib":
+            args += ["-DSPNG_SHARED=OFF", "-DBUILD_EXAMPLES=OFF"]
+        if platform.system() == "Darwin":
+            sdk = Path(run("/usr/bin/xcrun", "--sdk", "macosx", "--show-sdk-path",
+                           stdout=subprocess.PIPE).stdout.strip())
+            args += [f"-DZLIB_INCLUDE_DIR={sdk / 'usr/include'}",
+                     f"-DZLIB_LIBRARY_RELEASE={sdk / 'usr/lib/libz.tbd'}"]
     elif case in PRIVATE_SOURCE_CASES:
         targets = ["SDK"] if case.endswith("-single") else []
         args = [converter, source, *targets, "--stage-dir", staged]
@@ -167,6 +196,138 @@ def verify(case, work, converter, manifest_only):
             raise RuntimeError("PRIVATE source SDK preview differs from staged manifest")
         print(f"PASS: {case} default scoped layout matches preview", flush=True)
     manifest = dump_manifest(staged)
+    if case == "libspng-native-zlib":
+        contents = (staged / "Package.swift").read_text()
+        if ('.linkedLibrary("z"), .linkedLibrary("m")' not in contents or
+                '.define("SPNG_STATIC")' not in contents or '.gnu99' not in contents or
+                "unsafeFlags" in contents or "/usr/" in contents):
+            raise RuntimeError("libspng must keep the native library order, static definition and C99 mode")
+        if {p["name"]: p["targets"] for p in manifest["products"]} != {"spng_static": ["spng_static"]}:
+            raise RuntimeError("Unexpected real libspng product graph")
+        preview = [arg for arg in args if arg not in ("--stage-dir", staged)]
+        if run(*preview, "--print-manifest", stdout=subprocess.PIPE).stdout != contents:
+            raise RuntimeError("libspng automatic preview differs from staged manifest")
+        selected = [converter, source, "spng_static", "--print-manifest",
+                    *[arg for arg in args[4:] if arg not in ("-DSPNG_SHARED=OFF", "-DBUILD_EXAMPLES=OFF")]]
+        if run(*selected, stdout=subprocess.PIPE).stdout != contents:
+            raise RuntimeError("Selecting the static target must match discovery with shared/example targets disabled")
+        for name, fragment in (("unknown", "${MATH_LIBRARY} custom"),
+                               ("duplicate", "${MATH_LIBRARY} -lm")):
+            negative = work / f"reject-libspng-{name}"
+            shutil.copytree(source, negative)
+            cmake_file = negative / "CMakeLists.txt"
+            before = cmake_file.read_text()
+            changed = before.replace("PRIVATE ${MATH_LIBRARY}", "PRIVATE " + fragment)
+            if changed == before:
+                raise RuntimeError("The pinned libspng link input changed")
+            cmake_file.write_text(changed)
+            destination = work / f"reject-libspng-output-{name}"
+            rejected = subprocess.run([converter, negative, "--stage-dir", destination, *args[4:]],
+                                      capture_output=True, text=True, timeout=180)
+            if rejected.returncode == 0 or destination.exists() or "Unsupported imported CMake dependency" not in rejected.stderr:
+                raise RuntimeError(f"Unproven libspng link input accepted: {rejected.stderr}")
+        after = {file.relative_to(source): file.read_bytes()
+                 for file in source.rglob("*") if file.is_file()}
+        if after != original:
+            raise RuntimeError("libspng conversion modified the upstream source")
+        print("PASS: unmodified pinned libspng automatic zlib/math manifest and preview match")
+    if case == "native-zlib":
+        contents = (staged / "Package.swift").read_text()
+        if contents.count('.linkedLibrary("z")') != 1 or "unsafeFlags" in contents or "/usr/" in contents:
+            raise RuntimeError("Expected a single portable native zlib setting")
+        if {p["name"]: p["targets"] for p in manifest["products"]} != {"ZlibSDK": ["ZlibSDK"]}:
+            raise RuntimeError("Unexpected zlib product graph")
+        preview = [arg for arg in args if arg not in ("--stage-dir", staged)]
+        if run(*preview, "--print-manifest", stdout=subprocess.PIPE).stdout != contents:
+            raise RuntimeError("Native zlib staged and preview manifest differ")
+        for name, change in (
+            ("public", ("target_link_libraries(ZlibSDK PRIVATE", "target_link_libraries(ZlibSDK PUBLIC")),
+            ("custom-def", ("add_library(ZlibSDK STATIC", "set_target_properties(ZLIB::ZLIB PROPERTIES INTERFACE_COMPILE_DEFINITIONS CUSTOM_ZLIB=1)\nadd_library(ZlibSDK STATIC")),
+        ):
+            rejected_source = work / f"reject-{name}"
+            shutil.copytree(source, rejected_source)
+            cmake_file = rejected_source / "CMakeLists.txt"
+            cmake_file.write_text(cmake_file.read_text().replace(*change))
+            destination = work / f"reject-output-{name}"
+            rejected = subprocess.run([converter, rejected_source, "--stage-dir", destination, *args[4:]],
+                                      text=True, capture_output=True, timeout=180)
+            if rejected.returncode == 0 or destination.exists() or "Unsupported imported CMake dependency" not in rejected.stderr:
+                raise RuntimeError(f"Unproven automatic native zlib accepted: {rejected.stderr}")
+        # A selected static library may coexist with ordinary shared
+        # libraries and executables. CMake's generated build-tree rpath
+        # changes with the temporary configure directory, not the graph.
+        shared_source = work / "with-shared-and-executable"
+        shutil.copytree(source, shared_source)
+        (shared_source / "example.c").write_text("int main(void) { return 0; }\n")
+        with (shared_source / "CMakeLists.txt").open("a") as file:
+            file.write("\nadd_library(shared SHARED compression.c)\n"
+                       "target_include_directories(shared PRIVATE include)\n"
+                       "target_link_libraries(shared PRIVATE ZLIB::ZLIB)\n"
+                       "add_executable(example example.c)\n"
+                       "target_link_libraries(example PRIVATE shared)\n")
+        selected = [converter, shared_source, "ZlibSDK", "--print-manifest", *args[4:]]
+        if run(*selected, stdout=subprocess.PIPE).stdout != contents:
+            raise RuntimeError("Shared/executable build rpath changed selected static manifest")
+        with (shared_source / "CMakeLists.txt").open("a") as file:
+            file.write("\nif(CMAKE_PROJECT_TOP_LEVEL_INCLUDES)\n"
+                       " set_target_properties(example PROPERTIES BUILD_RPATH /cmake2spm-unproven-rpath)\nendif()\n")
+        rejected = subprocess.run(selected, capture_output=True, text=True, timeout=180)
+        if rejected.returncode == 0 or "Normal CMake target graph differs" not in rejected.stderr:
+            raise RuntimeError(f"Hook-dependent rpath accepted: {rejected.stderr}")
+        # The inspection hook must not alter the evaluated original project.
+        hook_source = work / "reject-hook-dependent"
+        shutil.copytree(source, hook_source)
+        with (hook_source / "CMakeLists.txt").open("a") as file:
+            file.write("\nif(CMAKE_PROJECT_TOP_LEVEL_INCLUDES)\n"
+                       " target_compile_definitions(ZlibSDK PRIVATE HOOK_CHANGED=1)\nendif()\n")
+        hook_output = work / "reject-hook-output"
+        rejected = subprocess.run([converter, hook_source, "--stage-dir", hook_output, *args[4:]],
+                                  text=True, capture_output=True, timeout=180)
+        if rejected.returncode == 0 or hook_output.exists() or "Normal CMake target graph differs from the native zlib probe replay" not in rejected.stderr:
+            raise RuntimeError(f"Hook-dependent native zlib graph accepted: {rejected.stderr}")
+        # An imported location can change without changing a static library's
+        # File API graph. Refuse a hook that hides the original custom archive.
+        location_source = work / "reject-hook-location"
+        shutil.copytree(source, location_source)
+        (location_source / "libcustom.a").write_bytes(b"!<arch>\n")
+        with (location_source / "CMakeLists.txt").open("a") as file:
+            file.write("\nif(NOT CMAKE_PROJECT_TOP_LEVEL_INCLUDES)\n"
+                       " set_target_properties(ZLIB::ZLIB PROPERTIES IMPORTED_LOCATION_RELEASE "
+                       '\"${CMAKE_CURRENT_SOURCE_DIR}/libcustom.a\")\nendif()\n')
+        location_output = work / "reject-location-output"
+        rejected = subprocess.run([converter, location_source, "--stage-dir", location_output, *args[4:]],
+                                  text=True, capture_output=True, timeout=180)
+        if rejected.returncode == 0 or location_output.exists() or "Unsupported imported CMake dependency" not in rejected.stderr:
+            raise RuntimeError(f"Hook-dependent imported zlib location accepted: {rejected.stderr}")
+        # Force CMake to resolve an unrelated archive with the same imported
+        # target name. The converter must not substitute the native zlib.
+        rejected_source = work / "reject-custom"
+        shutil.copytree(source, rejected_source)
+        (rejected_source / "custom").mkdir()
+        (rejected_source / "custom/zlib.h").write_text('#define ZLIB_VERSION "1.0.0"\n')
+        (rejected_source / "custom/libz.a").write_bytes(b"!<arch>\n")
+        rejected_output = work / "reject-custom-output"
+        rejected = subprocess.run([converter, rejected_source, "--stage-dir", rejected_output,
+                                   f"-DZLIB_INCLUDE_DIR={rejected_source / 'custom'}",
+                                   f"-DZLIB_LIBRARY_RELEASE={rejected_source / 'custom/libz.a'}"],
+                                  text=True, capture_output=True, timeout=180)
+        if rejected.returncode == 0 or rejected_output.exists() or "Unsupported imported CMake dependency" not in rejected.stderr:
+            raise RuntimeError(f"Custom zlib was silently replaced: {rejected.stderr}")
+        # An alternate Debug archive must also be rejected when the
+        # selected configuration uses the native Release library.
+        debug_source = work / "reject-debug-zlib"
+        shutil.copytree(rejected_source, debug_source)
+        cmake_file = debug_source / "CMakeLists.txt"
+        cmake_file.write_text(cmake_file.read_text().replace("add_library(ZlibSDK STATIC",
+            'set_property(TARGET ZLIB::ZLIB APPEND PROPERTY IMPORTED_CONFIGURATIONS DEBUG)\n'
+            'set_target_properties(ZLIB::ZLIB PROPERTIES IMPORTED_LOCATION_DEBUG "${CMAKE_CURRENT_SOURCE_DIR}/custom/libz.a")\n'
+            'add_library(ZlibSDK STATIC'))
+        debug_output = work / "reject-debug-output"
+        rejected = subprocess.run([converter, debug_source, "--stage-dir", debug_output, *args[4:]],
+                                  text=True, capture_output=True, timeout=180)
+        if rejected.returncode == 0 or debug_output.exists() or "Unsupported imported CMake dependency" not in rejected.stderr:
+            raise RuntimeError(f"Alternate Debug zlib was silently replaced: {rejected.stderr}")
+        print("PASS: automatic native zlib preview matches and custom/PUBLIC imports are rejected")
     if case in MIXED_CASES:
         if any((tree / "version/generator-ran.txt").exists() for tree in (source, staged)):
             raise RuntimeError("CMake version generator unexpectedly ran")
@@ -934,6 +1095,22 @@ def verify(case, work, converter, manifest_only):
         if rejected.returncode == 0 or "cannot find 'transform_answer' in scope" not in rejected.stdout + rejected.stderr:
             raise RuntimeError("PRIVATE SDK consumer unexpectedly exposes Transform API")
         print(f"PASS: {case} generated, built and ran independent consumers in Debug and Release without CMake")
+        return
+    if case == "libspng-native-zlib":
+        consumer = work / "Consumer"
+        shutil.copytree(EXAMPLES / "26-libspng/Consumer", consumer)
+        for config in ("debug", "release"):
+            for executable in ("SwiftConsumer", "CConsumer"):
+                run("swift", "run", "--package-path", consumer, "-c", config, executable, env=env)
+        print("PASS: real libspng independent Swift and C consumers verify PNG pixels in Debug and Release without CMake")
+        return
+    if case == "native-zlib":
+        consumer = work / "Consumer"
+        shutil.copytree(EXAMPLES / "25-native-zlib/Consumer", consumer)
+        for config in ("debug", "release"):
+            for executable in ("SwiftConsumer", "CConsumer"):
+                run("swift", "run", "--package-path", consumer, "-c", config, executable, env=env)
+        print("PASS: native-zlib independent Swift and C consumers round-trip compressed data in Debug and Release")
         return
     if case == "public-source-sdk":
         # Prove the staged public headers, not the original include directories,

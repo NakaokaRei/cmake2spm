@@ -348,6 +348,11 @@ void analyze_target_compilation(const CompilationContext &context, CompilationSt
             reject_exclusion(path, "header search directory");
             if (!system_sqlite_include.empty() && path == system_sqlite_include &&
                 include.value("isSystem", false) && !include.contains("languages")) continue;
+            if (inputs.native_zlib_include && path == inputs.native_zlib_include->first &&
+                include.value("isSystem", false) && !include.contains("languages") &&
+                include.contains("backtrace") &&
+                include.at("backtrace") == inputs.native_zlib_include->second)
+                continue;
             const auto match_binary_include = [&](const auto &includes) {
                 const auto match = includes.find(path);
                 return match != includes.end() && include.contains("backtrace") &&

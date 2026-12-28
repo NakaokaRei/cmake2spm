@@ -1,5 +1,6 @@
 #include "target_graph.hpp"
 #include "fetched_public_headers.hpp"
+#include "native_zlib.hpp"
 #include "files.hpp"
 
 #include <algorithm>
@@ -300,6 +301,7 @@ const Target &TargetGraphAnalyzer::analyze(const std::string &id, bool object_ed
     std::set<std::string> fetch_interface_links;
     std::map<fs::path, bool> mapped_includes;
     fs::path system_sqlite_include;
+    std::optional<std::pair<fs::path, std::size_t>> native_zlib_include;
     std::set<std::string> private_interface_links, forwarded_interfaces, forwarded_leaves;
     const auto public_compile = target.value("interfaceCompileDependencies", Json::array());
     TargetBinaryLinker binary_linker(binary_context, binary_state, target_binary_links,
@@ -549,6 +551,23 @@ const Target &TargetGraphAnalyzer::analyze(const std::string &id, bool object_ed
                             }
                             continue;
                         }
+                        if (name == "ZLIB::ZLIB" && o.probe_native_zlib && !has_fetch &&
+                            selected_products.size() == 1 && id == selected_id && !object_edge &&
+                            !o.narrow_target_path && populated(target, "compileGroups") &&
+                            std::all_of(target.at("compileGroups").begin(), target.at("compileGroups").end(),
+                                [](const Json &group) { return group.value("language", "") == "C"; }) &&
+                            direct_private_native_zlib_edge(target, link)) {
+                            if (std::string_view(key) == "linkLibraries") {
+                                if (!system_zlib_id.empty()) fail("Duplicate direct native ZLIB linkage.");
+                                native_zlib_include.emplace(verify_native_zlib(imported, build_root,
+                                    configuration.at("name").get<std::string>()),
+                                    link.at("backtrace").get<std::size_t>());
+                                libraries.push_back(".linkedLibrary(\"z\")");
+                                system_zlib_id = dependency_id;
+                            } else if (system_zlib_id != dependency_id || !native_zlib_include)
+                                fail("Native ZLIB interface must match its direct PRIVATE link.");
+                            continue;
+                        }
                         if (name != "ZLIB::ZLIB" || !o.system_zlib || id != selected_id ||
                             !plain_imported_zlib(imported))
                             fail("Unsupported imported CMake dependency: " + name +
@@ -782,7 +801,7 @@ const Target &TargetGraphAnalyzer::analyze(const std::string &id, bool object_ed
         target, id, type, object_edge, is_fetched, origin, object_ids,
         required_prebuilt_headers, raw_bundle_headers, target_binary_links,
         inherited_binary_includes, inherited_implicit_xcframework_headers, forwarded_raw_headers,
-        system_sqlite_include, mapped_includes, mapped_link_sites, fetch_link_sites, fetch_direct_link_sites
+        system_sqlite_include, mapped_includes, mapped_link_sites, fetch_link_sites, fetch_direct_link_sites, native_zlib_include
     }, result);
 
     if (o.multiple_products || o.narrow_target_path) direct_dependencies.emplace(id, std::move(direct));
