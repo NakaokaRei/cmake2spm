@@ -47,7 +47,7 @@ exported as a public module.
 The local PUBLIC closure must use matching explicit ISO C++17 or C++20
 compile modes, disjoint public headers and proven CMake include provenance.
 Mixed local C/C++ closures, GNU dialects, exported compiler settings, and
-local PRIVATE links are not inferred.
+local PRIVATE links are not inferred. See the [mixed-link example](../20-mixed-public-fetchcontent-cpp/README.md) for direct PRIVATE fetched links at multiple local graph depths.
 
 ```sh
 python3 tests/verify-examples.py --case public-fetchcontent-cpp17 --check-snapshots

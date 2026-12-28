@@ -526,12 +526,13 @@ void test_fetched_public_c_link(const std::string &mode) {
 
 void test_fetched_public_c_graph(const std::string &mode) {
     const TempDirectory tmp;
+    const auto canonical_root = fs::canonical(tmp.path);
     std::map<std::string, Json> targets;
     std::map<std::string, fs::path> roots;
     std::set<std::string> published;
     const auto construct = [&](const std::string &name, const Strings &direct) {
         published.insert(name);
-        const auto header = tmp.path / name / "include";
+        const auto header = canonical_root / name / "include";
         fs::create_directories(header);
         create_file(header / (name + ".h"), "#pragma once\n");
         roots[name] = header;
@@ -609,10 +610,44 @@ void test_fetched_public_c_graph(const std::string &mode) {
         else if (mode == "fetched_graph_cpp_implicit")
             targets["D"]["compileGroups"][0].erase("compileCommandFragments");
     }
+    std::optional<fs::path> fetched_root;
+    if (mode.rfind("fetched_graph_private_fetched_", 0) == 0) {
+        fetched_root = canonical_root / "fetched";
+        const auto include = *fetched_root / "include";
+        fs::create_directories(include);
+        create_file(include / "Private.h", "#pragma once\n");
+        targets["Fetched"] = {{"name","Fetched"},{"type","STATIC_LIBRARY"},
+            {"interfaceIncludes", Json::array({Json{{"path",include.generic_string()}}})}};
+        Json edge = {{"id","Fetched"},{"backtrace",1}};
+        for (const auto *field : {"linkLibraries","compileDependencies","interfaceLinkLibraries"}) {
+            auto &links = targets["D"][field];
+            links.insert(links.begin()+1, edge);
+        }
+        auto &includes = targets["D"]["compileGroups"][0]["includes"];
+        includes.insert(includes.begin()+3, include_at(include,1));
+        if (mode == "fetched_graph_private_fetched_wrong_site")
+            includes[3]["backtrace"] = 0;
+        else if (mode == "fetched_graph_private_fetched_public")
+            targets["D"]["interfaceCompileDependencies"].push_back(edge);
+        else if (mode == "fetched_graph_private_fetched_unproven_origin") fetched_root.reset();
+        else if (mode == "fetched_graph_private_fetched_collision")
+            create_file(include / "A.h", "#pragma once\n");
+        else if (mode == "fetched_graph_private_fetched_system")
+            targets["Fetched"]["interfaceIncludes"][0]["isSystem"] = true;
+        else if (mode == "fetched_graph_private_fetched_wrong_path")
+            targets["Fetched"]["interfaceIncludes"][0]["path"] = roots.at("A").generic_string();
+        else if (mode == "fetched_graph_private_fetched_wrong_order")
+            std::swap(includes[3],includes[4]);
+    }
     const bool proven = proven_fetched_graph_public_source_links("D",published,
         [&](const std::string &id){return targets.at(id);},
-        [&](const Json &node){return roots.at(node.at("name").get<std::string>());});
-    require(proven == (mode == "fetched_graph_diamond" || mode == "fetched_graph_cpp17" || mode == "fetched_graph_cpp20"),"Unexpected PUBLIC graph proof: " + mode);
+        [&](const Json &node){return roots.at(node.at("name").get<std::string>());},
+        [&](const std::string &id) -> std::optional<fs::path> {
+            return id == "Fetched" ? fetched_root : std::nullopt;
+        });
+    require(proven == (mode == "fetched_graph_diamond" || mode == "fetched_graph_cpp17" ||
+        mode == "fetched_graph_cpp20" || mode == "fetched_graph_private_fetched_proven"),
+        "Unexpected PUBLIC graph proof: " + mode);
 }
 
 void run(const std::string &mode) {
