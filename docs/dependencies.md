@@ -416,7 +416,7 @@ option is not inferred automatically.
 
 For a narrow staged or preview conversion of supported static source-library
 products, the converter can also discover pinned HTTPS FetchContent source
-dependencies without an acquisition flag. It evaluates the normal CMake graph,
+archives or commit-pinned HTTPS Git dependencies without an acquisition flag. It evaluates the normal CMake graph,
 observes actual pinned source acquisition in a separate configuration, and
 requires the offline replay to preserve the source files and evaluated graph.
 It does not select a different installed package, infer compiler flag
@@ -516,9 +516,15 @@ FetchContent_Declare(json_vendor
 ```
 
 CMake performs acquisition. The converter rejects references that aren't
-commit IDs and checks the checkout's origin, revision, and unchanged tree
-before copying sources without Git metadata. SwiftPM does not clone the
-repository or run CMake when it builds the staged package.
+commit IDs and checks the checkout's origin, revision, root, non-shallow
+history, and unchanged tree before copying sources without Git metadata.
+In the supported normal resolution mode, it independently verifies both
+configured checkouts against the observed commit and compares the entire
+nonmetadata source tree and evaluated graph with the offline replay.
+See the [normal pinned Git example](../examples/23-normal-pinned-git/README.md)
+and [pinned Git with SOURCE_SUBDIR](../examples/24-normal-git-source-subdir/README.md).
+SwiftPM does not clone the repository or run CMake when it builds the
+staged package.
 
 ### Combine fetched source with a mapped XCFramework
 
