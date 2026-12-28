@@ -62,31 +62,67 @@ std::set<fs::path> validate_public_interface_exports(const std::vector<Json> &no
     return roots;
 }
 
-bool proven_private_fetched_system_include(const CompilationContext &context,
+bool proven_fetched_system_include(const CompilationContext &context,
     const TargetCompilationInputs &inputs, const Json &include, const fs::path &path) {
     // System include semantics are different from SwiftPM headerSearchPath.
-    // Accept this specifically requested tradeoff for direct private fetched
-    // links only, never for external/toolchain include directories.
-    if (!context.options.multiple_products ||
-        !context.has_fetch || inputs.is_fetched || inputs.type != "STATIC_LIBRARY" ||
-        !include.value("isSystem", false) || !include.contains("backtrace") || include.contains("languages") ||
+    // Only accept roots proven inside a staged fetched source and associated
+    // with a direct link, never external or toolchain include directories.
+    if (!context.options.multiple_products || !context.has_fetch ||
+        inputs.type != "STATIC_LIBRARY" || !include.value("isSystem", false) ||
+        !include.contains("backtrace") || include.contains("languages") ||
         fs::path(include.at("path").get<std::string>()) != path ||
         !within(context.root, path) || !fs::is_directory(path))
         return false;
-    std::size_t matches = 0;
+    const auto published_count = [&](const Json &target) {
+        const auto published = target.value("interfaceIncludes", Json::array());
+        return std::count_if(published.begin(), published.end(), [&](const Json &entry) {
+            return entry.value("isSystem", false) && !entry.contains("languages") &&
+                fs::path(entry.at("path").get<std::string>()) == path;
+        });
+    };
+    // Some fetched projects declare directories shared by two compiled
+    // targets in the same source tree. A fetched consumer may name such a
+    // header directory itself at an include_directories call in that
+    // exact snapshot, provided it also exports the identical SYSTEM root
+    // and a verified direct peer publishes the same root.
+    const auto same_snapshot_include_site = [&](const FetchContentSource &source) {
+        if (!inputs.is_fetched || !inputs.origin || inputs.origin->source != source.source ||
+            published_count(inputs.target) != 1 || !inputs.target.contains("backtraceGraph")) return false;
+        const auto &graph = inputs.target.at("backtraceGraph");
+        const auto &node = graph.at("nodes").at(include.at("backtrace").get<std::size_t>());
+        if (!node.contains("command") || !node.contains("file")) return false;
+        const auto command = graph.at("commands").at(node.at("command").get<std::size_t>()).get<std::string>();
+        if (command != "include_directories" && command != "target_include_directories") return false;
+        const auto file = fs::weakly_canonical(context.cmake_root /
+            graph.at("files").at(node.at("file").get<std::size_t>()).get<std::string>());
+        return within(source.source, file) && fs::is_regular_file(file);
+    };
+    std::optional<fs::path> matching_source;
     for (const auto &source : context.fetched) {
         if (source.binary_only || !within(source.source,path)) continue;
+        if (inputs.is_fetched && (!inputs.origin || inputs.origin->source != source.source)) continue;
         const auto owner = context.fetched_ids.find(source.source);
         if (owner == context.fetched_ids.end()) return false;
-        const auto site = inputs.fetch_direct_link_sites.find(owner->second);
-        if (site == inputs.fetch_direct_link_sites.end() ||
-            site->second != include.at("backtrace").get<std::size_t>()) return false;
-        const auto producer = read_reply(reply_file(context.reply, context.entries.at(owner->second)));
-        for (const auto &published : producer.value("interfaceIncludes", Json::array()))
-            if (published.value("isSystem",false) && !published.contains("languages") &&
-                fs::path(published.at("path").get<std::string>()) == path) ++matches;
+        for (const auto &id : owner->second) {
+            if (id == inputs.id) continue;
+            const auto site = inputs.fetch_direct_link_sites.find(id);
+            if (site == inputs.fetch_direct_link_sites.end() ||
+                (site->second != include.at("backtrace").get<std::size_t>() &&
+                 !same_snapshot_include_site(source))) continue;
+            const auto producer = read_reply(reply_file(context.reply, context.entries.at(id)));
+            const auto count = published_count(producer);
+            if (count > 1) return false;
+            if (count == 1) {
+                if (matching_source && *matching_source != source.source) return false;
+                // Two directly linked compiled targets in the very same
+                // snapshot can publish the identical canonical directory.
+                // The header path and SYSTEM semantics are then identical;
+                // the target ID is not an ambiguous source of bytes.
+                matching_source = source.source;
+            }
+        }
     }
-    return matches == 1;
+    return matching_source.has_value();
 }
 } // namespace
 
@@ -392,15 +428,17 @@ void analyze_target_compilation(const CompilationContext &context, CompilationSt
                         if (!within(snapshot.source, path)) continue;
                         const auto owner = fetched_ids.find(snapshot.source);
                         if (owner == fetched_ids.end()) return false;
-                        const auto site = fetch_direct_link_sites.find(owner->second);
-                        if (site == fetch_direct_link_sites.end() ||
-                            site->second != include.at("backtrace").get<std::size_t>()) return false;
-                        const auto producer = read_reply(reply_file(reply, entries.at(owner->second)));
-                        for (const auto &published : producer.value("interfaceIncludes", Json::array())) {
-                            if (!published.value("isSystem", false) && !published.contains("languages") &&
-                                fs::path(published.at("path").get<std::string>()) == path) return true;
+                        std::size_t matches = 0;
+                        for (const auto &id : owner->second) {
+                            const auto site = fetch_direct_link_sites.find(id);
+                            if (site == fetch_direct_link_sites.end() ||
+                                site->second != include.at("backtrace").get<std::size_t>()) continue;
+                            const auto producer = read_reply(reply_file(reply, entries.at(id)));
+                            for (const auto &published : producer.value("interfaceIncludes", Json::array()))
+                                if (!published.value("isSystem", false) && !published.contains("languages") &&
+                                    fs::path(published.at("path").get<std::string>()) == path) ++matches;
                         }
-                        return false;
+                        return matches == 1;
                     }
                     return false;
                 };
@@ -409,7 +447,7 @@ void analyze_target_compilation(const CompilationContext &context, CompilationSt
                          path.string());
             }
             const bool local_system = include.value("isSystem", false) &&
-                proven_private_fetched_system_include(context, inputs, include, path);
+                proven_fetched_system_include(context, inputs, include, path);
             if (local_system && !o.treat_fetched_system_includes_as_normal)
                 fail("External or system include directories are not supported. This proven fetched SYSTEM include "
                      "can be treated as an ordinary include with --treat-fetched-system-includes-as-normal.");

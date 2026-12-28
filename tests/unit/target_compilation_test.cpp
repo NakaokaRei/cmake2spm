@@ -35,12 +35,12 @@ struct Fixture {
     std::map<fs::path, fs::path> staged_sources, exports;
     std::set<fs::path> approved_headers, used_generated_sources;
     std::vector<Json> public_interface_nodes;
-    std::map<fs::path, std::string> fetched_ids;
+    std::map<fs::path, std::set<std::string>> fetched_ids;
     fs::path fetch_generated_include, executable_header_root, system_sqlite_include;
     std::optional<std::size_t> executable_header_link_site;
     std::optional<InferredArchive> inferred_archive;
     std::set<std::string> c_dialects, converted_sources, edited_definitions, object_ids;
-    bool fetch_generated_used_by_owner=false, executable_header_used=false;
+    bool fetch_generated_used_by_owner=false, executable_header_used=false, is_fetched=false;
     std::map<std::string, std::map<fs::path, bool>> public_binary_headers;
     std::map<std::string, std::set<fs::path>> public_implicit_xcframework_headers, verified_implicit_xcframework_headers;
     Json target;
@@ -84,7 +84,7 @@ struct Fixture {
             public_implicit_xcframework_headers,verified_implicit_xcframework_headers
         };
         analyze_target_compilation(context, state, {
-            target,id,type,false,false,nullptr,object_ids,required_prebuilt_headers,raw_bundle_headers,binary,
+            target,id,type,false,is_fetched,is_fetched ? &fetched.front() : nullptr,object_ids,required_prebuilt_headers,raw_bundle_headers,binary,
             inherited_binary_includes,inherited_implicit_xcframework_headers,forwarded_raw_headers,
             system_sqlite_include,mapped_includes,mapped_link_sites,fetch_link_sites,fetch_direct_link_sites
         },result);
@@ -98,7 +98,7 @@ void add_fetched_system_include(Fixture &f, bool published_system = true, std::s
     fs::create_directories(f.reply);
     f.options.multiple_products = true;
     f.fetched.push_back({source, f.build / "_deps/vendor-build", false});
-    f.fetched_ids.emplace(source, "vendor");
+    f.fetched_ids.emplace(source, std::set<std::string>{"vendor"});
     f.fetch_direct_link_sites.emplace("vendor", 7);
     f.entries.emplace("vendor", Json{{"jsonFile", "vendor.json"}});
     create_file(f.reply / "vendor.json", Json{{"interfaceIncludes", Json::array({
@@ -115,6 +115,56 @@ void fetched_system_include() {
     check(f.result.settings == Strings{R"(.headerSearchPath("vendor/include"))",
                                        R"(.define("FLAG", to: "1"))"},
           "Proven local system include was not emitted in order");
+}
+
+void same_source_system_providers() {
+    Fixture f;
+    add_fetched_system_include(f);
+    f.options.treat_fetched_system_includes_as_normal = true;
+    const auto source = f.root / "vendor";
+    f.fetched_ids.at(source).insert("second");
+    f.fetch_direct_link_sites.emplace("second", 7);
+    f.entries.emplace("second", Json{{"jsonFile","second.json"}});
+    create_file(f.reply / "second.json", read_reply(f.reply / "vendor.json").dump());
+    f.analyze();
+    check(f.result.settings == Strings{R"(.headerSearchPath("vendor/include"))",
+                                      R"(.define("FLAG", to: "1"))"},
+          "Identical verified SYSTEM directory should be emitted once for two same-source providers");
+}
+
+void same_source_directory_system(const std::string &mode) {
+    Fixture f;
+    add_fetched_system_include(f);
+    f.options.treat_fetched_system_includes_as_normal = true;
+    const auto origin = f.root / "vendor";
+    f.is_fetched = true;
+    f.fetched_ids.at(origin).insert(f.id);
+    const auto own = origin / "own";
+    fs::create_directories(own);
+    create_file(own / "value.c","int value(void){return 1;}");
+    create_file(origin / "CMakeLists.txt","# source-local include rule");
+    create_file(f.root / "CMakeLists.txt","# unrelated include rule");
+    f.target["sources"][0]["path"] = "vendor/own/value.c";
+    f.target["compileGroups"][0]["includes"][0]["path"] = own.generic_string();
+    f.result.headers = own;
+    f.target["compileGroups"][0]["includes"][1]["backtrace"] = 0;
+    f.target["interfaceIncludes"] = Json::array({Json{{"path",(origin/"include").generic_string()},{"isSystem",true}}});
+    f.target["backtraceGraph"] = {{"commands",Json::array({"include_directories"})},
+        {"files",Json::array({"vendor/CMakeLists.txt"})},
+        {"nodes",Json::array({Json{{"command",0},{"file",0}}})}};
+    if (mode == "fetched_system_same_source_wrong_file") f.target["backtraceGraph"]["files"][0] = "CMakeLists.txt";
+    else if (mode == "fetched_system_same_source_wrong_command")
+        f.target["backtraceGraph"]["commands"][0] = "add_library";
+    else if (mode == "fetched_system_same_source_no_own_interface") f.target.erase("interfaceIncludes");
+    else if (mode == "fetched_system_same_source_no_direct_peer") f.fetch_direct_link_sites.clear();
+    if (mode != "fetched_system_same_source_directory") {
+        rejects([&] { f.analyze(); }, "External or system include");
+        return;
+    }
+    f.analyze();
+    check(f.result.settings == Strings{R"(.headerSearchPath("vendor/include"))",
+                                      R"(.define("FLAG", to: "1"))"},
+          "Same-source directory SYSTEM proof was not retained");
 }
 
 void reject_fetched_system_include() {
@@ -176,6 +226,8 @@ int main(int argc, char **argv) {
         else if (name == "missing_include") missing_include();
         else if (name == "fetched_system_include") fetched_system_include();
         else if (name == "reject_fetched_system_include") reject_fetched_system_include();
+        else if (name == "same_source_system_providers") same_source_system_providers();
+        else if (name.rfind("fetched_system_same_source_",0) == 0) same_source_directory_system(std::string(name));
         else return 2;
         return 0;
     } catch (const std::exception &error) {
