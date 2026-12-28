@@ -41,6 +41,8 @@ CASES = {
     "public-fetchcontent-cpp17": ("19-public-fetchcontent-cpp/SDK", None, None),
     "public-fetchcontent-cpp20": ("19-public-fetchcontent-cpp/SDK", None, None),
     "mixed-public-fetchcontent-cpp20": ("20-mixed-public-fetchcontent-cpp/SDK", None, None),
+    "multiple-targets-fetchcontent": ("21-multiple-targets-fetchcontent/SDK", None, None),
+    "fetched-multitarget-gmock": ("22-multiple-targets-gmock/SDK", None, None),
 }
 
 PUBLIC_CPP_FETCH_CASES = {"public-fetchcontent-cpp17", "public-fetchcontent-cpp20", "mixed-public-fetchcontent-cpp20"}
@@ -83,11 +85,13 @@ def verify(case, work, converter, manifest_only):
     elif case in PRIVATE_SOURCE_CASES:
         targets = ["SDK"] if case.endswith("-single") else []
         args = [converter, source, *targets, "--stage-dir", staged]
-    elif case == "fetched-system-includes":
+    elif case in {"fetched-system-includes", "fetched-multitarget-gmock"}:
         args = [converter, source, "--stage-dir", staged, "-DCMAKE_BUILD_TYPE=SwiftPM",
                 "--omit-standard-flags", "--omit-flag=-Wundef", "--omit-flag=-Wno-error=dangling-else",
                 "--omit-flag=-fexceptions", "--omit-flag=-Wno-missing-field-initializers",
                 "--treat-fetched-system-includes-as-normal"]
+    elif case == "multiple-targets-fetchcontent":
+        args = [converter, source, "--fetchcontent-source", "tiny_vendor=vendor/tiny", "--stage-dir", staged]
     elif case == "nested-fetchcontent-source-subdir":
         args = [converter, source, "--stage-dir", staged, "--fetchcontent-source", "tiny_vendor=vendor/tiny"]
     elif case == "fetchcontent-source-subdir":
@@ -444,10 +448,13 @@ def verify(case, work, converter, manifest_only):
         if run(*preview_args, "--print-manifest", stdout=subprocess.PIPE).stdout != (staged / "Package.swift").read_text():
             raise RuntimeError("Nested local source-subdirectory preview differs")
         print("PASS: nested-fetchcontent-source-subdir default and explicit local staging agree", flush=True)
-    if case == "fetched-system-includes":
+    if case in {"fetched-system-includes", "fetched-multitarget-gmock"}:
         graph = {node["name"]: [d["byName"][0] for d in node["dependencies"]]
                  for node in manifest["targets"]}
-        if graph != {"TestSDK": ["gtest"], "gtest": []}:
+        expected_graph = {"TestSDK": ["gtest"], "gtest": []}
+        if case == "fetched-multitarget-gmock":
+            expected_graph.update({"TestSDK": ["gmock", "gtest"], "gmock": ["gtest"]})
+        if graph != expected_graph:
             raise RuntimeError(f"Unexpected fetched SYSTEM root graph: {graph}")
         if {p["name"]: p["targets"] for p in manifest["products"]} != {"TestSDK": ["TestSDK"]}:
             raise RuntimeError("gtest must remain internal")
@@ -456,8 +463,9 @@ def verify(case, work, converter, manifest_only):
             raise RuntimeError("SYSTEM include conversion must not use unsafeFlags")
         if contents.count('.linkedLibrary("m")') != 1 or '.linkedLibrary("m")' not in contents.split('name: "gtest"', 1)[1]:
             raise RuntimeError("Expected native Unix math linkage on the fetched gtest target")
-        if (staged / "SwiftPMHeaders/gtest/module.modulemap").read_text() != "module gtest {}\n":
-            raise RuntimeError("PRIVATE gtest API is exposed")
+        for name in ("gtest", "gmock") if case == "fetched-multitarget-gmock" else ("gtest",):
+            if (staged / f"SwiftPMHeaders/{name}/module.modulemap").read_text() != f"module {name} {{}}\n":
+                raise RuntimeError(f"PRIVATE {name} API is exposed")
         preview_args = [x for x in args if x not in ("--stage-dir", staged)]
         if run(*preview_args, "--print-manifest", stdout=subprocess.PIPE).stdout != contents:
             raise RuntimeError("Fetched SYSTEM include automatic preview differs")
@@ -468,7 +476,23 @@ def verify(case, work, converter, manifest_only):
         if (rejected.returncode == 0 or "External or system include directories are not supported" not in rejected.stderr
                 or rejected_dir.exists()):
             raise RuntimeError(f"Fetched SYSTEM include changed semantics without opt-in: {rejected.stderr}")
-        print("PASS: fetched-system-includes rejects silent semantics changes and preview matches", flush=True)
+        print(f"PASS: {case} rejects silent semantics changes and preview matches", flush=True)
+        if case == "fetched-multitarget-gmock":
+            def snapshot(directory):
+                return {file.relative_to(directory): file.read_bytes()
+                        for file in directory.rglob("*") if file.is_file()}
+            expected = snapshot(staged)
+            explicit = work / "explicit"
+            run(converter, source, "TestSDK", "--auto-fetchcontent", "--stage-dir", explicit, *args[4:])
+            offline_input = work / "offline-input"
+            shutil.copytree(source, offline_input)
+            shutil.copytree(staged / "SwiftPMFetchContent", offline_input / "SwiftPMFetchContent")
+            offline = work / "offline"
+            run(converter, offline_input, "TestSDK", "--fetchcontent-source",
+                "gtest_vendor=SwiftPMFetchContent/gtest_vendor", "--stage-dir", offline, *args[4:])
+            if snapshot(explicit) != expected or snapshot(offline) != expected:
+                raise RuntimeError("GMock multi-target source acquisition and local replay differ")
+            print("PASS: fetched-multitarget-gmock explicit and offline source trees match", flush=True)
     if case in PUBLIC_FETCH_CASES:
         graph = {node["name"]: [dep["byName"][0] for dep in node["dependencies"]]
                  for node in manifest["targets"]}
@@ -535,6 +559,28 @@ def verify(case, work, converter, manifest_only):
             if rejected.returncode == 0 or "proven local PUBLIC C/C++ product link" not in rejected.stderr or out.exists():
                 raise RuntimeError(f"Unproven local PUBLIC graph accepted: {rejected.stderr}")
         print(f"PASS: {case} rejects unproven local links and exported definitions", flush=True)
+    if case == "multiple-targets-fetchcontent":
+        graph = {node["name"]: [dep["byName"][0] for dep in node["dependencies"]] for node in manifest["targets"]}
+        if graph != {"Inner": [], "Outer": ["Inner"], "SDK": ["Outer"]} or \
+                {p["name"]: p["targets"] for p in manifest["products"]} != {"SDK": ["SDK"]}:
+            raise RuntimeError(f"Unexpected same-source target graph: {graph}")
+        for name in ("Inner", "Outer"):
+            if (staged / f"SwiftPMHeaders/{name}/module.modulemap").read_text() != f"module {name} {{}}\n":
+                raise RuntimeError(f"Private fetched target exposed: {name}")
+        preview = run(converter, source, "--fetchcontent-source", "tiny_vendor=vendor/tiny",
+                      "--print-manifest", stdout=subprocess.PIPE)
+        if preview.stdout != (staged / "Package.swift").read_text():
+            raise RuntimeError("Multiple fetched targets preview differs")
+        variant = work / "duplicate-source"
+        shutil.copytree(source, variant)
+        cmake = variant / "vendor/tiny/outer/CMakeLists.txt"
+        cmake.write_text(cmake.read_text() + "\ntarget_sources(Outer PRIVATE ../inner/src/Inner.c)\n")
+        rejected_dir = work / "rejected"
+        rejected = subprocess.run([converter, variant, "--fetchcontent-source", "tiny_vendor=vendor/tiny",
+                                   "--stage-dir", rejected_dir], capture_output=True, text=True, timeout=60)
+        if rejected.returncode == 0 or "Overlapping source files across linked targets" not in rejected.stderr or rejected_dir.exists():
+            raise RuntimeError(f"Duplicate fetched source ownership accepted: {rejected.stderr}")
+        print("PASS: multiple-targets-fetchcontent preview matches and overlapping sources rejected", flush=True)
     if manifest_only:
         print(f"PASS: {case} generated a readable SwiftPM manifest at {staged / 'Package.swift'}")
         return
@@ -584,11 +630,13 @@ def verify(case, work, converter, manifest_only):
                 raise RuntimeError(f"Private fetched API escaped through a PUBLIC local link: {rejected.stderr}")
         print(f"PASS: {case} generated, built and ran independent consumers in Debug and Release without CMake")
         return
-    if case == "fetched-system-includes":
+    if case in {"fetched-system-includes", "fetched-multitarget-gmock"}:
         (staged / "SwiftPMFetchContent/gtest_vendor/CMakeLists.txt").unlink()
         (staged / "SwiftPMFetchContent/gtest_vendor/googletest/CMakeLists.txt").unlink()
+        if case == "fetched-multitarget-gmock":
+            (staged / "SwiftPMFetchContent/gtest_vendor/googlemock/CMakeLists.txt").unlink()
         consumer = work / "Consumer"
-        shutil.copytree(EXAMPLES / "15-fetched-system-includes" / "Consumer", consumer)
+        shutil.copytree(EXAMPLES / Path(example).parent / "Consumer", consumer)
         for config in ("debug", "release"):
             for executable in ("SwiftConsumer", "CppConsumer"):
                 run("swift", "run", "--package-path", consumer, "-c", config, executable, env=env)
@@ -597,7 +645,21 @@ def verify(case, work, converter, manifest_only):
              "-Xswiftc", "-DCHECK_PRIVATE_API"], env=env, text=True, capture_output=True, timeout=180)
         if rejected.returncode == 0 or "cannot find 'testing' in scope" not in rejected.stdout + rejected.stderr:
             raise RuntimeError(f"Unexpected private GoogleTest API: {rejected.stderr}")
-        print("PASS: fetched-system-includes generated, built and ran independent consumers in Debug and Release without CMake")
+        print(f"PASS: {case} generated, built and ran independent consumers in Debug and Release without CMake")
+        return
+    if case == "multiple-targets-fetchcontent":
+        for path in ("vendor/tiny/CMakeLists.txt", "vendor/tiny/inner/CMakeLists.txt", "vendor/tiny/outer/CMakeLists.txt"):
+            (staged / path).unlink()
+        consumer = work / "Consumer"
+        shutil.copytree(EXAMPLES / "21-multiple-targets-fetchcontent" / "Consumer", consumer)
+        for config in ("debug", "release"):
+            for executable in ("SwiftConsumer", "CConsumer"):
+                run("swift", "run", "--package-path", consumer, "-c", config, executable, env=env)
+        rejected = subprocess.run(["swift", "build", "--package-path", consumer, "--target", "SwiftConsumer",
+                                   "-Xswiftc", "-DCHECK_PRIVATE_API"], env=env, text=True, capture_output=True, timeout=180)
+        if rejected.returncode == 0 or "cannot find 'outer_value' in scope" not in rejected.stdout + rejected.stderr:
+            raise RuntimeError(f"Fetched internal API escaped: {rejected.stderr}")
+        print("PASS: multiple-targets-fetchcontent generated, built and ran independent consumers in Debug and Release without CMake")
         return
     if case == "nested-fetchcontent-source-subdir":
         for mode in ("staged", "default"):
@@ -901,9 +963,14 @@ def snapshot_files(case, work):
     files = {"Package.swift": staged / "Package.swift"}
     if case == "runtime-data":
         files["Resources.swift"] = staged / "SwiftPMResources" / "Resources.swift"
-    if case == "fetched-system-includes":
-        relative = "SwiftPMHeaders/gtest/module.modulemap"
-        files[relative] = staged / relative
+    if case in {"fetched-system-includes", "fetched-multitarget-gmock"}:
+        for name in ("gtest", "gmock") if case == "fetched-multitarget-gmock" else ("gtest",):
+            relative = f"SwiftPMHeaders/{name}/module.modulemap"
+            files[relative] = staged / relative
+    if case == "multiple-targets-fetchcontent":
+        for name in ("Inner", "Outer"):
+            relative = f"SwiftPMHeaders/{name}/module.modulemap"
+            files[relative] = staged / relative
     if case == "nested-fetchcontent-source-subdir":
         relative = "SwiftPMHeaders/TinyValue/module.modulemap"
         files[relative] = staged / relative

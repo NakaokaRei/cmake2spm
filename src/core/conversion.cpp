@@ -547,7 +547,7 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
     bool processed_forwarder = false;
     std::string system_zlib_id, system_sqlite3_id, mapped_package_id;
     std::map<std::string, std::string> used_binaries;
-    std::map<fs::path, std::string> fetched_ids;
+    std::map<fs::path, std::set<std::string>> fetched_ids;
     std::map<std::string, std::set<std::string>> fetch_link_graph;
     std::map<std::string, Target> converted;
     // Only headers already verified in a target's evaluated compile command
@@ -797,10 +797,10 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
                 fail("Selected library must reach a direct archive link for each mapped FetchContent binary payload.");
         if (fetched_ids.size() + used_payloads.size() != fetched.size() || converted.size() != reached.size())
             fail(fetched.size() == 1
-                ? "Selected library must reach exactly one static target from the declared FetchContent source."
+                ? "Selected library must reach at least one static target from the declared FetchContent source."
                 : o.auto_fetchcontent
-                    ? "Selected library must reach exactly one static target per acquired FetchContent source."
-                    : "Selected library must reach exactly one static target per supplied FetchContent source.");
+                    ? "Selected library must reach at least one static target per acquired FetchContent source."
+                    : "Selected library must reach at least one static target per supplied FetchContent source.");
     }
     for (const auto &[file, destination] : staged_sources)
         if (!used_generated_sources.count(file))

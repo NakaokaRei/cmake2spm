@@ -31,6 +31,8 @@ commands, generated manifest, and how to run the independent consumer.
 | [18-public-fetchcontent-diamond](18-public-fetchcontent-diamond/README.md) | Multi-level PUBLIC C dependencies share a PRIVATE fetched implementation | [Package.swift](generated/public-fetchcontent-diamond/Package.swift) | Linux / macOS |
 | [19-public-fetchcontent-cpp](19-public-fetchcontent-cpp/README.md) | C++17/C++20 PUBLIC dependency diamond with a PRIVATE pugixml source dependency | [C++17](generated/public-fetchcontent-cpp17/Package.swift), [C++20](generated/public-fetchcontent-cpp20/Package.swift) | Linux / macOS |
 | [20-mixed-public-fetchcontent-cpp](20-mixed-public-fetchcontent-cpp/README.md) | C++20 PUBLIC products with direct PRIVATE pugixml links at multiple graph depths | [Package.swift](generated/mixed-public-fetchcontent-cpp20/Package.swift) | Linux / macOS |
+| [21-multiple-targets-fetchcontent](21-multiple-targets-fetchcontent/README.md) | One local fetched source with two linked internal static targets | [Package.swift](generated/multiple-targets-fetchcontent/Package.swift) | Linux / macOS |
+| [22-multiple-targets-gmock](22-multiple-targets-gmock/README.md) | One real pinned archive builds GoogleMock and GoogleTest as internal targets | [Package.swift](generated/fetched-multitarget-gmock/Package.swift) | Linux / macOS |
 
 Generated files under `examples/generated/` are actual converter output,
 not complete buildable packages. Follow each README to regenerate the

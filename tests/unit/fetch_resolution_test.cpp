@@ -138,6 +138,43 @@ void build_dependency_order() {
     rejects([&] { f.match(); }, "target graph differs");
 }
 
+void multiple_targets_one_source() {
+    Fixture f;
+    for (auto *resolution : {&f.normal, &f.replay}) {
+        const auto source = resolution->fetched.at("vendor");
+        auto second = read_reply(resolution->reply / "vendor.json");
+        const auto id = "VendorSecond-" + second.at("id").get<std::string>();
+        second["id"] = id;
+        second["name"] = "VendorSecond";
+        second["sources"][0]["path"] = (source / "VendorSecond.c").generic_string();
+        create_file(source / "VendorSecond.c", "int second(void) { return 1; }");
+        create_file(resolution->reply / "second.json", second.dump());
+        resolution->configuration["targets"].push_back({{"name","VendorSecond"},{"id",id},{"jsonFile","second.json"}});
+        Fixture::mutate(*resolution,"root.json",[&](Json &target) {
+            const Json edge = {{"id",id},{"backtrace",1}};
+            for (const auto *field : {"dependencies","compileDependencies","linkLibraries","interfaceLinkLibraries"})
+                target[field].push_back(edge);
+        });
+    }
+    FetchSubdirs subdirs;
+    const auto roots = discover_resolved_fetch_sources(f.normal.configuration, f.normal.reply,
+        f.normal.source, f.normal.build, f.normal.products, &subdirs);
+    check(roots == f.normal.fetched && subdirs == FetchSubdirs{{"vendor",{}}},
+          "Two evaluated targets must map to one declared source and entry");
+    f.match();
+    const auto inconsistent = f.normal.fetched.at("vendor") / "other";
+    fs::create_directory(inconsistent);
+    create_file(inconsistent / "CMakeLists.txt", "# different entry");
+    Fixture::mutate(f.normal,"second.json",[&](Json &target) {
+        target["paths"]["source"] = inconsistent.generic_string();
+    });
+    rejects([&] {
+        FetchSubdirs found;
+        discover_resolved_fetch_sources(f.normal.configuration,f.normal.reply,
+            f.normal.source,f.normal.build,f.normal.products,&found);
+    },"disagree on the declared source subdirectory");
+}
+
 void changed_graph() {
     Fixture f;
     Fixture::mutate(f.replay,"root.json",[](Json &target) {
@@ -303,6 +340,7 @@ int main(int argc, char **argv) {
         const std::string_view name(argv[1]);
         if (name == "matching") matching();
         else if (name == "build_dependency_order") build_dependency_order();
+        else if (name == "multiple_targets_one_source") multiple_targets_one_source();
         else if (name == "changed_graph") changed_graph();
         else if (name == "changed_link_site") changed_link_site();
         else if (name == "changed_source_tree") changed_source_tree();

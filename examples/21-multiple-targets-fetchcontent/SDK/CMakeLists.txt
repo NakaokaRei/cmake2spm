@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 4.5)
+project(MultiFetchedSDK LANGUAGES C)
+include(FetchContent)
+FetchContent_Declare(tiny_vendor SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/vendor/tiny")
+FetchContent_MakeAvailable(tiny_vendor)
+add_library(SDK STATIC src/SDK.c)
+target_include_directories(SDK PUBLIC include)
+target_link_libraries(SDK PRIVATE Outer)

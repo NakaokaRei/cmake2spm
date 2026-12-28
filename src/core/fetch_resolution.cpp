@@ -301,9 +301,14 @@ FetchRoots discover_resolved_fetch_sources(const Json &configuration, const fs::
                 (!subdirs || !std::regex_match(relative_subdir.generic_string(),
                    std::regex("([A-Za-z0-9_][A-Za-z0-9_.-]*/)*[A-Za-z0-9_][A-Za-z0-9_.-]*"))))
                 fail("Unsupported fetched target source subdirectory.");
-            if (!result.emplace(name, root).second ||
-                (subdirs && !subdirs->emplace(name, relative_subdir).second))
-                fail("Automatic FetchContent resolution requires one static target per source.");
+            const auto [stored, added] = result.emplace(name, root);
+            if (!added && stored->second != root)
+                fail("Automatic FetchContent resolution found conflicting source roots.");
+            if (subdirs) {
+                const auto [entry, inserted] = subdirs->emplace(name, relative_subdir);
+                if (!inserted && entry->second != relative_subdir)
+                    fail("Automatic FetchContent targets disagree on the declared source subdirectory.");
+            }
         } else if (!within(source, sp) || !within(build, bp)) {
             fail("Unowned CMake target in automatic FetchContent resolution.");
         }

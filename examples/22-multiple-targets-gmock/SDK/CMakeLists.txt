@@ -1,0 +1,21 @@
+cmake_minimum_required(VERSION 4.5)
+project(TestSDK LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+set(BUILD_GMOCK ON CACHE BOOL "" FORCE)
+set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
+set(gtest_disable_pthreads ON CACHE BOOL "" FORCE)
+include(FetchContent)
+FetchContent_Declare(gtest_vendor
+ URL https://codeload.github.com/google/googletest/tar.gz/refs/tags/v1.14.0
+ URL_HASH SHA256=8ad598c73ad796e0d8280b082cebd82a630d73e73cd3c70057938a6501bba5d7)
+FetchContent_MakeAvailable(gtest_vendor)
+# GoogleTest uses the native math library (e.g. nextafter).
+if(UNIX)
+ target_link_libraries(gtest PRIVATE m)
+endif()
+add_library(TestSDK STATIC src/TestSDK.cpp)
+target_include_directories(TestSDK PUBLIC include)
+target_link_libraries(TestSDK PRIVATE GTest::gmock GTest::gtest)

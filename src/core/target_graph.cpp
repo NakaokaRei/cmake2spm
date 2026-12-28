@@ -123,9 +123,24 @@ const Target &TargetGraphAnalyzer::analyze(const std::string &id, bool object_ed
                 fail("FetchContent target does not match the staged source and expected build directory.");
             if (!o.fetch_generated_headers.empty() && target_build != snapshot.build)
                 fail("Generated FetchContent headers require the root dependency build directory.");
-            const auto [entry, inserted] = fetched_ids.emplace(snapshot.source, id);
-            if (!inserted && entry->second != id)
-                fail("FetchContent staging supports exactly one linked target per declared source.");
+            auto &owners = fetched_ids[snapshot.source];
+            if (!owners.empty()) {
+                if (!o.fetch_generated_headers.empty())
+                    fail("Generated FetchContent headers require one compiled owner per declared source.");
+                // A supplied source can infer its CMake entry directory from
+                // the evaluated target. Additional targets must prove that
+                // same entry, not an unrelated configure in the checkout.
+                if (snapshot.infer_source_subdir) {
+                    const auto owner = read_reply(reply_file(reply, entries.at(*owners.begin())));
+                    const auto &owner_paths = owner.at("paths");
+                    const auto owner_source = fs::weakly_canonical(cmake_root / owner_paths.at("source").get<std::string>());
+                    const auto owner_build = fs::weakly_canonical(build_root / owner_paths.at("build").get<std::string>());
+                    if (resolved_fetch_cmake_source(snapshot.source, snapshot.build, owner_source, owner_build) != entry_source)
+                        fail("FetchContent targets disagree on the evaluated CMake source entry.");
+                }
+            }
+            if (!owners.insert(id).second)
+                fail("Duplicate compiled FetchContent target identity.");
             origin = &snapshot;
             if (!o.fetch_generated_headers.empty())
                 fetch_generated_include = stage_fetch_generated_headers(snapshot.build, snapshot.source,
@@ -555,7 +570,7 @@ const Target &TargetGraphAnalyzer::analyze(const std::string &id, bool object_ed
                         fail("FetchContent library may not link the selected root.");
                     const auto &source_dep = analyze(dependency_id, false);
                     const bool dependency_is_fetched = std::any_of(fetched_ids.begin(), fetched_ids.end(),
-                        [&](const auto &source) { return source.second == dependency_id; });
+                        [&](const auto &source) { return source.second.count(dependency_id) != 0; });
                     if (is_fetched && !dependency_is_fetched)
                         fail("A FetchContent library may not link back into project-owned code.");
                     if (has_fetch && o.multiple_products && !is_fetched) {

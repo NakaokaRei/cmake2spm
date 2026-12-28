@@ -229,7 +229,7 @@ int wrapper_answer(void) {
     recipe_path = parent / "CMakeLists.txt"
     recipe = recipe_path.read_text()
     recipe_path.write_text(recipe.replace("target_link_libraries(JsonWrapper PRIVATE cjson)", ""))
-    reject(spec, "must reach exactly one static target")
+    reject(spec, "must reach at least one static target")
     recipe_path.write_text(recipe.replace("URL_HASH SHA256=", 'BINARY_DIR "${CMAKE_BINARY_DIR}/decoy" URL_HASH SHA256='))
     reject(spec, "does not match the staged source and expected build directory")
     recipe_path.write_text(recipe)
@@ -387,7 +387,7 @@ int json_value(const char *text) {
         recipe_file.write_text(recipe.replace("PRIVATE pugixml::static cjson)", "PRIVATE pugixml::static)"))
         rejected = subprocess.run(command, capture_output=True, text=True, timeout=150)
         if (rejected.returncode == 0 or pack.exists() or
-                "reach exactly one static target per acquired" not in rejected.stderr):
+                "reach at least one static target per acquired" not in rejected.stderr):
             raise RuntimeError(f"Expected an unused archive to fail:\n{rejected.stdout}\n{rejected.stderr}")
         recipe_file.write_text(recipe)
     else:
@@ -669,7 +669,7 @@ precondition(String(cString: chain_version()) == "1.7.19")
     original_link = ("target_link_libraries(ChainWrapper PRIVATE Mid Twin brotlicommon)"
                      if shared else "target_link_libraries(ChainWrapper PRIVATE Mid)")
     unused = "target_link_libraries(ChainWrapper PRIVATE Mid Twin)" if shared else ""
-    cases = [("unused", unused, "reach exactly one static target per acquired")]
+    cases = [("unused", unused, "reach at least one static target per acquired")]
     if not shared:
         cases.append(("order-only", "add_dependencies(ChainWrapper Mid)", "Unsupported non-link build dependency"))
         cases.append(("duplicate-link", "target_link_libraries(ChainWrapper PRIVATE Mid Mid)", "Duplicate direct FetchContent link"))

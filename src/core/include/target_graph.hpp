@@ -22,7 +22,7 @@ struct TargetGraphContext {
 
 struct TargetGraphState {
     std::map<std::string, Target> &converted;
-    std::map<fs::path, std::string> &fetched_ids;
+    std::map<fs::path, std::set<std::string>> &fetched_ids;
     fs::path &fetch_generated_include;
     std::set<fs::path> &product_header_roots;
     std::set<std::string> &used_header_utilities;

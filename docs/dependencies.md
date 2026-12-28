@@ -449,23 +449,35 @@ and [mixed local PUBLIC and direct PRIVATE fetched links](../examples/20-mixed-p
 examples.
 
 Pinned source dependencies may use a canonical relative CMake
-`SOURCE_SUBDIR` for one static target declared in that subdirectory or a nested
+`SOURCE_SUBDIR` for static targets declared in that subdirectory or a nested
 source directory whose binary-directory suffix corresponds exactly. The converter keeps the source root separate from the
 evaluated CMake source location and verifies both. An existing local source
 checkout without a root CMakeLists.txt can use the actual evaluated
 subdirectory when the dependency's build root is proven. See the
 [xxHash SOURCE_SUBDIR example](../examples/13-fetchcontent-source-subdir/README.md).
 See the [nested local source example](../examples/14-nested-fetchcontent-source-subdir/README.md).
-Arbitrary custom source and build directories remain unsupported.
+Arbitrary custom source and build directories remain unsupported. A source
+checkout may contain multiple compiled static targets when their CMake entry
+root is the same, compiled sources are disjoint, and every target is reached
+through verified links. Generated header ownership remains restricted to one
+compiled target per source. See the
+[multiple-target fetched source example](../examples/21-multiple-targets-fetchcontent/README.md)
+and the [real GoogleMock/GoogleTest example](../examples/22-multiple-targets-gmock/README.md).
 
 For independently selected static-library products, an explicit
 `--treat-fetched-system-includes-as-normal` option can turn SYSTEM include
 roots from a proven direct PRIVATE fetched source dependency into ordinary
-SwiftPM header search paths. It does not preserve SYSTEM-specific diagnostics
-or lookup relative to toolchain system include paths, so it is not inferred.
-External include directories, transitive or ambiguous include provenance, and
-reordered system and ordinary include lists remain rejected. See the
-[GoogleTest example](../examples/15-fetched-system-includes/README.md).
+SwiftPM header search paths. Multiple compiled targets in the same fetched
+source may publish the identical canonical SYSTEM directory. A compiled
+fetched target may also explicitly declare that directory inside the same
+verified snapshot when a directly linked peer publishes the identical root.
+The converter verifies the source-local CMake include command and matching
+SYSTEM root rather than inferring arbitrary include paths. It does not
+preserve SYSTEM-specific diagnostics or lookup relative to toolchain
+system include paths, so it is not inferred without opt-in. External or
+ambiguous include provenance and reordered system and ordinary include
+lists remain rejected. See the [GoogleTest example](../examples/15-fetched-system-includes/README.md)
+and [GoogleMock + GoogleTest example](../examples/22-multiple-targets-gmock/README.md).
 
 An executable can use the same acquisition mode with
 `--executable --private-interfaces`. The executable or one directly linked
@@ -552,7 +564,7 @@ case-insensitive names and distinct source directories as needed. During convers
 staged directory to CMake as its local FetchContent override and requests
 disconnected population. It does **not** download, resolve, or verify the
 snapshot against the declaration. It validates that the selected static
-library reaches one static target per supplied source, using verified CMake
+library reaches at least one static target per supplied source, using verified CMake
 link edges and matching source and standard FetchContent build directories.
 Each target's source files must remain separate. No dependency `Package.swift`
 or second package repository is needed. Executable conversion and

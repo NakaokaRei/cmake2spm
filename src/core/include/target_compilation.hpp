@@ -18,7 +18,7 @@ struct CompilationContext {
     const std::map<fs::path, fs::path> &staged_sources, &exports;
     const std::set<fs::path> &approved_headers;
     const std::vector<Json> &public_interface_nodes;
-    const std::map<fs::path, std::string> &fetched_ids;
+    const std::map<fs::path, std::set<std::string>> &fetched_ids;
     const fs::path &fetch_generated_include, &executable_header_root;
     const std::string &executable_header_owner;
     const std::optional<std::size_t> &executable_header_link_site;
