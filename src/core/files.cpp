@@ -6,6 +6,7 @@
 #include <cctype>
 #include <cstdlib>
 #include <fstream>
+#include <regex>
 #include <stdexcept>
 #include <system_error>
 
@@ -283,9 +284,49 @@ fs::path relative_header(const std::string &value) {
 }
 } // namespace
 
-std::set<fs::path> stage_generated_headers(const fs::path &root, const fs::path &build_root,
-                                            const Strings &requested_paths) {
-    std::set<fs::path> approved_headers;
+PrebuiltHeaderPlan plan_prebuilt_headers(const fs::path &root, const Strings &prebuilt,
+                                        const Strings &generated) {
+    PrebuiltHeaderPlan plan;
+    std::set<fs::path> generated_destinations;
+    if (!prebuilt.empty()) {
+        for (const auto &requested : generated) {
+            const auto equals = requested.find('=');
+            generated_destinations.insert(root / relative_header(requested.substr(0, equals)));
+            if (equals != std::string::npos)
+                generated_destinations.insert(root / relative_header(requested.substr(equals + 1)));
+        }
+    }
+    for (const auto &entry : prebuilt) {
+        const auto equals = entry.find('=');
+        const auto utility = entry.substr(0, equals);
+        if (equals == std::string::npos ||
+            !std::regex_match(utility, std::regex("[A-Za-z0-9_.+-]+")))
+            fail("Expected --prebuilt-header UTILITY=HEADER.");
+        const fs::path relative = entry.substr(equals + 1);
+        const auto file = root / relative;
+        if (relative.is_absolute() || file != fs::weakly_canonical(file) || !within(root, file) ||
+            !header_extension(file) || (exists_any(file) && !fs::is_regular_file(file)) ||
+            (!fs::is_regular_file(file) && !generated_destinations.count(file)))
+            fail("Prebuilt header must already exist as a regular file in the staged source tree or be explicitly selected by --generated-header.");
+        if (!fs::is_regular_file(file)) plan.pending_configured_headers.insert(file);
+        if (!plan.supplied[utility].insert(file).second)
+            fail("Duplicate prebuilt header for " + utility);
+    }
+    return plan;
+}
+
+void verify_configured_prebuilt_headers(const fs::path &root, const PrebuiltHeaderPlan &plan,
+                                        const GeneratedHeaderStage &staged) {
+    for (const auto &pending : plan.pending_configured_headers)
+        if (!staged.destinations.count(pending) || pending != fs::weakly_canonical(pending) ||
+            !fs::is_regular_file(pending))
+            fail("Prebuilt header must already exist or be explicitly staged by --generated-header: " +
+                 pending.lexically_relative(root).generic_string());
+}
+
+GeneratedHeaderStage stage_generated_headers(const fs::path &root, const fs::path &build_root,
+                                              const Strings &requested_paths) {
+    GeneratedHeaderStage result;
     std::map<fs::path, fs::path> staged_headers;
     for (const auto &requested : requested_paths) {
         const auto equals = requested.find('=');
@@ -295,7 +336,7 @@ std::set<fs::path> stage_generated_headers(const fs::path &root, const fs::path 
             fail("Generated header must not follow a symlink: " + relative.string());
         if (!within(build_root, generated) || !fs::is_regular_file(generated))
             fail("Missing generated header inside the configure directory: " + relative.string());
-        approved_headers.insert(generated);
+        result.build_inputs.insert(generated);
         const auto stage = [&](const fs::path &at, bool alias) {
             const auto destination = fs::weakly_canonical(root / at);
             if (!within(root, destination) || destination != root / at)
@@ -315,8 +356,9 @@ std::set<fs::path> stage_generated_headers(const fs::path &root, const fs::path 
     for (const auto &[destination, generated] : staged_headers) {
         fs::create_directories(destination.parent_path());
         fs::copy_file(generated, destination, fs::copy_options::overwrite_existing);
+        result.destinations.insert(destination);
     }
-    return approved_headers;
+    return result;
 }
 
 fs::path stage_fetch_generated_headers(const fs::path &build_dir, const fs::path &source_dir,

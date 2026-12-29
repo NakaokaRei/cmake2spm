@@ -212,8 +212,16 @@ void analyze_target_compilation(const CompilationContext &context, CompilationSt
         for (const auto &file : required_prebuilt_headers) {
             const auto includes = group.value("includes", Json::array());
             const bool exposed = std::any_of(includes.begin(), includes.end(), [&](const Json &include) {
-                const auto dir = fs::weakly_canonical(include.at("path").get<std::string>());
-                return within(root, dir) && within(dir, file) && !include.value("isSystem", false);
+                const fs::path raw = include.at("path").get<std::string>();
+                const auto dir = fs::weakly_canonical(raw);
+                if (include.value("isSystem", false)) return false;
+                if (within(root, dir) && within(dir, file)) return true;
+                // An explicitly staged configure header is mirrored at its
+                // build-relative path. Prove the original include reaches that
+                // exact build input; a different staged alias is insufficient.
+                const auto generated = build_root / file.lexically_relative(root);
+                return raw == dir && within(build_root, dir) && within(dir, generated) &&
+                       approved_headers.count(generated) != 0;
             });
             if (!exposed || file != fs::weakly_canonical(file) || !fs::is_regular_file(file))
                 fail("Prebuilt header must remain in an evaluated include directory of its direct consumer.");

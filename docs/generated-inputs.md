@@ -65,6 +65,26 @@ For cmark, export `src/cmark.h`, `src/cmark_export.h`, and `src/cmark_version.h`
 and keep the two existing `--generated-header` options for the generated files.
 Private headers stay in `src`.
 
+### Infer configure-generated headers
+
+For a standalone static library with no build or link dependencies, use
+`--auto-configured-headers` in staged conversion or preview. It collects
+only existing ordinary header inputs explicitly listed in the selected
+library's actual File API sources and verifies their evaluated build include
+subdirectories contain exactly those inputs. Missing, symlinked, shadowed or
+undeclared files, generated C/C++ inputs, and externally linked graphs are
+rejected rather than inferred. With automatic public headers, a build include
+that mirrors the same ordinary source include subdirectory is merged; distinct
+public roots remain unsupported. No generator utility is executed.
+Ordinary staged product discovery also tries the same read-only proof for
+independent static libraries. If every selected root's configured header and
+build include can be proven, the converter stages a deduplicated union and
+keeps the public include proof per owning target. Otherwise it leaves the
+existing conversion checks unchanged; it never executes a utility or stages
+unproven headers. The [libogg example](../examples/34-libogg/README.md) works
+without a target or header option. The [independent products example](../examples/35-configured-multi-product/README.md)
+shows multiple roots with separate generated public inputs.
+
 ### Use a previously generated header from the source tree
 
 If a library declares `add_dependencies(MyLibrary generate-definitions)` only
@@ -76,14 +96,64 @@ normal project workflow and then opt in:
   --prebuilt-header generate-definitions=include/my_sdk/definitions.h
 ```
 
-The header must already exist in the project and be under an evaluated include
-directory of the consumer. The converter does not run the utility; it keeps the
-already-present header in the staged source tree and omits only the proven,
+The header must already exist in the project **or** be an explicit
+`--generated-header` destination produced during the same CMake configure,
+and it must remain under an evaluated include directory of the consumer.
+The converter checks that the generated header was actually staged; merely
+creating a file in the source tree during configure is not sufficient.
+It does not run the utility and omits only the proven,
 direct, order-only dependency on the named utility. Repeat the option for each
 header you rely on, and regenerate and reconvert when its inputs change. Do
 not use this option for a utility that also generates sources, sets required
 build state, or produces other inputs you have not prepared. An undeclared
-utility or unsupported link still fails.
+utility or unsupported link still fails. See the [libpng example](../examples/32-libpng/README.md)
+for a header staged during configure and associated with its direct utility.
+The [build-only include example](../examples/33-configured-header-build-include/README.md)
+also supports an exact mirrored build-relative path from the consumer's
+ordinary evaluated build include. A different staged alias is not treated
+as evidence for the original build include.
+
+
+### Explicitly build a header-generating CMake utility
+
+When the header does not exist after configure but is an explicitly declared
+build output, use `--build-header UTILITY=BUILD_HEADER` (repeatable):
+
+```sh
+./build/cmake2spm MyProject MyLibrary --headers include --stage-dir MyPackage \
+  --build-header generate-definitions=generated/definitions.h
+```
+
+This is an **opt-in execution of trusted CMake project code**, not a security
+sandbox or a conversion to a SwiftPM build-tool plugin. It requires one
+selected ordinary static source library and a disposable staged/preview
+conversion with single-configuration Ninja or Unix Makefiles. Each named
+utility must be a direct `add_dependencies` target of that library. The
+converter validates the local non-compiling utility dependency graph and the
+exact CMake File API generated-rule provenance for each requested header
+before invoking `cmake --build --target`. A utility with compiled/link inputs,
+unknown order dependencies, missing/mismatched output, or changed staged
+source tree or File API metadata is rejected. The header must not exist in
+the source or configure directory before the utility runs. No arbitrary
+compiled dependency or build-generated C/C++ source is included by this
+option. The original CMake project is not used as the working source tree;
+only the verified mirrored headers are included in the generated package.
+`--print-manifest` also materializes the requested headers in a disposable
+copy, with build diagnostics on stderr.
+
+The [small named utility example](../examples/36-build-header-utility/README.md) compares explicit and inferred staging against native CMake.
+The [libpng example](../examples/32-libpng/README.md#run-the-real-awk-header-generator)
+exercises its real AWK-based utility graph without modifying upstream CMake.
+
+If the selected library declares each generated header as a source in CMake,
+`--build-header-utility UTILITY` can infer the output paths from that library's
+evaluated File API and the selected utility's generated rules. It still
+requires explicit selection of trusted utilities; it never executes an
+unrequested build target. Every generated header must have exactly one
+selected utility owner, and generated C/C++ sources, already-existing build
+headers, missing rules, or overlapping utility ownership are rejected before
+execution. The flag is mutually exclusive with `--build-header`.
+
 
 ### Include a header generated by one dependency
 

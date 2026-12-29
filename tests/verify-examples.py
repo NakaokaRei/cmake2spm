@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import shutil
 import subprocess
 import tarfile
@@ -49,6 +50,12 @@ CASES = {
     "normal-pinned-git-subdir": ("24-normal-git-source-subdir/SDK", None, None),
     "native-zlib": ("25-native-zlib/SDK", None, None),
     "libspng-native-zlib": ("26-libspng", None, None),
+    "libpng-configured-header-utility": ("32-libpng", "png_static", None),
+    "libpng-build-header-utility": ("32-libpng", "png_static", None),
+    "configured-header-build-include": ("33-configured-header-build-include/SDK", "ConfiguredSDK", None),
+    "libogg-configured-headers": ("34-libogg", "ogg", None),
+    "configured-multi-product": ("35-configured-multi-product/SDK", None, None),
+    "build-header-utility": ("36-build-header-utility/SDK", "GeneratedSDK", None),
     "multiple-inferred-linux-archives": ("27-multiple-inferred-archives/SDK", "ArchiveSDK", None),
     "multiple-inferred-linux-generated-maps": ("27-multiple-inferred-archives/SDK", "ArchiveSDK", None),
     "find-library-native-archive": ("28-find-library-native-archive/SDK", "FindArchiveSDK", None),
@@ -67,7 +74,7 @@ LINUX_MATH_CASES = {"multi-product-cpp-math17"}
 MULTI_ARCHIVE_CASES = {"multiple-inferred-linux-archives", "multiple-inferred-linux-generated-maps"}
 UNKNOWN_ARCHIVE_CASES = {"find-library-unknown-archive", "find-library-configured-archive"}
 FIND_ARCHIVE_CASES = {"find-library-native-archive"} | UNKNOWN_ARCHIVE_CASES
-LINUX_ONLY_CASES = LINUX_MATH_CASES | MULTI_ARCHIVE_CASES | FIND_ARCHIVE_CASES | {"independent-binary-products", "implicit-cxx-standard", "native-implicit-link-libraries"}
+LINUX_ONLY_CASES = LINUX_MATH_CASES | MULTI_ARCHIVE_CASES | FIND_ARCHIVE_CASES | {"independent-binary-products", "implicit-cxx-standard", "native-implicit-link-libraries", "libpng-configured-header-utility", "libpng-build-header-utility"}
 NESTED_CPP_CASES = {"multi-product-cpp-nested20"}
 CPP_PRODUCT_CASES = {"multi-product-cpp17", "multi-product-cpp20"} | LINUX_MATH_CASES | NESTED_CPP_CASES
 MULTI_PRODUCT_CASES = {"multi-product-selected", "multi-product-automatic"} | CPP_PRODUCT_CASES
@@ -104,8 +111,31 @@ def verify(case, work, converter, manifest_only):
         (work / f"libspng-{commit}").rename(source)
         original = {file.relative_to(source): file.read_bytes()
                     for file in source.rglob("*") if file.is_file()}
+    elif case in {"libpng-configured-header-utility", "libpng-build-header-utility"}:
+        archive = work / "libpng.tar.gz"
+        with urllib.request.urlopen("https://codeload.github.com/pnggroup/libpng/tar.gz/refs/tags/v1.6.44", timeout=60) as f:
+            archive.write_bytes(f.read(20_000_001))
+        if hashlib.sha256(archive.read_bytes()).hexdigest() != "0ef5b633d0c65f780c4fced27ff832998e71478c13b45dfb6e94f23a82f64f7c":
+            raise RuntimeError("libpng archive SHA-256 mismatch")
+        with tarfile.open(archive) as f:
+            f.extractall(work, filter="data")
+        (work / "libpng-1.6.44").rename(source)
+        original = {file.relative_to(source): file.read_bytes()
+                    for file in source.rglob("*") if file.is_file()}
+    elif case == "libogg-configured-headers":
+        archive = work / "ogg.tar.gz"
+        with urllib.request.urlopen("https://codeload.github.com/xiph/ogg/tar.gz/refs/tags/v1.3.6", timeout=60) as f:
+            archive.write_bytes(f.read(5_000_001))
+        if hashlib.sha256(archive.read_bytes()).hexdigest() != "95b643da661155d79db9de2fca55daed3a8d491039829def246aacb3d9201c81":
+            raise RuntimeError("libogg archive SHA-256 mismatch")
+        with tarfile.open(archive) as f:
+            f.extractall(work, filter="data")
+        (work / "ogg-1.3.6").rename(source)
+        original = {file.relative_to(source): file.read_bytes() for file in source.rglob("*") if file.is_file()}
     else:
         shutil.copytree(EXAMPLES / example, source)
+        if case == "build-header-utility":
+            original = {p.relative_to(source): p.read_bytes() for p in source.rglob("*") if p.is_file()}
     staged = work / ("CAdder" if case == "c-adder" else "staged")
     if case in MULTI_PRODUCT_CASES or case == "public-source-sdk":
         targets = ["RootA", "RootB", "Shared"] if case == "multi-product-selected" else []
@@ -144,6 +174,23 @@ def verify(case, work, converter, manifest_only):
         triple = f"{platform.machine()}-unknown-linux-gnu"
         args = [converter, source, target, "--headers", "include",
                 "--auto-artifactbundle", triple, "--artifact-version", "1.2.3", "--stage-dir", staged]
+    elif case == "configured-multi-product":
+        args = [converter, source, "--stage-dir", staged]
+    elif case == "libogg-configured-headers":
+        args = [converter, source, target, "--auto-configured-headers", "--stage-dir", staged,
+                "-DBUILD_SHARED_LIBS=OFF", "-DBUILD_TESTING=OFF", "-DCMAKE_BUILD_TYPE=SwiftPM"]
+    elif case in {"libpng-configured-header-utility", "libpng-build-header-utility"}:
+        args = [converter, source, target, "--module-name", "PNG", "--stage-dir", staged,
+                "--export-header=png.h=png.h", "--export-header=pngconf.h=pngconf.h",
+                "--export-header=pnglibconf.h=pnglibconf.h", "--generated-header=pnglibconf.h",
+                "--prebuilt-header=png_genfiles=pnglibconf.h", "--system-zlib", "--omit-standard-flags",
+                "-DPNG_SHARED=OFF", "-DPNG_STATIC=ON", "-DPNG_FRAMEWORK=OFF", "-DPNG_TESTS=OFF",
+                "-DPNG_TOOLS=OFF", "-DPNG_HARDWARE_OPTIMIZATIONS=OFF", "-DCMAKE_BUILD_TYPE=SwiftPM",
+                "-DCMAKE_POLICY_VERSION_MINIMUM=3.5", "-DAWK=OFF", "-DSKIP_INSTALL_ALL=ON"]
+        if case == "libpng-build-header-utility":
+            args = [arg for arg in args if arg not in ("-DAWK=OFF", "--generated-header=pnglibconf.h",
+                                                       "--prebuilt-header=png_genfiles=pnglibconf.h")]
+            args += ["--build-header=png_genfiles=pnglibconf.h", "--build-header=png_genfiles=pngprefix.h"]
     elif case in {"native-zlib", "libspng-native-zlib"}:
         args = [converter, source, "--stage-dir", staged]
         if case == "libspng-native-zlib":
@@ -185,6 +232,10 @@ def verify(case, work, converter, manifest_only):
                 "--omit-flag=-fvisibility=hidden"]
     else:
         args = [converter, source, target, "--headers", "include", "--stage-dir", staged]
+    if case == "build-header-utility":
+        args += ["--build-header-utility", "generate_version"]
+    if case == "configured-header-build-include":
+        args += ["--generated-header=private/configured.h", "--prebuilt-header=generate-definitions=private/configured.h"]
     if case == "runtime-data":
         args += ["--resource", "data/presets/default.txt"]
     if case in MIXED_CASES:
@@ -502,6 +553,180 @@ def verify(case, work, converter, manifest_only):
             if (three_stage / "SwiftPMBinaryArtifacts/Third.artifactbundle/library.a").read_bytes() != (vendor / "libThird.a").read_bytes():
                 raise RuntimeError("Third packaged archive differs from CMake's input")
             print("PASS: multiple direct imported Linux archives retain identity, headers, order and reject collisions")
+    if case == "configured-multi-product":
+        def snapshot(directory):
+            return {file.relative_to(directory): file.read_bytes()
+                    for file in directory.rglob("*") if file.is_file()}
+        contents = (staged / "Package.swift").read_text()
+        if ({p["name"]: p["targets"] for p in manifest["products"]} !=
+                {name: [name] for name in ("Left", "Right", "Plain")} or
+                (staged / "left/include/left/configured.h").read_text() != "#define LEFT_CONFIGURED_VALUE 17\n" or
+                (staged / "right/include/right/configured.h").read_text() != "#define RIGHT_CONFIGURED_VALUE 23\n"):
+            raise RuntimeError("Independent configured products did not preserve their own generated inputs")
+        if any((source / f"{name}/include/{name}/configured.h").exists() for name in ("left", "right")):
+            raise RuntimeError("Conversion changed the original source tree")
+        explicit = work / "configured-explicit"
+        run(converter, source, "Left", "Right", "Plain", "--stage-dir", explicit)
+        if snapshot(staged) != snapshot(explicit) or run(converter, source, "--print-manifest", stdout=subprocess.PIPE).stdout != contents:
+            raise RuntimeError("Default configured products differ from named selection or preview")
+        subset = work / "configured-left"
+        run(converter, source, "Left", "--stage-dir", subset)
+        subset_manifest = (subset / "Package.swift").read_text()
+        if ('.library(name: "Left"' not in subset_manifest or '.library(name: "Right"' in subset_manifest or
+                not (subset / "left/include/left/configured.h").is_file() or
+                (subset / "right/include/right/configured.h").exists()):
+            raise RuntimeError("Named configured product leaked another product's generated inputs")
+        for label, recipe in (
+            ("unlisted", 'configure_file(left/configured.h.in "${CMAKE_CURRENT_BINARY_DIR}/left/include/extra.h" @ONLY)\n'),
+            ("cross-product", 'target_include_directories(Plain PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/left/include")\n'),
+        ):
+            invalid = work / f"configured-{label}"
+            shutil.copytree(source, invalid)
+            with (invalid / "CMakeLists.txt").open("a") as file:
+                file.write(recipe)
+            destination = work / f"configured-rejected-{label}"
+            rejected = subprocess.run([converter, invalid, "--stage-dir", destination],
+                                      capture_output=True, text=True, timeout=180)
+            if rejected.returncode == 0 or destination.exists():
+                raise RuntimeError(f"Unproven configured header graph accepted: {rejected.stderr}")
+        print("PASS: default independent configured products retain per-target headers, named selection and fail-closed cross-product proof")
+    if case == "libogg-configured-headers":
+        contents = (staged / "Package.swift").read_text()
+        preview = [arg for arg in args if arg not in ("--stage-dir", staged)]
+        if (run(*preview, "--print-manifest", stdout=subprocess.PIPE).stdout != contents or
+                'publicHeadersPath: "include"' not in contents or "config_types.h" in contents or
+                not (staged / "include/ogg/config_types.h").is_file() or (source / "include/ogg/config_types.h").exists()):
+            raise RuntimeError("libogg did not infer its merged source/build include directory and configured header")
+        explicit = work / "explicit"
+        explicit_args = [arg for arg in preview if arg != "--auto-configured-headers"]
+        run(*explicit_args, "--headers", "include", "--generated-header", "include/ogg/config_types.h", "--stage-dir", explicit)
+        if ({file.relative_to(explicit): file.read_bytes() for file in explicit.rglob("*") if file.is_file()} !=
+                {file.relative_to(staged): file.read_bytes() for file in staged.rglob("*") if file.is_file()}):
+            raise RuntimeError("Automatic libogg output differs from explicit staging")
+        if original != {file.relative_to(source): file.read_bytes() for file in source.rglob("*") if file.is_file()}:
+            raise RuntimeError("Conversion modified the original libogg source")
+        ordinary = work / "ordinary"
+        ordinary_args = [arg for arg in preview if arg not in (target, "--auto-configured-headers")]
+        run(*ordinary_args, "--stage-dir", ordinary)
+        if ({file.relative_to(ordinary): file.read_bytes() for file in ordinary.rglob("*") if file.is_file()} !=
+                {file.relative_to(staged): file.read_bytes() for file in staged.rglob("*") if file.is_file()}):
+            raise RuntimeError("Default libogg discovery differs from explicit configure-header inference")
+        print("PASS: ordinary libogg discovery needs no target or configure-header option")
+        print("PASS: real libogg automatically inferred configured header and merged public includes; explicit staging matches")
+    if case == "configured-header-build-include":
+        preview = [arg for arg in args if arg not in ("--stage-dir", staged)]
+        if (run(*preview, "--print-manifest", stdout=subprocess.PIPE).stdout != (staged / "Package.swift").read_text() or
+                (staged / "private/configured.h").read_text() != "#define CONFIGURED_ANSWER 42\n" or
+                (source / "private/configured.h").exists() or (source / "utility-ran").exists() or
+                (staged / "utility-ran").exists()):
+            raise RuntimeError("Build-only configured header must be mirrored without executing the utility")
+        print("PASS: configured-header-build-include preview and exact staged input match; utility not executed")
+    if case == "build-header-utility":
+        manifest = (staged / "Package.swift").read_text()
+        header = "generated/version.h"
+        native = work / "native"
+        run("cmake", "-S", source, "-B", native)
+        run("cmake", "--build", native, "--target", "GeneratedSDK")
+        if (native / header).read_bytes() != (staged / header).read_bytes():
+            raise RuntimeError("Staged generated header differs from native CMake")
+        base = [converter, source, target, "--headers", "include"]
+        explicit = work / "explicit"
+        run(*base, "--build-header", "generate_version=generated/version.h", "--stage-dir", explicit)
+        if ((explicit / "Package.swift").read_text() != manifest or
+                (explicit / header).read_bytes() != (staged / header).read_bytes()):
+            raise RuntimeError("Explicit and inferred header utility outputs differ")
+        preview = run(*base, "--build-header-utility", "generate_version", "--print-manifest",
+                      stdout=subprocess.PIPE).stdout
+        if preview != manifest:
+            raise RuntimeError("Header utility preview differs")
+        for label, options in (("no-opt-in", []), ("wrong-utility", ["--build-header-utility", "missing"]),
+                               ("wrong-output", ["--build-header", "generate_version=generated/missing.h"])):
+            destination = work / label
+            rejected = subprocess.run([*base, *options, "--stage-dir", destination],
+                                      capture_output=True, text=True, timeout=180)
+            if rejected.returncode == 0 or destination.exists():
+                raise RuntimeError(f"Unproven utility accepted: {label}")
+        if {p.relative_to(source): p.read_bytes() for p in source.rglob("*") if p.is_file()} != original:
+            raise RuntimeError("Header utility modified the original input source")
+        mutating = work / "mutating-source"
+        shutil.copytree(source, mutating)
+        with (mutating / "generate.cmake").open("a") as file:
+            file.write('file(WRITE "${CMAKE_CURRENT_LIST_DIR}/unexpected" "changed")\n')
+        destination = work / "mutating-rejected"
+        rejected = subprocess.run([converter, mutating, target, "--headers", "include", "--build-header-utility",
+                                   "generate_version", "--stage-dir", destination],
+                                  capture_output=True, text=True, timeout=180)
+        if (rejected.returncode == 0 or destination.exists() or (mutating / "unexpected").exists() or
+                "changed source files or CMake File API metadata" not in rejected.stderr):
+            raise RuntimeError("Header utility source mutation was not isolated and rejected")
+        print("PASS: named build header utility output matches native CMake and explicit staging")
+    if case == "libpng-build-header-utility":
+        contents = (staged / "Package.swift").read_text()
+        configured = (staged / "pnglibconf.h").read_bytes()
+        prefix = (staged / "pngprefix.h").read_bytes()
+        exports = staged / "SwiftPMHeaders/PNG"
+        if (not re.search(rb"#define PNG_ZLIB_VERNUM 0x[0-9a-fA-F]+", configured) or not prefix or
+                (exports / "pnglibconf.h").read_bytes() != configured or
+                {file.name for file in exports.iterdir()} != {"png.h", "pngconf.h", "pnglibconf.h"} or
+                '.linkedLibrary("z"), .linkedLibrary("m")' not in contents or "unsafeFlags" in contents):
+            raise RuntimeError("Real AWK header output and native links must be preserved, not the fallback")
+        preview = [arg for arg in args if arg not in ("--stage-dir", staged)]
+        for generator in ("Ninja", "Unix Makefiles"):
+            if run(*preview, "--print-manifest", stdout=subprocess.PIPE,
+                   env=dict(os.environ, CMAKE_GENERATOR=generator)).stdout != contents:
+                raise RuntimeError(f"Actual libpng header utility preview differs with {generator}")
+        inferred = work / "libpng-inferred-utility"
+        inferred_args = [arg for arg in preview if not str(arg).startswith("--build-header=")]
+        inferred_args += ["--build-header-utility=png_genfiles"]
+        run(*inferred_args, "--stage-dir", inferred)
+        if ({file.relative_to(inferred): file.read_bytes() for file in inferred.rglob("*") if file.is_file()} !=
+                {file.relative_to(staged): file.read_bytes() for file in staged.rglob("*") if file.is_file()}):
+            raise RuntimeError("Inferred libpng utility outputs differ from the explicit staged package")
+        if run(*inferred_args, "--print-manifest", stdout=subprocess.PIPE).stdout != contents:
+            raise RuntimeError("Inferred libpng utility preview differs from the explicit manifest")
+        print("PASS: libpng named utility infers both generated headers and matches explicit staging exactly")
+        for label, rejected_args, diagnostic in (
+            ("missing-header", [arg for arg in preview if arg != "--build-header=png_genfiles=pngprefix.h"],
+             "Generated input is not an explicitly staged header or C source"),
+            ("wrong-utility", ["--build-header=png_genprebuilt=pnglibconf.h" if arg == "--build-header=png_genfiles=pnglibconf.h" else arg for arg in preview],
+             "direct add_dependencies target"),
+        ):
+            destination = work / f"libpng-built-rejected-{label}"
+            rejected = subprocess.run([*rejected_args, "--stage-dir", destination],
+                                      capture_output=True, text=True, timeout=180)
+            if rejected.returncode == 0 or destination.exists() or diagnostic not in rejected.stderr:
+                raise RuntimeError(f"libpng build-header missing proof unexpectedly accepted: {rejected.stderr}")
+        after = {file.relative_to(source): file.read_bytes() for file in source.rglob("*") if file.is_file()}
+        if after != original:
+            raise RuntimeError("Header utility modified the original libpng project")
+        print("PASS: real libpng AWK utility graph executes only explicit header generation; missing proof rejected")
+    if case == "libpng-configured-header-utility":
+        contents = (staged / "Package.swift").read_text()
+        if ('.linkedLibrary("z"), .linkedLibrary("m")' not in contents or "unsafeFlags" in contents or
+                '.define("PNG_INTEL_SSE_OPT", to: "0")' not in contents or "/usr/" in contents):
+            raise RuntimeError("Expected native libpng sources, explicit hardware mode and system linkage")
+        configured = (source / "scripts/pnglibconf.h.prebuilt").read_bytes()
+        exports = staged / "SwiftPMHeaders/PNG"
+        if ((staged / "pnglibconf.h").read_bytes() != configured or
+                (exports / "pnglibconf.h").read_bytes() != configured or
+                {file.name for file in exports.iterdir()} != {"png.h", "pngconf.h", "pnglibconf.h"}):
+            raise RuntimeError("libpng's configured header or exact public header set changed")
+        preview = [arg for arg in args if arg not in ("--stage-dir", staged)]
+        if run(*preview, "--print-manifest", stdout=subprocess.PIPE).stdout != contents:
+            raise RuntimeError("libpng preview differs from staged manifest")
+        for label, removed, diagnostic in (
+            ("undeclared-utility", "--prebuilt-header=png_genfiles=pnglibconf.h", "Unsupported non-link build dependency"),
+            ("unstaged-header", "--generated-header=pnglibconf.h", "Prebuilt header must already exist"),
+        ):
+            destination = work / f"libpng-rejected-{label}"
+            rejected = subprocess.run([*[arg for arg in preview if arg != removed], "--stage-dir", destination],
+                                      capture_output=True, text=True, timeout=180)
+            if rejected.returncode == 0 or destination.exists() or diagnostic not in rejected.stderr:
+                raise RuntimeError(f"libpng missing proof unexpectedly accepted: {rejected.stderr}")
+        after = {file.relative_to(source): file.read_bytes() for file in source.rglob("*") if file.is_file()}
+        if after != original:
+            raise RuntimeError("Conversion modified the original libpng project")
+        print("PASS: pinned libpng configured header and named utility provenance preserved; missing proof rejected")
     if case == "libspng-native-zlib":
         contents = (staged / "Package.swift").read_text()
         if ('.linkedLibrary("z"), .linkedLibrary("m")' not in contents or
@@ -1445,6 +1670,42 @@ def verify(case, work, converter, manifest_only):
                 run("swift", "run", "--package-path", consumer, "-c", config, executable, env=env)
         print("PASS: independent Swift and C consumers link both inferred artifacts without CMake or raw archives")
         return
+    if case == "configured-multi-product":
+        consumer = work / "Consumer"
+        shutil.copytree(EXAMPLES / "35-configured-multi-product/Consumer", consumer)
+        for config in ("debug", "release"):
+            for executable in ("SwiftConsumer", "CConsumer"):
+                run("swift", "run", "--package-path", consumer, "-c", config, executable, env=env)
+        print("PASS: independent configured products build combined C and Swift consumers without CMake")
+        return
+    if case == "libogg-configured-headers":
+        consumer = work / "Consumer"
+        shutil.copytree(EXAMPLES / "34-libogg/Consumer", consumer)
+        for config in ("debug", "release"):
+            for executable in ("SwiftConsumer", "CConsumer"):
+                run("swift", "run", "--package-path", consumer, "-c", config, executable, env=env)
+        print("PASS: real libogg auto-configured header C and Swift consumers without CMake")
+        return
+    if case in {"configured-header-build-include", "build-header-utility"}:
+        consumer = work / "Consumer"
+        fixture = "36-build-header-utility" if case == "build-header-utility" else "33-configured-header-build-include"
+        shutil.copytree(EXAMPLES / fixture / "Consumer", consumer)
+        for config in ("debug", "release"):
+            for executable in ("SwiftConsumer", "CConsumer"):
+                run("swift", "run", "--package-path", consumer, "-c", config, executable, env=env)
+        print(f"PASS: {case} independent C and Swift consumers without CMake")
+        return
+    if case in {"libpng-configured-header-utility", "libpng-build-header-utility"}:
+        consumer = work / "Consumer"
+        shutil.copytree(EXAMPLES / "32-libpng/Consumer", consumer)
+        for config in ("debug", "release"):
+            for executable in ("SwiftConsumer", "CConsumer"):
+                run("swift", "run", "--package-path", consumer, "-c", config, executable, env=env)
+        if case == "libpng-configured-header-utility":
+            print("PASS: real libpng independent Swift and C consumers verify PNG pixels in Debug and Release without CMake")
+        else:
+            print("PASS: libpng built-header utility independent Swift and C consumers verify PNG pixels in Debug and Release without CMake")
+        return
     if case == "libspng-native-zlib":
         consumer = work / "Consumer"
         shutil.copytree(EXAMPLES / "26-libspng/Consumer", consumer)
@@ -1560,6 +1821,8 @@ def snapshot_files(case, work):
         for name in ("First", "Second"):
             relative = f"SwiftPMBinaryArtifacts/{name}.artifactbundle/include/module.modulemap"
             files[relative] = staged / relative
+    if case == "build-header-utility":
+        files["generated/version.h"] = staged / "generated/version.h"
     if case == "runtime-data":
         files["Resources.swift"] = staged / "SwiftPMResources" / "Resources.swift"
     if case in {"fetched-system-includes", "fetched-multitarget-gmock"}:
@@ -1670,6 +1933,8 @@ def main():
         parser.error("mixed-sdk execution requires macOS; use --manifest-only to inspect it on Linux")
     if options.case and LINUX_ONLY_CASES.intersection(options.case) and platform.system() != "Linux":
         parser.error("the selected example requires Linux")
+    if options.case and {"libpng-configured-header-utility", "libpng-build-header-utility"}.intersection(options.case) and platform.machine() != "x86_64":
+        parser.error("the libpng snapshot requires native x86_64 Linux")
     converter = options.converter.resolve()
 
     def selected(root):
@@ -1680,6 +1945,9 @@ def main():
                 continue
             if case in LINUX_ONLY_CASES and platform.system() != "Linux":
                 print(f"SKIP: {case} requires Linux")
+                continue
+            if case in {"libpng-configured-header-utility", "libpng-build-header-utility"} and platform.machine() != "x86_64":
+                print(f"SKIP: {case} snapshot requires x86_64 Linux")
                 continue
             work = root / case
             work.mkdir()
