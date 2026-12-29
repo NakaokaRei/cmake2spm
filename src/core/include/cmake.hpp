@@ -18,6 +18,7 @@ void verify_binary_zip(const fs::path &archive, const fs::path &bundle, const st
 Json read_plist_json(const fs::path &plist);
 Json read_configuration(const fs::path &reply, const std::string &requested,
                         std::string *generator = nullptr, const char *interface_option = nullptr);
+Json read_file_api_index(const fs::path &reply);
 fs::path read_public_include(const Json &target, const fs::path &root, const fs::path &build_root);
 fs::path reply_file(const fs::path &reply, const Json &entry);
 Json read_reply(const fs::path &path);

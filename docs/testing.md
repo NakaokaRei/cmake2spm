@@ -32,7 +32,7 @@ separate consumers.
 `sh verify.sh` exercises the bundled example. `python3 tests/verify-oss.py`
 requires Python 3.12+ and tests pinned, SHA-256-checked upstream archives.
 It creates a local Swift or C++ consumer, removes the entry-point CMakeLists.txt,
-and builds and runs the consumer with SwiftPM in Debug and Release. The fmt fixture passes `-DCMAKE_CXX_STANDARD=17` explicitly so CMake reports the requested standard instead of relying on the host compiler's default. The
+and builds and runs the consumer with SwiftPM in Debug and Release. The fmt fixtures exercise both an explicit ISO C++17 mode and conversion without specifying a C++ standard. The latter retains the actual configured compiler mode. The
 fixtures are downloaded to temporary directories, not vendored.
 The zlib fixture also commits the generated source package to a disposable
 local Git repository and checks a clean consumer using a Git URL and exact

@@ -1,7 +1,9 @@
 #include "artifactbundle.hpp"
 #include "files.hpp"
 
+#include <fstream>
 #include <iostream>
+#include <set>
 #include <string_view>
 
 #if defined(__linux__)
@@ -12,12 +14,10 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fcntl.h>
-#include <fstream>
 #include <limits>
 #include <linux/fs.h>
 #include <nlohmann/json.hpp>
 #include <regex>
-#include <set>
 #include <string>
 #include <system_error>
 #include <sys/syscall.h>
@@ -229,6 +229,44 @@ void pack(const fs::path &output, const std::string &triple, const fs::path &arc
 
 
 #endif
+
+void cmake2spm::require_native_linux_destination(const fs::path &build, const std::string &triple) {
+    const std::string expected = triple.substr(0, triple.find('-'));
+#if defined(__linux__) && defined(__x86_64__)
+    const std::string arch = "x86_64";
+#elif defined(__linux__) && defined(__aarch64__)
+    const std::string arch = "aarch64";
+#else
+    const std::string arch;
+#endif
+    if (expected != arch)
+        fail("--auto-artifactbundle requires a triple matching this Linux host architecture.");
+    std::ifstream cache(build / "CMakeCache.txt");
+    if (!cache) fail("Missing CMake cache for Linux archive destination.");
+    for (std::string line; std::getline(cache, line);) {
+        const auto colon = line.find(':'), equals = line.find('=');
+        if (colon >= equals || equals == std::string::npos || equals + 1 == line.size()) continue;
+        const auto key = line.substr(0, colon);
+        if (key == "CMAKE_TOOLCHAIN_FILE" || key == "CMAKE_SYSROOT" ||
+            key == "CMAKE_SYSROOT_COMPILE" || key == "CMAKE_SYSROOT_LINK" ||
+            key == "CMAKE_C_COMPILER_TARGET" || key == "CMAKE_CXX_COMPILER_TARGET")
+            fail("--auto-artifactbundle does not support alternate compiler targets or sysroots.");
+    }
+    unsigned matches = 0;
+    for (const auto &entry : fs::directory_iterator(build / "CMakeFiles")) {
+        std::ifstream system(entry.path() / "CMakeSystem.cmake");
+        if (!system) continue;
+        std::set<std::string> settings;
+        for (std::string line; std::getline(system, line);) settings.insert(line);
+        if (!settings.count("set(CMAKE_SYSTEM_NAME \"Linux\")") ||
+            !settings.count("set(CMAKE_SYSTEM_PROCESSOR \"" + arch + "\")") ||
+            !settings.count("set(CMAKE_CROSSCOMPILING \"FALSE\")"))
+            fail("--auto-artifactbundle requires a native Linux CMake destination.");
+        ++matches;
+    }
+    if (matches != 1) fail("Expected one evaluated CMake Linux system file.");
+}
+
 
 void cmake2spm::pack_static_artifactbundle(const fs::path &output, const std::string &triple,
                                            const fs::path &archive, const fs::path &headers,

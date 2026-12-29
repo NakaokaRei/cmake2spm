@@ -55,6 +55,8 @@ CASES = {
     "find-library-unknown-archive": ("28-find-library-native-archive/SDK", "FindArchiveSDK", None),
     "find-library-configured-archive": ("28-find-library-native-archive/SDK", "FindArchiveSDK", None),
     "independent-binary-products": ("29-independent-binary-products/SDK", None, None),
+    "implicit-cxx-standard": ("30-implicit-cxx-standard/SDK", None, None),
+    "native-implicit-link-libraries": ("31-native-implicit-link-libraries/SDK", None, None),
 }
 
 PUBLIC_CPP_FETCH_CASES = {"public-fetchcontent-cpp17", "public-fetchcontent-cpp20", "mixed-public-fetchcontent-cpp20"}
@@ -65,7 +67,7 @@ LINUX_MATH_CASES = {"multi-product-cpp-math17"}
 MULTI_ARCHIVE_CASES = {"multiple-inferred-linux-archives", "multiple-inferred-linux-generated-maps"}
 UNKNOWN_ARCHIVE_CASES = {"find-library-unknown-archive", "find-library-configured-archive"}
 FIND_ARCHIVE_CASES = {"find-library-native-archive"} | UNKNOWN_ARCHIVE_CASES
-LINUX_ONLY_CASES = LINUX_MATH_CASES | MULTI_ARCHIVE_CASES | FIND_ARCHIVE_CASES | {"independent-binary-products"}
+LINUX_ONLY_CASES = LINUX_MATH_CASES | MULTI_ARCHIVE_CASES | FIND_ARCHIVE_CASES | {"independent-binary-products", "implicit-cxx-standard", "native-implicit-link-libraries"}
 NESTED_CPP_CASES = {"multi-product-cpp-nested20"}
 CPP_PRODUCT_CASES = {"multi-product-cpp17", "multi-product-cpp20"} | LINUX_MATH_CASES | NESTED_CPP_CASES
 MULTI_PRODUCT_CASES = {"multi-product-selected", "multi-product-automatic"} | CPP_PRODUCT_CASES
@@ -125,6 +127,10 @@ def verify(case, work, converter, manifest_only):
             args += ["-DEXAMPLE_CONFIGURED_IMPORT=ON", "-DCMAKE_BUILD_TYPE=Release",
                      "-DCMAKE_C_FLAGS_RELEASE=", "-DCMAKE_C_FLAGS_DEBUG="]
         args += ["--stage-dir", staged]
+    elif case == "native-implicit-link-libraries":
+        args = [converter, source, "--preserve-native-link-libraries", "--stage-dir", staged]
+    elif case == "implicit-cxx-standard":
+        args = [converter, source, "--stage-dir", staged]
     elif case == "independent-binary-products":
         run("python3", EXAMPLES / "29-independent-binary-products/prepare.py", source)
         triple = f"{platform.machine()}-unknown-linux-gnu"
@@ -230,6 +236,42 @@ def verify(case, work, converter, manifest_only):
             raise RuntimeError("PRIVATE source SDK preview differs from staged manifest")
         print(f"PASS: {case} default scoped layout matches preview", flush=True)
     manifest = dump_manifest(staged)
+    if case == "native-implicit-link-libraries":
+        contents = (staged / "Package.swift").read_text()
+        expected = '.linkedLibrary("m", .when(platforms: [.linux]))'
+        if contents.count(expected) != 1:
+            raise RuntimeError("Expected inferred native math linkage")
+        if run(converter, source, "--preserve-native-link-libraries", "--print-manifest", stdout=subprocess.PIPE).stdout != contents:
+            raise RuntimeError("Native linker settings preview differs")
+        baseline = run(converter, source, "--print-manifest", stdout=subprocess.PIPE).stdout
+        if ".linkedLibrary(" in baseline:
+            raise RuntimeError("Unrequested implicit link option changed the manifest")
+        dedup = run(converter, source, "MathSDK", "--headers", "include", "--preserve-native-link-libraries",
+                    "--link-library", "m@linux", "--print-manifest", stdout=subprocess.PIPE).stdout
+        if dedup.count('linkedLibrary("m"') != 1:
+            raise RuntimeError("Explicit native math setting duplicated")
+        toolchain = work / "toolchain.cmake"
+        toolchain.write_text("set(CMAKE_SYSTEM_NAME Linux)\n")
+        rejected = work / "toolchain-rejected"
+        result = subprocess.run([converter, source, "--preserve-native-link-libraries",
+                                 f"-DCMAKE_TOOLCHAIN_FILE={toolchain}", "--stage-dir", rejected],
+                                capture_output=True, text=True, timeout=180)
+        if result.returncode == 0 or rejected.exists() or "ordinary native GNU/Linux C++ toolchain" not in result.stderr:
+            raise RuntimeError(f"Unsupported toolchain accepted: {result.stderr}")
+        print("PASS: native implicit math link inferred, deduplicated and rejects alternate toolchain")
+    if case == "implicit-cxx-standard":
+        contents = (staged / "Package.swift").read_text()
+        if "cxxLanguageStandard: .gnucxx17" not in contents:
+            raise RuntimeError("Expected native Ubuntu CMake compiler's implicit GNU C++17 mode")
+        if run(converter, source, "--print-manifest", stdout=subprocess.PIPE).stdout != contents:
+            raise RuntimeError("Implicit C++ standard preview differs")
+        gnu = run(converter, source, "-DCMAKE_CXX_STANDARD=17", "-DCMAKE_CXX_EXTENSIONS=ON",
+                  "--print-manifest", stdout=subprocess.PIPE).stdout
+        iso = run(converter, source, "-DCMAKE_CXX_STANDARD=17", "-DCMAKE_CXX_EXTENSIONS=OFF",
+                  "--print-manifest", stdout=subprocess.PIPE).stdout
+        if gnu != contents or iso != contents.replace(".gnucxx17", ".cxx17"):
+            raise RuntimeError("CMake's default GNU mode and explicit ISO mode must remain distinct")
+        print("PASS: CMake compiler default preserves GNU C++17 without an explicit CXX_STANDARD")
     if case == "independent-binary-products":
         contents = (staged / "Package.swift").read_text()
         if {p["name"] for p in manifest["products"]} != {"One", "Two", "Standalone"}:
@@ -1359,6 +1401,22 @@ def verify(case, work, converter, manifest_only):
         if rejected.returncode == 0 or "cannot find 'transform_answer' in scope" not in rejected.stdout + rejected.stderr:
             raise RuntimeError("PRIVATE SDK consumer unexpectedly exposes Transform API")
         print(f"PASS: {case} generated, built and ran independent consumers in Debug and Release without CMake")
+        return
+    if case == "native-implicit-link-libraries":
+        consumer = work / "Consumer"
+        shutil.copytree(EXAMPLES / "31-native-implicit-link-libraries/Consumer", consumer)
+        for config in ("debug", "release"):
+            for executable in ("SwiftConsumer", "CConsumer"):
+                run("swift", "run", "--package-path", consumer, "-c", config, executable, env=env)
+        print("PASS: inferred native math linkage supports Swift and C consumers without CMake")
+        return
+    if case == "implicit-cxx-standard":
+        consumer = work / "Consumer"
+        shutil.copytree(EXAMPLES / "30-implicit-cxx-standard/Consumer", consumer)
+        for config in ("debug", "release"):
+            for executable in ("SwiftConsumer", "CppConsumer"):
+                run("swift", "run", "--package-path", consumer, "-c", config, executable, env=env)
+        print("PASS: implicit C++ standard supports Swift and C++ consumers without CMake")
         return
     if case == "independent-binary-products":
         shutil.rmtree(staged / "Vendor")

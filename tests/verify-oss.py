@@ -35,7 +35,7 @@ var outputSize = UInt(output.count)
 precondition(Int(mz_uncompress(&output, &outputSize, compressed, compressedSize)) == Int(MZ_OK))
 precondition(outputSize == input.count && output == input)"""
 STAGED_CASES = {
-    "md4c",
+    "md4c", "fmt-implicit",
     "zlib", "jansson", "cmark", "libyaml", "miniz", "miniz-amalgamated", "json-c",
     "zlib-ng", "libcbor", "xxhash", "xxhsum", "cpu-features", "double-conversion", "md2html", "ogg", "zziplib", "zziplib-package",
 }
@@ -241,6 +241,16 @@ precondition(outputLength == input.count && output == input)""",
          "-DFMT_DOC=OFF", "-DCMAKE_BUILD_TYPE=SwiftPM", "-DCMAKE_CXX_STANDARD=17",
          "-DCMAKE_CXX_EXTENSIONS=OFF", "--omit-flag=-fvisibility=hidden",
          "--omit-flag=-fvisibility-inlines-hidden"],
+        """#include <fmt/format.h>
+int main() {
+    return fmt::format("{} + {} = {}", 2, 3, 5) == "2 + 3 = 5" ? 0 : 1;
+}""",
+    ),
+    "fmt-implicit": (
+        "fmtlib/fmt", "11.2.0", "bc23066d87ab3168f27cef3e97d545fa63314f5c79df5ea444d41d56f962c6af",
+        "fmt", [".", "-DBUILD_SHARED_LIBS=OFF", "-DFMT_TEST=OFF",
+         "-DFMT_DOC=OFF", "-DFMT_INSTALL=OFF", "-DCMAKE_BUILD_TYPE=SwiftPM",
+         "--omit-flag=-fvisibility=hidden", "--omit-flag=-fvisibility-inlines-hidden"],
         """#include <fmt/format.h>
 int main() {
     return fmt::format("{} + {} = {}", 2, 3, 5) == "2 + 3 = 5" ? 0 : 1;
@@ -2188,11 +2198,89 @@ let package = Package(name: "XmlSmoke",
 
 
 
+def exercise_native_implicit_pugixml(work, stage):
+    consumer = work / "consumer"
+    swift = consumer / "Sources/SwiftConsumer"
+    native = consumer / "Sources/CConsumer"
+    swift.mkdir(parents=True)
+    native.mkdir()
+    (consumer / "Package.swift").write_text("""
+// swift-tools-version: 5.9
+import PackageDescription
+let package = Package(name: "ImplicitMathConsumer", dependencies: [.package(path: "../staged")],
+    targets: [
+        .executableTarget(name: "SwiftConsumer", dependencies: [.product(name: "XMLSDK", package: "staged")],
+            swiftSettings: [.interoperabilityMode(.Cxx)]),
+        .executableTarget(name: "CConsumer", dependencies: [.product(name: "XMLSDK", package: "staged")]),
+    ], cxxLanguageStandard: .cxx17)
+""".lstrip())
+    (swift / "main.swift").write_text("import XMLSDK\nprecondition(xml_value() == 42)\n")
+    (native / "main.c").write_text('#include "XMLSDK.h"\nint main(void) { return xml_value() != 42; }\n')
+    blocked = work / "blocked"
+    blocked.mkdir()
+    shim = blocked / "cmake"
+    shim.write_text("#!/bin/sh\nexit 97\n")
+    shim.chmod(0o755)
+    env = {**os.environ, "PATH": str(blocked) + os.pathsep + os.environ["PATH"]}
+    for config in ("debug", "release"):
+        for executable in ("SwiftConsumer", "CConsumer"):
+            subprocess.run(["swift", "run", "--package-path", str(consumer), "-c", config, executable],
+                           env=env, check=True)
+
+
+def verify_native_implicit_pugixml(work, original, converter):
+    """The actual pinned pugi C++ archive needs native libm for a C/Swift caller."""
+    project = work / "project"
+    shutil.copytree(original, project / "vendor/pugi")
+    (project / "include").mkdir()
+    (project / "include/XMLSDK.h").write_text(
+        '#ifdef __cplusplus\nextern "C" {\n#endif\nint xml_value(void);\n#ifdef __cplusplus\n}\n#endif\n')
+    (project / "wrapper.cpp").write_text(
+        '#include "XMLSDK.h"\n#include "pugixml.hpp"\n'
+        'int xml_value(void) { pugi::xml_document doc;\n'
+        '  return doc.load_string("<number>42</number>") ? doc.child("number").text().as_int() : -1;\n}\n')
+    (project / "CMakeLists.txt").write_text("""
+cmake_minimum_required(VERSION 4.5)
+project(ImplicitMathXML LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+set(PUGIXML_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+include(FetchContent)
+FetchContent_Declare(pugi_vendor
+    URL https://codeload.github.com/zeux/pugixml/tar.gz/refs/tags/v1.15
+    URL_HASH SHA256=b39647064d9e28297a34278bfb897092bf33b7c487906ddfc094c9e8868bddcb)
+FetchContent_MakeAvailable(pugi_vendor)
+add_library(XMLSDK STATIC wrapper.cpp)
+target_include_directories(XMLSDK PUBLIC include)
+target_link_libraries(XMLSDK PRIVATE pugixml::static)
+""".lstrip())
+    stage = work / "staged"
+    command = [str(converter), str(project), "--fetchcontent-source", "pugi_vendor=vendor/pugi",
+               "--preserve-native-link-libraries", "-DCMAKE_BUILD_TYPE=SwiftPM", "--omit-flag=-fPIC"]
+    env = {**os.environ, "CMAKE_GENERATOR": "Ninja"}
+    subprocess.run([*command, "--stage-dir", str(stage)], check=True, env=env)
+    manifest = (stage / "Package.swift").read_text()
+    if platform.system() == "Linux":
+        matches = re.findall(r'name: "(XMLSDK|pugixml_static)",[\s\S]*?linkerSettings: \[([^\]]*)\]', manifest)
+        for name in ("XMLSDK", "pugixml_static"):
+            assert any(target == name and '.linkedLibrary("m", .when(platforms: [.linux' in settings
+                       for target, settings in matches), manifest
+    else:
+        assert '.linkedLibrary("m", .when(platforms: [.linux]))' not in manifest
+    assert subprocess.check_output([*command, "--print-manifest"], text=True, env=env) == manifest
+    (stage / "CMakeLists.txt").unlink()
+    (stage / "vendor/pugi/CMakeLists.txt").unlink()
+    exercise_native_implicit_pugixml(work, stage)
+    print("PASS: native implicit link libraries support pinned pugixml and independent C/Swift consumers", flush=True)
+
+
 def verify(key):
     repo, tag, digest, module, (cmake_source, *args), body = CASES[key]
     with tempfile.TemporaryDirectory(prefix=key + "-spm-") as tmp:
         work = Path(tmp)
-        archive_key = "zziplib" if key == "zziplib-package" else key
+        archive_key = {"zziplib-package": "zziplib", "fmt-implicit": "fmt"}.get(key, key)
         source = extract_fixture(work, archive_key, repo, tag, digest)
         converter = os.environ.get("CMAKE2SPM_BIN", str(ROOT / "build" / "cmake2spm"))
         target = {"zziplib": "libzzip", "zziplib-package": "libzzip", "jsoncpp": "jsoncpp_static", "double-conversion": "double-conversion", "pugixml": "pugixml-static", "yaml-cpp": "yaml-cpp", "json-c": "json-c", "zlib-ng": "zlib-ng", "libcbor": "cbor"}.get(key, module)
@@ -2222,6 +2310,7 @@ def verify(key):
             args = [arg for arg in args if arg != "--system-zlib"] + ["--package-map", str(mapping)]
         original = source
         if key == "pugixml":
+            verify_native_implicit_pugixml(work / "native-implicit-pugixml", original, converter)
             narrow = work / "narrow-pugixml"
             subprocess.run(
                 [converter, str(original), target, "--cmake-source", cmake_source,
@@ -2436,6 +2525,12 @@ def verify(key):
         if key == "md4c":
             product += ', .product(name: "md4cResources", package: "Fixture")'
         dialect = {"jsoncpp": "cxx11", "double-conversion": "cxx17", "pugixml": "cxx17", "fmt": "cxx17", "yaml-cpp": "gnucxx11"}.get(key)
+        if key == "fmt-implicit":
+            match = re.search(r"cxxLanguageStandard: \.((?:gnu)?cxx(?:11|14|17|20))",
+                              (source / "Package.swift").read_text())
+            if not match:
+                raise RuntimeError("fmt without explicit C++ standard did not preserve a supported compiler mode")
+            dialect = match.group(1)
         standard = f",\n    cxxLanguageStandard: .{dialect}" if dialect else ""
         (consumer / "Package.swift").write_text(f"""// swift-tools-version: 5.9
 import PackageDescription
@@ -2446,7 +2541,7 @@ let package = Package(
 )
 """)
         source_dir = consumer / "Sources" / "Smoke"
-        if key in {"fmt", "yaml-cpp", "double-conversion", "jsoncpp"}:
+        if key in {"fmt", "fmt-implicit", "yaml-cpp", "double-conversion", "jsoncpp"}:
             (source_dir / "main.cpp").write_text(body + "\n")
         else:
             (source_dir / "main.swift").write_text(f"import {module}\n{body}\n")
@@ -2485,6 +2580,8 @@ let package = Package(
                 if not (bin_path / f"libmd4c.{suffix}").is_file():
                     raise RuntimeError("SwiftPM did not build the expected shared library")
             print(f"PASS: {repo} {tag} ({configuration})", flush=True)
+        if key == "fmt-implicit":
+            print("PASS: fmt builds with the evaluated CMake C++ mode without an explicit standard option", flush=True)
         if key == "pugixml":
             narrow_consumer = work / "narrow-consumer"
             (narrow_consumer / "Sources" / "Smoke").mkdir(parents=True)

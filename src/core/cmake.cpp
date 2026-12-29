@@ -107,6 +107,7 @@ void configure(const fs::path &source, const fs::path &build, const Strings &def
     const auto query = build / ".cmake/api/v1/query/codemodel-v2";
     fs::create_directories(query.parent_path());
     create_file(query, "");
+    create_file(query.parent_path() / "toolchains-v1", "");
     Strings command{"cmake", "-S", source.string(), "-B", build.string()};
     for (const auto &d : defines) command.push_back("-D" + d);
     if (!trace.empty()) {
@@ -132,8 +133,12 @@ fs::path find_reply_index(const fs::path &reply) {
 }
 } // namespace
 
+Json read_file_api_index(const fs::path &reply) {
+    return read_reply(find_reply_index(reply));
+}
+
 Json read_configuration(const fs::path &reply, const std::string &requested, std::string *generator, const char *interface_option) {
-    const auto index = read_reply(find_reply_index(reply));
+    const auto index = read_file_api_index(reply);
     if (generator) *generator = index.at("cmake").at("generator").at("name").get<std::string>();
     const auto model = read_reply(reply_file(reply, index.at("reply").at("codemodel-v2")));
     if (model.at("version").at("major") != 2 || model.at("version").at("minor").get<int>() < 9)

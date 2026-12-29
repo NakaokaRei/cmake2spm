@@ -143,6 +143,14 @@ CMake's `CXX_STANDARD 17` with `CXX_EXTENSIONS OFF` becomes SwiftPM
 `cxxLanguageStandard: .cxx17`. This is a language standard, not a compiler
 version or a Debug/Release setting. When CMake selects the GNU C++17 dialect
 (`-std=gnu++17`), the corresponding SwiftPM mode is `.gnucxx17`.
+When CMake omits an explicit `-std=` flag because the configured
+compiler already meets the requested standard or features, the converter
+can preserve the compiler's reported default C++11, 14, 17,
+or 20 mode and its ISO/GNU extension setting. It checks that the compiler
+identification report agrees with the CMake File API toolchain, rather
+than assuming a mode. An unsupported or ambiguous compiler default is
+rejected. This is the evaluated destination's mode, so different
+compilers can produce different manifests.
 
 ## Supported subset
 
@@ -195,8 +203,10 @@ example, `-std=gnu++11` maps to `.gnucxx11`). All C++ targets must agree on
 both the standard and dialect. A Swift client importing a C++ API
 must enable `.interoperabilityMode(.Cxx)` itself. `--module-name` overrides
 invalid Swift module names such as `pugixml-static`. `--link-library m@linux`
-records the Linux math-library requirement for pugixml explicitly; the
-converter does not infer implicit compiler link choices.
+records the Linux math-library requirement for pugixml explicitly.
+Alternatively, the experimental `--preserve-native-link-libraries` option
+can infer the native GNU/Linux C++ driver's math library from CMake's
+evaluated toolchain. See [implicit native C++ link libraries](dependencies.md#implicit-native-c-link-libraries-experimental).
 
 ## Build a CMake command-line executable with SwiftPM
 

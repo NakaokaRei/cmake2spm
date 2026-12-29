@@ -1,4 +1,7 @@
+#include "compiler_metadata.hpp"
 #include "compile_settings.hpp"
+#include "cmake.hpp"
+#include "files.hpp"
 
 #include <iostream>
 #include <stdexcept>
@@ -34,6 +37,96 @@ void dialects() {
     flags = {"-Wall"};
     check(consume_compile_standard(flags, false, "", "SDK").empty() && flags == Strings{"-Wall"},
           "implicit C standard was changed");
+}
+
+void implicit_cxx(std::string_view which) {
+    TempDirectory temp;
+    const auto build = fs::canonical(temp.path);
+    const auto reply = build / ".cmake/api/v1/reply";
+    const auto compiler = build / "compiler";
+    const auto report = build / "CMakeFiles/4.5.1/CMakeCXXCompiler.cmake";
+    fs::create_directories(reply);
+    fs::create_directories(report.parent_path());
+    create_file(compiler, "fixture");
+    Json entry{{"language", "CXX"}, {"compiler", {{"path", compiler.string()}, {"id","GNU"}, {"version","14.2.0"}}}};
+    if (which == "implicit_mismatch") entry["compiler"]["version"] = "99.0";
+    auto entries = Json::array({entry});
+    if (which == "implicit_duplicate") entries.push_back(entry);
+    create_file(reply / "index-fixture.json", Json{
+        {"cmake", {{"version", {{"string","4.5.1"}}}}},
+        {"reply", {{"toolchains-v1", {{"jsonFile","toolchains-v1-fixture.json"}}}}}}.dump());
+    create_file(reply / "toolchains-v1-fixture.json", Json{{"version",{{"major",1}}},{"toolchains",entries}}.dump());
+    if (which != "implicit_missing") {
+        const std::string mode = which == "implicit_iso" ? "OFF" : "ON";
+        const std::string standard = which == "implicit_unsupported" ? "23" : "17";
+        const auto setting = [](std::string key, std::string value) {
+            return "set(" + key + " " + '"' + value + '"' + ")\n";
+        };
+        create_file(report, setting("CMAKE_CXX_COMPILER", compiler.string()) +
+            setting("CMAKE_CXX_COMPILER_ID", "GNU") +
+            setting("CMAKE_CXX_COMPILER_VERSION", "14.2.0") +
+            setting("CMAKE_CXX_COMPILER_ARG1", which == "implicit_arg" ? "-std=c++20" : "") +
+            setting("CMAKE_CXX_COMPILER_WRAPPER", "") +
+            setting("CMAKE_CXX_STANDARD_COMPUTED_DEFAULT", standard) +
+            setting("CMAKE_CXX_EXTENSIONS_COMPUTED_DEFAULT", mode));
+    }
+    const auto dialect = read_implicit_cxx_dialect(build);
+    if (which == "implicit_gnu") check(dialect && *dialect == "gnucxx17", "GNU default not preserved");
+    else if (which == "implicit_iso") check(dialect && *dialect == "cxx17", "ISO default not preserved");
+    else check(!dialect, "unsupported or ambiguous compiler evidence accepted");
+}
+
+void native_math(std::string_view which) {
+#if defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__))
+    TempDirectory temp;
+    const auto build = fs::canonical(temp.path);
+    const auto reply = build / ".cmake/api/v1/reply";
+    const auto compiler = build / "compiler";
+    const std::string arch =
+#if defined(__x86_64__)
+        "x86_64";
+#else
+        "aarch64";
+#endif
+    const auto report = build / "CMakeFiles/4.5.1/CMakeSystem.cmake";
+    fs::create_directories(reply);
+    fs::create_directories(report.parent_path());
+    create_file(compiler, "fixture");
+    const auto setting = [](std::string key, std::string value) {
+        return "set(" + key + " " + '"' + value + '"' + ")\n";
+    };
+    create_file(report, setting("CMAKE_SYSTEM_NAME", "Linux") +
+        setting("CMAKE_SYSTEM_PROCESSOR", arch) +
+        setting("CMAKE_CROSSCOMPILING", which == "native_math_cross" ? "TRUE" : "FALSE"));
+    create_file(build / "CMakeCache.txt",
+        which == "native_math_sysroot" ? "CMAKE_SYSROOT:PATH=/custom/sdk\n" : "");
+    const auto lib = fs::canonical("/usr/lib");
+    const auto system_dir = fs::is_regular_file(lib / (arch + "-linux-gnu") / "libm.so")
+        ? lib / (arch + "-linux-gnu") : lib;
+    Json directories = Json::array({system_dir.string()});
+    if (which == "native_math_custom" || which == "native_math_static") {
+        fs::create_directory(build / "custom");
+        create_file(build / "custom" / (which == "native_math_static" ? "libm.a" : "libm.so"), "fixture");
+        directories.insert(directories.begin(), (build / "custom").string());
+    }
+    Json libs = Json::array({"stdc++", "gcc_s", "c"});
+    if (which != "native_math_absent") libs.push_back("m");
+    Json entry{{"language", "CXX"}, {"compiler", {
+        {"path", compiler.string()}, {"id","GNU"}, {"version","14.2.0"},
+        {"implicit", {{"linkLibraries", libs}, {"linkDirectories", directories}}}}}};
+    create_file(reply / "index-fixture.json", Json{
+        {"cmake", {{"version", {{"string","4.5.1"}}}}},
+        {"reply", {{"toolchains-v1", {{"jsonFile","toolchains-v1-fixture.json"}}}}}}.dump());
+    auto toolchains = which == "native_math_c_only" ? Json::array() : Json::array({entry});
+    create_file(reply / "toolchains-v1-fixture.json", Json{{"version",{{"major",1}}},{"toolchains",toolchains}}.dump());
+    if (which == "native_math_found") check(read_native_implicit_cxx_math(build), "Expected native implicit libm");
+    else if (which == "native_math_absent" || which == "native_math_c_only")
+        check(!read_native_implicit_cxx_math(build), "Missing C++ math library must not be inferred");
+    else rejects([&] { (void)read_native_implicit_cxx_math(build); }, "ordinary native GNU/Linux C++ toolchain");
+#else
+    (void)which;
+    check(!read_native_implicit_cxx_math({}), "Linux-specific implicit math is not added on Apple");
+#endif
 }
 
 void rejected_dialects() {
@@ -86,6 +179,8 @@ int main(int argc, char **argv) {
         const std::string_view name(argv[1]);
         if (name == "dialects") dialects();
         else if (name == "rejected_dialects") rejected_dialects();
+        else if (name.rfind("implicit_", 0) == 0) implicit_cxx(name);
+        else if (name.rfind("native_math_", 0) == 0) native_math(name);
         else if (name == "flag_filtering") flag_filtering();
         else if (name == "definitions") definitions();
         else if (name == "rejected_definitions") rejected_definitions();

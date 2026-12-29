@@ -1,6 +1,8 @@
+#include "compiler_metadata.hpp"
 #include "conversion.hpp"
 #include "conversion_internal.hpp"
 #include "target_selection.hpp"
+#include "target_exclusions.hpp"
 #include "target_compilation.hpp"
 #include "target_graph.hpp"
 #include "narrow_layout.hpp"
@@ -24,7 +26,6 @@
 #include <algorithm>
 #include <cctype>
 #include <functional>
-#include <fstream>
 #include <iostream>
 #include <map>
 #include <memory>
@@ -42,83 +43,16 @@
 
 namespace cmake2spm {
 
-namespace {
-void require_native_linux_destination(const fs::path &build, const std::string &triple) {
-    const std::string expected = triple.substr(0, triple.find('-'));
-#if defined(__linux__) && defined(__x86_64__)
-    const std::string arch = "x86_64";
-#elif defined(__linux__) && defined(__aarch64__)
-    const std::string arch = "aarch64";
-#else
-    const std::string arch;
-#endif
-    if (expected != arch)
-        fail("--auto-artifactbundle requires a triple matching this Linux host architecture.");
-    std::ifstream cache(build / "CMakeCache.txt");
-    if (!cache) fail("Missing CMake cache for Linux archive destination.");
-    for (std::string line; std::getline(cache, line);) {
-        const auto colon = line.find(':'), equals = line.find('=');
-        if (colon >= equals || equals == std::string::npos || equals + 1 == line.size()) continue;
-        const auto key = line.substr(0, colon);
-        if (key == "CMAKE_TOOLCHAIN_FILE" || key == "CMAKE_SYSROOT" ||
-            key == "CMAKE_SYSROOT_COMPILE" || key == "CMAKE_SYSROOT_LINK" ||
-            key == "CMAKE_C_COMPILER_TARGET" || key == "CMAKE_CXX_COMPILER_TARGET")
-            fail("--auto-artifactbundle does not support alternate compiler targets or sysroots.");
-    }
-    unsigned matches = 0;
-    for (const auto &entry : fs::directory_iterator(build / "CMakeFiles")) {
-        std::ifstream system(entry.path() / "CMakeSystem.cmake");
-        if (!system) continue;
-        std::set<std::string> settings;
-        for (std::string line; std::getline(system, line);) settings.insert(line);
-        if (!settings.count("set(CMAKE_SYSTEM_NAME \"Linux\")") ||
-            !settings.count("set(CMAKE_SYSTEM_PROCESSOR \"" + arch + "\")") ||
-            !settings.count("set(CMAKE_CROSSCOMPILING \"FALSE\")"))
-            fail("--auto-artifactbundle requires a native Linux CMake destination.");
-        ++matches;
-    }
-    if (matches != 1) fail("Expected one evaluated CMake Linux system file.");
-}
-
-} // namespace
-
 void detail::convert(const Options &input, bool allow_existing_ios_bundle,
                      const fs::path &staged_macos_bundle, const fs::path &original_source) {
     auto o = input;
     const auto root = fs::weakly_canonical(o.project);
-    Strings target_excludes;
-    std::vector<fs::path> folded_target_excludes;
-    std::set<fs::path> exclusion_protected_paths;
     const bool staged_output = !o.print_manifest && !o.stage_dir.empty();
-    const auto portable_key = [](const fs::path &path) {
-        auto key = path.lexically_normal().generic_string();
-        std::transform(key.begin(), key.end(), key.begin(),
-                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-        return fs::path(key);
-    };
+    TargetExclusions exclusions(root, o.target_excludes, staged_output);
+    const auto portable_key = portable_target_path;
     const auto reject_exclusion = [&](const fs::path &path, const char *kind) {
-        if ((!staged_output && folded_target_excludes.empty()) || path.empty() || !within(root, path)) return;
-        const auto relative = portable_key(path.lexically_relative(root));
-        if (staged_output && std::string_view(kind) != "target exclusion")
-            exclusion_protected_paths.insert(relative);
-        for (std::size_t i = 0; i < folded_target_excludes.size(); ++i) {
-            const auto &excluded = folded_target_excludes[i];
-            if (within(excluded, relative) || (std::string_view(kind) != "compiled source" && within(relative, excluded)))
-                fail("--target-exclude overlaps a " + std::string(kind) + ": " + target_excludes[i]);
-        }
+        exclusions.protect(path, kind);
     };
-    for (const auto &entry : o.target_excludes) {
-        const fs::path path(entry);
-        const auto full = root / path;
-        if (path.empty() || path.is_absolute() || path.has_root_path() || path != path.lexically_normal() ||
-            path == "." || path.filename().empty() || !within(root, full) ||
-            full != fs::weakly_canonical(full) || !fs::is_directory(full))
-            fail("--target-exclude requires an existing project-relative directory: " + entry);
-        (void)swift(path.generic_string());
-        reject_exclusion(full, "target exclusion");
-        target_excludes.push_back(path.generic_string());
-        folded_target_excludes.push_back(portable_key(path));
-    }
     std::optional<ResourcePlan> resource_plan;
     if (!o.resources.empty() || !o.configured_resources.empty())
         resource_plan.emplace(root, o.resources, o.resource_extensions);
@@ -342,6 +276,8 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
                                                   o.public_interface_headers ? "--public-interface-headers" :
                                                   o.export_dependency_headers ? "--export-dependency-headers" :
                                                   o.forward_private_interfaces ? "--forward-private-interfaces" : nullptr);
+    if (o.preserve_native_link_libraries)
+        o.native_implicit_cxx_math = read_native_implicit_cxx_math(build_root);
     const auto selection = select_targets(o, configuration, reply, cmake_root, build_root);
     const auto &entries = selection.entries;
     const auto &selected_id = selection.selected_id;
@@ -1006,11 +942,7 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
         for (const auto &path : localized_strings_directories(root)) {
             const auto key = portable_key(path);
             if (primary.directory != "." && !within(portable_key(primary.directory), key)) continue;
-            if (within("swiftpmresources", key) ||
-                std::any_of(folded_target_excludes.begin(), folded_target_excludes.end(),
-                            [&](const auto &excluded) { return within(excluded, key) || within(key, excluded); }) ||
-                std::any_of(exclusion_protected_paths.begin(), exclusion_protected_paths.end(),
-                            [&](const auto &input) { return within(input, key) || within(key, input); }))
+            if (within("swiftpmresources", key) || exclusions.overlaps(path))
                 continue;
             const auto name = path.generic_string();
             if (!std::regex_match(name, std::regex("[A-Za-z0-9_./+ -]+"))) continue;
@@ -1021,7 +953,7 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
     }
     const auto output = render_manifest(root, package_name, converted, primary, c_dialect, cxx_standard,
                                         mappings, o.resources, macos_minimum, !o.configured_resources.empty(),
-                                        product_ids, target_excludes, ios ? ios->minimum : std::string{});
+                                        product_ids, exclusions.entries(), ios ? ios->minimum : std::string{});
     for (const auto &[bundle, inputs] : archives_to_pack) {
         fs::create_directories(bundle.parent_path());
         const auto inferred = std::find_if(inferred_archives.begin(), inferred_archives.end(),
