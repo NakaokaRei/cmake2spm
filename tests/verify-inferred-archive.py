@@ -588,6 +588,13 @@ def verify_independent_binary_products_apple(work, sdk):
         archive.write_bytes(correct)
     run(*args, "--stage-dir", stage, env=env)
     manifest = (stage / "Package.swift").read_text()
+    if not ios:
+        assert '.macOS("11.0")' in manifest, manifest
+        mismatch = work / "mismatched-deployment"
+        rejected = subprocess.run([*args, "--macos-minimum", "12.0", "--stage-dir", mismatch],
+                                  text=True, capture_output=True, env=env)
+        assert rejected.returncode and "--macos-minimum conflicts with CMAKE_OSX_DEPLOYMENT_TARGET" in rejected.stderr, rejected.stderr
+        assert not mismatch.exists()
     assert manifest.count('.binaryTarget(name: "number"') == 1
     assert manifest.count('.binaryTarget(name: "bonus"') == 1
     assert 'dependencies: ["number"]' in manifest and 'dependencies: ["number", "bonus"]' in manifest

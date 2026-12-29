@@ -130,6 +130,11 @@ void macos_toolchain_flags() {
              "-mmacosx-version-min=13.0", "-Wall"};
     strip_verified_macos_toolchain_flags(flags, sdk, "13.0");
     check(flags == Strings{"-Wall"}, "only verified destination flags may disappear");
+    // The ordinary CMake/AppleClang build in the independent-product
+    // regression emits a deployment flag without an explicit target triple.
+    flags = {"-mmacosx-version-min=11.0", "-Wall"};
+    strip_verified_macos_toolchain_flags(flags, sdk, "11.0");
+    check(flags == Strings{"-Wall"}, "ordinary verified native deployment flag must be normalized");
     flags = {"--target=arm64-apple-macos13.2.1"};
     strip_verified_macos_toolchain_flags(flags, sdk, "13.2.1");
     check(flags.empty(), "joined target must preserve the configured patch");
