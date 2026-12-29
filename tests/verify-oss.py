@@ -35,11 +35,21 @@ var outputSize = UInt(output.count)
 precondition(Int(mz_uncompress(&output, &outputSize, compressed, compressedSize)) == Int(MZ_OK))
 precondition(outputSize == input.count && output == input)"""
 STAGED_CASES = {
-    "md4c", "fmt-implicit",
+    "md4c", "fmt-implicit", "libpng", "libpng-build-header",
     "zlib", "jansson", "cmark", "libyaml", "miniz", "miniz-amalgamated", "json-c",
     "zlib-ng", "libcbor", "xxhash", "xxhsum", "cpu-features", "double-conversion", "md2html", "ogg", "zziplib", "zziplib-package",
 }
 CASES = {
+    "libpng": (
+        "pnggroup/libpng", "v1.6.44", "0ef5b633d0c65f780c4fced27ff832998e71478c13b45dfb6e94f23a82f64f7c",
+        "PNG", [".", "--module-name", "PNG", "--export-header=png.h=png.h", "--export-header=pngconf.h=pngconf.h",
+                "--export-header=pnglibconf.h=pnglibconf.h", "--generated-header=pnglibconf.h",
+                "--prebuilt-header=png_genfiles=pnglibconf.h", "--system-zlib", "--omit-standard-flags",
+                "-DPNG_SHARED=OFF", "-DPNG_STATIC=ON", "-DPNG_FRAMEWORK=OFF", "-DPNG_TESTS=OFF",
+                "-DPNG_TOOLS=OFF", "-DPNG_HARDWARE_OPTIMIZATIONS=OFF", "-DCMAKE_BUILD_TYPE=SwiftPM",
+                "-DCMAKE_POLICY_VERSION_MINIMUM=3.5", "-DAWK=OFF", "-DSKIP_INSTALL_ALL=ON"],
+        "",  # Uses the independent C and Swift consumers from example 32.
+    ),
     "zziplib": (
         "gdraheim/zziplib", "v0.13.80", "21f40d111c0f7a398cfee3b0a30b20c5d92124b08ea4290055fbfe7bdd53a22c",
         "ZZIP", [".", "--module-name", "ZZIP", "--system-zlib", "--generated-header", "zzip/_config.h",
@@ -397,6 +407,14 @@ precondition(cmark_node_get_heading_level(cmark_node_first_child(document)) == 2
 }
 
 
+_png_repo, _png_tag, _png_digest, _png_module, _png_args, _png_body = CASES["libpng"]
+CASES["libpng-build-header"] = (
+    _png_repo, _png_tag, _png_digest, _png_module,
+    [arg for arg in _png_args if arg not in ("-DAWK=OFF", "--generated-header=pnglibconf.h",
+                                            "--prebuilt-header=png_genfiles=pnglibconf.h")]
+    + ["--build-header=png_genfiles=pnglibconf.h", "--build-header=png_genfiles=pngprefix.h"],
+    _png_body,
+)
 CASES["zziplib-package"] = CASES["zziplib"]
 
 
@@ -2280,10 +2298,10 @@ def verify(key):
     repo, tag, digest, module, (cmake_source, *args), body = CASES[key]
     with tempfile.TemporaryDirectory(prefix=key + "-spm-") as tmp:
         work = Path(tmp)
-        archive_key = {"zziplib-package": "zziplib", "fmt-implicit": "fmt"}.get(key, key)
+        archive_key = {"zziplib-package": "zziplib", "fmt-implicit": "fmt", "libpng-build-header": "libpng"}.get(key, key)
         source = extract_fixture(work, archive_key, repo, tag, digest)
         converter = os.environ.get("CMAKE2SPM_BIN", str(ROOT / "build" / "cmake2spm"))
-        target = {"zziplib": "libzzip", "zziplib-package": "libzzip", "jsoncpp": "jsoncpp_static", "double-conversion": "double-conversion", "pugixml": "pugixml-static", "yaml-cpp": "yaml-cpp", "json-c": "json-c", "zlib-ng": "zlib-ng", "libcbor": "cbor"}.get(key, module)
+        target = {"libpng": "png_static", "libpng-build-header": "png_static", "zziplib": "libzzip", "zziplib-package": "libzzip", "jsoncpp": "jsoncpp_static", "double-conversion": "double-conversion", "pugixml": "pugixml-static", "yaml-cpp": "yaml-cpp", "json-c": "json-c", "zlib-ng": "zlib-ng", "libcbor": "cbor"}.get(key, module)
         if key in {"xxhash", "pugixml", "brotli", "zlib"}:
             definitions = [arg for arg in args if arg.startswith("-D")]
             result = subprocess.run(
@@ -2296,6 +2314,10 @@ def verify(key):
                 raise RuntimeError("Discovery omitted the Brotli common library")
             if (source / "Package.swift").exists():
                 raise RuntimeError("Discovery must not write a manifest")
+        if key in {"libpng", "libpng-build-header"} and platform.system() == "Darwin":
+            sdk = Path(subprocess.check_output(["/usr/bin/xcrun", "--sdk", "macosx", "--show-sdk-path"], text=True).strip())
+            args = [*args, f"-DZLIB_INCLUDE_DIR={sdk / 'usr/include'}",
+                    f"-DZLIB_LIBRARY_RELEASE={sdk / 'usr/lib/libz.tbd'}"]
         if key == "cpu-features":
             machine = platform.machine().lower()
             arch_header = {"x86_64": "cpuinfo_x86.h", "aarch64": "cpuinfo_aarch64.h",
@@ -2359,6 +2381,38 @@ def verify(key):
                      for path in original.rglob("*") if path.is_file()}
             if before != after:
                 raise RuntimeError(f"Staging changed files in the original {key} checkout")
+        if key in {"libpng", "libpng-build-header"}:
+            manifest = (source / "Package.swift").read_text()
+            if key == "libpng-build-header":
+                configured = (source / "pnglibconf.h").read_bytes()
+                if not re.search(rb"#define PNG_ZLIB_VERNUM 0x[0-9a-fA-F]+", configured) or not (source / "pngprefix.h").read_bytes():
+                    raise RuntimeError("libpng did not materialize the actual AWK generated headers")
+            else:
+                configured = (original / "scripts/pnglibconf.h.prebuilt").read_bytes()
+            exports = source / "SwiftPMHeaders/PNG"
+            if ((source / "pnglibconf.h").read_bytes() != configured or
+                    (exports / "pnglibconf.h").read_bytes() != configured or
+                    {file.name for file in exports.iterdir()} != {"png.h", "pngconf.h", "pnglibconf.h"} or
+                    manifest.count('.linkedLibrary("z")') != 1 or str(work) in manifest or "unsafeFlags" in manifest):
+                raise RuntimeError("libpng did not preserve its configured public header and native zlib")
+            host = platform.system()
+            expected_definition = {"x86_64": "PNG_INTEL_SSE_OPT", "arm64": "PNG_ARM_NEON_OPT", "aarch64": "PNG_ARM_NEON_OPT"}[platform.machine()]
+            if f'.define("{expected_definition}", to: "0")' not in manifest:
+                raise RuntimeError("libpng did not preserve the native hardware configuration")
+            if ('.linkedLibrary("m")' in manifest) != (host == "Linux"):
+                raise RuntimeError("libpng math linkage did not match the native CMake destination")
+            preview = subprocess.check_output([*command[:-2], "--print-manifest"], text=True)
+            if preview != manifest:
+                raise RuntimeError("libpng preview differs from staged manifest")
+            if key == "libpng-build-header":
+                inferred = work / "inferred-staged"
+                inferred_command = [arg for arg in command[:-2] if not str(arg).startswith("--build-header=")]
+                inferred_command += ["--build-header-utility=png_genfiles"]
+                subprocess.run([*inferred_command, "--stage-dir", str(inferred)], check=True)
+                if ({file.relative_to(inferred): file.read_bytes() for file in inferred.rglob("*") if file.is_file()} !=
+                        {file.relative_to(source): file.read_bytes() for file in source.rglob("*") if file.is_file()}):
+                    raise RuntimeError("Inferred libpng utility outputs differ from explicit staging")
+                print("PASS: native libpng inferred header utility produces the exact explicit package", flush=True)
         if key == "ogg":
             header = Path("include/ogg/config_types.h")
             if not (source / header).is_file() or (original / header).exists():
@@ -2501,6 +2555,20 @@ def verify(key):
         (block / "cmake").write_text("#!/bin/sh\necho 'Unexpected CMake invocation' >&2\nexit 99\n")
         (block / "cmake").chmod(0o755)
         env = dict(os.environ, PATH=str(block) + os.pathsep + os.environ["PATH"])
+        if key in {"libpng", "libpng-build-header"}:
+            consumer = work / "Consumer"
+            shutil.copytree(ROOT / "examples/32-libpng/Consumer", consumer)
+            for configuration in ("debug", "release"):
+                for executable in ("SwiftConsumer", "CConsumer"):
+                    subprocess.run(["swift", "run", "--package-path", str(consumer), "-c", configuration, executable],
+                                   env=env, check=True)
+                if key == "libpng":
+                    print(f"PASS: {repo} {tag} configured header and native C/Swift PNG consumers ({configuration})", flush=True)
+                else:
+                    print(f"PASS: {repo} {tag} explicitly built AWK headers and native C/Swift PNG consumers ({configuration})", flush=True)
+            label = "LIBPNG" if key == "libpng" else "LIBPNG-BUILD-HEADER"
+            print(f"VERIFIED-{label}-{host.upper()}-{platform.machine()}-BEGIN\n{manifest}VERIFIED-{label}-END", flush=True)
+            return
         if key in {"xxhsum", "md2html"}:
             manifest = (source / "Package.swift").read_text()
             expected_edges = {"xxhsum": ["xxhash"], "md2html": ["md4c_html", "md4c"]}

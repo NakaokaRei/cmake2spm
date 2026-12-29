@@ -42,6 +42,11 @@ commands, generated manifest, and how to run the independent consumer.
 | [29-independent-binary-products](29-independent-binary-products/README.md) | Independent C products sharing a private imported archive, with another private archive and a standalone product | [Linux Package.swift](generated/independent-binary-products/Package.swift) | Linux, macOS and iOS single/paired SDK integration tests |
 | [30-implicit-cxx-standard](30-implicit-cxx-standard/README.md) | Preserve CMake's implicit compiler C++ standard and GNU/ISO dialect | [GNU/Linux Package.swift](generated/implicit-cxx-standard/Package.swift) | Ubuntu / GCC default mode |
 | [31-native-implicit-link-libraries](31-native-implicit-link-libraries/README.md) | Preserve verified native GNU/Linux implicit libm for C++ source libraries | [Linux Package.swift](generated/native-implicit-link-libraries/Package.swift) | Linux |
+| [32-libpng](32-libpng/README.md) | Unmodified libpng with configure-generated headers or the explicit real AWK header utility graph | [Fallback Linux Package.swift](generated/libpng-configured-header-utility/Package.swift), [AWK Linux Package.swift](generated/libpng-build-header-utility/Package.swift) | x86_64 Linux snapshots; macOS native OSS tests |
+| [33-configured-header-build-include](33-configured-header-build-include/README.md) | Configure-generated header with only its original build include directory | [Package.swift](generated/configured-header-build-include/Package.swift) | Linux / macOS |
+| [34-libogg](34-libogg/README.md) | Infer a configure-generated public header and merge source/build public includes | [Package.swift](generated/libogg-configured-headers/Package.swift) | Linux / macOS |
+| [35-configured-multi-product](35-configured-multi-product/README.md) | Default discovery of independent products with configure-generated public headers | [Package.swift](generated/configured-multi-product/Package.swift) | Linux / macOS |
+| [36-build-header-utility](36-build-header-utility/README.md) | Explicitly opt into a named utility and infer one generated C header | [Package.swift](generated/build-header-utility/Package.swift), [header](generated/build-header-utility/generated/version.h) | Linux / macOS |
 
 Generated files under `examples/generated/` are actual converter output,
 not complete buildable packages. Follow each README to regenerate the

@@ -65,4 +65,48 @@ TargetSelection select_targets(const Options &o, const Json &configuration,
     return result;
 }
 
+std::optional<ConfiguredHeaderPlan> infer_default_configured_headers(const Options &options,
+    const Json &configuration, const fs::path &reply, const fs::path &root,
+    const fs::path &cmake_root, const fs::path &build_root) {
+    try {
+        const auto selected = select_targets(options, configuration, reply, cmake_root, build_root);
+        const auto roots = options.multiple_products ? selected.selected_products : std::set<std::string>{selected.selected_id};
+        std::set<std::string> generated;
+        ConfiguredHeaderPlan result;
+        for (const auto &id : roots) {
+            const auto target = read_reply(reply_file(reply, selected.entries.at(id)));
+            if (target.at("type") != "STATIC_LIBRARY" || populated(target, "dependencies") ||
+                populated(target, "orderDependencies") || populated(target, "linkLibraries") ||
+                populated(target, "interfaceLinkLibraries") || populated(target, "compileDependencies") ||
+                populated(target, "interfaceCompileDependencies") || populated(target, "objectDependencies"))
+                return std::nullopt;
+            bool has_generated = false;
+            for (const auto &source : target.at("sources")) {
+                const auto file = fs::weakly_canonical(cmake_root / source.at("path").get<std::string>());
+                if (source.value("isGenerated", false) || within(build_root, file)) has_generated = true;
+            }
+            if (!has_generated) {
+                // Do not make another product's configured headers reachable
+                // through an unproven build include of this product.
+                for (const auto &group : target.value("compileGroups", Json::array()))
+                    for (const auto &include : group.value("includes", Json::array()))
+                        if (within(build_root, fs::weakly_canonical(include.at("path").get<std::string>())))
+                            return std::nullopt;
+                continue;
+            }
+            for (const auto &path : infer_configured_headers(target, root, cmake_root, build_root)) {
+                generated.insert(path);
+                result.by_target[id].insert(build_root / path);
+            }
+        }
+        if (generated.empty()) return std::nullopt;
+        result.generated.assign(generated.begin(), generated.end());
+        return result;
+    } catch (const std::exception &) {
+        // This preflight neither stages inputs nor changes the graph. Leave
+        // unsupported/ambiguous metadata to the existing conversion checks.
+        return std::nullopt;
+    }
+}
+
 } // namespace cmake2spm

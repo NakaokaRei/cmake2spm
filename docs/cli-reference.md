@@ -89,9 +89,12 @@ single-product behavior.
 | `--target-exclude DIR` | Keep an existing project-relative directory in the staged copy, but put it in the generated SwiftPM targets’ `exclude` lists; repeat as needed. Use when CMake needs the path but SwiftPM should not scan it. Requires `--stage-dir` or `--print-manifest`. |
 | `--stage-exclude DIR` | Exclude an existing directory inside the source root from the copy; repeat as needed. Useful for local CMake build directories. |
 | `--generated-header BUILD_HEADER[=STAGED_ALIAS]` | [Stage a configure-generated header](generated-inputs.md#staged-packages-with-generated-headers). |
+| `--auto-configured-headers` | Infer existing configure-generated header inputs for one standalone static source library and merge proven public include mirrors. |
 | `--generated-source BUILD_C_FILE[=STAGED_ALIAS]` | Stage a supported configure-generated C source. |
 | `--fetch-generated-header NAME` | Include a [configure-generated header from one staged FetchContent dependency](generated-inputs.md#include-a-header-generated-by-one-dependency). Repeat per file. |
-| `--prebuilt-header UTILITY=HEADER` | Use a [previously generated source-tree header](generated-inputs.md#use-a-previously-generated-header-from-the-source-tree) in place of a validated build-order utility. |
+| `--prebuilt-header UTILITY=HEADER` | Use a [previously generated or explicitly configure-generated header](generated-inputs.md#use-a-previously-generated-header-from-the-source-tree) in place of a validated build-order utility. |
+| `--build-header UTILITY=BUILD_HEADER` | Explicitly [run a validated CMake header utility](generated-inputs.md#explicitly-build-a-header-generating-cmake-utility) in staged conversion or preview; trusted project code only. |
+| `--build-header-utility UTILITY` | Infer the declared generated header outputs of a selected trusted utility from exact File API rules; same staging restrictions as `--build-header`. |
 | `--resource FILE` | Explicitly [bundle an existing runtime data file](generated-inputs.md#bundle-explicitly-selected-runtime-resources); repeat per file. |
 | `--configured-resource BUILD_FILE` | [Bundle an explicit configure-time output](generated-inputs.md#bundle-data-produced-by-cmake-configure), relative to the top-level CMake build directory; repeat per file. |
 | `--resource-dir DIR` | Recursively [bundle existing runtime data files](generated-inputs.md#bundle-explicitly-selected-runtime-resources) from a project subdirectory. |

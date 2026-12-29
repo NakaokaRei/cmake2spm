@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 4.5)
+project(ConfiguredUtility LANGUAGES C)
+set(ANSWER 42)
+configure_file(private/configured.h.in "${CMAKE_CURRENT_BINARY_DIR}/private/configured.h" @ONLY)
+add_custom_target(generate-definitions COMMAND "${CMAKE_COMMAND}" -E touch "${CMAKE_CURRENT_SOURCE_DIR}/utility-ran")
+add_library(ConfiguredSDK STATIC fixture.c)
+target_include_directories(ConfiguredSDK PUBLIC include PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/private")
+add_dependencies(ConfiguredSDK generate-definitions)

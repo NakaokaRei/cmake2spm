@@ -16,8 +16,8 @@ using cmake2spm::Strings;
 const char *usage =
     "Usage: cmake2spm PROJECT TARGET (--auto-headers | --headers DIR | --header FILE... | --export-header FILE[=DEST]... | --executable) "
     "[--system-zlib | --system-sqlite3 | --package-map FILE | --auto-xcframework [--ios-device-and-simulator] | --auto-artifactbundle TRIPLE --artifact-version VERSION] [--auto-fetchcontent | --fetchcontent-source NAME=DIR ...] [--treat-fetched-system-includes-as-normal] [--cmake-source DIR] [--configuration NAME] [--module-name NAME] [--macos-minimum VERSION] [--link-library NAME[@linux|@macos] ...] [--preserve-native-link-libraries] "
-    "[--stage-dir NEW_DIR --stage-exclude DIR ... --target-exclude DIR ... --narrow-target-path --generated-header BUILD_HEADER[=STAGED_ALIAS] ... --generated-source BUILD_C_FILE ...] "
-    "[--private-interfaces | --public-interface-headers] [--forward-private-interfaces] [--export-dependency-headers] [--fetch-generated-header NAME ...] [--prebuilt-header UTILITY=HEADER ...] [--resource FILE ...] [--resource-dir DIR ...] [--resource-extension EXT ...] [--configured-resource BUILD_FILE ...] [-DNAME=VALUE ...] [--omit-flag=FLAG ...] [--omit-standard-flags] [--omit-define NAME ...] [--define NAME=VALUE ...] [--print-manifest]\n"
+    "[--stage-dir NEW_DIR --stage-exclude DIR ... --target-exclude DIR ... --narrow-target-path --generated-header BUILD_HEADER[=STAGED_ALIAS] ... | --auto-configured-headers --generated-source BUILD_C_FILE ...] "
+    "[--private-interfaces | --public-interface-headers] [--forward-private-interfaces] [--export-dependency-headers] [--fetch-generated-header NAME ...] [--prebuilt-header UTILITY=HEADER ...] [--build-header UTILITY=BUILD_HEADER ... | --build-header-utility UTILITY ...] [--resource FILE ...] [--resource-dir DIR ...] [--resource-extension EXT ...] [--configured-resource BUILD_FILE ...] [-DNAME=VALUE ...] [--omit-flag=FLAG ...] [--omit-standard-flags] [--omit-define NAME ...] [--define NAME=VALUE ...] [--print-manifest]\n"
     "       cmake2spm PROJECT [TARGET ...] [--stage-dir NEW_DIR | --print-manifest] [CMake options]\n"
     "       cmake2spm PROJECT --list-targets [--cmake-source DIR] [--configuration NAME] [--stage-exclude DIR ...] [-DNAME=VALUE ...]\n"
     "       cmake2spm xcframework --check|--create OUTPUT.xcframework SDK ARCHIVE.a HEADERS [...]\n"
@@ -45,6 +45,7 @@ Options parse(int argc, char **argv) {
         else if (arg == "--public-interface-headers") o.public_interface_headers = true;
         else if (arg == "--export-dependency-headers") o.export_dependency_headers = true;
         else if (arg == "--auto-headers") o.auto_headers = true;
+        else if (arg == "--auto-configured-headers") o.auto_configured_headers = true;
         else if (arg == "--narrow-target-path") o.narrow_target_path = true;
         else if (arg == "--system-zlib") o.system_zlib = true;
         else if (arg == "--preserve-native-link-libraries") o.preserve_native_link_libraries = true;
@@ -101,6 +102,8 @@ Options parse(int argc, char **argv) {
         else if (option == "--generated-header") o.generated_headers.push_back(value());
         else if (option == "--generated-source") o.generated_sources.push_back(value());
         else if (option == "--prebuilt-header") o.prebuilt_headers.push_back(value());
+        else if (option == "--build-header") o.build_headers.push_back(value());
+        else if (option == "--build-header-utility") o.build_header_utilities.push_back(value());
         else if (option == "--fetch-generated-header") o.fetch_generated_headers.push_back(value());
         else if (option == "--omit-flag") o.omit.push_back(value());
         else if (arg == "--omit-standard-flags") o.omit_standard_flags = true;
@@ -122,6 +125,45 @@ Options parse(int argc, char **argv) {
         else if (arg.rfind("-D", 0) == 0) o.defines.push_back(arg.substr(2));
         else if (!arg.empty() && arg[0] == '-') fail("Unknown option: " + arg);
         else positional.push_back(arg);
+    }
+    if (o.auto_configured_headers) {
+        if (o.list_targets || o.executable || positional.size() != 2 || (o.stage_dir.empty() && !o.print_manifest) ||
+            o.auto_fetchcontent || !o.fetchcontent_sources.empty() || o.auto_xcframework || !o.artifact_triple.empty() ||
+            !o.package_map.empty() || o.system_zlib || o.system_sqlite3 || o.private_interfaces || o.public_interface_headers ||
+            o.forward_private_interfaces || o.export_dependency_headers || o.narrow_target_path ||
+            !o.generated_headers.empty() || !o.generated_sources.empty() || !o.prebuilt_headers.empty() ||
+            !o.build_headers.empty() || !o.build_header_utilities.empty() || !o.fetch_generated_headers.empty() ||
+            !o.resources.empty() || !o.resource_dirs.empty() || !o.configured_resources.empty())
+            fail("--auto-configured-headers requires one staged standalone static source library.");
+        if (o.headers.empty() && o.header.empty() && o.exported_headers.empty()) o.auto_headers = true;
+    }
+    if (!o.build_headers.empty() || !o.build_header_utilities.empty()) {
+        if (o.list_targets || o.executable || positional.size() != 2 ||
+            (o.stage_dir.empty() && !o.print_manifest) || o.auto_headers ||
+            (o.headers.empty() && o.header.empty() && o.exported_headers.empty()) ||
+            o.auto_fetchcontent || !o.fetchcontent_sources.empty() || o.auto_xcframework ||
+            !o.artifact_triple.empty() || !o.package_map.empty() ||
+            o.private_interfaces || o.public_interface_headers || o.forward_private_interfaces ||
+            o.export_dependency_headers || o.narrow_target_path || o.system_sqlite3 || !o.generated_headers.empty() ||
+            !o.generated_sources.empty() || !o.prebuilt_headers.empty() || !o.fetch_generated_headers.empty() ||
+            !o.resources.empty() || !o.resource_dirs.empty() || !o.configured_resources.empty())
+            fail("--build-header requires one explicitly selected staged static source library and cannot be combined with other generated-input, dependency-mapping or resource modes.");
+        if (!o.build_headers.empty() && !o.build_header_utilities.empty())
+            fail("--build-header and --build-header-utility are mutually exclusive.");
+        for (const auto &utility : o.build_header_utilities)
+            if (!std::regex_match(utility, std::regex("[A-Za-z0-9_][A-Za-z0-9_.+-]*")))
+                fail("Expected --build-header-utility UTILITY.");
+        for (const auto &spec : o.build_headers) {
+            const auto equal = spec.find('=');
+            const auto utility = spec.substr(0, equal);
+            const cmake2spm::fs::path path = equal == std::string::npos ? "" : spec.substr(equal + 1);
+            if (equal == std::string::npos || !std::regex_match(utility, std::regex("[A-Za-z0-9_][A-Za-z0-9_.+-]*")) ||
+                path.empty() || path.has_root_path() || path != path.lexically_normal() ||
+                *path.begin() == ".." || path.generic_string().find('=') != std::string::npos || !cmake2spm::header_extension(path))
+                fail("Expected --build-header UTILITY=BUILD_HEADER.");
+            o.generated_headers.push_back(path.generic_string());
+            o.prebuilt_headers.push_back(spec);
+        }
     }
     const bool has_local_resources = !o.resources.empty() || !o.resource_dirs.empty();
     // Per-target staging options need a single-library conversion even

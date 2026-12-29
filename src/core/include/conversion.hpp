@@ -19,6 +19,7 @@ struct Options {
     bool multiple_products = false;
     Strings product_targets;
     bool auto_headers = false;
+    bool auto_configured_headers = false;
     bool narrow_target_path = false;
     bool auto_xcframework = false;
     bool ios_device_and_simulator = false;
@@ -39,7 +40,7 @@ struct Options {
     std::string macos_minimum;
     CompileDefinitionEdits compile_definition_edits;
     Strings header, defines, omit, extra_libraries, generated_headers, generated_sources, exported_headers, stage_excludes, target_excludes;
-    Strings fetchcontent_sources, fetch_generated_headers, prebuilt_headers, resources, resource_dirs, configured_resources, resource_extensions;
+    Strings fetchcontent_sources, fetch_generated_headers, prebuilt_headers, build_headers, build_header_utilities, resources, resource_dirs, configured_resources, resource_extensions;
 };
 
 void generate(Options options);

@@ -164,10 +164,12 @@ const Target &TargetGraphAnalyzer::analyze(const std::string &id, bool object_ed
     if (!std::regex_match(result.name, std::regex("[A-Za-z][A-Za-z0-9_]*")) ||
         !names.insert(comparable_name).second)
         fail("Invalid or duplicate SwiftPM target name: " + result.name);
+    const auto header_proof = context.configured_header_proofs.find(id);
+    const auto *proven_build_headers = header_proof == context.configured_header_proofs.end() ? nullptr : &header_proof->second;
     if (o.multiple_products) {
         if (type != "EXECUTABLE") {
             result.headers = published && populated(target, "interfaceIncludes")
-                ? read_public_include(target, root, build_root) : auxiliary / result.name;
+                ? read_public_include(target, root, build_root, proven_build_headers) : auxiliary / result.name;
             if (result.headers.parent_path() != auxiliary) {
                 for (const auto &other : product_header_roots)
                     if (within(result.headers, other) || within(other, result.headers))
@@ -177,7 +179,7 @@ const Target &TargetGraphAnalyzer::analyze(const std::string &id, bool object_ed
         }
     } else {
         result.headers = id == selected_id
-            ? (o.auto_headers ? read_public_include(target, root, build_root) : header_root)
+            ? (o.auto_headers ? read_public_include(target, root, build_root, proven_build_headers) : header_root)
             : auxiliary / result.name;
     }
 
@@ -262,6 +264,16 @@ const Target &TargetGraphAnalyzer::analyze(const std::string &id, bool object_ed
     for (const auto &edge : target.value("orderDependencies", Json::array())) {
         const auto dependency = edge.at("id").get<std::string>();
         if (object_ids.count(dependency)) continue;
+        if (id == context.built_header_utilities.owner && context.built_header_utilities.ids.count(dependency)) {
+            ignored_utilities.insert(dependency);
+            const auto utility = read_reply(reply_file(reply, entries.at(dependency)));
+            const auto name = utility.at("name").get<std::string>();
+            if (const auto declared = supplied_headers.find(name); declared != supplied_headers.end()) {
+                used_header_utilities.insert(name);
+                required_prebuilt_headers.insert(declared->second.begin(), declared->second.end());
+            }
+            continue;
+        }
         if (!supplied_headers.empty() && edge.contains("backtrace")) {
             const auto utility_entry = entries.find(dependency);
             if (utility_entry != entries.end()) {
@@ -772,6 +784,8 @@ const Target &TargetGraphAnalyzer::analyze(const std::string &id, bool object_ed
         const auto file = fs::weakly_canonical(cmake_root / source.at("path").get<std::string>());
         if (source.value("isGenerated", false) && !source.contains("compileGroupIndex") &&
             pending_objects.erase(file) == 1) continue;
+        if (id == context.built_header_utilities.owner && source.value("isGenerated", false) &&
+            !source.contains("compileGroupIndex") && context.built_header_utilities.rules.count(file)) continue;
         if (file.extension() == ".o" || file.extension() == ".obj")
             fail("Unowned object file is not supported: " + file.string());
         const bool owned_header = origin && !source.contains("compileGroupIndex") &&

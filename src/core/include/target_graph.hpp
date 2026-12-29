@@ -2,6 +2,7 @@
 
 #include "target_compilation.hpp"
 #include "target_selection.hpp"
+#include "header_utility.hpp"
 #include "public_headers.hpp"
 
 namespace cmake2spm {
@@ -16,6 +17,8 @@ struct TargetGraphContext {
     const std::string &generator;
     const std::map<fs::path, std::string> &raw_binary_paths;
     const std::map<std::string, std::set<fs::path>> &supplied_headers;
+    const MaterializedHeaderUtilities &built_header_utilities;
+    const std::map<std::string, std::set<fs::path>> &configured_header_proofs;
     std::function<bool(const std::string &)> has_interface_proof;
     std::function<void(const std::string &)> prove_header_only_interface;
 };

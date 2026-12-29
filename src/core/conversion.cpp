@@ -8,6 +8,7 @@
 #include "narrow_layout.hpp"
 #include "native_zlib.hpp"
 #include "header_output.hpp"
+#include "header_utility.hpp"
 #include "artifactbundle.hpp"
 #include "binary_links.hpp"
 #include "cmake.hpp"
@@ -48,6 +49,12 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
     auto o = input;
     const auto root = fs::weakly_canonical(o.project);
     const bool staged_output = !o.print_manifest && !o.stage_dir.empty();
+    if ((!o.build_headers.empty() || !o.build_header_utilities.empty()) && (original_source.empty() || within(original_source, root) ||
+        (!staged_output && !o.print_manifest)))
+        fail("--build-header requires a disposable conversion source tree.");
+    if (o.auto_configured_headers && (original_source.empty() || within(original_source, root) ||
+        (!staged_output && !o.print_manifest)))
+        fail("--auto-configured-headers requires a disposable conversion source tree.");
     TargetExclusions exclusions(root, o.target_excludes, staged_output);
     const auto portable_key = portable_target_path;
     const auto reject_exclusion = [&](const fs::path &path, const char *kind) {
@@ -85,22 +92,9 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
         modulemap += "  export *\n}\n";
     }
 
-    std::map<std::string, std::set<fs::path>> supplied_headers;
+    auto prebuilt_headers = plan_prebuilt_headers(root, o.prebuilt_headers, o.generated_headers);
+    const auto &supplied_headers = prebuilt_headers.supplied;
     std::set<std::string> used_header_utilities;
-    for (const auto &entry : o.prebuilt_headers) {
-        const auto equals = entry.find('=');
-        const auto utility = entry.substr(0, equals);
-        if (equals == std::string::npos ||
-            !std::regex_match(utility, std::regex("[A-Za-z0-9_.+-]+")))
-            fail("Expected --prebuilt-header UTILITY=HEADER.");
-        const fs::path relative = entry.substr(equals + 1);
-        const auto file = root / relative;
-        if (relative.is_absolute() || file != fs::weakly_canonical(file) || !within(root, file) ||
-            !header_extension(file) || !fs::is_regular_file(file))
-            fail("Prebuilt header must already exist as a regular file in the staged source tree.");
-        if (!supplied_headers[utility].insert(file).second)
-            fail("Duplicate prebuilt header for " + utility);
-    }
     auto mappings = read_package_map(o.package_map);
     const auto &package_map = mappings.package;
     auto &binaries = mappings.binaries;
@@ -199,6 +193,7 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
         !has_fetch && !resource_plan && !o.private_interfaces && !o.public_interface_headers &&
         !o.forward_private_interfaces && !o.narrow_target_path && !o.export_dependency_headers &&
         o.generated_headers.empty() && o.generated_sources.empty() && o.prebuilt_headers.empty() &&
+        !o.auto_configured_headers && o.build_headers.empty() && o.build_header_utilities.empty() &&
         o.extra_libraries.empty() && o.omit.empty() && !o.omit_standard_flags;
     // Use the same canonical build root that the File API validation uses.
     // macOS TMPDIR (and user-selected temp directories) can be symlink aliases.
@@ -206,7 +201,7 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
         ? build_root / "cmake2spm-unknown-archives.jsonl" : fs::path{};
     configure(cmake_root, build_root, defines, o.print_manifest, archive_trace);
     std::unique_ptr<TempDirectory> replay_build;
-    if (!has_fetch && can_infer_normal_fetchcontent(o, original_source) &&
+    if (!has_fetch && !o.auto_configured_headers && o.build_headers.empty() && o.build_header_utilities.empty() && can_infer_normal_fetchcontent(o, original_source) &&
         fs::is_directory(build_root / "_deps")) {
         replay_build = std::make_unique<TempDirectory>();
         const auto replay_root = fs::canonical(replay_build->path);
@@ -265,7 +260,47 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
     const auto &macos_minimum = toolchain.minimum.empty() ? o.macos_minimum : toolchain.minimum;
     std::map<fs::path, BinarySlice> binary_slices;
     std::map<fs::path, ArchivePackInput> archives_to_pack;
-    const auto approved_headers = stage_generated_headers(root, build_root, o.generated_headers);
+    const auto built_header_utilities = materialize_header_utilities(o, root, cmake_root, build_root);
+    if (!o.build_header_utilities.empty()) {
+        o.generated_headers = built_header_utilities.inferred_headers;
+        o.prebuilt_headers = built_header_utilities.inferred_prebuilt;
+        prebuilt_headers = plan_prebuilt_headers(root, o.prebuilt_headers, o.generated_headers);
+    }
+    std::map<std::string, std::set<fs::path>> configured_header_proofs;
+    if (o.auto_configured_headers) {
+        const auto reply = build_root / ".cmake/api/v1/reply";
+        const auto configured = read_configuration(reply, o.configuration, nullptr, "--auto-configured-headers");
+        const auto selected = select_targets(o, configured, reply, cmake_root, build_root);
+        const auto target = read_reply(reply_file(reply, selected.entries.at(selected.selected_id)));
+        o.generated_headers = infer_configured_headers(target, root, cmake_root, build_root);
+        for (const auto &path : o.generated_headers)
+            configured_header_proofs[selected.selected_id].insert(build_root / path);
+    } else if ((staged_output || o.print_manifest) && o.auto_headers && !o.executable && !has_fetch &&
+        !o.auto_fetchcontent && o.fetchcontent_sources.empty() && !o.auto_xcframework && !auto_artifact &&
+        !package_map && binaries.empty() && !resource_plan && !o.system_zlib && !o.system_sqlite3 &&
+        !o.private_interfaces && !o.public_interface_headers && !o.forward_private_interfaces &&
+        !o.export_dependency_headers && !o.narrow_target_path && o.target_excludes.empty() &&
+        o.generated_headers.empty() && o.generated_sources.empty() && o.prebuilt_headers.empty() &&
+        o.build_headers.empty() && o.build_header_utilities.empty() && o.fetch_generated_headers.empty() &&
+        o.headers.empty() && o.header.empty() && o.exported_headers.empty()) {
+        // Ordinary discovery is allowed to infer already-configured headers of
+        // independent static roots, but never executes a header utility.
+        const auto reply = build_root / ".cmake/api/v1/reply";
+        std::optional<ConfiguredHeaderPlan> plan;
+        try {
+            const auto configured = read_configuration(reply, o.configuration, nullptr, "--auto-configured-headers");
+            plan = infer_default_configured_headers(o, configured, reply, root, cmake_root, build_root);
+        } catch (const std::exception &) {
+            // Older/non-matching File API metadata remains on the existing path.
+        }
+        if (plan) {
+            o.generated_headers = std::move(plan->generated);
+            configured_header_proofs = std::move(plan->by_target);
+        }
+    }
+    const auto staged_headers = stage_generated_headers(root, build_root, o.generated_headers);
+    const auto &approved_headers = staged_headers.build_inputs;
+    verify_configured_prebuilt_headers(root, prebuilt_headers, staged_headers);
     const auto staged_sources = stage_generated_sources(root, build_root, o.generated_sources);
     std::set<fs::path> used_generated_sources;
     const auto exports = select_exports(root, o.exported_headers);
@@ -589,7 +624,7 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
     };
     const TargetGraphContext graph_context{
         selection, binary_context, compilation_context, auxiliary, header_root, package_map,
-        configuration, generator, raw_binary_paths, supplied_headers,
+        configuration, generator, raw_binary_paths, supplied_headers, built_header_utilities, configured_header_proofs,
         has_interface_proof, prove_header_only_interface
     };
     TargetGraphState graph_state{
