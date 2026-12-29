@@ -60,6 +60,30 @@ int main(int argc, char **argv) {
         check(f.infer().size() == 3, "Expected each imported archive to be inferred");
         const std::string_view which = argv[1];
         if (which == "three") return 0;
+        if (which == "multiple_owners" || which == "conflicting_owner" ||
+            which == "duplicate_owner" || which == "cross_product_collision") {
+            InferredArchives combined;
+            auto first = f.infer();
+            merge_inferred_archive_owner(combined, first, "RootA");
+            auto second = first;
+            if (which == "conflicting_owner")
+                second.at("First").archive = second.at("Second").archive;
+            if (which == "multiple_owners") {
+                merge_inferred_archive_owner(combined, second, "RootB");
+                validate_inferred_archive_set(combined, {"RootA", "RootB"});
+                check(combined.size() == 3 && combined.at("First").owners ==
+                      std::set<std::string>{"RootA", "RootB"}, "Expected deduplicated archive with proven owners");
+                return 0;
+            }
+            try {
+                if (which == "cross_product_collision")
+                    validate_inferred_archive_set(combined, {"RootA", "first"});
+                else
+                    merge_inferred_archive_owner(combined, second, which == "duplicate_owner" ? "RootA" : "RootB");
+            } catch (const std::runtime_error &) { return 0; }
+            throw std::runtime_error("Unproven shared archive owner accepted");
+        }
+
         if (which == "unknown_proof" || which == "unknown_configured_proof" ||
             which == "unknown_missing" || which == "unknown_extra_line" ||
             which == "unknown_nonroot" || which == "unknown_wrong_extension" ||

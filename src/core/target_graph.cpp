@@ -90,7 +90,8 @@ const Target &TargetGraphAnalyzer::analyze(const std::string &id, bool object_ed
     const bool published = o.multiple_products && selected_products.count(id);
     result.name = !o.multiple_products && id == selected_id ? o.module_name : target.at("name").get<std::string>();
     const auto type = target.at("type").get<std::string>();
-    if (ios && ((!mapped_ios && id != selected_id) || type != "STATIC_LIBRARY" || object_edge ||
+    const bool independent_inferred_product = published && !inferred_archives.empty();
+    if (ios && ((!mapped_ios && id != selected_id && !independent_inferred_product) || type != "STATIC_LIBRARY" || object_edge ||
                 populated(target, "objectDependencies") || populated(target, "archive")))
         fail(mapped_ios ? "iOS XCFramework mappings require ordinary static CMake source targets."
                         : "iOS XCFramework conversion requires a single ordinary static CMake source target.");
@@ -336,7 +337,7 @@ const Target &TargetGraphAnalyzer::analyze(const std::string &id, bool object_ed
                 if (abstract != abstract_entries.end()) {
                     if (public_header_dependencies.count(dependency_id)) continue;
                     if (const auto inferred = inferred_archives.find(dependency_id);
-                        id == selected_id && inferred != inferred_archives.end()) {
+                        inferred != inferred_archives.end() && inferred->second.owners.count(id)) {
                         const auto &archive = inferred->second.archive;
                         if (std::string_view(key) != "linkLibraries") {
                             if (!used_raw_links.count(archive))
@@ -749,7 +750,7 @@ const Target &TargetGraphAnalyzer::analyze(const std::string &id, bool object_ed
             for (const auto &edge : target.value(key, Json::array())) {
                 const auto dependency_id = edge.at("id").get<std::string>();
                 if (const auto inferred = inferred_archives.find(dependency_id);
-                    id == selected_id && inferred != inferred_archives.end() &&
+                    inferred != inferred_archives.end() && inferred->second.owners.count(id) &&
                     std::string_view(key) == "compileDependencies" && used_raw_links.count(inferred->second.archive))
                     continue;
                 if (object_ids.count(dependency_id) || result.reachable.count(dependency_id) || binary_links.count(dependency_id)

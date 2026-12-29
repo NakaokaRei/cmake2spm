@@ -13,9 +13,15 @@ struct InferredArchive {
     std::set<std::filesystem::path> exported_headers;
     std::string module, generated_modulemap;
     bool directory_headers = false;
+    std::set<std::string> owners; // Source targets independently proven to link this archive.
 };
 
 using InferredArchives = std::map<std::string, InferredArchive>;
+void validate_inferred_archive_set(const InferredArchives &archives,
+                                   const std::set<std::string> &consumer_modules);
+void merge_inferred_archive_owner(InferredArchives &archives, InferredArchives owner_archives,
+                                  const std::string &owner);
+
 
 // UNKNOWN IMPORTED targets do not report artifacts through the File API.
 // Prove a single canonical archive from expanded property writes in the

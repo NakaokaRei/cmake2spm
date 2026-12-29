@@ -839,6 +839,83 @@ endif()
                    "iOS binaryTarget mappings require a regular Headers/module.modulemap")
 
 
+def exercise_independent_binary_products(work):
+    consumer = work / "consumer"
+    src = consumer / "Sources/Smoke"
+    src.mkdir(parents=True)
+    (consumer / "Package.swift").write_text("""
+// swift-tools-version: 6.2
+import PackageDescription
+let package = Package(name: "Smoke", dependencies: [.package(path: "../generated")],
+    targets: [.executableTarget(name: "Smoke", dependencies: [
+        .product(name: "FirstWrapper", package: "generated"),
+        .product(name: "SecondWrapper", package: "generated")
+    ])])
+""".lstrip())
+    (src / "main.swift").write_text(
+        "import FirstWrapper\nimport SecondWrapper\n"
+        "precondition(first_hash() == 0x02CC5D05)\n"
+        "precondition(second_hash() == 0x02CC5D06)\n"
+        'print("xxHash shared binary OK")\n')
+    blocker = work / "no-cmake" / "cmake"
+    blocker.parent.mkdir()
+    blocker.write_text("#!/bin/sh\nexit 97\n")
+    blocker.chmod(0o755)
+    env = {**os.environ, "PATH": str(blocker.parent) + os.pathsep + os.environ["PATH"]}
+    for config in ("debug", "release"):
+        assert run("swift", "run", "--package-path", consumer, "-c", config, "Smoke", env=env).strip() == "xxHash shared binary OK"
+
+
+def verify_independent_products_linux(work, source, binary):
+    project = work / "project"
+    headers = project / "archive-headers"
+    headers.mkdir(parents=True)
+    shutil.copyfile(source / "xxhash.h", headers / "xxhash.h")
+    shutil.copyfile(source / "LICENSE", project / "LICENSE.xxHash")
+    (headers / "module.modulemap").write_text('module XXHashBinary { header "xxhash.h" export * }\n')
+    for product, function, increment in (("FirstWrapper", "first_hash", 0), ("SecondWrapper", "second_hash", 1)):
+        folder = project / product
+        (folder / "include").mkdir(parents=True)
+        (folder / "include" / f"{product}.h").write_text(f"unsigned int {function}(void);\n")
+        (folder / "wrapper.c").write_text(
+            f'#include "{product}.h"\n#include <xxhash.h>\n'
+            f'unsigned int {function}(void) {{ return XXH32("", 0, 0) + {increment}; }}\n')
+    (project / "CMakeLists.txt").write_text(r"""
+cmake_minimum_required(VERSION 4.5)
+project(SharedXXHashProducts LANGUAGES C)
+find_library(XXHASH_ARCHIVE NAMES xxhash PATHS "${CMAKE_CURRENT_SOURCE_DIR}" NO_DEFAULT_PATH REQUIRED)
+add_library(XXHash::Binary UNKNOWN IMPORTED)
+set_target_properties(XXHash::Binary PROPERTIES IMPORTED_LOCATION "${XXHASH_ARCHIVE}" SYSTEM FALSE)
+target_include_directories(XXHash::Binary INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/archive-headers")
+foreach(product IN ITEMS FirstWrapper SecondWrapper)
+    add_library(${product} STATIC ${product}/wrapper.c)
+    target_include_directories(${product} PUBLIC ${product}/include)
+    target_link_libraries(${product} PRIVATE XXHash::Binary)
+endforeach()
+""")
+    obj = work / "xxhash.o"
+    archive = project / "libxxhash.a"
+    run("cc", "-fPIC", "-O2", "-c", source / "xxhash.c", "-o", obj)
+    run("ar", "rcs", archive, obj)
+    generated = work / "generated"
+    command = [binary, project, "--auto-artifactbundle", f"{platform.machine()}-unknown-linux-gnu",
+               "--artifact-version", "0.8.3"]
+    env = {**os.environ, "CMAKE_GENERATOR": "Ninja"}
+    run(*command, "--stage-dir", generated, env=env)
+    manifest = (generated / "Package.swift").read_text()
+    assert manifest.count('.binaryTarget(name: "XXHashBinary"') == 1
+    assert manifest.count('dependencies: ["XXHashBinary"]') == 2
+    assert run(*command, "--print-manifest", env=env) == manifest
+    artifact = generated / "SwiftPMBinaryArtifacts/XXHashBinary.artifactbundle"
+    assert (artifact / "library.a").read_bytes() == archive.read_bytes()
+    assert (generated / "LICENSE.xxHash").read_bytes() == (source / "LICENSE").read_bytes()
+    shutil.rmtree(generated / "archive-headers")
+    (generated / "libxxhash.a").unlink()
+    (generated / "CMakeLists.txt").unlink()
+    exercise_independent_binary_products(work)
+    print("PASS: two independent products share one xxHash v0.8.3 binary target on GNU/Linux", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--bin", required=True, type=Path)
@@ -884,6 +961,7 @@ def main():
             verify(work / "linux", source, args.bin.resolve(strict=True))
             verify(work / "linux-unknown", source, args.bin.resolve(strict=True), unknown=True)
             verify(work / "linux-configured", source, args.bin.resolve(strict=True), unknown=True, configured=True)
+            verify_independent_products_linux(work / "linux-products", source, args.bin.resolve(strict=True))
         else:
             raise SystemExit("Requires Apple Silicon or a supported native Linux host")
 

@@ -221,9 +221,8 @@ cmake2spm::InferredArchive cmake2spm::infer_private_archive(const fs::path &sour
 }
 
 
-cmake2spm::InferredArchives cmake2spm::infer_private_archives(
-    const fs::path &source, const Json &consumer, const std::vector<Json> &imports,
-    const std::string &consumer_module) {
+void cmake2spm::validate_inferred_archive_set(const InferredArchives &archives,
+                                               const std::set<std::string> &consumer_modules) {
     const auto folded = [](const fs::path &path) {
         auto spelling = path.generic_string();
         std::transform(spelling.begin(), spelling.end(), spelling.begin(),
@@ -237,18 +236,18 @@ cmake2spm::InferredArchives cmake2spm::infer_private_archives(
         };
         return inside(left, right) || inside(right, left);
     };
-    InferredArchives archives;
     std::map<std::string, std::set<fs::path>> header_entries;
-    std::set<fs::path> modules{folded(consumer_module)};
-    for (const auto &entry : imports) {
-        auto archive = infer_private_archive(source, consumer, entry);
-        const auto archive_id = entry.at("id").get<std::string>();
+    std::set<fs::path> modules;
+    for (const auto &module : consumer_modules)
+        require(modules.insert(folded(module)).second, "duplicate or colliding source product module");
+    for (const auto &[archive_id, archive] : archives) {
         std::set<fs::path> tree_entries;
         for (const auto &member : fs::recursive_directory_iterator(archive.headers_root))
             tree_entries.insert(folded(member.path().lexically_relative(archive.headers_root)));
         require(modules.insert(folded(archive.module)).second,
                 "duplicate or colliding inferred binary module");
-        for (const auto &[id, other] : archives) {
+        for (const auto &[id, existing_headers] : header_entries) {
+            const auto &other = archives.at(id);
             require(folded(archive.archive) != folded(other.archive),
                     "duplicate inferred archive path");
             require(!overlaps(folded(archive.headers_root), folded(other.headers_root)),
@@ -256,15 +255,43 @@ cmake2spm::InferredArchives cmake2spm::infer_private_archives(
             // Independent module maps may be installed in either search
             // order. Do not let one root shadow a header in another root.
             for (const auto &file : archive.exported_headers)
-                require(header_entries.at(id).count(folded(file)) == 0,
+                require(existing_headers.count(folded(file)) == 0,
                         "colliding inferred archive public header names");
             for (const auto &file : other.exported_headers)
                 require(tree_entries.count(folded(file)) == 0,
                         "colliding inferred archive public header names");
         }
-        require(archives.emplace(archive_id, std::move(archive)).second,
-                "duplicate inferred CMake archive target");
         header_entries.emplace(archive_id, std::move(tree_entries));
     }
+}
+
+void cmake2spm::merge_inferred_archive_owner(InferredArchives &archives, InferredArchives owner_archives,
+                                             const std::string &owner) {
+    for (auto &[id, archive] : owner_archives) {
+        const auto previous = archives.find(id);
+        if (previous == archives.end()) {
+            archive.owners.insert(owner);
+            archives.emplace(id, std::move(archive));
+        } else {
+            auto &existing = previous->second;
+            require(existing.archive == archive.archive && existing.headers_root == archive.headers_root &&
+                    existing.exported_headers == archive.exported_headers && existing.module == archive.module &&
+                    existing.generated_modulemap == archive.generated_modulemap &&
+                    existing.directory_headers == archive.directory_headers,
+                    "shared imported archive resolves to conflicting inputs");
+            require(existing.owners.insert(owner).second, "duplicate inferred archive owner");
+        }
+    }
+}
+
+cmake2spm::InferredArchives cmake2spm::infer_private_archives(
+    const fs::path &source, const Json &consumer, const std::vector<Json> &imports,
+    const std::string &consumer_module) {
+    InferredArchives archives;
+    for (const auto &entry : imports)
+        require(archives.emplace(entry.at("id").get<std::string>(),
+                                 infer_private_archive(source, consumer, entry)).second,
+                "duplicate inferred CMake archive target");
+    validate_inferred_archive_set(archives, {consumer_module});
     return archives;
 }

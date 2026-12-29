@@ -718,6 +718,19 @@ paths, module names and header roots must be distinct; headers cannot shadow
 one another across the selected roots. The converter preserves CMake link
 order and emits a separate binary target for each archive. See the
 [multiple archive example](../examples/27-multiple-inferred-archives/README.md).
+
+For native Linux or Apple destinations, omit the target name and header
+option to discover independent static source products, or specify multiple
+target names. On Apple Silicon, `--ios-device-and-simulator` can produce
+both verified iOS slices for each deduplicated binary target when the
+evaluated product graphs and staged package inputs agree. Each selected
+product must declare its own PUBLIC include directory; imported archives
+must be proven direct PRIVATE links. One archive imported under the same
+CMake target and used by several products becomes a single shared binary
+target. A product with no dependencies may be selected alongside them.
+Source-to-source links, public imports and mixed binary mapping modes are
+not yet supported in this mode. See the [independent binary products
+example](../examples/29-independent-binary-products/README.md).
 It stages
 only the declared public headers for the artifact and preserves the archive's
 bytes. `--print-manifest` checks in a disposable copy and writes only the
