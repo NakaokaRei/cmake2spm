@@ -1,0 +1,5 @@
+module Middle {
+  textual header "middle_api.h"
+  header "_cmake2spm_umbrella.h"
+  export *
+}

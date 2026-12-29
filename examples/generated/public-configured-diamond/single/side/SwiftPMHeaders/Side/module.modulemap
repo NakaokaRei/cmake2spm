@@ -1,0 +1,3 @@
+module Side {
+  textual header "side_api.h"
+}

@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 4.5)
+project(NativeDiamondConsumer LANGUAGES C)
+if(NOT SDK_SOURCE)
+    message(FATAL_ERROR "Set SDK_SOURCE to the example SDK")
+endif()
+add_subdirectory("${SDK_SOURCE}" sdk)
+add_executable(NativeConsumer Sources/CConsumer/main.c)
+target_link_libraries(NativeConsumer PRIVATE Root)

@@ -4,6 +4,7 @@ add_library(cmake2spm_core STATIC
     cmake.cpp
     compile_settings.cpp
     compiler_metadata.cpp
+    configured_headers.cpp
     conversion.cpp
     conversion_staging.cpp
     discovery.cpp

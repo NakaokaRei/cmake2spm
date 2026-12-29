@@ -1,3 +1,4 @@
+#include "configured_headers.hpp"
 #include "public_headers.hpp"
 
 #include "files.hpp"
@@ -53,7 +54,8 @@ bool has_proven_public_link_in_static_source_graph(const std::set<std::string> &
 ScopedSourceLayout infer_scoped_source_layout(const std::set<std::string> &roots,
     const fs::path &root, const fs::path &build_root,
     const std::function<std::optional<Json>(const std::string &)> &read_target,
-    fs::path (*portable_key)(const fs::path &)) {
+    fs::path (*portable_key)(const fs::path &),
+    const std::map<std::string, std::set<fs::path>> &configured_proofs) {
     // Only change the default for a proven graph with at least one source link.
     // Other graphs keep their existing layout; no conversion attempt or write
     // occurs in this selection step.
@@ -121,8 +123,14 @@ ScopedSourceLayout infer_scoped_source_layout(const std::set<std::string> &roots
             }
             if (!header_count) return ScopedSourceLayout::none;
             std::vector<fs::path> inputs{target.headers.lexically_relative(root)};
+            const auto proof = configured_proofs.find(id);
+            const auto *approved = proof == configured_proofs.end() ? nullptr : &proof->second;
+            const auto configured = approved ? read_private_configured_includes(*info, root, build_root, *approved)
+                                             : std::map<fs::path, fs::path>{};
             const auto &source_entries = info->at("sources");
             for (const auto &entry : source_entries) {
+                const auto build_input = fs::weakly_canonical(root / entry.at("path").get<std::string>());
+                if (approved && approved->count(build_input) && !entry.contains("compileGroupIndex")) continue;
                 if (entry.value("isGenerated", false) || entry.value("compileGroupIndex", -1) != 0) return ScopedSourceLayout::none;
                 const auto path = (root / entry.at("path").get<std::string>()).lexically_normal();
                 if (path != fs::canonical(path) || !within(root, path) || !fs::is_regular_file(path) ||
@@ -135,6 +143,8 @@ ScopedSourceLayout infer_scoped_source_layout(const std::set<std::string> &roots
             if (target.source_inputs.empty()) return ScopedSourceLayout::none;
             const auto directory = common_target_directory(inputs);
             if (!directory) return ScopedSourceLayout::none;
+            for (const auto &[raw, mapped] : configured)
+                if (!within(root / *directory, mapped)) return ScopedSourceLayout::none;
             const auto key = portable_key(*directory);
             if (std::any_of(directories.begin(), directories.end(), [&](const auto &other) {
                     return within(other, key) || within(key, other);
@@ -174,8 +184,9 @@ ScopedSourceLayout infer_scoped_source_layout(const std::set<std::string> &roots
                 pending.push_back(dependency);
             }
             for (const auto &entry : group.value("includes", Json::array())) {
-                const fs::path include = entry.at("path").get<std::string>();
+                fs::path include = entry.at("path").get<std::string>();
                 if (roots.count(id) && include == target.headers) continue;
+                if (const auto staged = configured.find(include); staged != configured.end()) include = staged->second;
                 const auto relative = include.lexically_relative(root);
                 const auto setting = ".headerSearchPath(" + swift(relative.generic_string()) + ")";
                 if (!target.include_settings.emplace(setting, relative).second) return ScopedSourceLayout::none;
@@ -209,7 +220,8 @@ ScopedSourceLayout infer_scoped_source_layout(const std::set<std::string> &roots
         const auto &[cxx, dialect] = *dialects.begin();
         validate_narrow_public_header_graph_for_roots(targets, direct, public_links, headers, public_roots,
             cxx ? dialect.substr(3) : std::string{}, root,
-            [&](const std::string &id) { return replies.at(id); }, portable_key, scoped, selected_private);
+            [&](const std::string &id) { return replies.at(id); }, portable_key, scoped, selected_private,
+            build_root, configured_proofs);
         return public_links.empty() ? ScopedSourceLayout::private_dependencies
                                     : ScopedSourceLayout::public_dependencies;
     } catch (const std::exception &) {
@@ -240,7 +252,9 @@ void validate_narrow_public_header_graph_for_roots(
     const std::function<Json(const std::string &)> &read_target,
     fs::path (*portable_key)(const fs::path &),
     const std::map<std::string, ScopedPrivateHeaderNode> &private_nodes,
-    const std::set<std::string> &selected_private_products) {
+    const std::set<std::string> &selected_private_products,
+    const fs::path &build_root,
+    const std::map<std::string, std::set<fs::path>> &configured_proofs) {
     if (selected_ids.empty() ||
         !std::all_of(selected_ids.begin(), selected_ids.end(),
                      [&](const auto &id) { return converted.count(id) != 0 && !private_nodes.count(id); }))
@@ -304,6 +318,16 @@ void validate_narrow_public_header_graph_for_roots(
                  (private_nodes.count(id) ? " in each scoped PRIVATE source target." : " in each PUBLIC source target."));
         const auto &own_headers = original_public_headers.at(id);
         const auto includes = groups.at(0).value("includes", Json::array());
+        const auto proof = configured_proofs.find(id);
+        const auto configured = proof == configured_proofs.end() ? std::map<fs::path, fs::path>{}
+            : read_private_configured_includes(reply_target, root, build_root, proof->second);
+        std::map<std::string, fs::path> retained_private_settings;
+        std::set<fs::path> configured_inputs;
+        for (const auto &[raw, mapped] : configured) {
+            configured_inputs.insert(raw);
+            const auto relative = mapped.lexically_relative(root);
+            retained_private_settings.emplace(".headerSearchPath(" + swift(relative.generic_string()) + ")", relative);
+        }
         std::map<fs::path, std::set<std::size_t>> inherited;
         for (const auto &[dependency, site] : public_links.at(id))
             for (const auto &owner : closure(dependency))
@@ -316,10 +340,11 @@ void validate_narrow_public_header_graph_for_roots(
         const auto reject_include = [&name = node.name] {
             fail("--narrow-target-path requires PUBLIC includes from the proven direct CMake link: " + name);
         };
-        if (includes.size() != inherited.size() + 1 || ordinary_path(includes.at(0)) != own_headers)
+        if (includes.size() != inherited.size() + configured.size() + 1 || ordinary_path(includes.at(0)) != own_headers)
             reject_include();
         for (std::size_t i = 1; i < includes.size(); ++i) {
             const auto &include = includes.at(i);
+            if (configured_inputs.erase(ordinary_path(include)) == 1) continue;
             const auto site = inherited.find(ordinary_path(include));
             if (site == inherited.end() || !include.contains("backtrace") ||
                 !site->second.count(include.at("backtrace").get<std::size_t>()))
@@ -339,11 +364,16 @@ void validate_narrow_public_header_graph_for_roots(
                 fail("--narrow-target-path cannot replace a PUBLIC include setting: " + node.name);
             node.settings.erase(std::find(node.settings.begin(), node.settings.end(), setting));
         }
-        if (!node.include_settings.empty())
+        if (!configured_inputs.empty() || node.include_settings != retained_private_settings)
             fail("--narrow-target-path found extra PUBLIC include settings: " + node.name);
-        if (narrow_public_cxx && !node.settings.empty())
+        for (const auto &[setting, relative] : retained_private_settings)
+            if (std::count(node.settings.begin(), node.settings.end(), setting) != 1)
+                fail("Missing verified private configured include setting: " + node.name);
+        const bool additional_flags = std::any_of(node.settings.begin(), node.settings.end(),
+            [&](const auto &setting) { return !retained_private_settings.count(setting); });
+        if (narrow_public_cxx && additional_flags)
             fail("--narrow-target-path cannot prove PUBLIC C++ definitions or flags reach Swift importers: " + node.name);
-        if (!private_nodes.empty() && !node.settings.empty())
+        if (!private_nodes.empty() && additional_flags)
             fail("Mixed PUBLIC/PRIVATE header staging does not support additional compiler flags or definitions: " + node.name);
         node.headers = own_headers;
     }

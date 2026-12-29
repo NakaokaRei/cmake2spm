@@ -69,21 +69,47 @@ Private headers stay in `src`.
 
 For a standalone static library with no build or link dependencies, use
 `--auto-configured-headers` in staged conversion or preview. It collects
-only existing ordinary header inputs explicitly listed in the selected
-library's actual File API sources and verifies their evaluated build include
-subdirectories contain exactly those inputs. Missing, symlinked, shadowed or
-undeclared files, generated C/C++ inputs, and externally linked graphs are
-rejected rather than inferred. With automatic public headers, a build include
+existing ordinary header inputs explicitly listed in the selected library's
+actual File API sources and verifies that evaluated build include
+subdirectories contain exactly those inputs. For a root-level standalone
+library it also recognizes an unambiguous top-level configure_file call from
+the same expanded CMake trace: an existing canonical source header template
+(.h.in or another supported header extension with .in), an absolute output
+under a build include subdirectory with the matching filename, and either no
+extra arguments or @ONLY. Multiple traced writes and root-level file
+mutations or opaque subprocess/subdirectory operations disable this additional
+inference; explicitly listed inputs keep their existing validation. It does
+not stage the trace or arbitrary files written during configure. See the [small root configure example](../examples/37a-unlisted-configured-header/README.md) and [libyaml](../examples/37-libyaml/README.md) for
+an unlisted header. Missing, symlinked, shadowed or unproven files, generated
+C/C++ inputs, and externally linked graphs are rejected rather than inferred. With automatic public headers, a build include
 that mirrors the same ordinary source include subdirectory is merged; distinct
 public roots remain unsupported. No generator utility is executed.
-Ordinary staged product discovery also tries the same read-only proof for
-independent static libraries. If every selected root's configured header and
+Ordinary staged product discovery tries the File API source proof for
+independent static libraries. If the root CMakeLists contains a configure_file
+hint, it also collects the root trace during the same configure; that hint
+alone is never output evidence. Only a sole concrete root with no other
+evaluated target can use unlisted trace inputs automatically, as in the
+libyaml example without a target or header flag. If every selected root's configured header and
 build include can be proven, the converter stages a deduplicated union and
 keeps the public include proof per owning target. Otherwise it leaves the
 existing conversion checks unchanged; it never executes a utility or stages
 unproven headers. The [libogg example](../examples/34-libogg/README.md) works
 without a target or header option. The [independent products example](../examples/35-configured-multi-product/README.md)
-shows multiple roots with separate generated public inputs.
+shows multiple roots with separate generated public inputs. Ordinary discovery also supports a proven acyclic local PRIVATE static graph
+with private configure-generated headers: the direct and reachable link,
+compile and order evidence must agree, and each build include is validated
+against its owning target's headers. The [nested PRIVATE example](../examples/36-private-configured-graph/README.md)
+publishes only the selected product. For staged single- or multiple-product conversion,
+a separately scoped PUBLIC source graph can also infer configure-generated
+headers that remain PRIVATE implementation inputs. Each generated file must
+be a listed non-compiling source of exactly one owner, and the evaluated
+build include must be a direct ordinary private target_include_directories,
+with a byte-identical staged mirror below that target's directory. Public
+header export and dependency links retain their existing strict proof. See
+the [C and C++20 examples](../examples/38-public-configured-graph/README.md).
+PUBLIC generated header propagation, utility edges and ambiguous build
+inputs are not inferred. Unlisted inputs
+require the standalone root trace proof above.
 
 ### Use a previously generated header from the source tree
 

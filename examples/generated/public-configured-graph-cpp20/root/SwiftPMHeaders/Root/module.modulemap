@@ -1,0 +1,6 @@
+module Root {
+  requires cplusplus
+  textual header "root_api.h"
+  header "_cmake2spm_umbrella.h"
+  export *
+}

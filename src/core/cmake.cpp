@@ -103,7 +103,7 @@ Json read_plist_json(const fs::path &plist) {
 }
 
 void configure(const fs::path &source, const fs::path &build, const Strings &defines,
-               bool diagnostics_to_stderr, const fs::path &trace) {
+               bool diagnostics_to_stderr, const fs::path &trace, const fs::path &trace_source) {
     const auto query = build / ".cmake/api/v1/query/codemodel-v2";
     fs::create_directories(query.parent_path());
     create_file(query, "");
@@ -113,6 +113,7 @@ void configure(const fs::path &source, const fs::path &build, const Strings &def
     if (!trace.empty()) {
         command.push_back("--trace-expand");
         command.push_back("--trace-format=json-v1");
+        if (!trace_source.empty()) command.push_back("--trace-source=" + trace_source.string());
         command.push_back("--trace-redirect=" + trace.string());
     }
     run(command, diagnostics_to_stderr);
@@ -356,111 +357,6 @@ fs::path verify_system_sqlite(const Json &target, const fs::path &build, const s
         return fs::canonical(headers);
 #endif
     fail("--system-sqlite3 does not replace a custom SQLite3 installation or static archive.");
-}
-
-namespace {
-std::set<fs::path> configured_include_files(const fs::path &directory, const fs::path &build_root,
-                                             const std::set<fs::path> &approved) {
-    if (directory == build_root || !within(build_root, directory) || directory != fs::canonical(directory) ||
-        !fs::is_directory(directory))
-        fail("Configured headers require an ordinary build include subdirectory.");
-    std::set<fs::path> files;
-    for (const auto &entry : fs::recursive_directory_iterator(directory)) {
-        const auto type = entry.symlink_status().type();
-        if (type == fs::file_type::directory) continue;
-        if (type != fs::file_type::regular || !approved.count(entry.path()))
-            fail("Configured build include contains an unproven file: " + entry.path().string());
-        files.insert(entry.path());
-    }
-    if (files.empty()) fail("Configured build include has no evaluated header input.");
-    return files;
-}
-} // namespace
-
-Strings infer_configured_headers(const Json &target, const fs::path &root,
-                                 const fs::path &cmake_root, const fs::path &build_root) {
-    if (target.at("type") != "STATIC_LIBRARY" || populated(target, "dependencies") ||
-        populated(target, "orderDependencies") || populated(target, "linkLibraries") ||
-        populated(target, "interfaceLinkLibraries") || populated(target, "compileDependencies") ||
-        populated(target, "interfaceCompileDependencies") || populated(target, "objectDependencies"))
-        fail("--auto-configured-headers requires a standalone static library with no build dependencies.");
-    std::set<fs::path> approved, included;
-    for (const auto &source : target.at("sources")) {
-        const auto raw = cmake_root / source.at("path").get<std::string>();
-        const auto file = fs::weakly_canonical(raw);
-        if (!source.value("isGenerated", false) && !within(build_root, file)) continue;
-        if (raw != file || !within(build_root, file) || !header_extension(file) ||
-            source.contains("compileGroupIndex") || !fs::is_regular_file(file))
-            fail("Configured header inference requires an existing non-compiling build header: " + file.string());
-        const auto destination = root / file.lexically_relative(build_root);
-        if (exists_any(destination) || destination != fs::weakly_canonical(destination) || !approved.insert(file).second)
-            fail("Configured header inference would overwrite or alias a staged input: " + destination.string());
-    }
-    if (approved.empty()) fail("No evaluated configure-generated headers to stage.");
-    for (const auto &group : target.at("compileGroups")) {
-        for (const auto &include : group.value("includes", Json::array())) {
-            const fs::path raw = include.at("path").get<std::string>();
-            const auto dir = fs::weakly_canonical(raw);
-            if (!within(build_root, dir)) continue;
-            if (raw.lexically_normal() != dir || include.value("isSystem", false) || include.contains("languages"))
-                fail("Configured header inference requires ordinary canonical build includes.");
-            const auto files = configured_include_files(dir, build_root, approved);
-            included.insert(files.begin(), files.end());
-        }
-    }
-    if (included != approved) fail("Configured header inference could not prove all evaluated build headers in compile includes.");
-    Strings result;
-    for (const auto &file : approved) result.push_back(file.lexically_relative(build_root).generic_string());
-    return result;
-}
-
-fs::path read_public_include(const Json &target, const fs::path &root, const fs::path &build_root,
-                             const std::set<fs::path> *approved_build_headers) {
-    const auto type = target.at("type").get<std::string>();
-    if (type != "STATIC_LIBRARY" && type != "SHARED_LIBRARY")
-        fail("--auto-headers requires a static or shared CMake library.");
-    const auto includes = target.find("interfaceIncludes");
-    if (includes == target.end() || includes->empty())
-        fail("--auto-headers found no public include directory. Use an explicit header option.");
-    if (!includes->is_array()) fail("Invalid interfaceIncludes in the CMake reply.");
-
-    std::set<fs::path> paths;
-    for (const auto &include : *includes) {
-        if (include.value("isSystem", false) || include.contains("languages"))
-            fail("--auto-headers cannot use system or language-specific public includes.");
-        const fs::path candidate = include.at("path").get<std::string>();
-        auto normalized = candidate.lexically_normal();
-        if (!normalized.has_filename()) normalized = normalized.parent_path();
-        if (approved_build_headers && within(build_root, normalized)) {
-            if (!candidate.is_absolute() || fs::weakly_canonical(candidate) != normalized)
-                fail("Configured public build include must be canonical.");
-            const auto files = configured_include_files(normalized, build_root, *approved_build_headers);
-            const auto mapped = root / normalized.lexically_relative(build_root);
-            if (mapped == root || !fs::is_directory(mapped) || mapped != fs::canonical(mapped))
-                fail("Configured public build include must mirror an ordinary source subdirectory.");
-            for (const auto &file : files)
-                if (!archives_match(file, root / file.lexically_relative(build_root)))
-                    fail("Configured public header differs from its staged mirror.");
-            paths.insert(mapped);
-            continue;
-        }
-        if (!candidate.is_absolute() || normalized == root || !within(root, normalized) ||
-            within(build_root, normalized))
-            fail("--auto-headers requires public includes below the source directory, not the build tree: " +
-                 candidate.string());
-        fs::path prefix;
-        for (const auto &component : candidate) {
-            prefix /= component;
-            if (fs::is_symlink(prefix))
-                fail("--auto-headers cannot follow a symlink in a public include path: " + candidate.string());
-        }
-        if (!fs::is_directory(candidate) || fs::canonical(candidate) != normalized)
-            fail("--auto-headers requires an existing public include directory: " + candidate.string());
-        paths.insert(normalized);
-    }
-    if (paths.size() != 1)
-        fail("--auto-headers found multiple public include directories. Use an explicit header option.");
-    return *paths.begin();
 }
 
 fs::path reply_file(const fs::path &reply, const Json &entry) {

@@ -1,0 +1,1 @@
+#define CONFIGURED_ANSWER 42

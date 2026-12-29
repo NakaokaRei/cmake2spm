@@ -1,0 +1,3 @@
+module Middle {
+  textual header "middle_api.h"
+}
