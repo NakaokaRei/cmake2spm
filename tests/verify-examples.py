@@ -54,6 +54,7 @@ CASES = {
     "find-library-native-archive": ("28-find-library-native-archive/SDK", "FindArchiveSDK", None),
     "find-library-unknown-archive": ("28-find-library-native-archive/SDK", "FindArchiveSDK", None),
     "find-library-configured-archive": ("28-find-library-native-archive/SDK", "FindArchiveSDK", None),
+    "independent-binary-products": ("29-independent-binary-products/SDK", None, None),
 }
 
 PUBLIC_CPP_FETCH_CASES = {"public-fetchcontent-cpp17", "public-fetchcontent-cpp20", "mixed-public-fetchcontent-cpp20"}
@@ -64,7 +65,7 @@ LINUX_MATH_CASES = {"multi-product-cpp-math17"}
 MULTI_ARCHIVE_CASES = {"multiple-inferred-linux-archives", "multiple-inferred-linux-generated-maps"}
 UNKNOWN_ARCHIVE_CASES = {"find-library-unknown-archive", "find-library-configured-archive"}
 FIND_ARCHIVE_CASES = {"find-library-native-archive"} | UNKNOWN_ARCHIVE_CASES
-LINUX_ONLY_CASES = LINUX_MATH_CASES | MULTI_ARCHIVE_CASES | FIND_ARCHIVE_CASES
+LINUX_ONLY_CASES = LINUX_MATH_CASES | MULTI_ARCHIVE_CASES | FIND_ARCHIVE_CASES | {"independent-binary-products"}
 NESTED_CPP_CASES = {"multi-product-cpp-nested20"}
 CPP_PRODUCT_CASES = {"multi-product-cpp17", "multi-product-cpp20"} | LINUX_MATH_CASES | NESTED_CPP_CASES
 MULTI_PRODUCT_CASES = {"multi-product-selected", "multi-product-automatic"} | CPP_PRODUCT_CASES
@@ -124,6 +125,11 @@ def verify(case, work, converter, manifest_only):
             args += ["-DEXAMPLE_CONFIGURED_IMPORT=ON", "-DCMAKE_BUILD_TYPE=Release",
                      "-DCMAKE_C_FLAGS_RELEASE=", "-DCMAKE_C_FLAGS_DEBUG="]
         args += ["--stage-dir", staged]
+    elif case == "independent-binary-products":
+        run("python3", EXAMPLES / "29-independent-binary-products/prepare.py", source)
+        triple = f"{platform.machine()}-unknown-linux-gnu"
+        args = [converter, source, "--auto-artifactbundle", triple, "--artifact-version", "1.0.0",
+                "--stage-dir", staged]
     elif case in MULTI_ARCHIVE_CASES:
         run("python3", EXAMPLES / "27-multiple-inferred-archives/prepare.py", source)
         if case.endswith("generated-maps"):
@@ -224,6 +230,61 @@ def verify(case, work, converter, manifest_only):
             raise RuntimeError("PRIVATE source SDK preview differs from staged manifest")
         print(f"PASS: {case} default scoped layout matches preview", flush=True)
     manifest = dump_manifest(staged)
+    if case == "independent-binary-products":
+        contents = (staged / "Package.swift").read_text()
+        if {p["name"] for p in manifest["products"]} != {"One", "Two", "Standalone"}:
+            raise RuntimeError("Incorrect independent binary products")
+        targets = {t["name"]: [d["byName"][0] for d in t["dependencies"]] for t in manifest["targets"]}
+        if targets != {"One": ["number"], "Two": ["number", "bonus"], "Standalone": [], "number": [], "bonus": []}:
+            raise RuntimeError(f"Incorrect shared binary graph: {targets}")
+        for name in ("number", "bonus"):
+            bundle = staged / f"SwiftPMBinaryArtifacts/{name}.artifactbundle"
+            if (bundle / "library.a").read_bytes() != (source / f"Vendor/{name}/lib/lib{name}.a").read_bytes():
+                raise RuntimeError("Packaged archive is not the original CMake-selected archive")
+            if (bundle / "include/module.modulemap").read_text() != f'module {name} {{\n  header "{name}.h"\n  export *\n}}\n':
+                raise RuntimeError("Incorrect inferred module map")
+        if run(*args[:-2], "--print-manifest", stdout=subprocess.PIPE).stdout != contents:
+            raise RuntimeError("Independent binary preview differs")
+        explicit = work / "explicit"
+        run(converter, source, "Two", "Standalone", "One", *args[2:-2], "--stage-dir", explicit)
+        if (explicit / "Package.swift").read_text() != contents:
+            raise RuntimeError("Explicit and automatic binary product selection differs")
+        subset = work / "subset"
+        run(converter, source, "One", "Standalone", *args[2:-2], "--stage-dir", subset)
+        subset_manifest = json.loads(run("swift", "package", "--package-path", subset, "dump-package", stdout=subprocess.PIPE).stdout)
+        if {t["name"] for t in subset_manifest["targets"]} != {"One", "Standalone", "number"}:
+            raise RuntimeError("Unselected binary target was retained")
+        for kind, diagnostic in (
+            ("public", "public header dependency needs explicit mapping"),
+            ("local", "require independent ordinary static source libraries"),
+            ("shadow", "colliding inferred archive public header names"),
+            ("module", "duplicate or colliding inferred binary module"),
+            ("overlap", "distinct non-overlapping public header directories"),
+        ):
+            negative = work / f"binary-negative-{kind}"
+            shutil.copytree(source, negative)
+            cmake = negative / "CMakeLists.txt"
+            if kind == "public":
+                cmake.write_text(cmake.read_text().replace("One PRIVATE Vendor::number", "One PUBLIC Vendor::number"))
+            elif kind == "local":
+                cmake.write_text(cmake.read_text() + "\ntarget_link_libraries(One PRIVATE Two)\n")
+            elif kind == "shadow":
+                (negative / "Vendor/bonus/include/number.h").write_text("#error unrelated shadow\n")
+            elif kind == "overlap":
+                nested = negative / "One/include/nested"
+                nested.mkdir()
+                shutil.copyfile(negative / "Two/include/Two.h", nested / "Two.h")
+                cmake.write_text(cmake.read_text().replace("Two PUBLIC Two/include", "Two PUBLIC One/include/nested"))
+            else:
+                cmake.write_text(cmake.read_text().replace("add_library(Standalone STATIC", "add_library(number STATIC")
+                                 .replace("target_include_directories(Standalone PUBLIC", "target_include_directories(number PUBLIC"))
+            rejected = work / f"binary-rejected-{kind}"
+            result = subprocess.run([converter, negative, *args[2:-2], "--stage-dir", rejected],
+                                    text=True, capture_output=True, timeout=180)
+            if result.returncode == 0 or rejected.exists() or diagnostic not in result.stderr:
+                raise RuntimeError(f"Unproven binary product graph accepted: {result.stderr}")
+        print("PASS: independent binary products deduplicate shared imports and preserve direct private link order")
+        print("PASS: independent binary products exact preview, explicit selection, subset and rejected graphs")
     if case in FIND_ARCHIVE_CASES:
         contents = (staged / "Package.swift").read_text()
         if '.binaryTarget(name: "number", path: "SwiftPMBinaryArtifacts/number.artifactbundle")' not in contents:
@@ -1299,6 +1360,15 @@ def verify(case, work, converter, manifest_only):
             raise RuntimeError("PRIVATE SDK consumer unexpectedly exposes Transform API")
         print(f"PASS: {case} generated, built and ran independent consumers in Debug and Release without CMake")
         return
+    if case == "independent-binary-products":
+        shutil.rmtree(staged / "Vendor")
+        consumer = work / "Consumer"
+        shutil.copytree(EXAMPLES / "29-independent-binary-products/Consumer", consumer)
+        for config in ("debug", "release"):
+            for executable in ("SwiftConsumer", "CConsumer"):
+                run("swift", "run", "--package-path", consumer, "-c", config, executable, env=env)
+        print("PASS: independent binary products build combined Swift and C consumers without CMake or original archives")
+        return
     if case in FIND_ARCHIVE_CASES:
         shutil.rmtree(staged / "Vendor")
         consumer = work / "Consumer"
@@ -1421,6 +1491,10 @@ let package = Package(name: "ExampleConsumer",
 def snapshot_files(case, work):
     staged = work / ("CAdder" if case == "c-adder" else "staged")
     files = {"Package.swift": staged / "Package.swift"}
+    if case == "independent-binary-products":
+        for name in ("number", "bonus"):
+            relative = f"SwiftPMBinaryArtifacts/{name}.artifactbundle/include/module.modulemap"
+            files[relative] = staged / relative
     if case in FIND_ARCHIVE_CASES:
         relative = "SwiftPMBinaryArtifacts/number.artifactbundle/include/module.modulemap"
         files[relative] = staged / relative

@@ -302,7 +302,16 @@ std::string macos_binary_architecture(const fs::path &build, VerifiedMacosToolch
 #endif
     if (architecture != "arm64" && architecture != "x86_64")
         fail("XCFramework mappings require one macOS architecture (arm64 or x86_64).");
-    if (require_verified_toolchain || !values["CMAKE_TOOLCHAIN_FILE"].empty()) {
+    // Ordinary native Apple Silicon configurations may also request an
+    // explicit deployment target without a toolchain file. Use the same
+    // SDK, compiler and evaluated-system proof before translating that
+    // setting into Package.swift. Keep Linux archive validation unchanged.
+    bool native_macos_deployment = false;
+#if defined(__APPLE__)
+    native_macos_deployment = architecture == "arm64" &&
+                              !values["CMAKE_OSX_DEPLOYMENT_TARGET"].empty();
+#endif
+    if (require_verified_toolchain || !values["CMAKE_TOOLCHAIN_FILE"].empty() || native_macos_deployment) {
         if (!toolchain || architecture != "arm64")
             fail("XCFramework toolchain files require a verified arm64 macOS destination.");
         for (const auto *key : {"CMAKE_SYSROOT", "CMAKE_SYSROOT_COMPILE", "CMAKE_SYSROOT_LINK"})

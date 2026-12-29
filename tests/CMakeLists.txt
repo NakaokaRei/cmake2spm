@@ -172,6 +172,7 @@ target_include_directories(cmake2spm_inferred_archive_tests PRIVATE ../src/core/
 target_link_libraries(cmake2spm_inferred_archive_tests PRIVATE cmake2spm_core nlohmann_json::nlohmann_json)
 foreach(case IN ITEMS three archive_collision module_collision header_shadow public_link generate_map ambiguous_map_name cxx_map symlink_map nested_map
                       include_directory directory_extra directory_symlink directory_sources directory_cxx directory_multiple
-                      unknown_proof unknown_configured_proof unknown_missing unknown_extra_line unknown_nonroot unknown_wrong_extension unknown_config_path unknown_mismatch unknown_unsupported unknown_duplicate_target unknown_incomplete_config unknown_implicit_mapping unknown_cache_mapping)
+                      unknown_proof unknown_configured_proof unknown_missing unknown_extra_line unknown_nonroot unknown_wrong_extension unknown_config_path unknown_mismatch unknown_unsupported unknown_duplicate_target unknown_incomplete_config unknown_implicit_mapping unknown_cache_mapping
+                      multiple_owners conflicting_owner duplicate_owner cross_product_collision)
     add_test(NAME inferred_archive.${case} COMMAND cmake2spm_inferred_archive_tests ${case})
 endforeach()

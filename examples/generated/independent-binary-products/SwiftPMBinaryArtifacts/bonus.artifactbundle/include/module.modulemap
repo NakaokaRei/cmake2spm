@@ -1,0 +1,4 @@
+module bonus {
+  header "bonus.h"
+  export *
+}

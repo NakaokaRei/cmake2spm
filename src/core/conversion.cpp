@@ -469,8 +469,6 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
             }
         }
     }
-    if (o.multiple_products && o.auto_xcframework && !reused_ios_bundle)
-        fail("--auto-xcframework with product selection or discovery requires an existing iOS XCFramework directly linked by a selected source target or its in-tree static dependency.");
     if (o.auto_xcframework && o.export_dependency_headers && !reused_ios_bundle)
         fail("--auto-xcframework with --export-dependency-headers requires an existing local iOS XCFramework.");
     if (o.auto_xcframework && o.forward_private_interfaces && !reused_ios_bundle)
@@ -501,22 +499,60 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
         if (cmake_root != root) fail(opt + " requires a top-level CMake project.");
         if (auto_artifact) require_native_linux_destination(build_root, o.artifact_triple);
         else if (binary_arch != "arm64") fail(opt + " requires a standard arm64 Apple destination.");
-        const auto owner = read_reply(reply_file(reply, entries.at(selected_id)));
-        const auto selected_links = owner.value("linkLibraries", Json::array());
-        std::vector<Json> imports;
-        for (const auto &edge : selected_links) {
-            const auto found = abstract_entries.find(edge.value("id", ""));
-            if (found == abstract_entries.end()) continue;
-            auto candidate = read_reply(reply_file(reply, found->second));
-            if (!candidate.value("imported", false)) continue;
-            if (candidate.value("type", "") == "UNKNOWN_LIBRARY")
-                candidate = resolve_unknown_archive(candidate, build_root, configuration.at("name").get<std::string>());
-            if (candidate.value("type", "") != "STATIC_LIBRARY") continue;
-            imports.push_back(std::move(candidate));
+        const bool independent_binary_products = o.multiple_products;
+        if (independent_binary_products && (o.narrow_target_path || o.export_dependency_headers ||
+                                            o.ios_device_and_simulator))
+            fail("Multiple inferred archive products require the ordinary source layout and one configured destination.");
+        const auto owners = independent_binary_products ? selected_products : std::set<std::string>{selected_id};
+        std::set<std::string> modules;
+        std::set<fs::path> public_headers;
+        for (const auto &owner_id : owners) {
+            const auto owner = read_reply(reply_file(reply, entries.at(owner_id)));
+            auto module = independent_binary_products ? owner.at("name").get<std::string>() : o.module_name;
+            if (independent_binary_products) {
+                std::replace(module.begin(), module.end(), '-', '_');
+                if (owner.value("type", "") != "STATIC_LIBRARY" || populated(owner, "archive") ||
+                    populated(owner, "objectDependencies") || populated(owner, "dependencies") ||
+                    populated(owner, "orderDependencies"))
+                    fail("Multiple inferred binary products require independent ordinary static source libraries.");
+                if (!modules.insert(module).second)
+                    fail("Duplicate inferred binary source product module: " + module);
+                const auto headers = read_public_include(owner, root, build_root);
+                for (const auto &other : public_headers)
+                    if (within(headers, other) || within(other, headers))
+                        fail("Multiple inferred binary products require distinct non-overlapping public header directories.");
+                public_headers.insert(headers);
+            }
+            const auto selected_links = owner.value("linkLibraries", Json::array());
+            std::vector<Json> imports;
+            for (const auto &edge : selected_links) {
+                const auto found = abstract_entries.find(edge.value("id", ""));
+                if (found == abstract_entries.end()) {
+                    if (independent_binary_products)
+                        fail("Multiple inferred binary products require only direct private imported archive links.");
+                    continue;
+                }
+                auto candidate = read_reply(reply_file(reply, found->second));
+                if (candidate.value("imported", false) && candidate.value("type", "") == "UNKNOWN_LIBRARY")
+                    candidate = resolve_unknown_archive(candidate, build_root, configuration.at("name").get<std::string>());
+                if (!candidate.value("imported", false) || candidate.value("type", "") != "STATIC_LIBRARY") {
+                    if (independent_binary_products)
+                        fail("Multiple inferred binary products require only direct private imported archive links.");
+                    continue;
+                }
+                imports.push_back(std::move(candidate));
+            }
+            merge_inferred_archive_owner(inferred_archives, infer_private_archives(root, owner, imports, module), owner_id);
         }
-        if (imports.empty())
+        if (inferred_archives.empty())
             fail(opt + " found no directly linked imported static archive with declared public headers.");
-        inferred_archives = infer_private_archives(root, owner, imports, o.module_name);
+        if (independent_binary_products) {
+            validate_inferred_archive_set(inferred_archives, modules);
+            for (const auto &[id, archive] : inferred_archives)
+                for (const auto &headers : public_headers)
+                    if (within(headers, archive.headers_root) || within(archive.headers_root, headers))
+                        fail("An inferred archive header root overlaps a source product's public headers.");
+        }
         if (exists_any(root / "SwiftPMBinaryArtifacts"))
             fail(opt + " will not overwrite SwiftPMBinaryArtifacts.");
         for (const auto &[id, archive] : inferred_archives) {
