@@ -17,7 +17,8 @@ if(EXAMPLE_IOS_PAIR)
 endif()
 foreach(name IN ITEMS number bonus)
     find_library(archive_${name} NAMES ${name}
-        PATHS "${CMAKE_CURRENT_SOURCE_DIR}/Vendor/${name}/lib${archive_subdir}" NO_DEFAULT_PATH REQUIRED)
+        PATHS "${CMAKE_CURRENT_SOURCE_DIR}/Vendor/${name}/lib${archive_subdir}"
+        NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH REQUIRED)
     add_library(Vendor::${name} UNKNOWN IMPORTED)
     set_target_properties(Vendor::${name} PROPERTIES IMPORTED_LOCATION "${archive_${name}}" SYSTEM FALSE)
     target_include_directories(Vendor::${name} INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/Vendor/${name}/include")
