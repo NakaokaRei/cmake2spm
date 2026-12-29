@@ -1,0 +1,5 @@
+cmake_minimum_required(VERSION 4.5)
+project(ImplicitCxx LANGUAGES CXX)
+add_library(ImplicitCxx STATIC value.cpp)
+target_include_directories(ImplicitCxx PUBLIC include)
+target_compile_features(ImplicitCxx PUBLIC cxx_std_11)

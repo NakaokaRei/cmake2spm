@@ -135,8 +135,9 @@ void plan_private_product_facades(const fs::path &root, const fs::path &private_
         // Preserve the already translated native math link on the single
         // implementation target. The facade must not duplicate linker settings.
         const Strings native_math{ ".linkedLibrary(\"m\")" };
+        const Strings linux_math{ ".linkedLibrary(\"m\", .when(platforms: [.linux]))" };
         if (!implementation.libraries.empty() &&
-            (!implementation.cxx || implementation.libraries != native_math))
+            (!implementation.cxx || (implementation.libraries != native_math && implementation.libraries != linux_math)))
             fail("A separately selected PRIVATE source product cannot link additional libraries: " + name);
         const auto facade_id = id + "#cmake2spm-product";
         if (converted.count(facade_id))

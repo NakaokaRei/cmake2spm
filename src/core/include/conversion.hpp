@@ -28,6 +28,8 @@ struct Options {
     bool public_interface_headers = false;
     bool export_dependency_headers = false;
     bool system_zlib = false;
+    bool preserve_native_link_libraries = false;
+    bool native_implicit_cxx_math = false; // Proven during the selected configure.
     bool probe_native_zlib = false; // Internal, set only for an eligible conversion.
     bool system_sqlite3 = false;
     bool auto_fetchcontent = false;

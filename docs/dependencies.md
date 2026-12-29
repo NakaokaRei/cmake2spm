@@ -697,6 +697,22 @@ requirements, or the runtime compatibility of a library. It does not make
 a library built for one platform usable on another.
 
 
+### Implicit native C++ link libraries (experimental)
+
+`--preserve-native-link-libraries` uses the evaluated CMake File API
+toolchain for staged or preview conversion of ordinary static source
+libraries, including resolved FetchContent source dependencies. Its initial
+translation is the standard GNU/Linux C++ driver's implicit `libm`, emitted
+as `.linkedLibrary("m", .when(platforms: [.linux]))` on compiled C++ targets
+unless an existing link setting already provides it. This avoids requiring
+Swift or C consumers of a C++ library to supply math linkage manually.
+The converter validates the native GNU/Linux architecture and actual
+implicit library search directories, and does not replace a custom
+toolchain, sysroot, or non-system math library. Other implicit libraries
+are not inferred. On Apple hosts no Linux math library is added.
+
+See [the native math example](../examples/31-native-implicit-link-libraries/README.md).
+
 ### Infer a local Linux artifact bundle
 
 For one staged native GNU/Linux static CMake library, you can generate the

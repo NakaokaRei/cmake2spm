@@ -35,9 +35,11 @@ add_executable(cmake2spm_compile_settings_tests
 set_target_properties(cmake2spm_compile_settings_tests PROPERTIES
     CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
 target_include_directories(cmake2spm_compile_settings_tests PRIVATE ../src/core/include)
-target_link_libraries(cmake2spm_compile_settings_tests PRIVATE cmake2spm_core)
+target_link_libraries(cmake2spm_compile_settings_tests PRIVATE cmake2spm_core nlohmann_json::nlohmann_json)
 
-foreach(case IN ITEMS dialects rejected_dialects flag_filtering definitions rejected_definitions)
+foreach(case IN ITEMS dialects rejected_dialects flag_filtering definitions rejected_definitions
+                      implicit_gnu implicit_iso implicit_missing implicit_mismatch implicit_duplicate implicit_unsupported implicit_arg
+                      native_math_found native_math_absent native_math_c_only native_math_custom native_math_static native_math_sysroot native_math_cross)
     add_test(NAME compile_settings.${case} COMMAND cmake2spm_compile_settings_tests ${case})
 endforeach()
 
@@ -175,4 +177,12 @@ foreach(case IN ITEMS three archive_collision module_collision header_shadow pub
                       unknown_proof unknown_configured_proof unknown_missing unknown_extra_line unknown_nonroot unknown_wrong_extension unknown_config_path unknown_mismatch unknown_unsupported unknown_duplicate_target unknown_incomplete_config unknown_implicit_mapping unknown_cache_mapping
                       multiple_owners conflicting_owner duplicate_owner cross_product_collision)
     add_test(NAME inferred_archive.${case} COMMAND cmake2spm_inferred_archive_tests ${case})
+endforeach()
+
+add_executable(cmake2spm_target_exclusions_tests unit/target_exclusions_test.cpp)
+set_target_properties(cmake2spm_target_exclusions_tests PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+target_include_directories(cmake2spm_target_exclusions_tests PRIVATE ../src/core/include)
+target_link_libraries(cmake2spm_target_exclusions_tests PRIVATE cmake2spm_core)
+foreach(case IN ITEMS explicit_exclusions invalid_exclusions protected_inputs)
+    add_test(NAME target_exclusions.${case} COMMAND cmake2spm_target_exclusions_tests ${case})
 endforeach()

@@ -3,6 +3,7 @@ add_library(cmake2spm_core STATIC
     binary_links.cpp
     cmake.cpp
     compile_settings.cpp
+    compiler_metadata.cpp
     conversion.cpp
     conversion_staging.cpp
     discovery.cpp
@@ -20,6 +21,7 @@ add_library(cmake2spm_core STATIC
     public_headers.cpp
     resources.cpp
     target_compilation.cpp
+    target_exclusions.cpp
     target_graph.cpp
     target_selection.cpp
     xcframework.cpp

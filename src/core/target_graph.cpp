@@ -807,6 +807,15 @@ const Target &TargetGraphAnalyzer::analyze(const std::string &id, bool object_ed
         system_sqlite_include, mapped_includes, mapped_link_sites, fetch_link_sites, fetch_direct_link_sites, native_zlib_include
     }, result);
 
+    if (o.preserve_native_link_libraries && (type != "STATIC_LIBRARY" || object_edge))
+        fail("--preserve-native-link-libraries currently supports ordinary static source libraries.");
+    if (o.native_implicit_cxx_math && result.cxx) {
+        const std::string math = ".linkedLibrary(\"m\")";
+        const std::string linux_math = ".linkedLibrary(\"m\", .when(platforms: [.linux]))";
+        if (std::find(libraries.begin(), libraries.end(), math) == libraries.end() &&
+            std::find(libraries.begin(), libraries.end(), linux_math) == libraries.end())
+            libraries.push_back(linux_math);
+    }
     if (o.multiple_products || o.narrow_target_path) direct_dependencies.emplace(id, std::move(direct));
     active_path.pop_back();
     active.erase(id);

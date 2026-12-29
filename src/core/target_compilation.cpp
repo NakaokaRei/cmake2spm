@@ -1,3 +1,4 @@
+#include "compiler_metadata.hpp"
 #include "target_compilation.hpp"
 #include "compile_settings.hpp"
 #include "files.hpp"
@@ -229,7 +230,6 @@ void analyze_target_compilation(const CompilationContext &context, CompilationSt
         for (const auto *key : {"precompileHeaders", "sysroot"})
             if (populated(group, key)) fail(std::string("Unsupported compiler setting: ") + key);
         const auto standard = group.value("languageStandard", Json::object()).value("standard", "");
-        validate_compile_standard(is_cxx, standard, result.name);
         Strings flags;
         std::map<std::string, std::size_t> implicit_header_tokens;
         bool used_dynamic_search_path = false;
@@ -263,7 +263,21 @@ void analyze_target_compilation(const CompilationContext &context, CompilationSt
         else if (!toolchain.sdk_root.empty())
             strip_verified_macos_toolchain_flags(flags, toolchain.sdk_root, toolchain.minimum);
         else strip_native_arch(flags);
-        const auto dialect = consume_compile_standard(flags, is_cxx, standard, result.name);
+        std::string dialect;
+        const bool implicit_cxx = is_cxx &&
+            std::none_of(flags.begin(), flags.end(), [](const auto &flag) { return flag.rfind("-std=", 0) == 0; });
+        if (implicit_cxx) {
+            if (!standard.empty()) validate_compile_standard(true, standard, result.name);
+            const auto proven = read_implicit_cxx_dialect(build_root);
+            if (!proven)
+                fail("Cannot prove the default C++ standard and dialect from the configured CMake compiler: " + result.name);
+            if (!standard.empty() && std::stoi(proven->substr(proven->size() - 2)) < std::stoi(standard))
+                fail("Reported C++ standard requires a mode newer than the configured compiler default: " + result.name);
+            dialect = *proven;
+        } else {
+            validate_compile_standard(is_cxx, standard, result.name);
+            dialect = consume_compile_standard(flags, is_cxx, standard, result.name);
+        }
         if (is_cxx) {
             if (o.public_interface_headers && dialect != "cxx17")
                 fail("--public-interface-headers currently requires ISO C++17 for C++ sources.");
