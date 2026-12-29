@@ -1,5 +1,6 @@
 #include "inferred_archive.hpp"
 #include <algorithm>
+#include <cctype>
 #include <filesystem>
 #include <fstream>
 #include <regex>
@@ -30,33 +31,97 @@ cmake2spm::InferredArchive declared_headers(const fs::path &source, const Json &
     require(target.value("imported", false) && target.value("abstract", false) &&
             target.value("type", "") == "STATIC_LIBRARY", "expected an imported static target");
     const auto sets = target.value("fileSets", Json::array());
-    require(sets.is_array() && sets.size() == 1 && sets[0].value("type", "") == "HEADERS" &&
-            sets[0].value("visibility", "") == "INTERFACE", "need exactly one INTERFACE HEADERS file set");
-    const auto dirs = sets[0].value("baseDirectories", Json::array());
-    require(dirs.is_array() && dirs.size() == 1, "need one public header root");
-    const fs::path directory = dirs[0].get<std::string>();
-    const auto root = source / directory;
-    require(relative_path(directory) && root == fs::weakly_canonical(root) && fs::is_directory(root),
-            "header root is not a canonical project directory");
+    require(sets.is_array(), "invalid imported target file set metadata");
+    const bool directory_only = sets.empty();
     const auto includes = target.value("interfaceIncludes", Json::array());
     require(includes.is_array() && includes.size() == 1 && !includes[0].value("isSystem", false) &&
-            !includes[0].contains("languages") && includes[0].value("path", "") == root.generic_string(),
-            "need one ordinary include directory proven by CMake");
-    std::set<fs::path> files;
-    for (const auto &member : target.value("interfaceSources", Json::array())) {
-        const fs::path rel = member.at("path").get<std::string>();
-        const auto path = source / rel;
-        const auto ext = rel.extension();
-        require(member.value("fileSetIndex", -1) == 0 &&
-                member.value("fileSetIndexes", Json::array()) == Json::array({0}) &&
-                relative_path(rel) && strict_child(path, root) &&
-                path == fs::weakly_canonical(path) && fs::is_regular_file(path) &&
-                (ext == ".h" || ext == ".hh" || ext == ".hpp" || ext == ".hxx"),
-                "unproven header or path outside the file set");
-        require(files.insert(path.lexically_relative(root)).second, "duplicate header");
+            !includes[0].contains("languages"), "need one ordinary include directory proven by CMake");
+    fs::path directory;
+    if (directory_only) {
+        require(target.value("interfaceSources", Json::array()).empty(),
+                "an inferred include directory may not have other interface sources");
+        const fs::path path = includes[0].at("path").get<std::string>();
+        require(path.is_absolute(), "inferred include root must be an absolute CMake path");
+        directory = path.lexically_relative(source);
+    } else {
+        require(sets.size() == 1 && sets[0].value("type", "") == "HEADERS" &&
+                sets[0].value("visibility", "") == "INTERFACE", "need exactly one INTERFACE HEADERS file set");
+        const auto dirs = sets[0].value("baseDirectories", Json::array());
+        require(dirs.is_array() && dirs.size() == 1, "need one public header root");
+        directory = dirs[0].get<std::string>();
     }
-    require(!files.empty(), "file set has no headers");
+    const auto root = source / directory;
+    require(relative_path(directory) && root == fs::weakly_canonical(root) && fs::is_directory(root) &&
+            includes[0].value("path", "") == root.generic_string(),
+            "header root is not a canonical project directory");
+    const auto folded = [](const fs::path &path) {
+        auto key = path.generic_string();
+        std::transform(key.begin(), key.end(), key.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        return key;
+    };
+    std::set<fs::path> files;
+    if (directory_only) {
+        // Without a FILE_SET, the evaluated public include directory is the
+        // declaration. Accept it only as an unambiguous, complete C header
+        // tree. Do not guess around implementation files, symlinks or
+        // arbitrary ancillary contents.
+        std::set<std::string> tree_entries;
+        for (const auto &entry : fs::recursive_directory_iterator(root)) {
+            const auto path = entry.path();
+            const auto relative = path.lexically_relative(root);
+            const auto type = entry.symlink_status().type();
+            require(relative_path(relative) && path == fs::weakly_canonical(path) &&
+                    tree_entries.insert(folded(relative)).second &&
+                    (type == fs::file_type::directory || type == fs::file_type::regular),
+                    "inferred include directory contains an unsafe or ambiguous entry");
+            if (type == fs::file_type::directory) continue;
+            if (relative == "module.modulemap") continue;
+            require(relative.extension() == ".h",
+                    "inferred include directory must contain only C .h headers and an optional root module map");
+            files.insert(relative);
+        }
+    } else {
+        for (const auto &member : target.value("interfaceSources", Json::array())) {
+            const fs::path rel = member.at("path").get<std::string>();
+            const auto path = source / rel;
+            const auto ext = rel.extension();
+            require(member.value("fileSetIndex", -1) == 0 &&
+                    member.value("fileSetIndexes", Json::array()) == Json::array({0}) &&
+                    relative_path(rel) && strict_child(path, root) &&
+                    path == fs::weakly_canonical(path) && fs::is_regular_file(path) &&
+                    (ext == ".h" || ext == ".hh" || ext == ".hpp" || ext == ".hxx"),
+                    "unproven header or path outside the file set");
+            require(files.insert(path.lexically_relative(root)).second, "duplicate header");
+        }
+    }
+    require(!files.empty(), directory_only ? "inferred include directory has no C headers" : "file set has no headers");
     const auto modulemap = root / "module.modulemap";
+    if (fs::symlink_status(modulemap).type() == fs::file_type::not_found) {
+        // CMake's explicit file set, rather than a directory scan, identifies
+        // the exact headers. Only infer an unambiguous C module name; do not
+        // synthesize C++ module semantics or rewrite an existing module map.
+        require(std::all_of(files.begin(), files.end(), [](const fs::path &file) {
+            return file.extension() == ".h";
+        }), "automatic module map requires declared C .h headers");
+        for (const auto &entry : fs::recursive_directory_iterator(root)) {
+            auto name = entry.path().filename().string();
+            std::transform(name.begin(), name.end(), name.begin(),
+                [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            require(name != "module.modulemap", "automatic module map cannot replace another declared module map");
+        }
+        const auto target_name = target.at("name").get<std::string>();
+        const auto separator = target_name.rfind("::");
+        const auto name = separator == std::string::npos ? target_name : target_name.substr(separator + 2);
+        require(std::regex_match(name, std::regex("[A-Za-z][A-Za-z0-9_]*")),
+                "automatic module map requires a valid imported C module name");
+        std::string contents = "module " + name + " {\n";
+        for (const auto &file : files)
+            contents += "  header \"" + file.generic_string() + "\"\n";
+        contents += "  export *\n}\n";
+        require(contents.size() <= 16 * 1024, "generated module map is too large");
+        return {{}, root, std::move(files), name, contents, directory_only};
+    }
     require(modulemap == fs::weakly_canonical(modulemap) &&
             fs::is_regular_file(modulemap) && fs::file_size(modulemap) <= 16 * 1024,
             "root module.modulemap is required");
@@ -70,8 +135,10 @@ cmake2spm::InferredArchive declared_headers(const fs::path &source, const Json &
     std::set<fs::path> published;
     for (auto m = std::sregex_iterator(entries.begin(), entries.end(), header); m != std::sregex_iterator(); ++m)
         require(published.insert((*m)[1].str()).second, "duplicate modulemap header");
-    require(published == files, "modulemap lists different headers from the CMake file set");
-    return {{}, root, std::move(files), syntax[1].str()};
+    require(published == files, directory_only ?
+            "modulemap lists different headers from the CMake include directory" :
+            "modulemap lists different headers from the CMake file set");
+    return {{}, root, std::move(files), syntax[1].str(), {}, directory_only};
 }
 
 void require(bool passed, const char *message) {
@@ -92,6 +159,7 @@ bool has_edge(const Json &target, const char *field, const Json &id, int site) {
            edge->value("backtrace", -1) == site;
 }
 } // namespace
+
 
 cmake2spm::InferredArchive cmake2spm::infer_private_archive(const fs::path &source,
                                                           const Json &consumer,
@@ -126,6 +194,10 @@ cmake2spm::InferredArchive cmake2spm::infer_private_archive(const fs::path &sour
     for (const auto &group : groups) {
         const auto language = group.at("language").get<std::string>();
         require(language == "C" || language == "CXX", "unsupported consumer language");
+        if (output.directory_headers)
+            require(language == "C", "inferred include directory currently requires an ordinary C consumer");
+        if (!output.generated_modulemap.empty())
+            require(language == "C", "automatic module map currently requires an ordinary C consumer");
         const auto includes = group.value("includes", Json::array());
         require(std::count_if(includes.begin(), includes.end(), [&](const auto &include) {
             return fs::path(include.value("path", "")) == output.headers_root &&
@@ -140,6 +212,59 @@ cmake2spm::InferredArchive cmake2spm::infer_private_archive(const fs::path &sour
             *relative.begin() != ".." && archive == fs::canonical(archive) &&
             fs::is_regular_file(archive) && archive.extension() == ".a",
             "expected a canonical local static archive");
+    if (!output.generated_modulemap.empty())
+        require(archive.filename() == "lib" + output.module + ".a" ||
+                archive.filename() == output.module + ".a",
+                "automatic module map requires matching imported target and archive names");
     output.archive = archive;
     return output;
+}
+
+
+cmake2spm::InferredArchives cmake2spm::infer_private_archives(
+    const fs::path &source, const Json &consumer, const std::vector<Json> &imports,
+    const std::string &consumer_module) {
+    const auto folded = [](const fs::path &path) {
+        auto spelling = path.generic_string();
+        std::transform(spelling.begin(), spelling.end(), spelling.begin(),
+            [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        return fs::path(spelling);
+    };
+    const auto overlaps = [](const fs::path &left, const fs::path &right) {
+        const auto inside = [](const fs::path &parent, const fs::path &child) {
+            auto relative = child.lexically_relative(parent);
+            return !relative.empty() && !relative.is_absolute() && *relative.begin() != "..";
+        };
+        return inside(left, right) || inside(right, left);
+    };
+    InferredArchives archives;
+    std::map<std::string, std::set<fs::path>> header_entries;
+    std::set<fs::path> modules{folded(consumer_module)};
+    for (const auto &entry : imports) {
+        auto archive = infer_private_archive(source, consumer, entry);
+        const auto archive_id = entry.at("id").get<std::string>();
+        std::set<fs::path> tree_entries;
+        for (const auto &member : fs::recursive_directory_iterator(archive.headers_root))
+            tree_entries.insert(folded(member.path().lexically_relative(archive.headers_root)));
+        require(modules.insert(folded(archive.module)).second,
+                "duplicate or colliding inferred binary module");
+        for (const auto &[id, other] : archives) {
+            require(folded(archive.archive) != folded(other.archive),
+                    "duplicate inferred archive path");
+            require(!overlaps(folded(archive.headers_root), folded(other.headers_root)),
+                    "overlapping inferred archive header roots");
+            // Independent module maps may be installed in either search
+            // order. Do not let one root shadow a header in another root.
+            for (const auto &file : archive.exported_headers)
+                require(header_entries.at(id).count(folded(file)) == 0,
+                        "colliding inferred archive public header names");
+            for (const auto &file : other.exported_headers)
+                require(tree_entries.count(folded(file)) == 0,
+                        "colliding inferred archive public header names");
+        }
+        require(archives.emplace(archive_id, std::move(archive)).second,
+                "duplicate inferred CMake archive target");
+        header_entries.emplace(archive_id, std::move(tree_entries));
+    }
+    return archives;
 }

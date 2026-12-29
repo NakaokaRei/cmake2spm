@@ -181,12 +181,32 @@ that normalize to the same SwiftPM name still fail.
 
 Pass `--auto-xcframework` with `--stage-dir` (or `--print-manifest`) to opt in.
 This experimental mode requires CMake 4.5+, Apple Silicon with Xcode to stage
-the bundle, and a selected static source library with one direct PRIVATE
-imported static archive. To package a bare archive, CMake must expose one public HEADERS file set and a canonical project-local archive
-for the selected configuration. The archive's header root must contain an explicit
-`module.modulemap` that names exactly those headers. The converter copies only those
-declared headers into the XCFramework, without rewriting the archive.
-It uses the module name from the module map for the local SwiftPM binary target.
+the bundle, and a selected static source library with direct PRIVATE
+imported static archives. Each bare archive must expose a canonical project-local archive for the
+selected configuration. It can declare one public HEADERS file set or, for
+an ordinary C consumer, one canonical project-local interface include
+directory containing only C `.h` headers, ordinary directories, and an
+optional root module map. The converter uses the complete header tree in
+that second case rather than guessing which files are public. The
+[find_library example](../examples/28-find-library-native-archive/README.md)
+shows this named imported-target pattern without a file set. A root-level
+`UNKNOWN IMPORTED` target with a local static archive location is
+also supported when expanded property writes in the ordinary CMake
+configure prove the local archive location. No project inspection hook is
+injected. Imports declaring configuration-specific locations are
+accepted only when every declared location names the same static archive.
+Different Debug/Release archives, configuration mappings, arbitrary link
+inputs, and other usage requirements are not inferred.
+Keep their module names, archive paths and public header roots distinct;
+the converter creates a separate binary target for each archive. The archive's header root may contain an explicit
+`module.modulemap` that names exactly those headers. If it is absent, an
+ordinary C consumer with a declared file set of C `.h` headers can infer
+a simple module map when the imported target's unqualified name is a valid
+C module identifier matching the archive filename (`libName.a` or `Name.a`).
+C++ or ambiguous imports still require an explicit module map. An existing
+module map is never overwritten. The converter copies only the declared
+headers into the bundle, without rewriting the archive, and uses the
+module name for the local SwiftPM binary target.
 
 The following command assumes `Wrapper` privately links a local imported library
 with those declarations. No user-authored mapping JSON is needed.
@@ -209,7 +229,7 @@ Use `iphonesimulator` instead of `iphoneos` with an archive already built for
 arm64 iOS Simulator. That command produces one slice. The converter checks
 the SDK and architecture that CMake used, verifies the archive's platform and
 minimum OS, and emits the CMake deployment minimum in `Package.swift`. This
-iOS mode supports one static source target and its imported static archive;
+iOS mode supports one static source target and its direct imported static archives;
 custom toolchains and extra source targets are not supported.
 
 For an existing local iOS XCFramework, use the same single-SDK command. If
@@ -334,7 +354,7 @@ discovered product to be an ordinary static library and at least one to
 directly or through its in-tree static dependency use an existing iOS bundle. Unsupported products are reported,
 not skipped; name the supported targets explicitly to convert a subset.
 
-To put both arm64 slices in one XCFramework, add `--ios-device-and-simulator`
+To put both arm64 slices in each inferred XCFramework, add `--ios-device-and-simulator`
 instead of passing `CMAKE_SYSTEM_NAME`, `CMAKE_OSX_SYSROOT`, or
 `CMAKE_OSX_ARCHITECTURES`:
 
@@ -345,14 +365,17 @@ CMAKE_GENERATOR=Ninja cmake2spm . Wrapper --headers include --auto-xcframework \
 ```
 
 CMake configures twice and must select an existing archive built for each SDK.
-The archives must have the same filename, and the two configurations must
-produce identical public headers, module map, manifest, and other staged files
-outside the XCFramework. If they differ, no package is published. The combined
-package still has one `.binaryTarget`; the XCFramework contains both slices.
+Each archive must have the same filename for both destinations. The two
+configurations must produce matching sets of XCFramework names, identical
+public headers and module maps for each pair, and identical manifests and
+other staged files outside the XCFrameworks. If any pair differs or fails
+validation, no package is published. The combined package has one
+`.binaryTarget` per inferred archive; each XCFramework contains both slices.
 
-A bare `find_library()` result does not establish which headers the archive exports.
-Use the explicit package map for that case, or for remote, system, and unsupported
-imported libraries. This mode does not create missing iOS or Simulator slices.
+A bare raw `find_library()` link does not establish which headers the archive
+exports. Wrap its result in a named imported target with a verified
+ordinary interface header root as above, or use the explicit package map
+for raw links, remote, system, and unsupported imported libraries. This mode does not create missing iOS or Simulator slices.
 
 ## Pack static archives into an XCFramework
 
@@ -686,9 +709,16 @@ cmake2spm . Wrapper --headers include \
 ```
 
 Use CMake 4.5 or newer. The converter uses the archive CMake selected for the
-configured build type. This first mode accepts one project-local
-`IMPORTED STATIC` library linked directly as `PRIVATE`, with a public
-`HEADERS` file set and an explicit matching `module.modulemap`. It stages
+configured build type. The selected source target may directly link one or more
+project-local `IMPORTED STATIC` libraries as `PRIVATE`, each with a public
+`HEADERS` file set or a verified complete C interface include directory,
+and matching module map (explicit or safely generated
+for the ordinary C case described above). Archive
+paths, module names and header roots must be distinct; headers cannot shadow
+one another across the selected roots. The converter preserves CMake link
+order and emits a separate binary target for each archive. See the
+[multiple archive example](../examples/27-multiple-inferred-archives/README.md).
+It stages
 only the declared public headers for the artifact and preserves the archive's
 bytes. `--print-manifest` checks in a disposable copy and writes only the
 manifest to stdout.

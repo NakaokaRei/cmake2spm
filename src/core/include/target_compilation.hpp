@@ -22,7 +22,7 @@ struct CompilationContext {
     const fs::path &fetch_generated_include, &executable_header_root;
     const std::string &executable_header_owner;
     const std::optional<std::size_t> &executable_header_link_site;
-    const std::optional<InferredArchive> &inferred_archive;
+    const InferredArchives &inferred_archives;
     bool export_headers, has_fetch, fetch_header_executable, reused_ios_bundle;
     std::function<void(const fs::path &, const char *)> reject_exclusion;
 };

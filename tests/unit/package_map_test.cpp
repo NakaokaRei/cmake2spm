@@ -244,6 +244,39 @@ void ios_package_snapshots() {
     require_matching_staged_packages(device, simulator);
 }
 
+void ios_bundle_sets() {
+    const TempDirectory device_tmp, simulator_tmp;
+    const auto device = fs::canonical(device_tmp.path), simulator = fs::canonical(simulator_tmp.path);
+    const auto dir = fs::path("SwiftPMBinaryArtifacts");
+    for (const auto &stage : {device, simulator}) {
+        for (const auto *name : {"First.xcframework", "Second.xcframework", "Third.xcframework"})
+            fs::create_directories(stage / dir / name);
+    }
+    check(matching_staged_xcframework_names(device, simulator) ==
+          std::set<fs::path>{"First.xcframework","Second.xcframework","Third.xcframework"},
+          "Expected all three paired bundles");
+    const auto reject = [&](std::string_view expected) {
+        try { (void)matching_staged_xcframework_names(device, simulator); }
+        catch (const std::runtime_error &error) {
+            check(std::string_view(error.what()).find(expected) != std::string_view::npos, error.what());
+            return;
+        }
+        throw std::runtime_error("Mismatching staged bundle names accepted");
+    };
+    fs::remove(simulator / dir / "Third.xcframework");
+    reject("names differ");
+    fs::create_directory(simulator / dir / "Third.xcframework");
+    create_file(simulator / dir / "extra.txt", "extra");
+    reject("only XCFramework directories");
+    fs::remove(simulator / dir / "extra.txt");
+    fs::create_symlink(device / dir / "First.xcframework", simulator / dir / "Alias.xcframework");
+    reject("only XCFramework directories");
+    fs::remove(simulator / dir / "Alias.xcframework");
+    fs::remove_all(simulator / dir);
+    fs::create_directory(simulator / dir);
+    reject("No staged XCFramework");
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -257,6 +290,7 @@ int main(int argc, char **argv) {
         else if (name == "macos_toolchain_flags") macos_toolchain_flags();
         else if (name == "ios_compile_flags") ios_compile_flags();
         else if (name == "ios_package_snapshots") ios_package_snapshots();
+        else if (name == "ios_bundle_sets") ios_bundle_sets();
         else return 2;
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';

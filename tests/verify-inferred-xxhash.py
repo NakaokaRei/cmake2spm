@@ -42,7 +42,7 @@ def checkout(archive, work):
     return output
 
 
-def verify(work, source, binary, sdk=None):
+def verify(work, source, binary, sdk=None, *, unknown=False, configured=False):
     ios = sdk in ("iphoneos", "iphonesimulator")
     project = work / "project"
     headers = project / "archive-headers"
@@ -67,6 +67,30 @@ add_library(Wrapper STATIC wrapper.c)
 target_include_directories(Wrapper PUBLIC include)
 target_link_libraries(Wrapper PRIVATE XXHash::Binary)
 """)
+    if unknown:
+        # Model a Find module's root-scope UNKNOWN IMPORTED target; the
+        # underlying archive is still built from the pinned upstream source.
+        cmake = project / "CMakeLists.txt"
+        cmake.write_text(cmake.read_text().replace(
+            "add_library(XXHash::Binary STATIC IMPORTED)",
+            'find_library(XXHASH_ARCHIVE NAMES xxhash PATHS "${CMAKE_CURRENT_SOURCE_DIR}" NO_DEFAULT_PATH REQUIRED)\n'
+            "add_library(XXHash::Binary UNKNOWN IMPORTED)"
+        ).replace(
+            'IMPORTED_LOCATION "${CMAKE_CURRENT_SOURCE_DIR}/libxxhash.a"',
+            'IMPORTED_LOCATION "${XXHASH_ARCHIVE}"'
+        ).replace(
+            'target_sources(XXHash::Binary INTERFACE FILE_SET HEADERS\n'
+            '    BASE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/archive-headers"\n'
+            '    FILES "${CMAKE_CURRENT_SOURCE_DIR}/archive-headers/xxhash.h")',
+            'target_include_directories(XXHash::Binary INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/archive-headers")'
+        ))
+        if configured:
+            cmake.write_text(cmake.read_text().replace(
+                'IMPORTED_LOCATION "${XXHASH_ARCHIVE}" SYSTEM FALSE',
+                'IMPORTED_CONFIGURATIONS "DEBUG;RELEASE"\n'
+                '    IMPORTED_LOCATION_DEBUG "${XXHASH_ARCHIVE}"\n'
+                '    IMPORTED_LOCATION_RELEASE "${XXHASH_ARCHIVE}" SYSTEM FALSE'
+            ))
     obj = work / "xxhash.o"
     archive = project / "libxxhash.a"
     generated = work / "generated"
@@ -99,7 +123,7 @@ target_link_libraries(Wrapper PRIVATE XXHash::Binary)
     emitted, = artifact.rglob("*.a")
     assert emitted.read_bytes() == archive.read_bytes()
     assert (generated / "LICENSE.xxHash").read_bytes() == (source / "LICENSE").read_bytes()
-    if sdk == "macosx":
+    if sdk == "macosx" and not unknown:
         verify_forwarded_xcframework(work / "forwarded", source, binary, artifact)
 
     shutil.rmtree(generated / "archive-headers")
@@ -108,7 +132,12 @@ target_link_libraries(Wrapper PRIVATE XXHash::Binary)
 
     exercise_consumer(work, sdk, options)
     result = "linked" if ios else "built and ran"
-    print(f'PASS: xxHash v0.8.3 {result} for {sdk or "native GNU/Linux"} in Debug and Release', flush=True)
+    if configured:
+        print(f'PASS: xxHash v0.8.3 configured UNKNOWN find_library import {result} for {sdk or "native GNU/Linux"} in Debug and Release', flush=True)
+    elif unknown:
+        print(f'PASS: xxHash v0.8.3 UNKNOWN find_library import {result} for {sdk or "native GNU/Linux"} in Debug and Release', flush=True)
+    else:
+        print(f'PASS: xxHash v0.8.3 {result} for {sdk or "native GNU/Linux"} in Debug and Release', flush=True)
 
 
 def exercise_consumer(work, sdk, options, *, public_binary=False, multiple=False,
@@ -821,6 +850,8 @@ def main():
         if platform.system() == "Darwin" and platform.machine() == "arm64":
             for sdk in ("macosx", "iphoneos", "iphonesimulator"):
                 verify(work / sdk, source, args.bin.resolve(strict=True), sdk)
+            verify(work / "macos-unknown", source, args.bin.resolve(strict=True), "macosx", unknown=True)
+            verify(work / "macos-configured", source, args.bin.resolve(strict=True), "macosx", unknown=True, configured=True)
             verify_mapped_ios(work, source, args.bin.resolve(strict=True))
             verify_mapped_ios(work, source, args.bin.resolve(strict=True), nested=True)
             verify_mapped_ios(work, source, args.bin.resolve(strict=True), nested=True, public_binary=True)
@@ -851,6 +882,8 @@ def main():
                               auto_existing=True, auto_prebuilt=True, auto_resources=True)
         elif platform.system() == "Linux":
             verify(work / "linux", source, args.bin.resolve(strict=True))
+            verify(work / "linux-unknown", source, args.bin.resolve(strict=True), unknown=True)
+            verify(work / "linux-configured", source, args.bin.resolve(strict=True), unknown=True, configured=True)
         else:
             raise SystemExit("Requires Apple Silicon or a supported native Linux host")
 

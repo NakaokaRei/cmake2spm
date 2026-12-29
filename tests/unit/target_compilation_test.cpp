@@ -38,7 +38,7 @@ struct Fixture {
     std::map<fs::path, std::set<std::string>> fetched_ids;
     fs::path fetch_generated_include, executable_header_root, system_sqlite_include;
     std::optional<std::size_t> executable_header_link_site;
-    std::optional<InferredArchive> inferred_archive;
+    InferredArchives inferred_archives;
     std::set<std::string> c_dialects, converted_sources, edited_definitions, object_ids;
     bool fetch_generated_used_by_owner=false, executable_header_used=false, is_fetched=false;
     std::map<std::string, std::map<fs::path, bool>> public_binary_headers;
@@ -76,7 +76,7 @@ struct Fixture {
             options, root, root, build, reply, id, ios, toolchain, fetched, entries, binaries,
             staged_sources, exports, approved_headers, public_interface_nodes, fetched_ids,
             fetch_generated_include, executable_header_root, executable_header_owner, executable_header_link_site,
-            inferred_archive, false, !fetched.empty(), false, false, [](const fs::path &, const char *) {}
+            inferred_archives, false, !fetched.empty(), false, false, [](const fs::path &, const char *) {}
         };
         CompilationState state{
             cxx_standard,c_dialects,converted_sources,edited_definitions,used_generated_sources,

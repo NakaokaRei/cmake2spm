@@ -61,23 +61,20 @@ void convert_dual_ios(Options options) {
     const auto device = configure("iphoneos", "device");
     const auto simulator = configure("iphonesimulator", "simulator");
     require_matching_staged_packages(device, simulator);
-    const auto only_bundle = [](const fs::path &package) {
-        fs::path bundle;
-        for (const auto &entry : fs::directory_iterator(package / "SwiftPMBinaryArtifacts")) {
-            if (!bundle.empty() || entry.path().extension() != ".xcframework" ||
-                entry.symlink_status().type() != fs::file_type::directory)
-                fail("Expected exactly one XCFramework within each staged iOS package.");
-            bundle = entry.path();
-        }
-        if (bundle.empty()) fail("No staged XCFramework for iOS packaging.");
-        return bundle;
-    };
-    const auto native = only_bundle(device), simulated = only_bundle(simulator);
-    const auto combined = scratch.path / native.filename();
-    combine_single_slice_ios_xcframeworks(combined, native, simulated);
-    // These paths belong to this invocation's scratch tree only.
-    fs::remove_all(native);
-    fs::rename(combined, native);
+    const auto names = matching_staged_xcframework_names(device, simulator);
+    const auto combined = scratch.path / "combined";
+    fs::create_directory(combined);
+    // Validate and create all paired bundles before replacing any slice in
+    // the unpublished scratch package. A failure cannot expose a partial
+    // result at the requested output path.
+    for (const auto &name : names)
+        combine_single_slice_ios_xcframeworks(combined / name,
+            device / "SwiftPMBinaryArtifacts" / name, simulator / "SwiftPMBinaryArtifacts" / name);
+    for (const auto &name : names) {
+        const auto native = device / "SwiftPMBinaryArtifacts" / name;
+        fs::remove_all(native);
+        fs::rename(combined / name, native);
+    }
     if (renamex_np(device.c_str(), output.c_str(), RENAME_EXCL))
         os_error("publish staged iOS package without replacing an existing destination");
 #else

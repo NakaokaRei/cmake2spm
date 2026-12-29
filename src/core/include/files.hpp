@@ -41,5 +41,6 @@ std::map<fs::path, fs::path> select_exports(const fs::path &root, const Strings 
 
 bool archives_match(const fs::path &left, const fs::path &right);
 void require_matching_staged_packages(const fs::path &left, const fs::path &right);
+std::set<fs::path> matching_staged_xcframework_names(const fs::path &left, const fs::path &right);
 
 } // namespace cmake2spm

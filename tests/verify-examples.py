@@ -49,6 +49,11 @@ CASES = {
     "normal-pinned-git-subdir": ("24-normal-git-source-subdir/SDK", None, None),
     "native-zlib": ("25-native-zlib/SDK", None, None),
     "libspng-native-zlib": ("26-libspng", None, None),
+    "multiple-inferred-linux-archives": ("27-multiple-inferred-archives/SDK", "ArchiveSDK", None),
+    "multiple-inferred-linux-generated-maps": ("27-multiple-inferred-archives/SDK", "ArchiveSDK", None),
+    "find-library-native-archive": ("28-find-library-native-archive/SDK", "FindArchiveSDK", None),
+    "find-library-unknown-archive": ("28-find-library-native-archive/SDK", "FindArchiveSDK", None),
+    "find-library-configured-archive": ("28-find-library-native-archive/SDK", "FindArchiveSDK", None),
 }
 
 PUBLIC_CPP_FETCH_CASES = {"public-fetchcontent-cpp17", "public-fetchcontent-cpp20", "mixed-public-fetchcontent-cpp20"}
@@ -56,6 +61,10 @@ PUBLIC_FETCH_CASES = {"public-source-fetchcontent", "public-fetchcontent-diamond
 PRIVATE_SOURCE_CASES = {"private-source-sdk-auto", "private-source-sdk-single"}
 MIXED_CASES = {"mixed-sdk", "mixed-sdk-private-cpp"}
 LINUX_MATH_CASES = {"multi-product-cpp-math17"}
+MULTI_ARCHIVE_CASES = {"multiple-inferred-linux-archives", "multiple-inferred-linux-generated-maps"}
+UNKNOWN_ARCHIVE_CASES = {"find-library-unknown-archive", "find-library-configured-archive"}
+FIND_ARCHIVE_CASES = {"find-library-native-archive"} | UNKNOWN_ARCHIVE_CASES
+LINUX_ONLY_CASES = LINUX_MATH_CASES | MULTI_ARCHIVE_CASES | FIND_ARCHIVE_CASES
 NESTED_CPP_CASES = {"multi-product-cpp-nested20"}
 CPP_PRODUCT_CASES = {"multi-product-cpp17", "multi-product-cpp20"} | LINUX_MATH_CASES | NESTED_CPP_CASES
 MULTI_PRODUCT_CASES = {"multi-product-selected", "multi-product-automatic"} | CPP_PRODUCT_CASES
@@ -104,6 +113,25 @@ def verify(case, work, converter, manifest_only):
             args.append("-DEXAMPLE_CPP_NATIVE_MATH=ON")
         if case in NESTED_CPP_CASES:
             args.append("-DEXAMPLE_CPP_NESTED_PRIVATE=ON")
+    elif case in FIND_ARCHIVE_CASES:
+        run("python3", EXAMPLES / "28-find-library-native-archive/prepare.py", source)
+        triple = f"{platform.machine()}-unknown-linux-gnu"
+        args = [converter, source, target, "--headers", "include",
+                "--auto-artifactbundle", triple, "--artifact-version", "1.0.0"]
+        if case in UNKNOWN_ARCHIVE_CASES:
+            args += ["-DEXAMPLE_UNKNOWN_IMPORT=ON"]
+        if case == "find-library-configured-archive":
+            args += ["-DEXAMPLE_CONFIGURED_IMPORT=ON", "-DCMAKE_BUILD_TYPE=Release",
+                     "-DCMAKE_C_FLAGS_RELEASE=", "-DCMAKE_C_FLAGS_DEBUG="]
+        args += ["--stage-dir", staged]
+    elif case in MULTI_ARCHIVE_CASES:
+        run("python3", EXAMPLES / "27-multiple-inferred-archives/prepare.py", source)
+        if case.endswith("generated-maps"):
+            for name in ("First", "Second"):
+                (source / f"Vendor/{name}/headers/module.modulemap").unlink()
+        triple = f"{platform.machine()}-unknown-linux-gnu"
+        args = [converter, source, target, "--headers", "include",
+                "--auto-artifactbundle", triple, "--artifact-version", "1.2.3", "--stage-dir", staged]
     elif case in {"native-zlib", "libspng-native-zlib"}:
         args = [converter, source, "--stage-dir", staged]
         if case == "libspng-native-zlib":
@@ -196,6 +224,181 @@ def verify(case, work, converter, manifest_only):
             raise RuntimeError("PRIVATE source SDK preview differs from staged manifest")
         print(f"PASS: {case} default scoped layout matches preview", flush=True)
     manifest = dump_manifest(staged)
+    if case in FIND_ARCHIVE_CASES:
+        contents = (staged / "Package.swift").read_text()
+        if '.binaryTarget(name: "number", path: "SwiftPMBinaryArtifacts/number.artifactbundle")' not in contents:
+            raise RuntimeError("CMake-resolved imported archive not packaged")
+        bundle = staged / "SwiftPMBinaryArtifacts/number.artifactbundle"
+        if (bundle / "library.a").read_bytes() != (source / "Vendor/lib/libnumber.a").read_bytes():
+            raise RuntimeError("CMake-selected archive differs from the packaged artifact")
+        expected_map = 'module number {\n  header "number/types.h"\n  header "number.h"\n  export *\n}\n'
+        if (bundle / "include/module.modulemap").read_text() != expected_map:
+            raise RuntimeError("Expected generated map for the entire proven C include directory")
+        if {p.relative_to(bundle / "include").as_posix() for p in (bundle / "include").rglob("*") if p.is_file()} != {
+                "number.h", "number/types.h", "module.modulemap"}:
+            raise RuntimeError("Unexpected inferred C include directory contents")
+        if (source / "Vendor/include/module.modulemap").exists():
+            raise RuntimeError("Original CMake input was modified")
+        if run(*args[:-2], "--print-manifest", stdout=subprocess.PIPE).stdout != contents:
+            raise RuntimeError("find_library staged output differs from preview")
+        for name, expected in (
+            ("extra", "must contain only C .h headers"),
+            ("raw", "found no directly linked imported static archive"),
+            ("system", "one ordinary include directory"),
+        ):
+            negative = work / f"find-negative-{name}"
+            shutil.copytree(source, negative)
+            cmake_file = negative / "CMakeLists.txt"
+            if name == "extra":
+                (negative / "Vendor/include/unrelated.cpp").write_text("int unused(void);\n")
+            elif name == "raw":
+                cmake_file.write_text(cmake_file.read_text().replace("PRIVATE Vendor::number",
+                    'PRIVATE "${NUMBER_ARCHIVE}"'))
+            else:
+                cmake_file.write_text(cmake_file.read_text().replace("SYSTEM FALSE", "SYSTEM TRUE"))
+            destination = work / f"find-rejected-{name}"
+            rejected = subprocess.run([converter, negative, *args[2:-2], "--stage-dir", destination],
+                                      text=True, capture_output=True, timeout=180)
+            if rejected.returncode == 0 or destination.exists() or expected not in rejected.stderr:
+                raise RuntimeError(f"Unproven include directory or raw archive accepted: {rejected.stderr}")
+        if case in UNKNOWN_ARCHIVE_CASES:
+            # Conversion must evaluate the ordinary project, not introduce a
+            # CMAKE_PROJECT_TOP_LEVEL_INCLUDES hook that changes its branch.
+            ordinary = work / "unknown-ordinary-configure"
+            shutil.copytree(source, ordinary)
+            with (ordinary / "CMakeLists.txt").open("a") as file:
+                file.write("\nif(CMAKE_PROJECT_TOP_LEVEL_INCLUDES)\n"
+                           ' message(FATAL_ERROR "unexpected inspection hook")\nendif()\n')
+            if run(converter, ordinary, *args[2:-2], "--print-manifest", stdout=subprocess.PIPE).stdout != contents:
+                raise RuntimeError("UNKNOWN import conversion changed ordinary CMake configuration")
+            for name, extra in (
+                ("usage", 'target_compile_options(Vendor::number INTERFACE -fno-common)'),
+                ("distinct", 'set_property(TARGET Vendor::number PROPERTY IMPORTED_LOCATION_DEBUG "${CMAKE_CURRENT_SOURCE_DIR}/Vendor/lib/libdifferent.a")'),
+                ("mapped", 'set_property(TARGET Vendor::number PROPERTY IMPORTED_LOCATION_DEBUG "${NUMBER_ARCHIVE}")\n'
+                           'set_property(TARGET Vendor::number PROPERTY MAP_IMPORTED_CONFIG_RELEASE DEBUG)'),
+                ("perconfigusage", 'set_property(TARGET Vendor::number PROPERTY IMPORTED_LINK_INTERFACE_LIBRARIES_DEBUG m)'),
+                ("shared", 'set_property(TARGET Vendor::number PROPERTY IMPORTED_LOCATION "${CMAKE_CURRENT_SOURCE_DIR}/Vendor/lib/libnumber.so")'),
+            ):
+                negative = work / f"unknown-negative-{name}"
+                shutil.copytree(source, negative)
+                cmake_file = negative / "CMakeLists.txt"
+                cmake_file.write_text(cmake_file.read_text() + "\n" + extra + "\n")
+                if name in {"shared", "distinct"}:
+                    shutil.copyfile(negative / "Vendor/lib/libnumber.a",
+                                    negative / "Vendor/lib" / ("libnumber.so" if name == "shared" else "libdifferent.a"))
+                destination = work / f"unknown-rejected-{name}"
+                rejected = subprocess.run([converter, negative, *args[2:-2], "-DCMAKE_BUILD_TYPE=Release", "--stage-dir", destination],
+                                          text=True, capture_output=True, timeout=180)
+                if rejected.returncode == 0 or destination.exists() or "UNKNOWN IMPORTED archive requires an evaluated local archive" not in rejected.stderr:
+                    raise RuntimeError(f"Unproven UNKNOWN import accepted: {rejected.stderr}")
+        if case == "find-library-configured-archive":
+            alternate = [arg for arg in args[:-2] if arg != "-DCMAKE_BUILD_TYPE=Release"]
+            if run(*alternate, "-DCMAKE_BUILD_TYPE=Debug", "--print-manifest", stdout=subprocess.PIPE).stdout != contents:
+                raise RuntimeError("Configured UNKNOWN import differs between Debug and Release")
+            mapped = work / "unknown-implicit-mapping"
+            rejected = subprocess.run([*args[:-2], "-DCMAKE_MAP_IMPORTED_CONFIG_RELEASE=Debug",
+                                       "--stage-dir", mapped], capture_output=True, text=True, timeout=180)
+            if rejected.returncode == 0 or mapped.exists() or "UNKNOWN IMPORTED archive requires an evaluated local archive" not in rejected.stderr:
+                raise RuntimeError(f"Unproven implicit configuration mapping accepted: {rejected.stderr}")
+            print("PASS: find_library configured UNKNOWN import resolves an identical archive in Debug and Release")
+        elif case == "find-library-unknown-archive":
+            print("PASS: find_library UNKNOWN import inferred from evaluated archive and complete native C include directory")
+        else:
+            print("PASS: find_library imported archive inferred from complete native C include directory")
+    if case in MULTI_ARCHIVE_CASES:
+        contents = (staged / "Package.swift").read_text()
+        if 'dependencies: ["Second", "First"]' not in contents or "unsafeFlags" in contents:
+            raise RuntimeError("Multiple archive dependencies must retain CMake link order")
+        for name in ("First", "Second"):
+            bundle = staged / f"SwiftPMBinaryArtifacts/{name}.artifactbundle"
+            if f'.binaryTarget(name: "{name}", path: "SwiftPMBinaryArtifacts/{name}.artifactbundle")' not in contents:
+                raise RuntimeError("Missing inferred binary target")
+            if (bundle / "library.a").read_bytes() != (source / f"Vendor/{name}/lib{name}.a").read_bytes():
+                raise RuntimeError("Packaged archive differs from CMake's input")
+            if sorted(p.name for p in (bundle / "include").iterdir()) != [name + ".h", "module.modulemap"]:
+                raise RuntimeError("The exact declared public headers must be staged")
+            info = json.loads((bundle / "info.json").read_text())["artifacts"][name]
+            if info["version"] != "1.2.3" or info["variants"][0]["supportedTriples"] != [triple]:
+                raise RuntimeError("Wrong native bundle metadata")
+        if run(*args[:-2], "--print-manifest", stdout=subprocess.PIPE).stdout != contents:
+            raise RuntimeError("Multiple inferred archive preview differs")
+        if case.endswith("generated-maps"):
+            for name in ("First", "Second"):
+                if (source / f"Vendor/{name}/headers/module.modulemap").exists():
+                    raise RuntimeError("Generated module maps must not mutate the input")
+                expected = f'module {name} {{\n  header "{name}.h"\n  export *\n}}\n'
+                actual = staged / f"SwiftPMBinaryArtifacts/{name}.artifactbundle/include/module.modulemap"
+                if actual.read_text() != expected:
+                    raise RuntimeError("Expected a module map naming precisely the declared C header")
+            ambiguous = work / "ambiguous-map-source"
+            shutil.copytree(source, ambiguous)
+            vendor = ambiguous / "Vendor/Second"
+            (vendor / "libSecond.a").rename(vendor / "libOther.a")
+            cmake_file = ambiguous / "CMakeLists.txt"
+            cmake_file.write_text(cmake_file.read_text().replace("add_library(ArchiveSDK STATIC",
+                'set_target_properties(Dependency::Second PROPERTIES IMPORTED_LOCATION "${CMAKE_CURRENT_SOURCE_DIR}/Vendor/Second/libOther.a")\n'
+                'add_library(ArchiveSDK STATIC'))
+            rejected_output = work / "ambiguous-map-output"
+            rejected = subprocess.run([converter, ambiguous, *args[2:-2], "--stage-dir", rejected_output],
+                                      capture_output=True, text=True, timeout=180)
+            if (rejected.returncode == 0 or rejected_output.exists() or
+                    "matching imported target and archive names" not in rejected.stderr):
+                raise RuntimeError("Ambiguous automatic module name accepted")
+            print("PASS: generated module maps match exact CMake public file sets without rewriting inputs")
+        else:
+            for name, expected in (
+                ("module", "duplicate or colliding inferred binary module"),
+                ("archive", "duplicate inferred archive path"),
+                ("header", "colliding inferred archive public header names"),
+                ("public", "public header dependency needs explicit mapping"),
+            ):
+                negative = work / f"archive-negative-{name}"
+                shutil.copytree(source, negative)
+                project = negative / "CMakeLists.txt"
+                cmake = project.read_text()
+                if name == "module":
+                    (negative / "Vendor/Second/headers/module.modulemap").write_text(
+                        'module first { header "Second.h" export * }\n')
+                elif name == "archive":
+                    project.write_text(cmake.replace('add_library(ArchiveSDK STATIC',
+                        'set_target_properties(Dependency::Second PROPERTIES IMPORTED_LOCATION "${CMAKE_CURRENT_SOURCE_DIR}/Vendor/First/libFirst.a")\n'
+                        'add_library(ArchiveSDK STATIC'))
+                elif name == "header":
+                    (negative / "Vendor/Second/headers/first.h").write_text("#error shadowed public header\n")
+                else:
+                    project.write_text(cmake.replace("PRIVATE Dependency::Second", "PUBLIC Dependency::Second"))
+                dest = work / f"archive-rejected-{name}"
+                rejected = subprocess.run([converter, negative, *args[2:-2], "--stage-dir", dest],
+                                          capture_output=True, text=True, timeout=180)
+                if rejected.returncode == 0 or expected not in rejected.stderr or dest.exists():
+                    raise RuntimeError(f"Unproven inferred archive accepted: {rejected.stderr}")
+            # The implementation uses the actual selected graph, not a two-archive
+            # limit. Exercise a third genuine archive with another link position.
+            three = work / "three-imported"
+            shutil.copytree(source, three)
+            vendor = three / "Vendor/Third"
+            (vendor / "headers").mkdir(parents=True)
+            (vendor / "headers/Third.h").write_text("int third_value(void);\n")
+            (vendor / "headers/module.modulemap").write_text('module Third { header "Third.h" export * }\n')
+            value = vendor / "value.c"
+            value.write_text("int third_value(void) { return 0; }\n")
+            obj = work / "third.o"
+            run("cc", "-fPIC", "-c", value, "-o", obj)
+            run("ar", "rcs", vendor / "libThird.a", obj)
+            cmake_file = three / "CMakeLists.txt"
+            cmake_file.write_text(cmake_file.read_text().replace("First Second)", "First Second Third)")
+                                  .replace("Dependency::Second Dependency::First)", "Dependency::Second Dependency::Third Dependency::First)"))
+            wrapper = three / "wrapper.c"
+            wrapper.write_text(wrapper.read_text().replace("#include <Second.h>", "#include <Second.h>\n#include <Third.h>")
+                               .replace("first_value() + second_value()", "first_value() + second_value() + third_value()"))
+            three_stage = work / "three-staged"
+            run(converter, three, *args[2:-2], "--stage-dir", three_stage)
+            generated = (three_stage / "Package.swift").read_text()
+            if 'dependencies: ["Second", "Third", "First"]' not in generated or generated.count(".binaryTarget(") != 3:
+                raise RuntimeError("Expected all three CMake imports in link order")
+            if (three_stage / "SwiftPMBinaryArtifacts/Third.artifactbundle/library.a").read_bytes() != (vendor / "libThird.a").read_bytes():
+                raise RuntimeError("Third packaged archive differs from CMake's input")
+            print("PASS: multiple direct imported Linux archives retain identity, headers, order and reject collisions")
     if case == "libspng-native-zlib":
         contents = (staged / "Package.swift").read_text()
         if ('.linkedLibrary("z"), .linkedLibrary("m")' not in contents or
@@ -1096,6 +1299,24 @@ def verify(case, work, converter, manifest_only):
             raise RuntimeError("PRIVATE SDK consumer unexpectedly exposes Transform API")
         print(f"PASS: {case} generated, built and ran independent consumers in Debug and Release without CMake")
         return
+    if case in FIND_ARCHIVE_CASES:
+        shutil.rmtree(staged / "Vendor")
+        consumer = work / "Consumer"
+        shutil.copytree(EXAMPLES / "28-find-library-native-archive/Consumer", consumer)
+        for config in ("debug", "release"):
+            for executable in ("SwiftConsumer", "CConsumer"):
+                run("swift", "run", "--package-path", consumer, "-c", config, executable, env=env)
+        print("PASS: native find_library artifact builds C and Swift consumers without CMake or raw archive")
+        return
+    if case in MULTI_ARCHIVE_CASES:
+        shutil.rmtree(staged / "Vendor")
+        consumer = work / "Consumer"
+        shutil.copytree(EXAMPLES / "27-multiple-inferred-archives/Consumer", consumer)
+        for config in ("debug", "release"):
+            for executable in ("SwiftConsumer", "CConsumer"):
+                run("swift", "run", "--package-path", consumer, "-c", config, executable, env=env)
+        print("PASS: independent Swift and C consumers link both inferred artifacts without CMake or raw archives")
+        return
     if case == "libspng-native-zlib":
         consumer = work / "Consumer"
         shutil.copytree(EXAMPLES / "26-libspng/Consumer", consumer)
@@ -1200,6 +1421,13 @@ let package = Package(name: "ExampleConsumer",
 def snapshot_files(case, work):
     staged = work / ("CAdder" if case == "c-adder" else "staged")
     files = {"Package.swift": staged / "Package.swift"}
+    if case in FIND_ARCHIVE_CASES:
+        relative = "SwiftPMBinaryArtifacts/number.artifactbundle/include/module.modulemap"
+        files[relative] = staged / relative
+    if case == "multiple-inferred-linux-generated-maps":
+        for name in ("First", "Second"):
+            relative = f"SwiftPMBinaryArtifacts/{name}.artifactbundle/include/module.modulemap"
+            files[relative] = staged / relative
     if case == "runtime-data":
         files["Resources.swift"] = staged / "SwiftPMResources" / "Resources.swift"
     if case in {"fetched-system-includes", "fetched-multitarget-gmock"}:
@@ -1308,8 +1536,8 @@ def main():
         parser.error("snapshot verification and updates require consumer builds")
     if options.case and MIXED_CASES.intersection(options.case) and platform.system() != "Darwin" and not options.manifest_only:
         parser.error("mixed-sdk execution requires macOS; use --manifest-only to inspect it on Linux")
-    if options.case and LINUX_MATH_CASES.intersection(options.case) and platform.system() != "Linux":
-        parser.error("the native math example requires Linux")
+    if options.case and LINUX_ONLY_CASES.intersection(options.case) and platform.system() != "Linux":
+        parser.error("the selected example requires Linux")
     converter = options.converter.resolve()
 
     def selected(root):
@@ -1318,7 +1546,7 @@ def main():
             if case in MIXED_CASES and not options.manifest_only and platform.system() != "Darwin":
                 print(f"SKIP: {case} runtime requires macOS")
                 continue
-            if case in LINUX_MATH_CASES and platform.system() != "Linux":
+            if case in LINUX_ONLY_CASES and platform.system() != "Linux":
                 print(f"SKIP: {case} requires Linux")
                 continue
             work = root / case

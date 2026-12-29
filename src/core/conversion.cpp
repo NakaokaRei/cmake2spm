@@ -268,7 +268,9 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
         o.extra_libraries.empty() && o.omit.empty() && !o.omit_standard_flags;
     // Use the same canonical build root that the File API validation uses.
     // macOS TMPDIR (and user-selected temp directories) can be symlink aliases.
-    configure(cmake_root, build_root, defines, o.print_manifest);
+    const auto archive_trace = (o.auto_xcframework || !o.artifact_triple.empty())
+        ? build_root / "cmake2spm-unknown-archives.jsonl" : fs::path{};
+    configure(cmake_root, build_root, defines, o.print_manifest, archive_trace);
     std::unique_ptr<TempDirectory> replay_build;
     if (!has_fetch && can_infer_normal_fetchcontent(o, original_source) &&
         fs::is_directory(build_root / "_deps")) {
@@ -493,8 +495,7 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
             if (key.rfind("file:", 0) == 0 || !binary.url.empty() || !binary.archive_headers.empty())
                 fail("iOS binaryTarget mappings require a named CMake import and an existing local XCFramework.");
     }
-    std::optional<InferredArchive> inferred_archive;
-    std::string inferred_id, inferred_key;
+    InferredArchives inferred_archives;
     if ((o.auto_xcframework && !reused_ios_bundle && !uses_dynamic_macos_bundle) || auto_artifact) {
         const std::string opt = auto_artifact ? "--auto-artifactbundle" : "--auto-xcframework";
         if (cmake_root != root) fail(opt + " requires a top-level CMake project.");
@@ -502,31 +503,36 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
         else if (binary_arch != "arm64") fail(opt + " requires a standard arm64 Apple destination.");
         const auto owner = read_reply(reply_file(reply, entries.at(selected_id)));
         const auto selected_links = owner.value("linkLibraries", Json::array());
+        std::vector<Json> imports;
         for (const auto &edge : selected_links) {
             const auto found = abstract_entries.find(edge.value("id", ""));
             if (found == abstract_entries.end()) continue;
-            const auto candidate = read_reply(reply_file(reply, found->second));
-            if (!candidate.value("imported", false) || candidate.value("type", "") != "STATIC_LIBRARY")
-                continue;
-            if (inferred_archive) fail(opt + " currently requires one directly linked imported static archive.");
-            inferred_archive = infer_private_archive(root, owner, candidate);
-            inferred_id = found->first;
+            auto candidate = read_reply(reply_file(reply, found->second));
+            if (!candidate.value("imported", false)) continue;
+            if (candidate.value("type", "") == "UNKNOWN_LIBRARY")
+                candidate = resolve_unknown_archive(candidate, build_root, configuration.at("name").get<std::string>());
+            if (candidate.value("type", "") != "STATIC_LIBRARY") continue;
+            imports.push_back(std::move(candidate));
         }
-        if (!inferred_archive)
+        if (imports.empty())
             fail(opt + " found no directly linked imported static archive with declared public headers.");
-        reject_exclusion(inferred_archive->archive, "inferred static archive");
-        reject_exclusion(inferred_archive->headers_root, "inferred archive header directory");
+        inferred_archives = infer_private_archives(root, owner, imports, o.module_name);
         if (exists_any(root / "SwiftPMBinaryArtifacts"))
             fail(opt + " will not overwrite SwiftPMBinaryArtifacts.");
-        const auto destination = fs::path("SwiftPMBinaryArtifacts") /
-            (inferred_archive->module + (auto_artifact ? ".artifactbundle" : ".xcframework"));
-        inferred_key = "file:" + inferred_archive->archive.lexically_relative(root).generic_string();
-        BinaryMapping binary;
-        binary.name = inferred_archive->module;
-        binary.path = destination;
-        binary.linux_artifact = auto_artifact;
-        binary.archive_headers = inferred_archive->headers_root.lexically_relative(root);
-        binaries.emplace(inferred_key, std::move(binary));
+        for (const auto &[id, archive] : inferred_archives) {
+            reject_exclusion(archive.archive, "inferred static archive");
+            reject_exclusion(archive.headers_root, "inferred archive header directory");
+            const auto destination = fs::path("SwiftPMBinaryArtifacts") /
+                (archive.module + (auto_artifact ? ".artifactbundle" : ".xcframework"));
+            const auto inferred_key = "file:" + archive.archive.lexically_relative(root).generic_string();
+            BinaryMapping binary;
+            binary.name = archive.module;
+            binary.path = destination;
+            binary.linux_artifact = auto_artifact;
+            binary.archive_headers = archive.headers_root.lexically_relative(root);
+            if (!binaries.emplace(inferred_key, std::move(binary)).second)
+                fail(opt + " found ambiguous inferred archive inputs.");
+        }
     }
     const auto has_interface_proof = [&](const std::string &name) {
         const auto config = configuration.at("name").get<std::string>();
@@ -602,7 +608,7 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
         o, root, cmake_root, build_root, reply, selected_id, ios, toolchain, fetched, entries, binaries,
         staged_sources, exports, approved_headers, public_interface_nodes, fetched_ids,
         fetch_generated_include, executable_header_root, executable_header_owner, executable_header_link_site,
-        inferred_archive, export_headers, has_fetch, fetch_header_executable, reused_ios_bundle, reject_exclusion
+        inferred_archives, export_headers, has_fetch, fetch_header_executable, reused_ios_bundle, reject_exclusion
     };
     CompilationState compilation_state{
         cxx_standard, c_dialects, converted_sources, edited_definitions, used_generated_sources,
@@ -611,7 +617,7 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
     };
     const TargetGraphContext graph_context{
         selection, binary_context, compilation_context, auxiliary, header_root, package_map,
-        configuration, generator, inferred_id, inferred_key, raw_binary_paths, supplied_headers,
+        configuration, generator, raw_binary_paths, supplied_headers,
         has_interface_proof, prove_header_only_interface
     };
     TargetGraphState graph_state{
@@ -982,14 +988,19 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
                                         product_ids, target_excludes, ios ? ios->minimum : std::string{});
     for (const auto &[bundle, inputs] : archives_to_pack) {
         fs::create_directories(bundle.parent_path());
-        if (inferred_archive && inputs.archive == inferred_archive->archive) {
+        const auto inferred = std::find_if(inferred_archives.begin(), inferred_archives.end(),
+            [&](const auto &entry) { return inputs.archive == entry.second.archive; });
+        if (inferred != inferred_archives.end()) {
             // Copy the declared headers only, not the whole source include directory.
             const TempDirectory selected_headers;
-            for (const auto &file : inferred_archive->exported_headers) {
+            for (const auto &file : inferred->second.exported_headers) {
                 fs::create_directories((selected_headers.path / file).parent_path());
                 fs::copy_file(inputs.headers / file, selected_headers.path / file);
             }
-            fs::copy_file(inputs.headers / "module.modulemap", selected_headers.path / "module.modulemap");
+            if (inferred->second.generated_modulemap.empty())
+                fs::copy_file(inputs.headers / "module.modulemap", selected_headers.path / "module.modulemap");
+            else
+                create_file(selected_headers.path / "module.modulemap", inferred->second.generated_modulemap);
             if (auto_artifact)
                 pack_static_artifactbundle(bundle, o.artifact_triple, inputs.archive,
                                            fs::canonical(selected_headers.path), o.artifact_version);

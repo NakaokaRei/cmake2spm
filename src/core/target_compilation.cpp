@@ -148,7 +148,7 @@ void analyze_target_compilation(const CompilationContext &context, CompilationSt
     const auto &executable_header_root = context.executable_header_root;
     const auto &executable_header_owner = context.executable_header_owner;
     const auto &executable_header_link_site = context.executable_header_link_site;
-    const auto &inferred_archive = context.inferred_archive;
+    const auto &inferred_archives = context.inferred_archives;
     const bool export_headers = context.export_headers;
     const bool has_fetch = context.has_fetch;
     const bool fetch_header_executable = context.fetch_header_executable;
@@ -377,7 +377,9 @@ void analyze_target_compilation(const CompilationContext &context, CompilationSt
                     raw_bundle_headers.count(path) || binary_includes.count(path) || inherited_binary_includes.count(path))
                     fail("Forwarded XCFramework headers must come from the proven PRIVATE INTERFACE link.");
                 used_forwarded_raw_headers.insert(path);
-                if (inferred_archive && path == inferred_archive->headers_root) used_archive_headers.insert(path);
+                if (std::any_of(inferred_archives.begin(), inferred_archives.end(), [&](const auto &entry) {
+                        return path == entry.second.headers_root;
+                    })) used_archive_headers.insert(path);
                 continue;
             }
             if (raw_bundle_headers.count(path) && !include.value("isSystem", false) &&

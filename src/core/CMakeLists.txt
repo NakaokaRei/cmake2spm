@@ -10,6 +10,7 @@ add_library(cmake2spm_core STATIC
     fetch_resolution.cpp
     fetched_public_headers.cpp
     header_output.cpp
+    imported_archive_trace.cpp
     inferred_archive.cpp
     files.cpp
     manifest.cpp
