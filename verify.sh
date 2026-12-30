@@ -354,9 +354,9 @@ reject_generated() {
     test ! -e "$work/GeneratedOutput"
 }
 reject_generated 'Generated input is not an explicitly staged header or C source'
-reject_generated 'Missing configure-generated C source' --generated-source later.c
+reject_generated 'Missing configure-generated source or source is a symlink' --generated-source later.c
 reject_generated 'not compiled by the selected target graph' --generated-source ready.c --generated-source unused.c
-reject_generated 'Expected a relative configure-generated .c file' --generated-source ../ready.c
+reject_generated 'Expected a relative configure-generated C or C++ source file' --generated-source ../ready.c
 printf '/* original file */\n' > "$work/GeneratedCopy/ready.c"
 reject_generated 'would overwrite or follow a staged input' --generated-source ready.c
 grep -Fx '/* original file */' "$work/GeneratedCopy/ready.c" >/dev/null
