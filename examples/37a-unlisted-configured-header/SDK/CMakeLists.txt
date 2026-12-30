@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 4.5)
+project(TraceSDK LANGUAGES C)
+set(ANSWER 42 CACHE STRING "Configured answer")
+configure_file(config.h.in "${CMAKE_CURRENT_BINARY_DIR}/generated/config.h" @ONLY)
+add_library(TraceSDK STATIC fixture.c)
+target_include_directories(TraceSDK PUBLIC include PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")

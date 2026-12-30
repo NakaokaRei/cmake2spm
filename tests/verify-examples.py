@@ -53,9 +53,15 @@ CASES = {
     "libpng-configured-header-utility": ("32-libpng", "png_static", None),
     "libpng-build-header-utility": ("32-libpng", "png_static", None),
     "configured-header-build-include": ("33-configured-header-build-include/SDK", "ConfiguredSDK", None),
+    "libyaml-configure-trace": ("37-libyaml", "yaml", None),
+    "unlisted-configured-header": ("37a-unlisted-configured-header/SDK", "TraceSDK", None),
     "libogg-configured-headers": ("34-libogg", "ogg", None),
     "configured-multi-product": ("35-configured-multi-product/SDK", None, None),
     "build-header-utility": ("36-build-header-utility/SDK", "GeneratedSDK", None),
+    "private-configured-graph": ("36-private-configured-graph/SDK", "Root", None),
+    "public-configured-graph": ("38-public-configured-graph/SDK", None, None),
+    "public-configured-graph-cpp20": ("38-public-configured-graph/SDKCpp", None, None),
+    "public-configured-diamond": ("38a-public-configured-diamond/SDK", None, None),
     "multiple-inferred-linux-archives": ("27-multiple-inferred-archives/SDK", "ArchiveSDK", None),
     "multiple-inferred-linux-generated-maps": ("27-multiple-inferred-archives/SDK", "ArchiveSDK", None),
     "find-library-native-archive": ("28-find-library-native-archive/SDK", "FindArchiveSDK", None),
@@ -68,6 +74,7 @@ CASES = {
 
 PUBLIC_CPP_FETCH_CASES = {"public-fetchcontent-cpp17", "public-fetchcontent-cpp20", "mixed-public-fetchcontent-cpp20"}
 PUBLIC_FETCH_CASES = {"public-source-fetchcontent", "public-fetchcontent-diamond"} | PUBLIC_CPP_FETCH_CASES
+PUBLIC_CONFIGURED_CASES = {"public-configured-graph", "public-configured-graph-cpp20"}
 PRIVATE_SOURCE_CASES = {"private-source-sdk-auto", "private-source-sdk-single"}
 MIXED_CASES = {"mixed-sdk", "mixed-sdk-private-cpp"}
 LINUX_MATH_CASES = {"multi-product-cpp-math17"}
@@ -122,6 +129,17 @@ def verify(case, work, converter, manifest_only):
         (work / "libpng-1.6.44").rename(source)
         original = {file.relative_to(source): file.read_bytes()
                     for file in source.rglob("*") if file.is_file()}
+    elif case == "libyaml-configure-trace":
+        archive = work / "yaml.tar.gz"
+        commit = "2c891fc7a770e8ba2fec34fc6b545c672beb37e6"
+        with urllib.request.urlopen(f"https://codeload.github.com/yaml/libyaml/tar.gz/{commit}", timeout=60) as f:
+            archive.write_bytes(f.read(5_000_001))
+        if hashlib.sha256(archive.read_bytes()).hexdigest() != "77987051b6f5bee8ba472f1efbe0053663a58d8d3e7a2f0f4a27d178adbf8844":
+            raise RuntimeError("libyaml archive SHA-256 mismatch")
+        with tarfile.open(archive) as f:
+            f.extractall(work, filter="data")
+        (work / f"libyaml-{commit}").rename(source)
+        original = {file.relative_to(source): file.read_bytes() for file in source.rglob("*") if file.is_file()}
     elif case == "libogg-configured-headers":
         archive = work / "ogg.tar.gz"
         with urllib.request.urlopen("https://codeload.github.com/xiph/ogg/tar.gz/refs/tags/v1.3.6", timeout=60) as f:
@@ -134,7 +152,7 @@ def verify(case, work, converter, manifest_only):
         original = {file.relative_to(source): file.read_bytes() for file in source.rglob("*") if file.is_file()}
     else:
         shutil.copytree(EXAMPLES / example, source)
-        if case == "build-header-utility":
+        if case in {"build-header-utility", "unlisted-configured-header"}:
             original = {p.relative_to(source): p.read_bytes() for p in source.rglob("*") if p.is_file()}
     staged = work / ("CAdder" if case == "c-adder" else "staged")
     if case in MULTI_PRODUCT_CASES or case == "public-source-sdk":
@@ -176,6 +194,16 @@ def verify(case, work, converter, manifest_only):
                 "--auto-artifactbundle", triple, "--artifact-version", "1.2.3", "--stage-dir", staged]
     elif case == "configured-multi-product":
         args = [converter, source, "--stage-dir", staged]
+    elif case in PUBLIC_CONFIGURED_CASES or case == "public-configured-diamond":
+        args = [converter, source, "--stage-dir", staged]
+    elif case == "private-configured-graph":
+        args = [converter, source, target, "--stage-dir", staged]
+    elif case == "unlisted-configured-header":
+        args = [converter, source, "--stage-dir", staged]
+    elif case == "libyaml-configure-trace":
+        args = [converter, source, target, "--auto-configured-headers", "--stage-dir", staged,
+                "-DBUILD_SHARED_LIBS=OFF", "-DBUILD_TESTING=OFF", "-DCMAKE_POLICY_VERSION_MINIMUM=3.5",
+                "-DCMAKE_BUILD_TYPE=SwiftPM"]
     elif case == "libogg-configured-headers":
         args = [converter, source, target, "--auto-configured-headers", "--stage-dir", staged,
                 "-DBUILD_SHARED_LIBS=OFF", "-DBUILD_TESTING=OFF", "-DCMAKE_BUILD_TYPE=SwiftPM"]
@@ -553,6 +581,142 @@ def verify(case, work, converter, manifest_only):
             if (three_stage / "SwiftPMBinaryArtifacts/Third.artifactbundle/library.a").read_bytes() != (vendor / "libThird.a").read_bytes():
                 raise RuntimeError("Third packaged archive differs from CMake's input")
             print("PASS: multiple direct imported Linux archives retain identity, headers, order and reject collisions")
+    if case == "public-configured-diamond":
+        contents = (staged / "Package.swift").read_text()
+        expected = {"Leaf": [], "Middle": ["Leaf"], "Side": ["Leaf"], "Root": ["Middle", "Side"]}
+        def graph(package):
+            return {t["name"]: [d["byName"][0] for d in t["dependencies"]]
+                    for t in dump_manifest(package)["targets"]}
+        if graph(staged) != expected or {p["name"] for p in manifest["products"]} != set(expected):
+            raise RuntimeError("PUBLIC configured diamond lost a direct or shared dependency")
+        for node, definition in (("leaf", "LEAF_VALUE 40"), ("middle", "MIDDLE_BONUS 0"),
+                                 ("side", "SIDE_OFFSET -40"), ("root", "ROOT_OFFSET 2")):
+            header = staged / node / "private/config.h"
+            if header.read_text() != f"#define {definition}\n" or list((staged / node / "SwiftPMHeaders").rglob("config.h")):
+                raise RuntimeError(f"Configured diamond leaked or changed {node}'s generated header")
+        if run(converter, source, "--print-manifest", stdout=subprocess.PIPE).stdout != contents:
+            raise RuntimeError("Diamond preview differs")
+        single = work / "single"
+        run(converter, source, "Root", "--stage-dir", single)
+        if graph(single) != expected or {p["name"] for p in dump_manifest(single)["products"]} != {"Root"}:
+            raise RuntimeError("Single PUBLIC diamond root exposed another product or lost its dependencies")
+        if run(converter, source, "Root", "--print-manifest", stdout=subprocess.PIPE).stdout != (single / "Package.swift").read_text():
+            raise RuntimeError("Diamond root preview differs")
+        print("PASS: configured PUBLIC diamond deduplicates the Leaf target and preserves private headers and root-only products")
+    if case in PUBLIC_CONFIGURED_CASES:
+        contents = (staged / "Package.swift").read_text()
+        if ({p["name"]: p["targets"] for p in manifest["products"]} != {"Leaf": ["Leaf"], "Middle": ["Middle"], "Root": ["Root"]} or
+                'dependencies: ["Leaf"]' not in contents or 'dependencies: ["Middle"]' not in contents or
+                'path: "leaf"' not in contents or 'path: "middle"' not in contents or 'path: "root"' not in contents or
+                contents.count('.headerSearchPath("private")') != 3 or
+                (staged / "middle/private/config.h").read_text() != "#define MIDDLE_BONUS 0\n" or
+                (staged / "leaf/private/config.h").read_text() != "#define LEAF_VALUE 40\n" or
+                (staged / "root/private/config.h").read_text() != "#define ROOT_OFFSET 2\n" or
+                any(path.name == "config.h" for path in staged.glob("*/SwiftPMHeaders/**/*"))):
+            raise RuntimeError("PUBLIC configured graph did not preserve distinct private header inputs")
+        if any((source / f"{node}/private/config.h").exists() for node in ("leaf", "middle", "root")):
+            raise RuntimeError("PUBLIC configured inference modified original source")
+        def configured_snapshot(directory):
+            return {file.relative_to(directory): file.read_bytes() for file in directory.rglob("*") if file.is_file()}
+        named = work / "named"
+        run(converter, source, "Root", "Middle", "Leaf", "--stage-dir", named)
+        if configured_snapshot(staged) != configured_snapshot(named) or run(converter, source, "--print-manifest", stdout=subprocess.PIPE).stdout != contents:
+            raise RuntimeError("PUBLIC configured graph named selection or preview differs")
+        subset = work / "subset"
+        run(converter, source, "Root", "Middle", "--stage-dir", subset)
+        subset_manifest = (subset / "Package.swift").read_text()
+        products = json.loads(run("swift", "package", "--package-path", subset, "dump-package", stdout=subprocess.PIPE).stdout)["products"]
+        if {p["name"]: p["targets"] for p in products} != {"Root": ["Root"], "Middle": ["Middle"]} or \
+                'name: "Leaf"' not in subset_manifest or 'dependencies: ["Leaf"]' not in subset_manifest or \
+                (subset / "leaf/SwiftPMHeaders/Leaf/_cmake2spm_umbrella.h").exists():
+            raise RuntimeError("Selected PUBLIC products lost their transitive source dependency or published an unselected product")
+        if run(converter, source, "Root", "Middle", "--print-manifest", stdout=subprocess.PIPE).stdout != subset_manifest:
+            raise RuntimeError("PUBLIC configured subset preview differs")
+        single = work / "single"
+        run(converter, source, "Root", "--stage-dir", single)
+        single_manifest = (single / "Package.swift").read_text()
+        products = json.loads(run("swift", "package", "--package-path", single, "dump-package", stdout=subprocess.PIPE).stdout)["products"]
+        if ({p["name"]: p["targets"] for p in products} != {"Root": ["Root"]} or
+                'dependencies: ["Leaf"]' not in single_manifest or 'dependencies: ["Middle"]' not in single_manifest or
+                single_manifest.count('.headerSearchPath("private")') != 3 or
+                any((single / f"{node}/SwiftPMHeaders/{name}/_cmake2spm_umbrella.h").exists()
+                    for node, name in (("leaf", "Leaf"), ("middle", "Middle")))):
+            raise RuntimeError("Single PUBLIC root lost source dependencies or published internal products")
+        if run(converter, source, "Root", "--print-manifest", stdout=subprocess.PIPE).stdout != single_manifest:
+            raise RuntimeError("PUBLIC configured single-product preview differs")
+        mutations = {
+            "public-generated": lambda text: text.replace('PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/leaf/private"',
+                                                               'PUBLIC "${CMAKE_CURRENT_BINARY_DIR}/leaf/private"'),
+            "cross-owner": lambda text: text + '\ntarget_include_directories(Root PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/leaf/private")\n',
+            "extra": lambda text: text + '\nconfigure_file(leaf/private/config.h.in "${CMAKE_CURRENT_BINARY_DIR}/leaf/private/extra.h" @ONLY)\n',
+            "out-of-target": lambda text: text.replace('/leaf/private/config.h"', '/outside/config.h"').replace(
+                'PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/leaf/private"', 'PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/outside"'),
+        }
+        for label, mutate in mutations.items():
+            invalid = work / f"invalid-public-configured-{label}"
+            shutil.copytree(source, invalid)
+            cmake_file = invalid / "CMakeLists.txt"
+            cmake_file.write_text(mutate(cmake_file.read_text()))
+            output = work / f"rejected-public-configured-{label}"
+            for selected in ([], ["Root"]):
+                rejected = subprocess.run([converter, invalid, *selected, "--stage-dir", output], capture_output=True, text=True, timeout=180)
+                if rejected.returncode == 0 or output.exists():
+                    raise RuntimeError(f"Unproven PUBLIC configure graph accepted: {rejected.stderr}")
+        print("PASS: PUBLIC configured graph retains target-local private headers; named selection, preview and negative cases")
+    if case == "private-configured-graph":
+        def private_snapshot(directory):
+            return {file.relative_to(directory): file.read_bytes() for file in directory.rglob("*") if file.is_file()}
+        contents = (staged / "Package.swift").read_text()
+        if ({p["name"]: p["targets"] for p in manifest["products"]} != {"Root": ["Root"]} or
+                'dependencies: ["Middle"]' not in contents or 'dependencies: ["Leaf"]' not in contents or
+                (staged / "leaf/private/config.h").read_text() != "#define LEAF_VALUE 40\n" or
+                (staged / "middle/private/config.h").read_text() != "#define MIDDLE_VALUE 1\n" or
+                (staged / "SwiftPMHeaders/Leaf/module.modulemap").read_text() != "module Leaf {}\n" or
+                (staged / "SwiftPMHeaders/Middle/module.modulemap").read_text() != "module Middle {}\n"):
+            raise RuntimeError("Private configured graph must preserve two generated headers and hidden modules")
+        if any((source / f"{node}/private/config.h").exists() for node in ("leaf", "middle")):
+            raise RuntimeError("Private configured inference changed the original source")
+        explicit = work / "private-configured-explicit"
+        run(converter, source, target, "--auto-headers", "--generated-header", "leaf/private/config.h",
+            "--generated-header", "middle/private/config.h", "--stage-dir", explicit)
+        if private_snapshot(staged) != private_snapshot(explicit) or run(converter, source, target, "--print-manifest", stdout=subprocess.PIPE).stdout != contents:
+            raise RuntimeError("Default nested private graph differs from explicit staging or preview")
+        all_products = work / "all"
+        run(converter, source, "--stage-dir", all_products)
+        all_manifest = (all_products / "Package.swift").read_text()
+        for name in ("Root", "Middle", "Leaf"):
+            if f'.library(name: "{name}"' not in all_manifest:
+                raise RuntimeError("All-products discovery omitted a configured private dependency product")
+        if run(converter, source, "--print-manifest", stdout=subprocess.PIPE).stdout != all_manifest:
+            raise RuntimeError("All-products configured graph differs from preview")
+        mixed_source = work / "mixed-source"
+        shutil.copytree(source, mixed_source)
+        recipe = mixed_source / "CMakeLists.txt"
+        recipe.write_text(recipe.read_text().replace("target_link_libraries(Root PRIVATE Middle)", "target_link_libraries(Root PUBLIC Middle)"))
+        mixed = work / "mixed"
+        run(converter, mixed_source, "Root", "--stage-dir", mixed)
+        mixed_manifest = (mixed / "Package.swift").read_text()
+        if ('products: [.library(name: "Root", targets: ["Root"])]' not in mixed_manifest or
+                '.headerSearchPath("SwiftPMPrivateHeaders/Leaf")' not in mixed_manifest or
+                (mixed / "leaf/SwiftPMHeaders/Leaf/module.modulemap").read_text() != "module Leaf {}\n" or
+                not (mixed / "middle/SwiftPMHeaders/Middle/middle_api.h").is_file() or
+                run(converter, mixed_source, "Root", "--print-manifest", stdout=subprocess.PIPE).stdout != mixed_manifest):
+            raise RuntimeError("Mixed single PUBLIC/PRIVATE configured graph lost its private leaf or public middle")
+        for label in ("public-generated", "unlisted"):
+            invalid = work / f"private-configured-{label}"
+            shutil.copytree(source, invalid)
+            recipe = invalid / "CMakeLists.txt"
+            if label == "public-generated":
+                recipe.write_text(recipe.read_text().replace("target_link_libraries(Root PRIVATE Middle)", "target_link_libraries(Root PUBLIC Middle)").replace(
+                    'PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/middle/private"', 'PUBLIC "${CMAKE_CURRENT_BINARY_DIR}/middle/private"'))
+            else:
+                with recipe.open("a") as file:
+                    file.write('\nconfigure_file(leaf/private/config.h.in "${CMAKE_CURRENT_BINARY_DIR}/leaf/private/extra.h" @ONLY)\n')
+            destination = work / f"private-configured-rejected-{label}"
+            rejected = subprocess.run([converter, invalid, target, "--stage-dir", destination], capture_output=True, text=True, timeout=180)
+            if rejected.returncode == 0 or destination.exists():
+                raise RuntimeError(f"Unproven nested private header graph accepted: {rejected.stderr}")
+        print("PASS: nested PRIVATE configured graph automatic staging matches explicit; unsupported graphs reject")
     if case == "configured-multi-product":
         def snapshot(directory):
             return {file.relative_to(directory): file.read_bytes()
@@ -590,6 +754,97 @@ def verify(case, work, converter, manifest_only):
             if rejected.returncode == 0 or destination.exists():
                 raise RuntimeError(f"Unproven configured header graph accepted: {rejected.stderr}")
         print("PASS: default independent configured products retain per-target headers, named selection and fail-closed cross-product proof")
+    if case == "unlisted-configured-header":
+        manifest = (staged / "Package.swift").read_text()
+        relative = "generated/config.h"
+        native = work / "native"
+        run("cmake", "-S", source, "-B", native)
+        if (native / relative).read_bytes() != (staged / relative).read_bytes():
+            raise RuntimeError("Inferred header differs from native configure output")
+        if list(staged.rglob("cmake2spm-configure-trace.jsonl")) or (source / relative).exists():
+            raise RuntimeError("Configure trace leaked or source tree changed")
+        for label, options in (
+            ("named", [target]),
+            ("inferred", [target, "--auto-configured-headers"]),
+            ("explicit", [target, "--headers", "include", "--generated-header", relative]),
+        ):
+            output = work / label
+            run(converter, source, *options, "--stage-dir", output)
+            if ((output / "Package.swift").read_text() != manifest or
+                    (output / relative).read_bytes() != (staged / relative).read_bytes()):
+                raise RuntimeError(f"Unlisted configure output differs for {label}")
+            if run(converter, source, *options, "--print-manifest", stdout=subprocess.PIPE).stdout != manifest:
+                raise RuntimeError(f"Unlisted configure preview differs for {label}")
+        for label, recipe in (
+            ("duplicate", 'configure_file(config.h.in "${CMAKE_CURRENT_BINARY_DIR}/generated/config.h" @ONLY)'),
+            ("overwrite", 'file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/generated/config.h" "#define CONFIGURED_ANSWER 43\n")'),
+            ("unlisted", 'file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/generated/other.h" "/* unproven */")'),
+        ):
+            invalid = work / f"invalid-trace-{label}"
+            shutil.copytree(source, invalid)
+            with (invalid / "CMakeLists.txt").open("a") as file:
+                file.write("\n" + recipe + "\n")
+            for options in ([], [target, "--auto-configured-headers"]):
+                destination = work / f"rejected-trace-{label}"
+                result = subprocess.run([converter, invalid, *options, "--stage-dir", destination],
+                                        capture_output=True, text=True, timeout=180)
+                if result.returncode == 0 or destination.exists():
+                    raise RuntimeError(f"Unproven trace output accepted: {label}")
+        if {p.relative_to(source): p.read_bytes() for p in source.rglob("*") if p.is_file()} != original:
+            raise RuntimeError("Original configure source changed")
+        print("PASS: unlisted configured header matches native configure and all selections, invalid outputs rejected")
+    if case == "libyaml-configure-trace":
+        contents = (staged / "Package.swift").read_text()
+        preview = [arg for arg in args if arg not in ("--stage-dir", staged)]
+        if (run(*preview, "--print-manifest", stdout=subprocess.PIPE).stdout != contents or
+                'publicHeadersPath: "include"' not in contents or "config.h" in contents or
+                not (staged / "include/config.h").is_file() or (source / "include/config.h").exists() or
+                list(staged.rglob("cmake2spm-configure-trace.jsonl"))):
+            raise RuntimeError("Libyaml configure trace did not infer the unlisted header correctly")
+        explicit = work / "explicit"
+        explicit_args = [arg for arg in preview if arg != "--auto-configured-headers"]
+        run(*explicit_args, "--headers", "include", "--generated-header", "include/config.h", "--stage-dir", explicit)
+        def contents_of(directory):
+            return {file.relative_to(directory): file.read_bytes() for file in directory.rglob("*") if file.is_file()}
+        if contents_of(explicit) != contents_of(staged) or contents_of(source) != original:
+            raise RuntimeError("Inferred libyaml differs from explicit staging or modified original source")
+        for label, extra in (("ordinary", []), ("named", [target])):
+            output = work / label
+            args_without_target = [arg for arg in preview if arg not in (target, "--auto-configured-headers")]
+            run(*args_without_target, *extra, "--stage-dir", output)
+            if contents_of(output) != contents_of(staged):
+                raise RuntimeError("Default libyaml inference differs from explicit trace proof")
+            if run(*args_without_target, *extra, "--print-manifest", stdout=subprocess.PIPE).stdout != contents:
+                raise RuntimeError("Default libyaml preview differs from explicit trace proof")
+        print("PASS: ordinary libyaml discovery needs no target or header option")
+        for label, recipe in {
+            "unlisted": '\nfile(WRITE "${CMAKE_CURRENT_BINARY_DIR}/include/unknown.h" "/* unknown */")\n',
+            "duplicate": '\nconfigure_file(cmake/config.h.in "${CMAKE_CURRENT_BINARY_DIR}/include/config.h")\n',
+            "overwrite": '\nfile(WRITE "${CMAKE_CURRENT_BINARY_DIR}/include/config.h" "/* overwritten */")\n',
+        }.items():
+            invalid = work / f"invalid-yaml-{label}"
+            shutil.copytree(source, invalid)
+            with (invalid / "CMakeLists.txt").open("a") as file:
+                file.write(recipe)
+            output = work / f"rejected-yaml-{label}"
+            for extra in ([target, "--auto-configured-headers"], []):
+                rejected = subprocess.run([converter, invalid, *extra, "--stage-dir", output,
+                                          *[arg for arg in preview if isinstance(arg, str) and arg.startswith("-D")]],
+                                          capture_output=True, text=True, timeout=180)
+                if rejected.returncode == 0 or output.exists():
+                    raise RuntimeError(f"Unproven configure trace input accepted: {rejected.stderr}")
+        multi = work / "invalid-yaml-multiple-owners"
+        shutil.copytree(source, multi)
+        with (multi / "CMakeLists.txt").open("a") as file:
+            file.write("\nadd_library(Other STATIC src/api.c)\ntarget_include_directories(Other PUBLIC include)\n")
+        for extra in ([], [target]):
+            output = work / "rejected-yaml-multiple-owners"
+            rejected = subprocess.run([converter, multi, *extra, "--stage-dir", output,
+                                      *[arg for arg in preview if isinstance(arg, str) and arg.startswith("-D")]],
+                                      capture_output=True, text=True, timeout=180)
+            if rejected.returncode == 0 or output.exists():
+                raise RuntimeError(f"Default trace accepted ambiguous header ownership: {rejected.stderr}")
+        print("PASS: real libyaml unlisted configure_file header inferred; preview, explicit staging and negative cases verified")
     if case == "libogg-configured-headers":
         contents = (staged / "Package.swift").read_text()
         preview = [arg for arg in args if arg not in ("--stage-dir", staged)]
@@ -790,8 +1045,10 @@ def verify(case, work, converter, manifest_only):
         shared_source = work / "with-shared-and-executable"
         shutil.copytree(source, shared_source)
         (shared_source / "example.c").write_text("int main(void) { return 0; }\n")
+        (shared_source / "unrelated.txt.in").write_text("ordinary configure\n")
         with (shared_source / "CMakeLists.txt").open("a") as file:
-            file.write("\nadd_library(shared SHARED compression.c)\n"
+            file.write('\nconfigure_file(unrelated.txt.in "${CMAKE_CURRENT_BINARY_DIR}/unrelated.txt" @ONLY)\n'
+                       "add_library(shared SHARED compression.c)\n"
                        "target_include_directories(shared PRIVATE include)\n"
                        "target_link_libraries(shared PRIVATE ZLIB::ZLIB)\n"
                        "add_executable(example example.c)\n"
@@ -1670,6 +1927,73 @@ def verify(case, work, converter, manifest_only):
                 run("swift", "run", "--package-path", consumer, "-c", config, executable, env=env)
         print("PASS: independent Swift and C consumers link both inferred artifacts without CMake or raw archives")
         return
+    if case == "public-configured-diamond":
+        native_consumer = work / "NativeConsumer"
+        shutil.copytree(EXAMPLES / "38a-public-configured-diamond/Consumer", native_consumer)
+        run("cmake", "-S", native_consumer, "-B", work / "native", f"-DSDK_SOURCE={source}")
+        run("cmake", "--build", work / "native", "--target", "NativeConsumer")
+        run(work / "native/NativeConsumer")
+        for selection in ("staged", "single"):
+            if selection == "single":
+                (work / selection / "CMakeLists.txt").unlink()
+            consumer = work / ("Consumer" + selection.capitalize())
+            shutil.copytree(EXAMPLES / "38a-public-configured-diamond/Consumer", consumer)
+            package = consumer / "Package.swift"
+            package.write_text(package.read_text().replace("../staged", "../" + selection).replace('package: "staged"', f'package: "{selection}"'))
+            for config in ("debug", "release"):
+                for executable in ("SwiftConsumer", "CConsumer"):
+                    run("swift", "run", "--package-path", consumer, "-c", config, executable, env=env)
+            rejected = subprocess.run(["swift", "build", "--package-path", consumer, "--target", "SwiftConsumer",
+                                       "-Xswiftc", "-DCHECK_PRIVATE_CONFIG"], env=env, text=True, capture_output=True, timeout=180)
+            if rejected.returncode == 0 or "cannot find 'SIDE_OFFSET' in scope" not in rejected.stderr + rejected.stdout:
+                raise RuntimeError("Private configured diamond macro escaped the public module")
+        print("PASS: PUBLIC configured diamond native CMake and C/Swift consumers observe a single Leaf counter in Debug and Release")
+        return
+    if case in PUBLIC_CONFIGURED_CASES:
+        consumer = work / "Consumer"
+        cpp = case.endswith("cpp20")
+        shutil.copytree(EXAMPLES / "38-public-configured-graph" / ("ConsumerCpp" if cpp else "Consumer"), consumer)
+        for config in ("debug", "release"):
+            for executable in ("SwiftConsumer", "CppConsumer" if cpp else "CConsumer"):
+                run("swift", "run", "--package-path", consumer, "-c", config, executable, env=env)
+        for selection in ("subset", "single"):
+            destination = work / selection
+            (destination / "CMakeLists.txt").unlink()
+            selected_consumer = work / ("Consumer" + selection.capitalize())
+            shutil.copytree(EXAMPLES / "38-public-configured-graph" / ("ConsumerCpp" if cpp else "Consumer"), selected_consumer)
+            package = selected_consumer / "Package.swift"
+            package.write_text(package.read_text().replace("../staged", "../" + selection).replace('package: "staged"', f'package: "{selection}"'))
+            for config in ("debug", "release"):
+                for executable in ("SwiftConsumer", "CppConsumer" if cpp else "CConsumer"):
+                    run("swift", "run", "--package-path", selected_consumer, "-c", config, executable, env=env)
+        rejected = subprocess.run(["swift", "build", "--package-path", consumer, "--target", "SwiftConsumer",
+                                   "-Xswiftc", "-DCHECK_PRIVATE_CONFIG"], env=env, capture_output=True, text=True, timeout=180)
+        if rejected.returncode == 0 or "cannot find 'LEAF_VALUE' in scope" not in rejected.stderr + rejected.stdout:
+            raise RuntimeError("Configured implementation macro escaped the public Swift module")
+        print("PASS: PUBLIC configured graph independent Swift and native consumers; private macros remain hidden")
+        return
+    if case == "private-configured-graph":
+        consumer = work / "Consumer"
+        shutil.copytree(EXAMPLES / "36-private-configured-graph/Consumer", consumer)
+        for config in ("debug", "release"):
+            for executable in ("SwiftConsumer", "CConsumer"):
+                run("swift", "run", "--package-path", consumer, "-c", config, executable, env=env)
+        print("PASS: nested PRIVATE configured headers build independent C and Swift consumers without CMake")
+        (work / "all/CMakeLists.txt").unlink()
+        all_consumer = work / "ConsumerAll"
+        shutil.copytree(EXAMPLES / "36-private-configured-graph/ConsumerAll", all_consumer)
+        for config in ("debug", "release"):
+            for executable in ("SwiftConsumer", "CConsumer"):
+                run("swift", "run", "--package-path", all_consumer, "-c", config, executable, env=env)
+        print("PASS: all configured private graph products build combined C and Swift consumers")
+        (work / "mixed/CMakeLists.txt").unlink()
+        mixed_consumer = work / "ConsumerMixed"
+        shutil.copytree(EXAMPLES / "36-private-configured-graph/ConsumerMixed", mixed_consumer)
+        for config in ("debug", "release"):
+            for executable in ("SwiftConsumer", "CConsumer"):
+                run("swift", "run", "--package-path", mixed_consumer, "-c", config, executable, env=env)
+        print("PASS: mixed PUBLIC/PRIVATE single-root configured graph exposes only the public middle headers")
+        return
     if case == "configured-multi-product":
         consumer = work / "Consumer"
         shutil.copytree(EXAMPLES / "35-configured-multi-product/Consumer", consumer)
@@ -1678,6 +2002,14 @@ def verify(case, work, converter, manifest_only):
                 run("swift", "run", "--package-path", consumer, "-c", config, executable, env=env)
         print("PASS: independent configured products build combined C and Swift consumers without CMake")
         return
+    if case == "libyaml-configure-trace":
+        consumer = work / "Consumer"
+        shutil.copytree(EXAMPLES / "37-libyaml/Consumer", consumer)
+        for config in ("debug", "release"):
+            for executable in ("SwiftConsumer", "CConsumer"):
+                run("swift", "run", "--package-path", consumer, "-c", config, executable, env=env)
+        print("PASS: real libyaml configure-trace header C and Swift consumers without CMake")
+        return
     if case == "libogg-configured-headers":
         consumer = work / "Consumer"
         shutil.copytree(EXAMPLES / "34-libogg/Consumer", consumer)
@@ -1685,6 +2017,14 @@ def verify(case, work, converter, manifest_only):
             for executable in ("SwiftConsumer", "CConsumer"):
                 run("swift", "run", "--package-path", consumer, "-c", config, executable, env=env)
         print("PASS: real libogg auto-configured header C and Swift consumers without CMake")
+        return
+    if case == "unlisted-configured-header":
+        consumer = work / "Consumer"
+        shutil.copytree(EXAMPLES / "37a-unlisted-configured-header/Consumer", consumer)
+        for config in ("debug", "release"):
+            for executable in ("SwiftConsumer", "CConsumer"):
+                run("swift", "run", "--package-path", consumer, "-c", config, executable, env=env)
+        print("PASS: unlisted configure header independent C and Swift consumers without CMake")
         return
     if case in {"configured-header-build-include", "build-header-utility"}:
         consumer = work / "Consumer"
@@ -1810,6 +2150,43 @@ let package = Package(name: "ExampleConsumer",
 def snapshot_files(case, work):
     staged = work / ("CAdder" if case == "c-adder" else "staged")
     files = {"Package.swift": staged / "Package.swift"}
+    if case == "unlisted-configured-header":
+        files["generated/config.h"] = staged / "generated/config.h"
+    if case == "public-configured-diamond":
+        files["single/Package.swift"] = work / "single/Package.swift"
+        for node, name in (("leaf", "Leaf"), ("middle", "Middle"), ("side", "Side"), ("root", "Root")):
+            for basename in ("module.modulemap", "_cmake2spm_umbrella.h"):
+                relative = f"{node}/SwiftPMHeaders/{name}/{basename}"
+                files[relative] = staged / relative
+            relative = f"{node}/private/config.h"
+            files[relative] = staged / relative
+            if name != "Root":
+                relative = f"single/{node}/SwiftPMHeaders/{name}/module.modulemap"
+                files[relative] = work / relative
+    if case in PUBLIC_CONFIGURED_CASES:
+        files["subset/Package.swift"] = work / "subset/Package.swift"
+        files["subset/leaf/SwiftPMHeaders/Leaf/module.modulemap"] = work / "subset/leaf/SwiftPMHeaders/Leaf/module.modulemap"
+        files["single/Package.swift"] = work / "single/Package.swift"
+        for node, name in (("leaf", "Leaf"), ("middle", "Middle")):
+            relative = f"single/{node}/SwiftPMHeaders/{name}/module.modulemap"
+            files[relative] = work / relative
+        for node, name in (("leaf", "Leaf"), ("middle", "Middle"), ("root", "Root")):
+            for basename in ("module.modulemap", "_cmake2spm_umbrella.h"):
+                relative = f"{node}/SwiftPMHeaders/{name}/{basename}"
+                files[relative] = staged / relative
+            relative = f"{node}/private/config.h"
+            files[relative] = staged / relative
+    if case == "libyaml-configure-trace":
+        files["config.h"] = staged / "include/config.h"
+    if case == "private-configured-graph":
+        files["all/Package.swift"] = work / "all/Package.swift"
+        files["mixed/Package.swift"] = work / "mixed/Package.swift"
+        for node, name in (("leaf", "Leaf"), ("middle", "Middle"), ("root", "Root")):
+            relative = f"mixed/{node}/SwiftPMHeaders/{name}/module.modulemap"
+            files[relative] = work / relative
+        for name in ("Leaf", "Middle"):
+            relative = f"SwiftPMHeaders/{name}/module.modulemap"
+            files[relative] = staged / relative
     if case == "independent-binary-products":
         for name in ("number", "bonus"):
             relative = f"SwiftPMBinaryArtifacts/{name}.artifactbundle/include/module.modulemap"

@@ -24,7 +24,8 @@ enum class ScopedSourceLayout { none, public_dependencies, private_dependencies 
 ScopedSourceLayout infer_scoped_source_layout(const std::set<std::string> &roots,
     const fs::path &root, const fs::path &build_root,
     const std::function<std::optional<Json>(const std::string &)> &read_target,
-    fs::path (*portable_key)(const fs::path &));
+    fs::path (*portable_key)(const fs::path &),
+    const std::map<std::string, std::set<fs::path>> &configured_proofs = {});
 
 struct ScopedPrivateHeaderNode {
     std::map<std::string, std::size_t> owner_link_sites;
@@ -67,6 +68,8 @@ void validate_narrow_public_header_graph_for_roots(
     const std::function<Json(const std::string &)> &read_target,
     fs::path (*portable_key)(const fs::path &),
     const std::map<std::string, ScopedPrivateHeaderNode> &private_nodes = {},
-    const std::set<std::string> &selected_private_products = {});
+    const std::set<std::string> &selected_private_products = {},
+    const fs::path &build_root = {},
+    const std::map<std::string, std::set<fs::path>> &configured_proofs = {});
 
 } // namespace cmake2spm

@@ -1,4 +1,5 @@
 #include "compiler_metadata.hpp"
+#include "configured_headers.hpp"
 #include "conversion.hpp"
 #include "conversion_internal.hpp"
 #include "target_selection.hpp"
@@ -195,11 +196,29 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
         o.generated_headers.empty() && o.generated_sources.empty() && o.prebuilt_headers.empty() &&
         !o.auto_configured_headers && o.build_headers.empty() && o.build_header_utilities.empty() &&
         o.extra_libraries.empty() && o.omit.empty() && !o.omit_standard_flags;
-    // Use the same canonical build root that the File API validation uses.
-    // macOS TMPDIR (and user-selected temp directories) can be symlink aliases.
+    const auto eligible_default_configured_headers = [&] {
+        return (staged_output || o.print_manifest) && o.auto_headers && !o.executable && !has_fetch &&
+            !o.auto_fetchcontent && o.fetchcontent_sources.empty() && !o.auto_xcframework && o.artifact_triple.empty() &&
+            !package_map && binaries.empty() && !resource_plan && !o.system_zlib && !o.system_sqlite3 &&
+            !o.private_interfaces && !o.public_interface_headers && !o.forward_private_interfaces &&
+            !o.export_dependency_headers && !o.narrow_target_path && o.target_excludes.empty() &&
+            o.generated_headers.empty() && o.generated_sources.empty() && o.prebuilt_headers.empty() &&
+            o.build_headers.empty() && o.build_header_utilities.empty() && o.fetch_generated_headers.empty() &&
+            o.headers.empty() && o.header.empty() && o.exported_headers.empty();
+    };
+    const bool trace_default_headers = eligible_default_configured_headers() &&
+        !original_source.empty() && !within(original_source, root) && cmake_root == root &&
+        may_trace_root_configured_headers(cmake_root);
+    // A root-only configure trace proves configure_file inputs; full import
+    // traces are separately required for automatic archive packaging.
+    const bool trace_configured_headers = o.auto_configured_headers || trace_default_headers;
     const auto archive_trace = (o.auto_xcframework || !o.artifact_triple.empty())
         ? build_root / "cmake2spm-unknown-archives.jsonl" : fs::path{};
-    configure(cmake_root, build_root, defines, o.print_manifest, archive_trace);
+    const auto configure_trace = !archive_trace.empty() ? archive_trace : trace_configured_headers
+        ? build_root / "cmake2spm-configure-trace.jsonl" : fs::path{};
+    const auto trace_source = archive_trace.empty() && trace_configured_headers
+        ? cmake_root / "CMakeLists.txt" : fs::path{};
+    configure(cmake_root, build_root, defines, o.print_manifest, configure_trace, trace_source);
     std::unique_ptr<TempDirectory> replay_build;
     if (!has_fetch && !o.auto_configured_headers && o.build_headers.empty() && o.build_header_utilities.empty() && can_infer_normal_fetchcontent(o, original_source) &&
         fs::is_directory(build_root / "_deps")) {
@@ -267,33 +286,28 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
         prebuilt_headers = plan_prebuilt_headers(root, o.prebuilt_headers, o.generated_headers);
     }
     std::map<std::string, std::set<fs::path>> configured_header_proofs;
+    bool inferred_public_configured_graph = false;
     if (o.auto_configured_headers) {
         const auto reply = build_root / ".cmake/api/v1/reply";
         const auto configured = read_configuration(reply, o.configuration, nullptr, "--auto-configured-headers");
         const auto selected = select_targets(o, configured, reply, cmake_root, build_root);
         const auto target = read_reply(reply_file(reply, selected.entries.at(selected.selected_id)));
-        o.generated_headers = infer_configured_headers(target, root, cmake_root, build_root);
+        o.generated_headers = infer_configured_headers(target, root, cmake_root, build_root, false, true);
         for (const auto &path : o.generated_headers)
             configured_header_proofs[selected.selected_id].insert(build_root / path);
-    } else if ((staged_output || o.print_manifest) && o.auto_headers && !o.executable && !has_fetch &&
-        !o.auto_fetchcontent && o.fetchcontent_sources.empty() && !o.auto_xcframework && !auto_artifact &&
-        !package_map && binaries.empty() && !resource_plan && !o.system_zlib && !o.system_sqlite3 &&
-        !o.private_interfaces && !o.public_interface_headers && !o.forward_private_interfaces &&
-        !o.export_dependency_headers && !o.narrow_target_path && o.target_excludes.empty() &&
-        o.generated_headers.empty() && o.generated_sources.empty() && o.prebuilt_headers.empty() &&
-        o.build_headers.empty() && o.build_header_utilities.empty() && o.fetch_generated_headers.empty() &&
-        o.headers.empty() && o.header.empty() && o.exported_headers.empty()) {
+    } else if (eligible_default_configured_headers()) {
         // Ordinary discovery is allowed to infer already-configured headers of
-        // independent static roots, but never executes a header utility.
+        // independent or proven PRIVATE static roots, but never executes a header utility.
         const auto reply = build_root / ".cmake/api/v1/reply";
         std::optional<ConfiguredHeaderPlan> plan;
         try {
             const auto configured = read_configuration(reply, o.configuration, nullptr, "--auto-configured-headers");
-            plan = infer_default_configured_headers(o, configured, reply, root, cmake_root, build_root);
+            plan = infer_default_configured_headers(o, configured, reply, root, cmake_root, build_root, trace_default_headers && !o.probe_native_zlib);
         } catch (const std::exception &) {
             // Older/non-matching File API metadata remains on the existing path.
         }
         if (plan) {
+            inferred_public_configured_graph = plan->public_graph;
             o.generated_headers = std::move(plan->generated);
             configured_header_proofs = std::move(plan->by_target);
         }
@@ -328,21 +342,25 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
     // Infer the narrow layout only for a staged or preview graph proven by a
     // read-only preflight; the normal conversion validation still applies.
     bool inferred_private_only = false;
-    if (o.multiple_products && !o.narrow_target_path && !o.export_dependency_headers &&
+    if ((o.multiple_products || inferred_public_configured_graph) && !o.narrow_target_path && !o.export_dependency_headers &&
         (staged_output || o.print_manifest) && cmake_root == root &&
         !o.auto_xcframework && !auto_artifact && !package_map && binaries.empty() && !has_fetch &&
         !resource_plan && !o.private_interfaces && !o.public_interface_headers && !o.forward_private_interfaces &&
         !o.system_zlib && !o.system_sqlite3 && o.target_excludes.empty() &&
-        o.generated_sources.empty() && o.generated_headers.empty() && o.prebuilt_headers.empty() &&
+        o.generated_sources.empty() && (o.generated_headers.empty() || inferred_public_configured_graph) && o.prebuilt_headers.empty() &&
         o.omit.empty() && !o.omit_standard_flags && o.compile_definition_edits.empty() &&
         o.extra_libraries.empty() && o.headers.empty() && o.header.empty() && o.exported_headers.empty()) {
-        const auto layout = infer_scoped_source_layout(selected_products, root, build_root, read_local_target, portable_key);
+        const auto roots = o.multiple_products ? selected_products : std::set<std::string>{selected_id};
+        const auto layout = infer_scoped_source_layout(roots, root, build_root, read_local_target, portable_key,
+            inferred_public_configured_graph ? configured_header_proofs : std::map<std::string, std::set<fs::path>>{});
         if (layout != ScopedSourceLayout::none) {
             o.narrow_target_path = true;
             o.export_dependency_headers = true;
             inferred_private_only = layout == ScopedSourceLayout::private_dependencies;
         }
     }
+    if (inferred_public_configured_graph && (!o.narrow_target_path || !o.export_dependency_headers || inferred_private_only))
+        fail("Configured headers in PUBLIC source dependencies require a proven scoped source layout.");
     // The user already requested a target-scoped layout. Automatically select
     // PUBLIC header staging when the evaluated source graph proves a PUBLIC
     // link. Do not retry with a less strict layout if its validation fails.
@@ -937,7 +955,8 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
                 if (narrow_hidden_targets.count(id) == 0 && !target.executable)
                     narrow_public_header_roots.push_back(portable_key(target.headers));
         if (has_fetch || !binaries.empty() || package_map || needs_auxiliary ||
-            resource_plan || !o.target_excludes.empty() || !o.generated_headers.empty() ||
+            resource_plan || !o.target_excludes.empty() ||
+            (!o.generated_headers.empty() && !inferred_public_configured_graph) ||
             !o.generated_sources.empty() || !o.prebuilt_headers.empty() ||
             o.private_interfaces || o.forward_private_interfaces || o.public_interface_headers ||
             (narrow_public_graph && (generate_module || export_headers ||
@@ -958,7 +977,8 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
                 converted, direct_dependencies, public_source_links, original_public_headers,
                 public_roots, narrow_public_cxx ? cxx_standard.substr(3) : std::string{}, root,
                 [&](const std::string &id) { return read_reply(reply_file(reply, entries.at(id))); },
-                portable_key, private_nodes, selected_private_products);
+                portable_key, private_nodes, selected_private_products,
+                build_root, inferred_public_configured_graph ? configured_header_proofs : std::map<std::string, std::set<fs::path>>{});
         }
         apply_narrow_target_layout(root, converted, {
             o.multiple_products, narrow_hidden_graph, narrow_public_graph,

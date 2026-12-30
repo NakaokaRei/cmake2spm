@@ -1,5 +1,9 @@
+#include "configured_headers.hpp"
+#include "public_headers.hpp"
 #include "target_selection.hpp"
 #include "files.hpp"
+#include <functional>
+#include <algorithm>
 
 namespace cmake2spm {
 
@@ -67,39 +71,127 @@ TargetSelection select_targets(const Options &o, const Json &configuration,
 
 std::optional<ConfiguredHeaderPlan> infer_default_configured_headers(const Options &options,
     const Json &configuration, const fs::path &reply, const fs::path &root,
-    const fs::path &cmake_root, const fs::path &build_root) {
+    const fs::path &cmake_root, const fs::path &build_root, bool use_root_configure_trace) {
     try {
         const auto selected = select_targets(options, configuration, reply, cmake_root, build_root);
         const auto roots = options.multiple_products ? selected.selected_products : std::set<std::string>{selected.selected_id};
+        // An unlisted traced header must not be attributed to one of several
+        // possible owners. Only use this evidence for the sole concrete root
+        // of an otherwise standalone evaluated CMake project.
+        const bool trace_standalone = use_root_configure_trace && roots.size() == 1 &&
+            selected.entries.size() == 1 && selected.abstract_entries.empty();
         std::set<std::string> generated;
+        bool duplicate_owner = false;
         ConfiguredHeaderPlan result;
-        for (const auto &id : roots) {
-            const auto target = read_reply(reply_file(reply, selected.entries.at(id)));
-            if (target.at("type") != "STATIC_LIBRARY" || populated(target, "dependencies") ||
-                populated(target, "orderDependencies") || populated(target, "linkLibraries") ||
-                populated(target, "interfaceLinkLibraries") || populated(target, "compileDependencies") ||
-                populated(target, "interfaceCompileDependencies") || populated(target, "objectDependencies"))
-                return std::nullopt;
+        std::set<std::string> active, complete;
+        std::map<std::string, std::set<std::string>> reachable;
+        std::function<bool(const std::string &)> visit = [&](const std::string &id) {
+            if (active.count(id)) return false;
+            if (complete.count(id)) return true;
+            const auto entry = selected.entries.find(id);
+            if (entry == selected.entries.end()) return false;
+            const auto target = read_reply(reply_file(reply, entry->second));
+            if (target.at("type") != "STATIC_LIBRARY" || target.value("imported", false) ||
+                populated(target, "archive") || populated(target, "orderDependencies") || populated(target, "objectDependencies"))
+                return false;
+            const auto &paths = target.at("paths");
+            const auto source_dir = fs::weakly_canonical(cmake_root / paths.at("source").get<std::string>());
+            const auto build_dir = fs::weakly_canonical(build_root / paths.at("build").get<std::string>());
+            if (!within(cmake_root, source_dir) || !within(build_root, build_dir) || within(build_root / "_deps", build_dir))
+                return false;
+            active.insert(id);
+            // Direct PUBLIC links are additionally eligible for the scoped
+            // source layout; generated public headers remain excluded.
+            // Unknown, transitive or opaque compile fragments are not inferred.
+            std::map<std::string, Json> direct;
+            std::set<std::string> public_direct;
+            for (const auto &link : target.value("linkLibraries", Json::array())) {
+                if (!link.contains("id") || link.contains("fragment") || !is_direct_link(target, link) ||
+                    !direct.emplace(link.at("id").get<std::string>(), link.at("backtrace")).second)
+                    return false;
+                if (is_proven_public_source_link(target, link)) {
+                    public_direct.insert(link.at("id").get<std::string>());
+                    result.public_graph = true;
+                }
+            }
+            const auto public_edges = target.value("interfaceCompileDependencies", Json::array());
+            if (public_edges.size() != public_direct.size()) return false;
+            std::set<std::string> public_seen;
+            for (const auto &edge : public_edges) {
+                const auto candidate = edge.value("id", "");
+                if (!public_direct.count(candidate) || edge.contains("fragment") || edge.contains("fromDependency") ||
+                    !edge.contains("backtrace") || edge.at("backtrace") != direct.at(candidate) ||
+                    !public_seen.insert(candidate).second) return false;
+            }
+            for (const auto *key : {"interfaceLinkLibraries", "compileDependencies"}) {
+                const auto edges = target.value(key, Json::array());
+                if (edges.size() != direct.size()) return false;
+                std::set<std::string> seen;
+                for (const auto &edge : edges) {
+                    const auto candidate = edge.value("id", "");
+                    const auto found = direct.find(candidate);
+                    if (found == direct.end() || edge.contains("fragment") || edge.contains("fromDependency") ||
+                        !edge.contains("backtrace") || edge.at("backtrace") != found->second || !seen.insert(candidate).second)
+                        return false;
+                }
+            }
+            for (const auto &[child, site] : direct) {
+                if (!visit(child)) return false;
+                reachable[id].insert(child);
+                reachable[id].insert(reachable[child].begin(), reachable[child].end());
+            }
+            std::set<std::string> dependencies;
+            for (const auto &edge : target.value("dependencies", Json::array())) {
+                const auto candidate = edge.value("id", "");
+                if (edge.contains("fragment") || !edge.contains("backtrace") ||
+                    !dependencies.insert(candidate).second) return false;
+                const bool proven = std::any_of(direct.begin(), direct.end(), [&](const auto &link) {
+                    return edge.at("backtrace") == link.second &&
+                           (candidate == link.first || reachable[link.first].count(candidate));
+                });
+                if (!proven) return false;
+            }
+            for (const auto &[child, site] : direct)
+                if (!dependencies.count(child)) return false;
             bool has_generated = false;
             for (const auto &source : target.at("sources")) {
                 const auto file = fs::weakly_canonical(cmake_root / source.at("path").get<std::string>());
                 if (source.value("isGenerated", false) || within(build_root, file)) has_generated = true;
             }
-            if (!has_generated) {
+            bool has_build_include = false;
+            for (const auto &group : target.value("compileGroups", Json::array()))
+                for (const auto &include : group.value("includes", Json::array()))
+                    if (within(build_root, fs::weakly_canonical(include.at("path").get<std::string>())))
+                        has_build_include = true;
+            if (!has_generated && has_build_include && !trace_standalone)
                 // Do not make another product's configured headers reachable
                 // through an unproven build include of this product.
-                for (const auto &group : target.value("compileGroups", Json::array()))
-                    for (const auto &include : group.value("includes", Json::array()))
-                        if (within(build_root, fs::weakly_canonical(include.at("path").get<std::string>())))
-                            return std::nullopt;
-                continue;
+                return false;
+            if (has_generated || (has_build_include && trace_standalone)) {
+                for (const auto &path : infer_configured_headers(target, root, cmake_root, build_root,
+                                                                 !trace_standalone, trace_standalone)) {
+                    if (!generated.insert(path).second) duplicate_owner = true;
+                    result.by_target[id].insert(build_root / path);
+                }
             }
-            for (const auto &path : infer_configured_headers(target, root, cmake_root, build_root)) {
-                generated.insert(path);
-                result.by_target[id].insert(build_root / path);
+            active.erase(id);
+            complete.insert(id);
+            return true;
+        };
+        for (const auto &id : roots) if (!visit(id)) return std::nullopt;
+        if (generated.empty()) return std::nullopt;
+        if (result.public_graph) {
+            if (duplicate_owner) return std::nullopt;
+            for (const auto &[id, files] : result.by_target) {
+                const auto info = read_reply(reply_file(reply, selected.entries.at(id)));
+                for (const auto &include : info.value("interfaceIncludes", Json::array())) {
+                    const auto path = fs::weakly_canonical(include.at("path").get<std::string>());
+                    if (within(build_root, path)) return std::nullopt;
+                    for (const auto &file : files)
+                        if (within(path, root / file.lexically_relative(build_root))) return std::nullopt;
+                }
             }
         }
-        if (generated.empty()) return std::nullopt;
         result.generated.assign(generated.begin(), generated.end());
         return result;
     } catch (const std::exception &) {

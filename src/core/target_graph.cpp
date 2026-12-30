@@ -1,3 +1,4 @@
+#include "configured_headers.hpp"
 #include "target_graph.hpp"
 #include "fetched_public_headers.hpp"
 #include "native_zlib.hpp"

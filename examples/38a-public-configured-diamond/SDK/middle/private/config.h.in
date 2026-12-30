@@ -1,0 +1,1 @@
+#define MIDDLE_BONUS 0

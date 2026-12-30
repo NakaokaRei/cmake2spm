@@ -1,0 +1,4 @@
+module Middle {
+  requires cplusplus
+  textual header "middle_api.h"
+}

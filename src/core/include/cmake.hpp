@@ -12,7 +12,8 @@ namespace cmake2spm {
 using Json = nlohmann::json;
 
 void configure(const fs::path &source, const fs::path &build, const Strings &defines,
-               bool diagnostics_to_stderr = false, const fs::path &trace = {});
+               bool diagnostics_to_stderr = false, const fs::path &trace = {},
+               const fs::path &trace_source = {});
 void build_cmake_utility(const fs::path &build, const std::string &target,
                          const std::string &configuration, bool diagnostics_to_stderr);
 void verify_git_snapshot(const fs::path &source, const std::string &commit, const std::string &url);
@@ -21,10 +22,6 @@ Json read_plist_json(const fs::path &plist);
 Json read_configuration(const fs::path &reply, const std::string &requested,
                         std::string *generator = nullptr, const char *interface_option = nullptr);
 Json read_file_api_index(const fs::path &reply);
-Strings infer_configured_headers(const Json &target, const fs::path &root,
-                                 const fs::path &cmake_root, const fs::path &build_root);
-fs::path read_public_include(const Json &target, const fs::path &root, const fs::path &build_root,
-                             const std::set<fs::path> *approved_build_headers = nullptr);
 fs::path reply_file(const fs::path &reply, const Json &entry);
 Json read_reply(const fs::path &path);
 bool populated(const Json &obj, const std::string &key);
