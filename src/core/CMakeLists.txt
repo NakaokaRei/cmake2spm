@@ -23,6 +23,10 @@ add_library(cmake2spm_core STATIC
     installed_header_graph.cpp
     installed_headers.cpp
     installed_source_layout.cpp
+    installed_source_list.cpp
+    installed_split_layout.cpp
+    installed_split_metadata.cpp
+    installed_threads_probe.cpp
     installed_trace_layout.cpp
     files.cpp
     localized_exclusions.cpp

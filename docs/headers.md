@@ -292,3 +292,30 @@ public export set, plus an explicit module map. Original headers are not
 modified. Supported names are `stddef.h`, `stdint.h`, `stdbool.h`,
 `stdio.h`, `stdlib.h`, `string.h`, and `limits.h`; arbitrary paths and
 duplicates are rejected. See [the libjpeg-turbo example](../examples/59-public-header-prelude/README.md).
+
+### Separate installed header and implementation directories
+
+For a bounded local project with one static C library, cmake2spm can
+identify public headers installed in a separate direct source directory
+and a library defined below a second source directory. It requires direct
+evaluated installation rules, exact public include roots, and direct
+configure-file evidence for the public and private build-root headers.
+Private generated headers remain compile inputs; only the installed
+headers enter the public module. Additional products, ambiguous installs,
+arbitrary configure generators and unaccounted outputs are rejected.
+
+See the [split-directory example](../examples/62-split-installed-directories/README.md).
+Root CMake package-config and pkg-config files, selected-target exports,
+standard CPack configuration, and directly installed source manual pages
+can coexist with this layout. Only the evaluated and trace-proven metadata
+is accepted; generated packaging outputs are not staged as compile inputs.
+See [the packaging metadata example](../examples/63-split-installed-package-metadata/README.md).
+The implementation directory may directly write and include a bounded
+CMake script with literal C source and private header lists. The bytes
+must match the configure trace and the C source list must match the
+evaluated target exactly. The script is not staged; other executable
+CMake syntax is rejected. See [the source-list example](../examples/64-configured-source-list/README.md).
+An unused empty imported `Threads::Threads` target may be present when
+a direct built-in FindThreads configuration probe succeeds. The converter
+verifies the imported target and its provenance and rejects linked or
+nonempty interfaces. See [the Linux probe example](../examples/65-unused-threads-probe/README.md).

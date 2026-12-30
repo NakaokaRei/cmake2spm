@@ -81,6 +81,10 @@ CASES = {
     "libjpeg-turbo-public-prelude": ("59-public-header-prelude", "jpeg-static", None),
     "libdeflate-diagnostics": ("60-libdeflate-diagnostics", "libdeflate_static", None),
     "cares-diagnostics": ("61-cares-diagnostics", "c-ares", None),
+    "split-installed-directories": ("62-split-installed-directories/SDK", None, None),
+    "split-installed-package-metadata": ("63-split-installed-package-metadata/SDK", None, None),
+    "configured-source-list": ("64-configured-source-list/SDK", None, None),
+    "unused-threads-probe": ("65-unused-threads-probe/SDK", None, None),
     "lz4-installed-headers": ("43-lz4-installed-headers", "lz4_static", None),
     "libogg-configured-headers": ("34-libogg", "ogg", None),
     "configured-multi-product": ("35-configured-multi-product/SDK", None, None),
@@ -108,7 +112,7 @@ LINUX_MATH_CASES = {"multi-product-cpp-math17"}
 MULTI_ARCHIVE_CASES = {"multiple-inferred-linux-archives", "multiple-inferred-linux-generated-maps"}
 UNKNOWN_ARCHIVE_CASES = {"find-library-unknown-archive", "find-library-configured-archive"}
 FIND_ARCHIVE_CASES = {"find-library-native-archive"} | UNKNOWN_ARCHIVE_CASES
-LINUX_ONLY_CASES = LINUX_MATH_CASES | MULTI_ARCHIVE_CASES | FIND_ARCHIVE_CASES | {"independent-binary-products", "implicit-cxx-standard", "native-implicit-link-libraries", "libpng-configured-header-utility", "libpng-build-header-utility", "miniz-amalgamation", "miniz-installed-headers", "materialx-core-fileset", "expat-installed-local-flags", "libjpeg-turbo-configured-headers", "libjpeg-turbo-public-prelude", "libdeflate-diagnostics", "cares-diagnostics"}
+LINUX_ONLY_CASES = LINUX_MATH_CASES | MULTI_ARCHIVE_CASES | FIND_ARCHIVE_CASES | {"independent-binary-products", "implicit-cxx-standard", "native-implicit-link-libraries", "libpng-configured-header-utility", "libpng-build-header-utility", "miniz-amalgamation", "miniz-installed-headers", "materialx-core-fileset", "expat-installed-local-flags", "libjpeg-turbo-configured-headers", "libjpeg-turbo-public-prelude", "libdeflate-diagnostics", "cares-diagnostics", "unused-threads-probe"}
 NESTED_CPP_CASES = {"multi-product-cpp-nested20"}
 CPP_PRODUCT_CASES = {"multi-product-cpp17", "multi-product-cpp20"} | LINUX_MATH_CASES | NESTED_CPP_CASES
 MULTI_PRODUCT_CASES = {"multi-product-selected", "multi-product-automatic"} | CPP_PRODUCT_CASES
@@ -414,7 +418,7 @@ def verify(case, work, converter, manifest_only):
         args = [converter, source, "LocalFlags", "--headers", "include",
                 "--preserve-compiler-flag=-fno-strict-aliasing",
                 "--preserve-compiler-flag=-fvisibility=hidden", "--stage-dir", staged]
-    elif case in {"configured-multi-product", "public-header-fileset", "multiple-header-filesets", "automatic-localization-exclusion", "configured-cpp-source", "overlapping-header-file-sets", "split-installed-headers"}:
+    elif case in {"configured-multi-product", "public-header-fileset", "multiple-header-filesets", "automatic-localization-exclusion", "configured-cpp-source", "overlapping-header-file-sets", "split-installed-headers", "split-installed-directories", "split-installed-package-metadata", "configured-source-list", "unused-threads-probe"}:
         args = [converter, source, "--stage-dir", staged]
     elif case in PUBLIC_CONFIGURED_CASES or case == "public-configured-diamond":
         args = [converter, source, "--stage-dir", staged]
@@ -793,6 +797,101 @@ def verify(case, work, converter, manifest_only):
         if not rejected.returncode or output.exists():
             raise RuntimeError("Compiler flag preservation accepted a source dependency graph")
         print("PASS: preserved compiler flags remain opt-in, ordered and fail closed", flush=True)
+    if case in {"split-installed-directories", "split-installed-package-metadata", "configured-source-list", "unused-threads-probe"}:
+        manifest = (staged / "Package.swift").read_bytes()
+        public = staged / "SwiftPMHeaders/SplitDirectoryHeaders"
+        if ({p.name for p in public.iterdir()} != {"api.h", "api_config.h"} or
+                (public / "api.h").read_bytes() != (source / "include/api.h").read_bytes() or
+                (public / "api_config.h").read_bytes() != (staged / "api_config.h").read_bytes() or
+                (staged / "private_config.h").read_text() != "#pragma once\n#define PRIVATE_VALUE 2\n" or
+                (source / "api_config.h").exists() or (source / "private_config.h").exists()):
+            raise RuntimeError("Split installed-directory public and private header set differs")
+        explicit = work / "explicit"
+        run(converter, source, "SplitDirectoryHeaders", "--generated-header", "api_config.h",
+            "--generated-header", "private_config.h", "--export-header", "include/api.h",
+            "--export-header", "api_config.h", "--stage-dir", explicit)
+        inferred_named = work / "named"
+        run(converter, source, "SplitDirectoryHeaders", "--auto-headers", "--stage-dir", inferred_named)
+        for candidate in (explicit, inferred_named):
+            if (candidate / "Package.swift").read_bytes() != manifest or any(
+                    (candidate / rel).read_bytes() != (staged / rel).read_bytes() for rel in
+                    ("api_config.h", "private_config.h", "SwiftPMHeaders/SplitDirectoryHeaders/api.h",
+                     "SwiftPMHeaders/SplitDirectoryHeaders/api_config.h")):
+                raise RuntimeError("Named or explicit installed-directory conversion differs")
+        if run(converter, source, "--print-manifest", stdout=subprocess.PIPE).stdout.encode() != manifest:
+            raise RuntimeError("Split installed-directory preview differs")
+        if case in {"split-installed-package-metadata", "configured-source-list", "unused-threads-probe"}:
+            for name in ("PackageConfig.cmake", "PackageConfigVersion.cmake", "package.pc",
+                         "CPackConfig.cmake", "CPackSourceConfig.cmake", "SplitDirectoryTargets.cmake"):
+                if (staged / name).exists():
+                    raise RuntimeError(f"Build packaging metadata staged as a source: {name}")
+            for label, command in (
+                ("unproven-metadata", 'file(WRITE "${PROJECT_BINARY_DIR}/unproven.cmake" "# extra")'),
+                ("extra-installed-output", 'install(FILES "${PROJECT_BINARY_DIR}/api_config.h" DESTINATION lib/cmake/SplitDirectoryHeaders)'),
+                ("wrong-section", 'install(FILES docs/split_answer.3 DESTINATION share/man/man1)'),
+            ):
+                bad = work / label
+                shutil.copytree(source, bad)
+                script = bad / "CMakeLists.txt"
+                script.write_text(script.read_text() + "\n" + command + "\n")
+                rejected = subprocess.run([converter, bad, "--stage-dir", work / (label + "-rejected")],
+                                          text=True, capture_output=True, timeout=180)
+                if not rejected.returncode or (work / (label + "-rejected")).exists():
+                    raise RuntimeError(f"Unproven packaging metadata accepted: {label}")
+            print("PASS: split installation verifies packaging metadata without staging it", flush=True)
+        if case in {"configured-source-list", "unused-threads-probe"}:
+            if (staged / "src/lib/sources.cmake").exists():
+                raise RuntimeError("Generated configure script leaked into package")
+            bad = work / "script-command"
+            shutil.copytree(source, bad)
+            script = bad / "src/lib/CMakeLists.txt"
+            script.write_text(script.read_text().replace("set(SOURCES api.c)\\n", "set(SOURCES api.c)\\nmessage(STATUS bad)\\n"))
+            rejected = subprocess.run([converter, bad, "--stage-dir", work / "script-command-rejected"],
+                                      text=True, capture_output=True, timeout=180)
+            if not rejected.returncode or (work / "script-command-rejected").exists():
+                raise RuntimeError("Unproven executable configure source list accepted")
+            print("PASS: generated literal CMake source list matches evaluated sources; executable script rejected", flush=True)
+        if case == "unused-threads-probe":
+            for label, location, command in (
+                ("threads-usage", "CMakeLists.txt", "set_property(TARGET Threads::Threads PROPERTY INTERFACE_LINK_LIBRARIES pthread)"),
+                ("threads-link", "src/lib/CMakeLists.txt", "target_link_libraries(SplitDirectoryHeaders PRIVATE Threads::Threads)"),
+            ):
+                bad = work / label
+                shutil.copytree(source, bad)
+                script = bad / location
+                script.write_text(script.read_text() + "\n" + command + "\n")
+                rejected = subprocess.run([converter, bad, "--stage-dir", work / (label + "-rejected")],
+                                          text=True, capture_output=True, timeout=180)
+                if not rejected.returncode or (work / (label + "-rejected")).exists():
+                    raise RuntimeError(f"Unproven Threads ownership accepted: {label}")
+            print("PASS: unused native Threads probe verified; linked or nonempty interfaces rejected", flush=True)
+        for label, relative, command in (
+            ("duplicate", "include/CMakeLists.txt", "install(FILES api.h DESTINATION include)"),
+            ("foreign", "src/lib/CMakeLists.txt", 'install(FILES "../../include/api.h" DESTINATION include)'),
+            ("optional", "include/CMakeLists.txt", "install(FILES api.h DESTINATION include OPTIONAL)"),
+            ("unknown", "src/lib/CMakeLists.txt", 'file(WRITE "${PROJECT_BINARY_DIR}/unknown.h" "#define OTHER 1")'),
+            ("second-library", "src/lib/CMakeLists.txt", "add_library(Other STATIC api.c)"),
+        ):
+            bad = work / label
+            shutil.copytree(source, bad)
+            script = bad / relative
+            script.write_text(script.read_text() + "\n" + command + "\n")
+            output = work / (label + "-rejected")
+            rejected = subprocess.run([converter, bad, "--stage-dir", output], text=True,
+                                      capture_output=True, timeout=180)
+            if not rejected.returncode or output.exists():
+                raise RuntimeError(f"Unproven split installed-directory ownership accepted: {label}")
+        bad = work / "private-export"
+        shutil.copytree(source, bad)
+        script = bad / "include/CMakeLists.txt"
+        script.write_text(script.read_text().replace('"${PROJECT_BINARY_DIR}/api_config.h" DESTINATION include',
+                                                     '"${PROJECT_BINARY_DIR}/private_config.h" DESTINATION include'))
+        output = work / "private-export-rejected"
+        rejected = subprocess.run([converter, bad, "--stage-dir", output], text=True,
+                                  capture_output=True, timeout=180)
+        if not rejected.returncode or output.exists():
+            raise RuntimeError("Private configured output accepted as installed public header")
+        print("PASS: split installed-directory exact public/private headers inferred; ambiguous layouts rejected", flush=True)
     if case == "split-installed-headers":
         manifest = (staged / "Package.swift").read_bytes()
         public = staged / "SwiftPMHeaders/SplitHeaders"
@@ -3142,6 +3241,17 @@ target_sources(PlainFileSet PUBLIC FILE_SET headers TYPE HEADERS BASE_DIRS inclu
             raise RuntimeError("Versioned dependency restriction was not confirmed: " + rejected.stderr)
         print("PASS: local Swift/C consumers build in both configurations; versioned dependency rejects unsafe flags")
         return
+    if case in {"split-installed-directories", "split-installed-package-metadata", "configured-source-list", "unused-threads-probe"}:
+        consumer = work / "Consumer"
+        shutil.copytree(EXAMPLES / ("65-unused-threads-probe" if case == "unused-threads-probe" else
+                                    "64-configured-source-list" if case == "configured-source-list" else
+                                    "63-split-installed-package-metadata" if case == "split-installed-package-metadata" else
+                                    "62-split-installed-directories") / "Consumer", consumer)
+        for config in ("debug", "release"):
+            for executable in ("SwiftConsumer", "CConsumer"):
+                run("swift", "run", "--package-path", consumer, "-c", config, executable, env=env)
+        print(f"PASS: {case} independent Swift and C consumers without CMake")
+        return
     if case == "split-installed-headers":
         consumer = work / "Consumer"
         shutil.copytree(EXAMPLES / "55-split-installed-headers/Consumer", consumer)
@@ -3592,6 +3702,11 @@ def snapshot_files(case, work):
     if case == "expat-installed-local-flags":
         relative = "SwiftPMHeaders/expat/module.modulemap"
         files[relative] = staged / relative
+    if case in {"split-installed-directories", "split-installed-package-metadata", "configured-source-list", "unused-threads-probe"}:
+        for relative in ("api_config.h", "private_config.h",
+                         "SwiftPMHeaders/SplitDirectoryHeaders/api.h",
+                         "SwiftPMHeaders/SplitDirectoryHeaders/api_config.h"):
+            files[relative] = staged / relative
     if case == "split-installed-headers":
         for relative in ("config.h", "SwiftPMHeaders/SplitHeaders/api.h", "SwiftPMHeaders/SplitHeaders/config.h"):
             files[relative] = staged / relative

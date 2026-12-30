@@ -11,14 +11,18 @@ namespace cmake2spm {
 bool may_trace_root_configured_headers(const fs::path &source) {
     // A bounded, case-insensitive source check is only an optimization for
     // collecting a trace. It is never evidence for a configured output.
-    const auto script = source / "CMakeLists.txt";
-    if (!fs::is_regular_file(script) || script != fs::weakly_canonical(script) ||
-        fs::file_size(script) > 2 * 1024 * 1024) return false;
-    std::ifstream input(script);
-    std::string text((std::istreambuf_iterator<char>(input)), {});
-    std::transform(text.begin(), text.end(), text.begin(),
-                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    return text.find("configure_file") != std::string::npos;
+    auto scripts = local_configure_scripts(source);
+    scripts.push_back(source / "CMakeLists.txt");
+    for (const auto &script : scripts) {
+        if (!fs::is_regular_file(script) || script != fs::weakly_canonical(script) ||
+            fs::file_size(script) > 2 * 1024 * 1024) continue;
+        std::ifstream input(script);
+        std::string text((std::istreambuf_iterator<char>(input)), {});
+        std::transform(text.begin(), text.end(), text.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if (text.find("configure_file") != std::string::npos) return true;
+    }
+    return false;
 }
 
 namespace {
