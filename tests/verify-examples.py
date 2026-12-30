@@ -55,6 +55,19 @@ CASES = {
     "configured-header-build-include": ("33-configured-header-build-include/SDK", "ConfiguredSDK", None),
     "libyaml-configure-trace": ("37-libyaml", "yaml", None),
     "unlisted-configured-header": ("37a-unlisted-configured-header/SDK", "TraceSDK", None),
+    "miniz-amalgamation": ("39-miniz-amalgamation", "miniz", None),
+    "configured-c-source": ("39a-configured-c-source/SDK", "ConfiguredSourceSDK", None),
+    "miniz-installed-headers": ("39-miniz-amalgamation", "miniz", None),
+    "cmark-installed-headers": ("40-cmark-installed-headers", "cmark", None),
+    "jansson-installed-headers": ("41-jansson-installed-headers", "jansson", None),
+    "cjson-installed-headers": ("42-cjson-installed-headers", "cjson", None),
+    "cjson-installed-graph": ("44-cjson-installed-graph", None, None),
+    "tinyxml2-installed-cpp17": ("45-tinyxml2-installed-headers", "tinyxml2", None),
+    "tinyxml2-installed-cpp20": ("45-tinyxml2-installed-headers", "tinyxml2", None),
+    "double-conversion-installed": ("46-double-conversion-installed", "double-conversion", None),
+    "libcbor-installed-directory": ("47-libcbor-installed-directory", "cbor", None),
+    "utf8proc-included-data": ("48-utf8proc-included-data", "utf8proc", None),
+    "lz4-installed-headers": ("43-lz4-installed-headers", "lz4_static", None),
     "libogg-configured-headers": ("34-libogg", "ogg", None),
     "configured-multi-product": ("35-configured-multi-product/SDK", None, None),
     "build-header-utility": ("36-build-header-utility/SDK", "GeneratedSDK", None),
@@ -81,7 +94,7 @@ LINUX_MATH_CASES = {"multi-product-cpp-math17"}
 MULTI_ARCHIVE_CASES = {"multiple-inferred-linux-archives", "multiple-inferred-linux-generated-maps"}
 UNKNOWN_ARCHIVE_CASES = {"find-library-unknown-archive", "find-library-configured-archive"}
 FIND_ARCHIVE_CASES = {"find-library-native-archive"} | UNKNOWN_ARCHIVE_CASES
-LINUX_ONLY_CASES = LINUX_MATH_CASES | MULTI_ARCHIVE_CASES | FIND_ARCHIVE_CASES | {"independent-binary-products", "implicit-cxx-standard", "native-implicit-link-libraries", "libpng-configured-header-utility", "libpng-build-header-utility"}
+LINUX_ONLY_CASES = LINUX_MATH_CASES | MULTI_ARCHIVE_CASES | FIND_ARCHIVE_CASES | {"independent-binary-products", "implicit-cxx-standard", "native-implicit-link-libraries", "libpng-configured-header-utility", "libpng-build-header-utility", "miniz-amalgamation", "miniz-installed-headers"}
 NESTED_CPP_CASES = {"multi-product-cpp-nested20"}
 CPP_PRODUCT_CASES = {"multi-product-cpp17", "multi-product-cpp20"} | LINUX_MATH_CASES | NESTED_CPP_CASES
 MULTI_PRODUCT_CASES = {"multi-product-selected", "multi-product-automatic"} | CPP_PRODUCT_CASES
@@ -129,6 +142,96 @@ def verify(case, work, converter, manifest_only):
         (work / "libpng-1.6.44").rename(source)
         original = {file.relative_to(source): file.read_bytes()
                     for file in source.rglob("*") if file.is_file()}
+    elif case in {"miniz-amalgamation", "miniz-installed-headers"}:
+        archive = work / "miniz.tar.gz"
+        with urllib.request.urlopen("https://codeload.github.com/richgel999/miniz/tar.gz/refs/tags/3.1.2", timeout=60) as f:
+            archive.write_bytes(f.read(5_000_001))
+        if hashlib.sha256(archive.read_bytes()).hexdigest() != "98468f8924934b723276680f85238b6c78bf1f8b49b4459cc9b7214a20e2e9fb":
+            raise RuntimeError("miniz archive SHA-256 mismatch")
+        with tarfile.open(archive) as f:
+            f.extractall(work, filter="data")
+        (work / "miniz-3.1.2").rename(source)
+        original = {file.relative_to(source): file.read_bytes() for file in source.rglob("*") if file.is_file()}
+    elif case == "utf8proc-included-data":
+        archive = work / "utf8proc.tar.gz"
+        with urllib.request.urlopen("https://codeload.github.com/JuliaStrings/utf8proc/tar.gz/refs/tags/v2.12.0", timeout=60) as f:
+            archive.write_bytes(f.read(5_000_001))
+        if hashlib.sha256(archive.read_bytes()).hexdigest() != "f564011d38b2888d583d510b08e69ffa15aa117155db1b9b49ef1dfe1fa25111":
+            raise RuntimeError("utf8proc archive SHA-256 mismatch")
+        with tarfile.open(archive) as f:
+            f.extractall(work, filter="data")
+        (work / "utf8proc-2.12.0").rename(source)
+        original = {file.relative_to(source): file.read_bytes() for file in source.rglob("*") if file.is_file()}
+    elif case == "libcbor-installed-directory":
+        archive = work / "libcbor.tar.gz"
+        with urllib.request.urlopen("https://codeload.github.com/PJK/libcbor/tar.gz/refs/tags/v0.14.0", timeout=60) as f:
+            archive.write_bytes(f.read(5_000_001))
+        if hashlib.sha256(archive.read_bytes()).hexdigest() != "a8c1516e741562cf95aa4479c64916c3d4d2623e24fdc35e414e2320e7300aae":
+            raise RuntimeError("libcbor archive SHA-256 mismatch")
+        with tarfile.open(archive) as f:
+            f.extractall(work, filter="data")
+        (work / "libcbor-0.14.0").rename(source)
+        original = {file.relative_to(source): file.read_bytes() for file in source.rglob("*") if file.is_file()}
+    elif case == "double-conversion-installed":
+        archive = work / "double-conversion.tar.gz"
+        with urllib.request.urlopen("https://codeload.github.com/google/double-conversion/tar.gz/refs/tags/v3.4.0", timeout=60) as f:
+            archive.write_bytes(f.read(20_000_001))
+        if hashlib.sha256(archive.read_bytes()).hexdigest() != "42fd4d980ea86426e457b24bdfa835a6f5ad9517ddb01cdb42b99ab9c8dd5dc9":
+            raise RuntimeError("double-conversion archive SHA-256 mismatch")
+        with tarfile.open(archive) as f:
+            f.extractall(work, filter="data")
+        (work / "double-conversion-3.4.0").rename(source)
+        original = {file.relative_to(source): file.read_bytes() for file in source.rglob("*") if file.is_file()}
+    elif case in {"tinyxml2-installed-cpp17", "tinyxml2-installed-cpp20"}:
+        archive = work / "tinyxml2.tar.gz"
+        with urllib.request.urlopen("https://codeload.github.com/leethomason/tinyxml2/tar.gz/refs/tags/10.0.0", timeout=60) as f:
+            archive.write_bytes(f.read(5_000_001))
+        if hashlib.sha256(archive.read_bytes()).hexdigest() != "3bdf15128ba16686e69bce256cc468e76c7b94ff2c7f391cc5ec09e40bff3839":
+            raise RuntimeError("TinyXML-2 archive SHA-256 mismatch")
+        with tarfile.open(archive) as f:
+            f.extractall(work, filter="data")
+        (work / "tinyxml2-10.0.0").rename(source)
+        original = {file.relative_to(source): file.read_bytes() for file in source.rglob("*") if file.is_file()}
+    elif case == "lz4-installed-headers":
+        archive = work / "lz4.tar.gz"
+        with urllib.request.urlopen("https://codeload.github.com/lz4/lz4/tar.gz/refs/tags/v1.10.0", timeout=60) as f:
+            archive.write_bytes(f.read(5_000_001))
+        if hashlib.sha256(archive.read_bytes()).hexdigest() != "537512904744b35e232912055ccf8ec66d768639ff3abe5788d90d792ec5f48b":
+            raise RuntimeError("LZ4 archive SHA-256 mismatch")
+        with tarfile.open(archive) as f:
+            f.extractall(work, filter="data")
+        (work / "lz4-1.10.0").rename(source)
+        original = {file.relative_to(source): file.read_bytes() for file in source.rglob("*") if file.is_file()}
+    elif case in {"cjson-installed-headers", "cjson-installed-graph"}:
+        archive = work / "cjson.tar.gz"
+        with urllib.request.urlopen("https://codeload.github.com/DaveGamble/cJSON/tar.gz/refs/tags/v1.7.19", timeout=60) as f:
+            archive.write_bytes(f.read(5_000_001))
+        if hashlib.sha256(archive.read_bytes()).hexdigest() != "7fa616e3046edfa7a28a32d5f9eacfd23f92900fe1f8ccd988c1662f30454562":
+            raise RuntimeError("cJSON archive SHA-256 mismatch")
+        with tarfile.open(archive) as f:
+            f.extractall(work, filter="data")
+        (work / "cJSON-1.7.19").rename(source)
+        original = {file.relative_to(source): file.read_bytes() for file in source.rglob("*") if file.is_file()}
+    elif case == "jansson-installed-headers":
+        archive = work / "jansson.tar.gz"
+        with urllib.request.urlopen("https://codeload.github.com/akheron/jansson/tar.gz/refs/tags/v2.14.1", timeout=60) as f:
+            archive.write_bytes(f.read(5_000_001))
+        if hashlib.sha256(archive.read_bytes()).hexdigest() != "979210eaffdffbcf54cfc34d047fccde13f21b529a381df26db871d886f729a4":
+            raise RuntimeError("Jansson archive SHA-256 mismatch")
+        with tarfile.open(archive) as f:
+            f.extractall(work, filter="data")
+        (work / "jansson-2.14.1").rename(source)
+        original = {file.relative_to(source): file.read_bytes() for file in source.rglob("*") if file.is_file()}
+    elif case == "cmark-installed-headers":
+        archive = work / "cmark.tar.gz"
+        with urllib.request.urlopen("https://codeload.github.com/commonmark/cmark/tar.gz/refs/tags/0.31.1", timeout=60) as f:
+            archive.write_bytes(f.read(5_000_001))
+        if hashlib.sha256(archive.read_bytes()).hexdigest() != "3da93db5469c30588cfeb283d9d62edfc6ded9eb0edc10a4f5bbfb7d722ea802":
+            raise RuntimeError("cmark archive SHA-256 mismatch")
+        with tarfile.open(archive) as f:
+            f.extractall(work, filter="data")
+        (work / "cmark-0.31.1").rename(source)
+        original = {file.relative_to(source): file.read_bytes() for file in source.rglob("*") if file.is_file()}
     elif case == "libyaml-configure-trace":
         archive = work / "yaml.tar.gz"
         commit = "2c891fc7a770e8ba2fec34fc6b545c672beb37e6"
@@ -200,6 +303,49 @@ def verify(case, work, converter, manifest_only):
         args = [converter, source, target, "--stage-dir", staged]
     elif case == "unlisted-configured-header":
         args = [converter, source, "--stage-dir", staged]
+    elif case == "configured-c-source":
+        args = [converter, source, "--stage-dir", staged]
+    elif case in {"miniz-amalgamation", "miniz-installed-headers"}:
+        args = [converter, source, "--stage-dir", staged,
+                "-DAMALGAMATE_SOURCES=" + ("ON" if case == "miniz-amalgamation" else "OFF"), "-DBUILD_TESTS=OFF",
+                "-DBUILD_EXAMPLES=OFF", "-DBUILD_SHARED_LIBS=OFF", "-DCMAKE_BUILD_TYPE=SwiftPM",
+                "-DCMAKE_C_COMPILER=gcc", "--omit-standard-flags"]
+    elif case == "utf8proc-included-data":
+        args = [converter, source, "--stage-dir", staged, "-DBUILD_SHARED_LIBS=OFF",
+                "-DUTF8PROC_ENABLE_TESTING=OFF", "-DUTF8PROC_INSTALL=ON", "--omit-flag=-fPIC"]
+    elif case == "libcbor-installed-directory":
+        args = [converter, source, "--stage-dir", staged, "-DBUILD_SHARED_LIBS=OFF", "-DWITH_TESTS=OFF",
+                "-DWITH_EXAMPLES=OFF", "-DSANITIZE=OFF", "-DCMAKE_C_STANDARD=17", "-DCMAKE_BUILD_TYPE=SwiftPM",
+                "--omit-flag=-pedantic"]
+    elif case == "double-conversion-installed":
+        args = [converter, source, target, "--auto-headers", "--module-name", "double_conversion", "--link-library", "m@linux",
+                "--stage-dir", staged, "-DBUILD_SHARED_LIBS=OFF", "-DBUILD_TESTING=OFF", "-DCMAKE_CXX_STANDARD=17",
+                "-DCMAKE_CXX_EXTENSIONS=OFF", "-DCMAKE_BUILD_TYPE=SwiftPM"]
+    elif case in {"tinyxml2-installed-cpp17", "tinyxml2-installed-cpp20"}:
+        standard = "20" if case.endswith("20") else "17"
+        args = [converter, source, "--stage-dir", staged, "-DBUILD_SHARED_LIBS=OFF", "-Dtinyxml2_BUILD_TESTING=OFF",
+                "-DCMAKE_CXX_STANDARD=" + standard, "-DCMAKE_CXX_EXTENSIONS=OFF",
+                "--omit-flag=-fvisibility=hidden", "--omit-flag=-fvisibility-inlines-hidden"]
+    elif case == "lz4-installed-headers":
+        args = [converter, source, "--cmake-source", "build/cmake", "--stage-dir", staged,
+                "-DBUILD_SHARED_LIBS=OFF", "-DBUILD_STATIC_LIBS=ON", "-DLZ4_BUILD_CLI=OFF", "--omit-flag=-fPIC"]
+    elif case == "cjson-installed-graph":
+        args = [converter, source, "--stage-dir", staged, "-DCMAKE_POLICY_VERSION_MINIMUM=3.5",
+                "-DBUILD_SHARED_LIBS=OFF", "-DENABLE_CJSON_TEST=OFF", "-DENABLE_CUSTOM_COMPILER_FLAGS=OFF",
+                "-DENABLE_CJSON_UTILS=ON", "--omit-flag=-fvisibility=hidden"]
+    elif case == "cjson-installed-headers":
+        args = [converter, source, "--stage-dir", staged, "-DCMAKE_POLICY_VERSION_MINIMUM=3.5",
+                "-DBUILD_SHARED_LIBS=OFF", "-DENABLE_CJSON_TEST=OFF", "-DENABLE_CUSTOM_COMPILER_FLAGS=OFF",
+                "--omit-flag=-fvisibility=hidden"]
+    elif case == "jansson-installed-headers":
+        args = [converter, source, "--stage-dir", staged, "-DCMAKE_POLICY_VERSION_MINIMUM=3.5",
+                "-DJANSSON_BUILD_DOCS=OFF", "-DJANSSON_WITHOUT_TESTS=ON", "-DJANSSON_BUILD_SHARED_LIBS=OFF",
+                "-DJANSSON_EXAMPLES=OFF", "-DCMAKE_BUILD_TYPE=SwiftPM", "--omit-flag=-Wno-format-truncation",
+                "--omit-flag=-fPIC", "--omit-standard-flags"]
+    elif case == "cmark-installed-headers":
+        args = [converter, source, target, "--stage-dir", staged, "-DBUILD_SHARED_LIBS=OFF", "-DBUILD_TESTING=OFF",
+                "-DCMAKE_BUILD_TYPE=SwiftPM", "-DCMAKE_POLICY_VERSION_MINIMUM=3.5",
+                "--omit-flag=-fPIC", "--omit-flag=-fvisibility=hidden", "--omit-standard-flags"]
     elif case == "libyaml-configure-trace":
         args = [converter, source, target, "--auto-configured-headers", "--stage-dir", staged,
                 "-DBUILD_SHARED_LIBS=OFF", "-DBUILD_TESTING=OFF", "-DCMAKE_POLICY_VERSION_MINIMUM=3.5",
@@ -644,6 +790,14 @@ def verify(case, work, converter, manifest_only):
             raise RuntimeError("Single PUBLIC root lost source dependencies or published internal products")
         if run(converter, source, "Root", "--print-manifest", stdout=subprocess.PIPE).stdout != single_manifest:
             raise RuntimeError("PUBLIC configured single-product preview differs")
+        # The explicit --auto-headers spelling uses the dedicated single-target
+        # CLI path, rather than inferred product selection; package naming is
+        # intentionally target-based in that mode.
+        single_explicit = run(converter, source, "Root", "--auto-headers", "--print-manifest", stdout=subprocess.PIPE).stdout
+        expected = single_manifest.replace('name: "PublicConfiguredCpp"' if case.endswith("cpp20") else 'name: "PublicConfigured"',
+                                           'name: "Root"', 1)
+        if single_explicit != expected:
+            raise RuntimeError("Explicit single-target automatic header discovery differs")
         mutations = {
             "public-generated": lambda text: text.replace('PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/leaf/private"',
                                                                'PUBLIC "${CMAKE_CURRENT_BINARY_DIR}/leaf/private"'),
@@ -793,6 +947,447 @@ def verify(case, work, converter, manifest_only):
         if {p.relative_to(source): p.read_bytes() for p in source.rglob("*") if p.is_file()} != original:
             raise RuntimeError("Original configure source changed")
         print("PASS: unlisted configured header matches native configure and all selections, invalid outputs rejected")
+    if case == "configured-c-source":
+        manifest = (staged / "Package.swift").read_text()
+        native = work / "native"
+        run("cmake", "-S", source, "-B", native)
+        for relative in ("generated/sdk.c", "generated/sdk.h"):
+            if (staged / relative).read_bytes() != (native / relative).read_bytes() or (source / relative).exists():
+                raise RuntimeError("Configure-generated C input differs from native or modified the source")
+        if not (staged / "SwiftPMHeaders/ConfiguredSourceSDK/sdk.h").is_file() or (staged / "SwiftPMHeaders/ConfiguredSourceSDK/sdk.c").exists():
+            raise RuntimeError("Generated implementation was exported")
+        explicit = work / "explicit"
+        options = [target, "--generated-source", "generated/sdk.c", "--generated-header", "generated/sdk.h",
+                   "--export-header", "generated/sdk.h"]
+        run(converter, source, *options, "--stage-dir", explicit)
+        if (explicit / "Package.swift").read_text() != manifest:
+            raise RuntimeError("Explicit configured source differs")
+        if run(converter, source, "--print-manifest", stdout=subprocess.PIPE).stdout != manifest:
+            raise RuntimeError("Configured source preview differs")
+        invalid = work / "invalid-configured-source"
+        shutil.copytree(source, invalid)
+        with (invalid / "CMakeLists.txt").open("a") as file:
+            file.write('\nfile(WRITE "${CMAKE_CURRENT_BINARY_DIR}/generated/extra.h" "/* unproven */")\n')
+        destination = work / "rejected-configured-source"
+        rejected = subprocess.run([converter, invalid, "--stage-dir", destination], text=True, capture_output=True, timeout=180)
+        if rejected.returncode == 0 or destination.exists():
+            raise RuntimeError("Unproven extra configure-generated input accepted")
+        print("PASS: configured C source and public header match native configure and explicit staging")
+    if case == "utf8proc-included-data":
+        public = staged / "SwiftPMHeaders/utf8proc"
+        def snapshot(directory):
+            return {p.relative_to(directory): p.read_bytes() for p in directory.rglob("*") if p.is_file()}
+        if ({p.name for p in public.iterdir()} != {"utf8proc.h"} or
+                (public / "utf8proc.h").read_bytes() != (source / "utf8proc.h").read_bytes() or
+                (staged / "utf8proc_data.c").read_bytes() != (source / "utf8proc_data.c").read_bytes() or
+                'sources: ["utf8proc.c"]' not in (staged / "Package.swift").read_text() or snapshot(source) != original):
+            raise RuntimeError("utf8proc root installed header or included C data differs")
+        preview = [arg for arg in args if arg not in ("--stage-dir", staged)]
+        explicit = work / "explicit"
+        run(*preview, target, "--export-header", "utf8proc.h", "--stage-dir", explicit)
+        if snapshot(explicit) != snapshot(staged) or run(*preview, "--print-manifest", stdout=subprocess.PIPE).stdout != (staged / "Package.swift").read_text():
+            raise RuntimeError("utf8proc inferred data-source layout differs from explicit or preview")
+        print("PASS: utf8proc installed public header and included C data not separately compiled")
+    if case == "libcbor-installed-directory":
+        public = staged / "SwiftPMHeaders/cbor"
+        generated = {"cbor/configuration.h": "cbor/configuration.h", "cbor/cbor_export.h": "src/cbor/cbor_export.h"}
+        expected = {"cbor.h": "src/cbor.h", **generated}
+        for header in (source / "src/cbor").rglob("*.h"):
+            expected[header.relative_to(source / "src").as_posix()] = header.relative_to(source).as_posix()
+        def snapshot(directory):
+            return {p.relative_to(directory): p.read_bytes() for p in directory.rglob("*") if p.is_file()}
+        modulemap = "module cbor {\n" + "".join(f'  header "{name}"\n' for name in sorted(expected)) + "  export *\n}\n"
+        if ((public / "module.modulemap").read_text() != modulemap or
+                {str(p) for p in snapshot(public)} != (set(expected) | {"module.modulemap"}) or
+                any((public / relative).read_bytes() != (staged / origin).read_bytes() for relative, origin in expected.items()) or
+                snapshot(source) != original or any((source / origin).exists() for origin in generated.values())):
+            raise RuntimeError("libcbor directory installer or generated public header mismatch")
+        preview = [arg for arg in args if arg not in ("--stage-dir", staged)]
+        explicit, named = work / "explicit", work / "named"
+        manual = [*preview, target]
+        for path in generated.values():
+            manual += ["--generated-header", path]
+        for relative, origin in sorted(expected.items()):
+            manual += ["--export-header", origin + "=" + relative]
+        run(*manual, "--stage-dir", explicit)
+        run(*preview, target, "--stage-dir", named)
+        manual_files = snapshot(explicit)
+        manual_files[Path("Package.swift")] = manual_files[Path("Package.swift")].replace(b'name: "cbor",', b'name: "libcbor",', 1)
+        if (manual_files != snapshot(staged) or snapshot(named) != snapshot(staged) or
+                run(*preview, "--print-manifest", stdout=subprocess.PIPE).stdout != (staged / "Package.swift").read_text()):
+            raise RuntimeError("libcbor directory installed header inference differs from explicit or preview")
+        for label, recipe in {
+            "extra-filter": "",
+            "unlisted-build": 'file(WRITE "${PROJECT_BINARY_DIR}/unknown.h" "/* unproven */")',
+            "other-library": 'add_library(Other STATIC cbor.c)',
+            "stage-shadow": 'file(WRITE "${CMAKE_CURRENT_SOURCE_DIR}/cbor/cbor_export.h" "/* shadow */")',
+        }.items():
+            invalid = work / f"invalid-{label}"
+            shutil.copytree(source, invalid)
+            cmake = invalid / "src/CMakeLists.txt"
+            text = cmake.read_text()
+            if recipe:
+                cmake.write_text(text + "\n" + recipe + "\n")
+            else:
+                cmake.write_text(text.replace('PATTERN "*.h")', 'PATTERN "*.h" PATTERN "internal" EXCLUDE)'))
+            if text == cmake.read_text():
+                raise RuntimeError("libcbor invalid directory fixture changed")
+            output = work / f"rejected-{label}"
+            flags = [arg for arg in preview if isinstance(arg, str) and (arg.startswith("-D") or arg.startswith("--omit-"))]
+            result = subprocess.run([converter, invalid, target, "--stage-dir", output, *flags],
+                                    capture_output=True, text=True, timeout=180)
+            if result.returncode == 0 or output.exists():
+                raise RuntimeError("Unproven libcbor directory layout accepted: " + label + ": " + result.stderr)
+        print("PASS: libcbor exact installed directory, generated headers and explicit equality")
+    if case == "double-conversion-installed":
+        public = staged / "SwiftPMHeaders/double_conversion"
+        headers = {"bignum.h", "bignum-dtoa.h", "cached-powers.h", "diy-fp.h", "double-conversion.h",
+                   "double-to-string.h", "fast-dtoa.h", "fixed-dtoa.h", "ieee.h", "string-to-double.h", "strtod.h", "utils.h"}
+        def snapshot(directory):
+            return {p.relative_to(directory): p.read_bytes() for p in directory.rglob("*") if p.is_file()}
+        if ({p.name for p in public.iterdir()} != {"double-conversion"} or
+                {p.name for p in (public / "double-conversion").iterdir()} != headers or
+                any((public / "double-conversion" / name).read_bytes() != (source / "double-conversion" / name).read_bytes() for name in headers) or
+                snapshot(source) != original):
+            raise RuntimeError("double-conversion installed public header namespace was not preserved")
+        preview = [arg for arg in args if arg not in ("--stage-dir", staged)]
+        explicit = work / "explicit"
+        manual = [arg for arg in preview if arg != "--auto-headers"]
+        for name in sorted(headers):
+            manual += ["--export-header", f"double-conversion/{name}=double-conversion/{name}"]
+        run(*manual, "--stage-dir", explicit)
+        if snapshot(explicit) != snapshot(staged) or run(*preview, "--print-manifest", stdout=subprocess.PIPE).stdout != (staged / "Package.swift").read_text():
+            raise RuntimeError("double-conversion namespaced install differs from explicit or preview")
+        flags = [arg for arg in preview if isinstance(arg, str) and arg.startswith("-D")]
+        automatic = work / "auto"
+        auto = [converter, source, *flags, "--preserve-native-link-libraries"]
+        run(*auto, "--stage-dir", automatic)
+        expected = snapshot(staged)
+        expected[Path("Package.swift")] = expected[Path("Package.swift")].replace(b'name: "double_conversion",', b'name: "double-conversion",', 1)
+        if platform.system() == "Darwin":
+            expected[Path("Package.swift")] = expected[Path("Package.swift")].replace(b'.linkedLibrary("m", .when(platforms: [.linux]))', b'')
+        if expected != snapshot(automatic) or run(*auto, "--print-manifest", stdout=subprocess.PIPE).stdout != (automatic / "Package.swift").read_text():
+            raise RuntimeError("double-conversion automatic normalized product differs from named conversion")
+        for label, recipe in {
+            "wrong-install-path": "",
+            "duplicate": 'install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/double-conversion/utils.h" DESTINATION include/double-conversion)',
+            "additional-interface": 'target_include_directories(double-conversion PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/double-conversion")',
+        }.items():
+            invalid = work / f"invalid-{label}"
+            shutil.copytree(source, invalid)
+            cmake = invalid / "CMakeLists.txt"
+            text = cmake.read_text()
+            if recipe:
+                cmake.write_text(text + "\n" + recipe + "\n")
+            else:
+                cmake.write_text(text.replace('DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/double-conversion"',
+                                              'DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/other"'))
+            if text == cmake.read_text():
+                raise RuntimeError("double-conversion invalid layout fixture changed")
+            output = work / f"rejected-{label}"
+            result = subprocess.run([converter, invalid, "--stage-dir", output, *flags],
+                                    capture_output=True, text=True, timeout=180)
+            if result.returncode == 0 and (output / "SwiftPMHeaders/double_conversion/double-conversion").exists():
+                raise RuntimeError("Unproven double-conversion namespace inferred: " + label)
+        print("PASS: double-conversion exact installed public namespace and normalized automatic product")
+    if case in {"tinyxml2-installed-cpp17", "tinyxml2-installed-cpp20"}:
+        public = staged / "SwiftPMHeaders/tinyxml2"
+        standard = "20" if case.endswith("20") else "17"
+        def snapshot(directory):
+            return {p.relative_to(directory): p.read_bytes() for p in directory.rglob("*") if p.is_file()}
+        if ({p.name for p in public.iterdir()} != {"tinyxml2.h"} or
+                (public / "tinyxml2.h").read_bytes() != (source / "tinyxml2.h").read_bytes() or snapshot(source) != original or
+                f"cxxLanguageStandard: .cxx{standard}" not in (staged / "Package.swift").read_text()):
+            raise RuntimeError("TinyXML-2 installed public header or C++ mode not preserved")
+        preview = [arg for arg in args if arg not in ("--stage-dir", staged)]
+        explicit, named = work / "explicit", work / "named"
+        run(*preview, target, "--export-header", "tinyxml2.h", "--stage-dir", explicit)
+        run(*preview, target, "--stage-dir", named)
+        if (snapshot(explicit) != snapshot(named) or snapshot(explicit) != snapshot(staged) or
+                run(*preview, "--print-manifest", stdout=subprocess.PIPE).stdout != (staged / "Package.swift").read_text()):
+            raise RuntimeError("TinyXML-2 installed root header differs from explicit or preview")
+        for label, recipe in {
+            "duplicate": 'install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/tinyxml2.h" DESTINATION include/extra)',
+            "unlisted": 'file(WRITE "${CMAKE_CURRENT_SOURCE_DIR}/private.hpp" "// not part of target")\ninstall(FILES "${CMAKE_CURRENT_SOURCE_DIR}/private.hpp" DESTINATION include/private)',
+            "additional-interface": 'target_include_directories(tinyxml2 PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/cmake")',
+        }.items():
+            invalid = work / f"invalid-{label}"
+            shutil.copytree(source, invalid)
+            cmake = invalid / "CMakeLists.txt"
+            cmake.write_text(cmake.read_text() + "\n" + recipe + "\n")
+            output = work / f"rejected-{label}"
+            flags = [arg for arg in preview if isinstance(arg, str) and (arg.startswith("-D") or arg.startswith("--omit-"))]
+            result = subprocess.run([converter, invalid, target, "--stage-dir", output, *flags],
+                                    capture_output=True, text=True, timeout=180)
+            if result.returncode == 0 and (output / "SwiftPMHeaders/tinyxml2/tinyxml2.h").exists():
+                raise RuntimeError("Unproven TinyXML-2 installed C++ header inferred: " + label)
+        print(f"PASS: TinyXML-2 C++{standard} root include converted to exact installed public header")
+    if case == "lz4-installed-headers":
+        public = staged / "SwiftPMHeaders/lz4_static"
+        public_names = {"lz4.h", "lz4hc.h", "lz4frame.h", "lz4file.h", "lz4frame_static.h"}
+        def snapshot(directory):
+            return {p.relative_to(directory): p.read_bytes() for p in directory.rglob("*") if p.is_file()}
+        if ({p.name for p in public.iterdir()} != public_names or
+                any((public / name).read_bytes() != (source / "lib" / name).read_bytes() for name in public_names) or
+                not (staged / "lib/xxhash.h").is_file() or snapshot(source) != original):
+            raise RuntimeError("LZ4 did not preserve installed headers and their required compatibility include")
+        preview = [arg for arg in args if arg not in ("--stage-dir", staged)]
+        explicit, named = work / "explicit", work / "named"
+        manual = [*preview, target]
+        for name in sorted(public_names):
+            manual += ["--export-header", "lib/" + name]
+        run(*manual, "--stage-dir", explicit)
+        run(*preview, target, "--stage-dir", named)
+        expected = snapshot(explicit)
+        expected[Path("Package.swift")] = expected[Path("Package.swift")].replace(b'name: "lz4_static",', b'name: "LZ4",', 1)
+        if (expected != snapshot(named) or expected != snapshot(staged) or
+                run(*preview, "--print-manifest", stdout=subprocess.PIPE).stdout != (staged / "Package.swift").read_text()):
+            raise RuntimeError("LZ4 installed header inference differs from explicit or preview")
+        for label, recipe in {
+            "duplicate": 'install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../../lib/lz4.h" DESTINATION include/other)',
+            "foreign-header": 'install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../../programs/bench.h" DESTINATION include)',
+            "other-library": 'add_library(Other STATIC "${CMAKE_CURRENT_SOURCE_DIR}/../../lib/lz4.c")',
+            "other-include": 'target_include_directories(lz4_static PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../programs")',
+        }.items():
+            invalid = work / f"invalid-{label}"
+            shutil.copytree(source, invalid)
+            cmake = invalid / "build/cmake/CMakeLists.txt"
+            cmake.write_text(cmake.read_text() + "\n" + recipe + "\n")
+            output = work / f"rejected-{label}"
+            flags = [arg for arg in preview if isinstance(arg, str) and (arg.startswith("-D") or arg.startswith("--omit-"))]
+            result = subprocess.run([converter, invalid, target, "--cmake-source", "build/cmake", "--stage-dir", output, *flags],
+                                    capture_output=True, text=True, timeout=180)
+            # A legacy include-directory layout may still be generated; do
+            # not infer a narrower public install group without ownership.
+            if result.returncode == 0 and (output / "SwiftPMHeaders/lz4_static").exists():
+                raise RuntimeError("Unproven LZ4 install header subset inferred: " + label)
+        print("PASS: LZ4 nested CMake installed header subset preserves source and private xxHash implementation")
+    if case == "cjson-installed-graph":
+        def snapshot(directory):
+            return {p.relative_to(directory): p.read_bytes() for p in directory.rglob("*") if p.is_file()}
+        expected = {"cjson": "cJSON.h", "cjson_utils": "cJSON_Utils.h"}
+        def verify_headers(destination, names):
+            auxiliary = destination / "SwiftPMHeaders"
+            if {p.name for p in auxiliary.iterdir()} != set(names):
+                raise RuntimeError("cJSON graph header owners differ")
+            for name in names:
+                path = auxiliary / name
+                if {p.name for p in path.iterdir()} != {expected[name]} or (path / expected[name]).read_bytes() != (source / expected[name]).read_bytes():
+                    raise RuntimeError("cJSON graph incorrectly attributed installed headers")
+        verify_headers(staged, expected)
+        preview = [arg for arg in args if arg not in ("--stage-dir", staged)]
+        utils, base = work / "utils", work / "base"
+        run(*preview, "cjson_utils", "--stage-dir", utils)
+        run(*preview, "cjson", "--stage-dir", base)
+        verify_headers(utils, expected)
+        verify_headers(base, {"cjson"})
+        for names, destination in (([], staged), (["cjson_utils"], utils), (["cjson"], base)):
+            if run(*preview, *names, "--print-manifest", stdout=subprocess.PIPE).stdout != (destination / "Package.swift").read_text():
+                raise RuntimeError("cJSON graph preview differs from staged selection")
+        if (snapshot(source) != original or
+                'dependencies: ["cjson"]' not in (utils / "Package.swift").read_text() or
+                '.library(name: "cjson",' in (utils / "Package.swift").read_text() or
+                'name: "cjson_utils"' in (base / "Package.swift").read_text()):
+            raise RuntimeError("cJSON graph selection or source mutation incorrect")
+        for label, recipe in {
+            "duplicate-install": 'install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/cJSON.h" DESTINATION include/cjson)',
+            "duplicate-owner": 'target_sources(cjson PRIVATE cJSON_Utils.h)',
+            "missing-install": "",
+            "private-link": "",
+        }.items():
+            invalid = work / f"invalid-{label}"
+            shutil.copytree(source, invalid)
+            cmake = invalid / "CMakeLists.txt"
+            text = cmake.read_text()
+            if recipe:
+                cmake.write_text(text + "\n" + recipe + "\n")
+            elif label == "missing-install":
+                cmake.write_text(text.replace('install(FILES cJSON_Utils.h DESTINATION "${CMAKE_INSTALL_FULL_INCLUDEDIR}/cjson")', '# no Utils header install'))
+            else:
+                cmake.write_text(text.replace('target_link_libraries("${CJSON_UTILS_LIB}" "${CJSON_LIB}")',
+                                             'target_link_libraries("${CJSON_UTILS_LIB}" PRIVATE "${CJSON_LIB}")'))
+            if text == cmake.read_text():
+                raise RuntimeError("cJSON graph negative fixture changed")
+            output = work / ("rejected-" + label)
+            flags = [arg for arg in preview if isinstance(arg, str) and (arg.startswith("-D") or arg.startswith("--omit-"))]
+            result = subprocess.run([converter, invalid, "--stage-dir", output, *flags],
+                                    capture_output=True, text=True, timeout=180)
+            if result.returncode == 0 and (output / "SwiftPMHeaders/cjson_utils/cJSON_Utils.h").exists():
+                raise RuntimeError("Unproven cJSON graph header ownership inferred: " + label)
+        print("PASS: cJSON installed public header graph retains exact owners and selected dependency closure")
+    if case == "cjson-installed-headers":
+        public = staged / "SwiftPMHeaders/cjson"
+        def snapshot(directory):
+            return {p.relative_to(directory): p.read_bytes() for p in directory.rglob("*") if p.is_file()}
+        if ({p.name for p in public.iterdir()} != {"cJSON.h"} or
+                (public / "cJSON.h").read_bytes() != (source / "cJSON.h").read_bytes() or
+                snapshot(source) != original):
+            raise RuntimeError("cJSON inferred header missing, mutated or over-broad")
+        preview = [arg for arg in args if arg not in ("--stage-dir", staged)]
+        explicit, named = work / "explicit", work / "named"
+        run(*preview, target, "--export-header", "cJSON.h", "--stage-dir", explicit)
+        run(*preview, target, "--stage-dir", named)
+        expected = snapshot(explicit)
+        expected[Path("Package.swift")] = expected[Path("Package.swift")].replace(b'name: "cjson",', b'name: "cJSON",', 1)
+        if (expected != snapshot(named) or expected != snapshot(staged) or
+                run(*preview, "--print-manifest", stdout=subprocess.PIPE).stdout != (staged / "Package.swift").read_text()):
+            raise RuntimeError("cJSON inferred installed header differs from explicit or preview")
+        prefix = work / "custom-prefix"
+        run(*preview, "-DCMAKE_INSTALL_PREFIX=/nonexistent/cmake2spm-prefix", "--stage-dir", prefix)
+        if snapshot(prefix) != snapshot(staged):
+            raise RuntimeError("cJSON non-default install prefix changed staged output")
+        for label, recipe in {
+            "duplicate-install": 'install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/cJSON.h" DESTINATION include/other)',
+            "other-library": 'add_library(Other STATIC cJSON.c)',
+            "out-of-prefix": "",
+        }.items():
+            invalid = work / f"invalid-{label}"
+            shutil.copytree(source, invalid)
+            cmake = invalid / "CMakeLists.txt"
+            text = cmake.read_text()
+            if recipe:
+                cmake.write_text(text + "\n" + recipe + "\n")
+            else:
+                changed = text.replace('DESTINATION "${CMAKE_INSTALL_FULL_INCLUDEDIR}/cjson"',
+                                       'DESTINATION "/outside-prefix/include/cjson"')
+                if changed == text:
+                    raise RuntimeError("cJSON installer fixture changed")
+                cmake.write_text(changed)
+            output = work / f"rejected-{label}"
+            flags = [arg for arg in preview if isinstance(arg, str) and (arg.startswith("-D") or arg.startswith("--omit-"))]
+            result = subprocess.run([converter, invalid, target, "--stage-dir", output, *flags],
+                                    capture_output=True, text=True, timeout=180)
+            # Legacy non-interface conversion may still produce an empty module;
+            # no unproven public header must be exposed.
+            if result.returncode == 0 and (output / "SwiftPMHeaders/cjson/cJSON.h").exists():
+                raise RuntimeError("Unproven cJSON public installation inferred: " + label)
+        print("PASS: cJSON installed source header and native link inferred without an interface include path")
+    if case == "jansson-installed-headers":
+        generated = ["include/jansson.h", "include/jansson_config.h", "private_include/jansson_private_config.h"]
+        public = ["src/jansson.h", "include/jansson_config.h"]
+        exports = staged / "SwiftPMHeaders" / target
+        def snapshot(directory):
+            return {p.relative_to(directory): p.read_bytes() for p in directory.rglob("*") if p.is_file()}
+        if ({p.name for p in exports.iterdir()} != {Path(p).name for p in public} or
+                any((exports / Path(p).name).read_bytes() != (staged / p).read_bytes() for p in public) or
+                (staged / generated[0]).read_bytes() != (staged / public[0]).read_bytes() or
+                any((source / p).exists() for p in generated) or snapshot(source) != original):
+            raise RuntimeError("Jansson mirrored install layout did not preserve public and private headers")
+        preview = [arg for arg in args if arg not in ("--stage-dir", staged)]
+        explicit = work / "explicit"
+        manual = [*preview, target]
+        for p in generated:
+            manual += ["--generated-header", p]
+        for p in public:
+            manual += ["--export-header", p]
+        run(*manual, "--stage-dir", explicit)
+        if (snapshot(explicit) != snapshot(staged) or
+                run(*preview, target, "--print-manifest", stdout=subprocess.PIPE).stdout != (staged / "Package.swift").read_text()):
+            raise RuntimeError("Jansson inferred header layout differs from explicit staging")
+        for label, recipe in {
+            "changed-copy": 'file(APPEND "${CMAKE_CURRENT_BINARY_DIR}/include/jansson.h" "/* changed */")',
+            "unlisted": 'file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/private_include/unknown.h" "/* unknown */")',
+            "missing-install": "",
+            "shadow": 'file(MAKE_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/include")',
+            "other-library": 'add_library(Other STATIC src/value.c)',
+        }.items():
+            invalid = work / f"invalid-{label}"
+            shutil.copytree(source, invalid)
+            # Disable installation explicitly rather than depending on build membership.
+            if label == "missing-install":
+                (invalid / "CMakeLists.txt").write_text((invalid / "CMakeLists.txt").read_text().replace(
+                    'if (JANSSON_INSTALL)', 'if (FALSE)'))
+            else:
+                with (invalid / "CMakeLists.txt").open("a") as f:
+                    f.write("\n" + recipe + "\n")
+            output = work / f"rejected-{label}"
+            flags = [arg for arg in preview if isinstance(arg, str) and (arg.startswith("-D") or arg.startswith("--omit-"))]
+            result = subprocess.run([converter, invalid, target, "--stage-dir", output, *flags],
+                                    capture_output=True, text=True, timeout=180)
+            if result.returncode == 0 or output.exists():
+                raise RuntimeError("Invalid Jansson mirrored layout accepted: " + label + ": " + result.stderr)
+        print("PASS: Jansson exact installed public headers, private configuration, explicit equality and negative layouts")
+    if case in {"miniz-installed-headers", "cmark-installed-headers"}:
+        is_miniz = case == "miniz-installed-headers"
+        expected = ["miniz.h", "miniz_common.h", "miniz_tdef.h", "miniz_tinfl.h", "miniz_zip.h", "miniz_export.h"] if is_miniz else [
+            "src/cmark.h", "src/cmark_export.h", "src/cmark_version.h"]
+        generated = ["miniz_export.h"] if is_miniz else ["src/cmark_export.h", "src/cmark_version.h"]
+        exported = staged / "SwiftPMHeaders" / target
+        contents = (staged / "Package.swift").read_text()
+        if ({p.name for p in exported.iterdir()} != {Path(p).name for p in expected} or
+                any((exported / Path(p).name).read_bytes() != (staged / p).read_bytes() for p in expected) or
+                any((source / p).exists() for p in generated) or
+                {file.relative_to(source): file.read_bytes() for file in source.rglob("*") if file.is_file()} != original):
+            raise RuntimeError("Inferred public install group did not preserve header bytes or changed source")
+        explicit = work / "explicit"
+        preview = [arg for arg in args if arg not in ("--stage-dir", staged, target)]
+        manual = [*preview, target]
+        for p in generated:
+            manual += ["--generated-header", p]
+        for p in expected:
+            manual += ["--export-header", p]
+        run(*manual, "--stage-dir", explicit)
+        def snapshot(directory):
+            return {file.relative_to(directory): file.read_bytes() for file in directory.rglob("*") if file.is_file()}
+        requested = [] if is_miniz else [target]
+        if run(*preview, *requested, "--print-manifest", stdout=subprocess.PIPE).stdout != contents or snapshot(explicit) != snapshot(staged):
+            raise RuntimeError("Inferred install header group differs from explicit conversion")
+        for label, recipe in {
+            "extra-install": 'install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/' + ("miniz.h" if is_miniz else "cmark.h") + '" DESTINATION include)\n',
+            "unlisted": 'file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/unknown.inc" "/* unknown */")\n',
+            "metadata": 'file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/unlisted.cmake" "# not installed metadata")\n',
+            "shadow": 'file(WRITE "${CMAKE_CURRENT_SOURCE_DIR}/' + ("miniz_export.h" if is_miniz else "cmark_export.h") + '" "/* shadow */")\n',
+            "other-library": 'add_library(Other STATIC ' + ("miniz.c" if is_miniz else "blocks.c") + ')\n',
+        }.items():
+            invalid = work / f"invalid-{label}"
+            shutil.copytree(source, invalid)
+            recipe_file = invalid / ("CMakeLists.txt" if is_miniz else "src/CMakeLists.txt")
+            with recipe_file.open("a") as file:
+                file.write("\n" + recipe)
+            output = work / f"rejected-{label}"
+            flags = [arg for arg in preview if isinstance(arg, str) and (arg.startswith("-D") or arg.startswith("--omit-"))]
+            selected = [target] if label == "other-library" else requested
+            result = subprocess.run([converter, invalid, *selected, "--stage-dir", output, *flags],
+                                    capture_output=True, text=True, timeout=180)
+            if result.returncode == 0 or output.exists():
+                raise RuntimeError("Invalid installed header ownership or inputs accepted: " + result.stderr)
+        print(f"PASS: {target} inferred exact public installed headers and configured bytes, explicit equality and negative layouts")
+    if case == "miniz-amalgamation":
+        contents = (staged / "Package.swift").read_text()
+        preview = [arg for arg in args if arg not in ("--stage-dir", staged)]
+        def miniz_tree(directory):
+            return {file.relative_to(directory): file.read_bytes() for file in directory.rglob("*") if file.is_file()}
+        if ('.headerSearchPath("amalgamation")' not in contents or
+                'sources: ["amalgamation/miniz.c"]' not in contents or
+                'publicHeadersPath: "SwiftPMHeaders/miniz"' not in contents or
+                (staged / "amalgamation/miniz.c").stat().st_size <= (source / "miniz.c").stat().st_size or
+                (staged / "SwiftPMHeaders/miniz/miniz.h").read_bytes() != (staged / "amalgamation/miniz.h").read_bytes() or
+                miniz_tree(source) != original or (staged / "amalgamation/examples").exists()):
+            raise RuntimeError("Inferred miniz inputs did not retain exact configure-time source and separate public header")
+        named = work / "named"
+        explicit = work / "explicit"
+        run(*preview, target, "--stage-dir", named)
+        run(*preview, target, "--generated-header", "amalgamation/miniz.h", "--generated-source",
+            "amalgamation/miniz.c", "--export-header", "amalgamation/miniz.h", "--stage-dir", explicit)
+        if (run(*preview, "--print-manifest", stdout=subprocess.PIPE).stdout != contents or
+                miniz_tree(staged) != miniz_tree(named) or miniz_tree(staged) != miniz_tree(explicit)):
+            raise RuntimeError("Automatic miniz output differs from explicit staging or preview")
+        for label, recipe in {
+            "unlisted": '\nfile(WRITE "${CMAKE_CURRENT_BINARY_DIR}/amalgamation/extra.h" "/* unknown */")\n',
+            "utility": '\nadd_dependencies(miniz create_zip)\n',
+            "shadow": '\nfile(MAKE_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/amalgamation")\n',
+        }.items():
+            invalid = work / f"invalid-miniz-{label}"
+            shutil.copytree(source, invalid)
+            with (invalid / "CMakeLists.txt").open("a") as file:
+                file.write(recipe)
+            output = work / f"rejected-miniz-{label}"
+            r = subprocess.run([converter, invalid, "--stage-dir", output,
+                                *[arg for arg in preview if isinstance(arg, str) and (arg.startswith("-D") or arg == "--omit-standard-flags")]],
+                               capture_output=True, text=True, timeout=180)
+            if r.returncode == 0 or output.exists():
+                raise RuntimeError(f"Unproven configured C source layout accepted: {r.stderr}")
+        print("PASS: miniz configured C and public header automatically inferred; exact explicit bytes and negative layouts verified")
     if case == "libyaml-configure-trace":
         contents = (staged / "Package.swift").read_text()
         preview = [arg for arg in args if arg not in ("--stage-dir", staged)]
@@ -1594,7 +2189,8 @@ def verify(case, work, converter, manifest_only):
         print("PASS: README CAdder quick start builds without targeting or header flags", flush=True)
 
     # Prove that the consumer needs neither CMake nor the raw archive it linked.
-    (staged / "CMakeLists.txt").unlink()
+    cmake_entry = staged / ("build/cmake/CMakeLists.txt" if case == "lz4-installed-headers" else "CMakeLists.txt")
+    cmake_entry.unlink()
     if case in MIXED_CASES:
         shutil.rmtree(staged / "SwiftPMFetchContent" / "number_asset")
     blocker = work / "no-cmake"
@@ -2002,6 +2598,88 @@ def verify(case, work, converter, manifest_only):
                 run("swift", "run", "--package-path", consumer, "-c", config, executable, env=env)
         print("PASS: independent configured products build combined C and Swift consumers without CMake")
         return
+    if case == "configured-c-source":
+        consumer = work / "Consumer"
+        shutil.copytree(EXAMPLES / "39a-configured-c-source/Consumer", consumer)
+        for config in ("debug", "release"):
+            for executable in ("SwiftConsumer", "CConsumer"):
+                run("swift", "run", "--package-path", consumer, "-c", config, executable, env=env)
+        print("PASS: configured C source independent Swift and C consumers without CMake")
+        return
+    if case in {"libcbor-installed-directory", "utf8proc-included-data"}:
+        consumer = work / "Consumer"
+        shutil.copytree(EXAMPLES / example / "Consumer", consumer)
+        for config in ("debug", "release"):
+            for executable in ("SwiftConsumer", "CConsumer"):
+                run("swift", "run", "--package-path", consumer, "-c", config, executable, env=env)
+        print(f"PASS: {case} independent C and Swift consumers without CMake")
+        return
+    if case == "double-conversion-installed":
+        for folder in ("staged", "auto"):
+            consumer = work / ("Consumer-" + folder)
+            shutil.copytree(EXAMPLES / "46-double-conversion-installed/Consumer", consumer)
+            package = consumer / "Package.swift"
+            package.write_text(package.read_text().replace("../staged", "../" + folder).replace('package: "staged"', 'package: "' + folder + '"'))
+            for config in ("debug", "release"):
+                for executable in ("SwiftConsumer", "CppConsumer"):
+                    run("swift", "run", "--package-path", consumer, "-c", config, executable, env=env)
+        print("PASS: double-conversion independent Swift and C++ consumers without CMake")
+        return
+    if case in {"tinyxml2-installed-cpp17", "tinyxml2-installed-cpp20"}:
+        consumer = work / "Consumer"
+        shutil.copytree(EXAMPLES / "45-tinyxml2-installed-headers/Consumer", consumer)
+        if case.endswith("20"):
+            package = consumer / "Package.swift"
+            package.write_text(package.read_text().replace(".cxx17", ".cxx20"))
+        for config in ("debug", "release"):
+            for executable in ("SwiftConsumer", "CppConsumer"):
+                run("swift", "run", "--package-path", consumer, "-c", config, executable, env=env)
+        print("PASS: TinyXML-2 independent Swift C++ interop and native C++ consumers without CMake")
+        return
+    if case == "lz4-installed-headers":
+        consumer = work / "Consumer"
+        shutil.copytree(EXAMPLES / "43-lz4-installed-headers/Consumer", consumer)
+        for config in ("debug", "release"):
+            for executable in ("SwiftConsumer", "CConsumer"):
+                run("swift", "run", "--package-path", consumer, "-c", config, executable, env=env)
+        print("PASS: LZ4 independent C and Swift consumers without CMake")
+        return
+    if case == "cjson-installed-graph":
+        for folder in ("staged", "utils", "base"):
+            consumer = work / ("Consumer-" + folder)
+            example_folder = "42-cjson-installed-headers" if folder == "base" else "44-cjson-installed-graph"
+            shutil.copytree(EXAMPLES / example_folder / "Consumer", consumer)
+            package = consumer / "Package.swift"
+            package.write_text(package.read_text().replace("../staged", "../" + folder).replace('package: "staged"', 'package: "' + folder + '"'))
+            for config in ("debug", "release"):
+                for executable in ("SwiftConsumer", "CConsumer"):
+                    run("swift", "run", "--package-path", consumer, "-c", config, executable, env=env)
+        print("PASS: cJSON installed header graph independent C and Swift consumers without CMake")
+        return
+    if case == "cjson-installed-headers":
+        consumer = work / "Consumer"
+        shutil.copytree(EXAMPLES / "42-cjson-installed-headers/Consumer", consumer)
+        for config in ("debug", "release"):
+            for executable in ("SwiftConsumer", "CConsumer"):
+                run("swift", "run", "--package-path", consumer, "-c", config, executable, env=env)
+        print("PASS: cJSON independent C and Swift consumers without CMake")
+        return
+    if case == "jansson-installed-headers":
+        consumer = work / "Consumer"
+        shutil.copytree(EXAMPLES / "41-jansson-installed-headers/Consumer", consumer)
+        for config in ("debug", "release"):
+            for executable in ("SwiftConsumer", "CConsumer"):
+                run("swift", "run", "--package-path", consumer, "-c", config, executable, env=env)
+        print("PASS: Jansson independent C and Swift consumers without CMake")
+        return
+    if case in {"miniz-amalgamation", "miniz-installed-headers", "cmark-installed-headers"}:
+        consumer = work / "Consumer"
+        shutil.copytree(EXAMPLES / ("40-cmark-installed-headers/Consumer" if case == "cmark-installed-headers" else "39-miniz-amalgamation/Consumer"), consumer)
+        for config in ("debug", "release"):
+            for executable in ("SwiftConsumer", "CConsumer"):
+                run("swift", "run", "--package-path", consumer, "-c", config, executable, env=env)
+        print(f"PASS: {case} independent C and Swift consumers without CMake")
+        return
     if case == "libyaml-configure-trace":
         consumer = work / "Consumer"
         shutil.copytree(EXAMPLES / "37-libyaml/Consumer", consumer)
@@ -2150,8 +2828,13 @@ let package = Package(name: "ExampleConsumer",
 def snapshot_files(case, work):
     staged = work / ("CAdder" if case == "c-adder" else "staged")
     files = {"Package.swift": staged / "Package.swift"}
+    if case == "libcbor-installed-directory":
+        files["SwiftPMHeaders/cbor/module.modulemap"] = staged / "SwiftPMHeaders/cbor/module.modulemap"
     if case == "unlisted-configured-header":
         files["generated/config.h"] = staged / "generated/config.h"
+    if case == "configured-c-source":
+        for relative in ("generated/sdk.c", "generated/sdk.h"):
+            files[relative] = staged / relative
     if case == "public-configured-diamond":
         files["single/Package.swift"] = work / "single/Package.swift"
         for node, name in (("leaf", "Leaf"), ("middle", "Middle"), ("side", "Side"), ("root", "Root")):
@@ -2163,6 +2846,11 @@ def snapshot_files(case, work):
             if name != "Root":
                 relative = f"single/{node}/SwiftPMHeaders/{name}/module.modulemap"
                 files[relative] = work / relative
+    if case == "double-conversion-installed" and platform.system() == "Linux":
+        files["auto-linux/Package.swift"] = work / "auto/Package.swift"
+    if case == "cjson-installed-graph":
+        files["utils/Package.swift"] = work / "utils/Package.swift"
+        files["base/Package.swift"] = work / "base/Package.swift"
     if case in PUBLIC_CONFIGURED_CASES:
         files["subset/Package.swift"] = work / "subset/Package.swift"
         files["subset/leaf/SwiftPMHeaders/Leaf/module.modulemap"] = work / "subset/leaf/SwiftPMHeaders/Leaf/module.modulemap"

@@ -167,7 +167,9 @@ const Target &TargetGraphAnalyzer::analyze(const std::string &id, bool object_ed
         fail("Invalid or duplicate SwiftPM target name: " + result.name);
     const auto header_proof = context.configured_header_proofs.find(id);
     const auto *proven_build_headers = header_proof == context.configured_header_proofs.end() ? nullptr : &header_proof->second;
-    if (o.multiple_products) {
+    if (context.installed_header_groups.count(id)) {
+        result.headers = auxiliary / result.name;
+    } else if (o.multiple_products) {
         if (type != "EXECUTABLE") {
             result.headers = published && populated(target, "interfaceIncludes")
                 ? read_public_include(target, root, build_root, proven_build_headers) : auxiliary / result.name;

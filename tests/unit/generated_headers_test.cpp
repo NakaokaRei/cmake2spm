@@ -1,4 +1,7 @@
 #include "configured_headers.hpp"
+#include "configured_sources.hpp"
+#include "installed_headers.hpp"
+#include "installed_header_graph.hpp"
 #include "files.hpp"
 #include "cmake.hpp"
 #include "target_selection.hpp"
@@ -253,6 +256,406 @@ void rejects_cross_product_configured_headers() {
     check(!f.plan(), "Unlisted generated header should not be inferred");
     check(!exists_any(f.source / "left/include/configured.h"), "Failed preflight wrote a staged input");
 }
+void installed_header_layout_proof() {
+    TempDirectory tmp;
+    const auto base = fs::canonical(tmp.path), root = base / "source", build = base / "build";
+    const auto reply = build / ".cmake/api/v1/reply";
+    fs::create_directories(root);
+    fs::create_directories(reply);
+    create_file(root / "api.c", "int value(void) { return 42; }\n");
+    create_file(root / "api.h", "int value(void);\n");
+    create_file(build / "export.h", "#define API_EXPORT\n");
+    create_file(build / "CMakeCache.txt", "# metadata\n");
+    const Json entry = {{"id", "API-id"}, {"name", "API"}, {"directoryIndex", 0}, {"jsonFile", "target.json"}};
+    auto target = Json{
+        {"id", "API-id"}, {"name", "API"}, {"type", "STATIC_LIBRARY"}, {"paths", {{"source", "."}, {"build", "."}}},
+        {"artifacts", Json::array({{{"path", "libAPI.a"}}})},
+        {"install", {{"destinations", Json::array({{{"path", "lib"}}})}}},
+        {"compileGroups", Json::array({{{"language", "C"}, {"includes", Json::array({{{"path", root.string()}}, {{"path", build.string()}}})}}})},
+        {"interfaceIncludes", Json::array({{{"path", root.string()}}, {{"path", build.string()}}})},
+        {"sources", Json::array({{{"path", "api.c"}, {"compileGroupIndex", 0}}})}
+    };
+    auto configuration = Json{
+        {"targets", Json::array({entry})},
+        {"directories", Json::array({{{"source", "."}, {"build", "."}, {"hasInstallRule", true},
+            {"targetIndexes", Json::array({0})}, {"jsonFile", "directory.json"}}})}
+    };
+    auto directory = Json{
+        {"paths", target.at("paths")},
+        {"backtraceGraph", {{"commands", Json::array({"install"})}, {"nodes", Json::array({{{"command", 0}}})}}},
+        {"installers", Json::array({
+            {{"type", "target"}, {"backtrace", 0}, {"targetId", "API-id"}, {"targetIndex", 0},
+             {"destination", "lib"}, {"paths", Json::array({"libAPI.a"})}},
+            {{"type", "file"}, {"backtrace", 0}, {"destination", "include"},
+             {"paths", Json::array({"api.h", (build / "export.h").string()})}}
+        })}
+    };
+    const auto write = [&](const fs::path &path, const Json &json) { fs::remove(path); create_file(path, json.dump()); };
+    const auto plan = [&] {
+        write(reply / "directory.json", directory);
+        write(reply / "target.json", target);
+        return infer_installed_source_headers(configuration, entry, target, reply, root, root, build);
+    };
+    const auto valid = plan();
+    check(valid && valid->generated == Strings{"export.h"} && valid->exported == Strings{"api.h", "export.h"},
+          "Exact installed headers not recovered");
+    check(!exists_any(root / "export.h"), "Read-only header inference wrote to source");
+    directory["installers"][0]["targetId"] = "Other-id";
+    check(!plan(), "Unrelated installation target accepted");
+    directory["installers"][0]["targetId"] = "API-id";
+    directory["installers"][1]["paths"].push_back("api.h");
+    check(!plan(), "Duplicate installed header accepted");
+    directory["installers"][1]["paths"].erase(2);
+    create_file(build / "unlisted.inc", "/* build input */\n");
+    check(!plan(), "Unlisted generated input accepted");
+    fs::remove(build / "unlisted.inc");
+    create_file(build / "unlisted.cmake", "# not verified metadata\n");
+    check(!plan(), "Unlisted configure metadata accepted");
+    fs::remove(build / "unlisted.cmake");
+    fs::create_directories(build / "config");
+    create_file(build / "config/APIConfig.cmake", "# package config\n");
+    create_file(build / "config/APITargets.cmake", "# build tree export\n");
+    directory["installers"].push_back({{"type", "file"}, {"backtrace", 0}, {"destination", "lib/cmake/API"},
+                                      {"paths", Json::array({(build / "config/APIConfig.cmake").string()})}});
+    directory["installers"].push_back({{"type", "export"}, {"backtrace", 0}, {"destination", "lib/cmake/API"},
+        {"paths", Json::array({"CMakeFiles/Export/APITargets.cmake"})},
+        {"exportTargets", Json::array({{{"id", "API-id"}, {"index", 0}}})}});
+    check(plan().has_value(), "Verified build-tree package metadata rejected");
+    directory["installers"][3]["exportTargets"][0]["id"] = "Other";
+    check(!plan(), "Unrelated export metadata accepted");
+    directory["installers"][3]["exportTargets"][0]["id"] = "API-id";
+    create_file(root / "export.h", "/* source shadow */\n");
+    check(!plan(), "Existing generated header destination accepted");
+    fs::remove(root / "export.h");
+    const auto ordinary_target = target;
+    const auto ordinary_directory = directory;
+    fs::create_directories(build / "include");
+    fs::create_directories(build / "private_include");
+    create_file(build / "include/api.h", "int value(void);\n");
+    create_file(build / "include/export.h", "#define API_EXPORT\n");
+    create_file(build / "private_include/private.h", "#define PRIVATE 1\n");
+    target.erase("interfaceIncludes");
+    target["compileGroups"][0]["includes"] = Json::array({
+        {{"path", (build / "include").string()}}, {{"path", (build / "private_include").string()}}});
+    target["sources"].push_back({{"path", "api.h"}});
+    target["sources"].push_back({{"path", (build / "include/export.h").string()}});
+    target["sources"].push_back({{"path", (build / "private_include/private.h").string()}});
+    directory["installers"][1]["paths"][1] = (build / "include/export.h").string();
+    const auto mirrored = plan();
+    check(mirrored && mirrored->generated == Strings{"include/api.h", "include/export.h", "private_include/private.h"} &&
+          mirrored->exported == Strings{"api.h", "include/export.h"}, "Verified missing-interface install layout rejected");
+    fs::remove(build / "include/api.h");
+    create_file(build / "include/api.h", "int changed(void);\n");
+    check(!plan(), "Nonidentical public header copy accepted");
+    fs::remove(build / "include/api.h");
+    create_file(build / "include/api.h", "int value(void);\n");
+    create_file(build / "private_include/unlisted.h", "/* unlisted */\n");
+    check(!plan(), "Unlisted private header accepted");
+    fs::remove(build / "private_include/unlisted.h");
+    fs::create_directories(root / "include");
+    check(!plan(), "Existing stage include directory accepted");
+    fs::remove(root / "include");
+    target["sources"].erase(3);
+    check(!plan(), "Unlisted private configure header accepted");
+    target = ordinary_target;
+    directory = ordinary_directory;
+    fs::remove_all(build / "include");
+    fs::remove_all(build / "private_include");
+    // Source-only C libraries may have no public CMake include directory,
+    // while an absolute install destination still identifies the API.
+    const auto prior_target = target, prior_directory = directory;
+    target["install"]["prefix"] = {{"path", "/usr/local"}};
+    target.erase("interfaceIncludes");
+    target["compileGroups"][0].erase("includes");
+    target["sources"].push_back({{"path", "api.h"}});
+    directory["installers"][1]["paths"] = Json::array({"api.h"});
+    directory["installers"][1]["destination"] = "/usr/local/include/api";
+    const auto source_only = plan();
+    check(source_only && source_only->generated.empty() && source_only->exported == Strings{"api.h"},
+          "Explicit installed source-only header was not recovered");
+    target["backtraceGraph"] = {{"commands", Json::array({"target_link_libraries"})}, {"nodes", Json::array({{{"command", 0}}})}};
+    target["linkLibraries"] = Json::array({{{"fragment", "m"}, {"backtrace", 0}}});
+    target["interfaceLinkLibraries"] = target["linkLibraries"];
+    check(plan().has_value(), "Exact native math linkage and explicit installed header rejected");
+    target["linkLibraries"][0]["fragment"] = "unknown";
+    check(!plan(), "Unproven source-only link accepted");
+    target.erase("linkLibraries");
+    target.erase("interfaceLinkLibraries");
+    directory["installers"][1]["destination"] = "/usr/local-sibling/include/api";
+    check(!plan(), "Out-of-prefix header installation accepted");
+    directory["installers"][1]["destination"] = "/usr/local/include/api";
+    target["sources"].erase(1);
+    check(!plan(), "Unlisted installed source-only header accepted");
+    target = prior_target;
+    directory = prior_directory;
+    // An installed C++ header in a package-root interface include path has
+    // no direct SwiftPM publicHeadersPath representation without staging.
+    const auto before_cpp_target = target, before_cpp_directory = directory;
+    create_file(root / "api.cpp", "int value() { return 42; }\n");
+    create_file(root / "api.hpp", "int value();\n");
+    target["compileGroups"] = Json::array({{{"language", "CXX"}, {"includes", Json::array({{{"path", root.string()}}})}}});
+    target["interfaceIncludes"] = target["compileGroups"][0]["includes"];
+    target["sources"] = Json::array({{{"path", "api.cpp"}, {"compileGroupIndex", 0}}, {{"path", "api.hpp"}}});
+    directory["installers"][1]["paths"] = Json::array({"api.hpp"});
+    const auto cpp_root = plan();
+    check(cpp_root && cpp_root->generated.empty() && cpp_root->exported == Strings{"api.hpp"},
+          "Installed C++ package-root public header not recovered");
+    target["interfaceIncludes"].push_back({{"path", build.string()}});
+    check(!plan(), "Unproven additional C++ interface include accepted");
+    target["interfaceIncludes"].erase(1);
+    target["sources"][0]["path"] = "api.c";
+    check(!plan(), "C source in C++-only installed layout accepted");
+    target["sources"][0]["path"] = "api.cpp";
+    target["sources"].erase(1);
+    check(!plan(), "Unlisted installed C++ header accepted");
+    fs::create_directories(root / "namespaced");
+    create_file(root / "namespaced/api.cpp", "int value() { return 42; }\n");
+    create_file(root / "namespaced/api.hpp", "int value();\n");
+    target["sources"] = Json::array({{{"path", "namespaced/api.cpp"}, {"compileGroupIndex", 0}},
+                                     {{"path", "namespaced/api.hpp"}}});
+    directory["installers"][1]["paths"] = Json::array({"namespaced/api.hpp"});
+    directory["installers"][1]["destination"] = "include/namespaced";
+    const auto namespaced = plan();
+    check(namespaced && namespaced->exported == Strings{"namespaced/api.hpp=namespaced/api.hpp"},
+          "Namespaced installed C++ header path not preserved");
+    directory["installers"][1]["destination"] = "include/different";
+    check(!plan(), "CMake install path mismatches evaluated source include path");
+    target = before_cpp_target;
+    directory = before_cpp_directory;
+    // A nested CMake project can install a strict public subset of a sibling
+    // implementation directory without making the private headers public.
+    const auto nested_target = target, nested_directory = directory;
+    const auto nested = root / "build" / "cmake";
+    fs::create_directories(nested);
+    fs::create_directories(root / "lib");
+    create_file(root / "lib/api.c", "int value(void) { return 42; }\n");
+    create_file(root / "lib/api.h", "int value(void);\n");
+    create_file(root / "lib/private.h", "#define INTERNAL_VALUE 42\n");
+    target["sources"] = Json::array({{{"path", (root / "lib/api.c").string()}, {"compileGroupIndex", 0}}});
+    target["interfaceIncludes"] = Json::array({{{"path", (nested / "../../lib").string()}}});
+    target["compileGroups"][0]["includes"] = target["interfaceIncludes"];
+    directory["installers"][1]["paths"] = Json::array({"../../lib/api.h"});
+    const auto nested_plan = [&] {
+        write(reply / "directory.json", directory);
+        write(reply / "target.json", target);
+        return infer_installed_source_headers(configuration, entry, target, reply, root, nested, build);
+    };
+    const auto nested_result = nested_plan();
+    check(nested_result && nested_result->generated.empty() && nested_result->exported == Strings{"lib/api.h"},
+          "Nested CMake install header subset was not recovered");
+    create_file(root / "lib/compat.h", "#include \"api.h\"\n#include \"types.h\"\n");
+    create_file(root / "lib/types.h", "#define PUBLIC_TYPE int\n");
+    fs::remove(root / "lib/api.h");
+    create_file(root / "lib/api.h", "/*\n#include \"private.h\"\n*/\n"
+                "#include <stddef.h>\n# include /* comment */ \"compat.h\"\n// #include \"private.h\"\nint value(void);\n");
+    const auto closure = nested_plan();
+    check(closure && closure->exported == Strings{"lib/api.h", "lib/compat.h", "lib/types.h"},
+          "Nested installed header's literal include closure missing or overbroad");
+    fs::remove(root / "lib/api.h");
+    create_file(root / "lib/api.h", "#include \"inner/types.h\"\n");
+    check(!nested_plan(), "Nested header include outside flat proven directory accepted");
+    fs::remove(root / "lib/api.h");
+    create_file(root / "lib/api.h", "#include \"missing.h\"\n");
+    check(!nested_plan(), "Missing quoted dependency accepted");
+    fs::create_symlink(root / "lib/types.h", root / "lib/linked.h");
+    fs::remove(root / "lib/api.h");
+    create_file(root / "lib/api.h", "#include \"linked.h\"\n");
+    check(!nested_plan(), "Symlink dependency accepted");
+    fs::remove(root / "lib/api.h");
+    create_file(root / "lib/api.h", "#include <private.h>\n");
+    check(!nested_plan(), "Local angle include accepted without explicit export");
+    fs::remove(root / "lib/api.h");
+    create_file(root / "lib/api.h", "int value(void);\n");
+    directory["installers"][1]["paths"].push_back("../../api.h");
+    check(!nested_plan(), "Nested public header outside the proven include directory accepted");
+    directory["installers"][1]["paths"].erase(1);
+    fs::create_symlink(root / "lib/api.h", root / "lib/alias.h");
+    directory["installers"][1]["paths"][0] = "../../lib/alias.h";
+    check(!nested_plan(), "Nested symlink install header accepted");
+    fs::create_directories(root / "lib/inner");
+    fs::create_directory_symlink(root / "lib/inner", root / "lib/aliasdir");
+    directory["installers"][1]["paths"][0] = "../../lib/aliasdir/../api.h";
+    check(!nested_plan(), "Nested install traversal through normalized-away symlink accepted");
+    directory["installers"][1]["paths"][0] = "../../lib/api.h";
+    target["compileGroups"][0]["includes"].push_back({{"path", root.string()}});
+    check(!nested_plan(), "Nested extra compile include root accepted");
+    target = nested_target;
+    directory = nested_directory;
+    const Json other = {{"id", "Other"}, {"name", "Other"}, {"jsonFile", "other.json"}};
+    configuration["targets"].push_back(other);
+    configuration["directories"][0]["targetIndexes"].push_back(1);
+    write(reply / "other.json", Json{{"type", "STATIC_LIBRARY"}});
+    check(!plan(), "Ambiguous installed library ownership accepted");
+}
+void installed_header_graph_proof() {
+    TempDirectory tmp;
+    const auto base = fs::canonical(tmp.path), root = base / "source", reply = base / "reply";
+    fs::create_directories(root);
+    fs::create_directories(reply);
+    for (const auto *name : {"A", "B"}) {
+        create_file(root / (std::string(name) + ".c"), "int value(void);\n");
+        create_file(root / (std::string(name) + ".h"), "int value(void);\n");
+    }
+    const Json paths = {{"source", "."}, {"build", "."}};
+    const Json trace = {{"commands", Json::array({"install", "target_link_libraries"})},
+        {"nodes", Json::array({{{"command", 0}}, {{"command", 1}}})}};
+    Json configuration = {{"targets", Json::array()}, {"directories", Json::array({
+        {{"source", "."}, {"build", "."}, {"hasInstallRule", true}, {"targetIndexes", Json::array({0, 1})},
+         {"jsonFile", "directory.json"}}})}};
+    auto directory = Json{{"paths", paths}, {"backtraceGraph", trace}, {"installers", Json::array()}};
+    TargetSelection selection;
+    std::map<std::string, Json> targets;
+    for (const auto name : {std::string("A"), std::string("B")}) {
+        const auto i = configuration["targets"].size();
+        const auto entry = Json{{"id", name}, {"name", name}, {"directoryIndex", 0}, {"jsonFile", name + ".json"}};
+        configuration["targets"].push_back(entry);
+        selection.entries.emplace(name, entry);
+        targets[name] = Json{{"id", name}, {"name", name}, {"type", "STATIC_LIBRARY"}, {"paths", paths},
+            {"backtraceGraph", trace}, {"compileGroups", Json::array({{{"language", "C"}}})},
+            {"sources", Json::array({{{"path", name + ".c"}, {"compileGroupIndex", 0}}, {{"path", name + ".h"}}})},
+            {"artifacts", Json::array({{{"path", "lib" + name + ".a"}}})},
+            {"install", {{"prefix", {{"path", "/usr/local"}}},
+                         {"destinations", Json::array({{{"path", "/usr/local/lib"}}})}}}};
+        directory["installers"].push_back({{"type", "target"}, {"targetId", name}, {"targetIndex", i},
+            {"backtrace", 0}, {"destination", "/usr/local/lib"}, {"paths", Json::array({"lib" + name + ".a"})}});
+        directory["installers"].push_back({{"type", "file"}, {"backtrace", 0}, {"destination", "/usr/local/include"},
+            {"paths", Json::array({name + ".h"})}});
+    }
+    const auto math = Json::array({{{"fragment", "m"}, {"backtrace", 1}}});
+    const auto link = Json::array({{{"id", "A"}, {"backtrace", 1}}});
+    for (const auto *key : {"linkLibraries", "interfaceLinkLibraries"}) {
+        targets["A"][key] = math;
+        targets["B"][key] = link;
+    }
+    for (const auto *key : {"dependencies", "compileDependencies", "interfaceCompileDependencies"}) targets["B"][key] = link;
+    const auto write = [&](const fs::path &path, const Json &value) {
+        fs::remove(path); create_file(path, value.dump());
+    };
+    const auto plan = [&](const std::set<std::string> &roots) {
+        for (const auto &[name, target] : targets) write(reply / (name + ".json"), target);
+        write(reply / "directory.json", directory);
+        return infer_installed_header_graph(configuration, selection, roots, reply, root);
+    };
+    const auto both = plan({"B"});
+    check(both && both->size() == 2 && both->at("A").at("A.h") == root / "A.h" &&
+          both->at("B").at("B.h") == root / "B.h", "Installed public graph ownership not recovered");
+    const auto base_only = plan({"A"});
+    check(base_only && base_only->size() == 1 && base_only->count("A"), "Unselected installed product leaked");
+    targets["B"].erase("interfaceCompileDependencies");
+    check(!plan({"B"}), "Private/unproven public link accepted");
+    targets["B"]["interfaceCompileDependencies"] = link;
+    targets["B"]["sources"].push_back({{"path", "A.h"}});
+    check(!plan({"B"}), "Multiply owned installed header accepted");
+    targets["B"]["sources"].erase(2);
+    directory["installers"][3]["paths"].push_back("A.h");
+    check(!plan({"B"}), "Ambiguous multiple installed header groups accepted");
+    directory["installers"][3]["paths"].erase(1);
+    directory["installers"][2]["targetIndex"] = 0;
+    check(!plan({"B"}), "Unrelated installed archive owner accepted");
+}
+void installed_directory_layout_proof() {
+    TempDirectory tmp;
+    const auto base = fs::canonical(tmp.path), root = base / "source", build = base / "build";
+    fs::create_directories(root / "src/api");
+    create_file(root / "CMakeLists.txt", R"(cmake_minimum_required(VERSION 3.20)
+project(DirectoryInstall C)
+configure_file(config.h.in "${CMAKE_CURRENT_BINARY_DIR}/api/config.h" COPYONLY)
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/api/config.h" DESTINATION include/api)
+add_subdirectory(src)
+)");
+    create_file(root / "config.h.in", "#define VALUE 42\n");
+    create_file(root / "src/export.h.in", "#define EXPORT\n");
+    create_file(root / "src/api/inner.h", "#define INNER 1\n");
+    create_file(root / "src/api/ignored.txt", "not a header\n");
+    create_file(root / "src/api.h", "#include <api/inner.h>\n");
+    create_file(root / "src/api.c", "#include \"api.h\"\nint value(void) { return INNER; }\n");
+    const std::string cmake = R"(add_library(Api STATIC api.c)
+target_include_directories(Api PUBLIC "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}>"
+    "$<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}>" "$<BUILD_INTERFACE:${PROJECT_BINARY_DIR}>")
+configure_file(export.h.in "${CMAKE_CURRENT_BINARY_DIR}/api/export.h" COPYONLY)
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/api/export.h" DESTINATION include/api)
+install(TARGETS Api ARCHIVE DESTINATION lib)
+install(FILES api.h DESTINATION include)
+)";
+    const auto configure_fixture = [&](const std::string &filter) {
+        fs::remove_all(build);
+        fs::remove(root / "src/CMakeLists.txt");
+        create_file(root / "src/CMakeLists.txt", cmake + "install(DIRECTORY api DESTINATION include FILES_MATCHING " + filter + ")\n");
+        configure(root, build, {}, true);
+    };
+    const auto plan = [&] {
+        const auto reply = build / ".cmake/api/v1/reply";
+        const auto configuration = read_configuration(reply, "");
+        for (const auto &entry : configuration.at("targets")) {
+            if (entry.at("name") != "Api") continue;
+            const auto target = read_reply(reply_file(reply, entry));
+            return infer_installed_source_headers(configuration, entry, target, reply, root, root, build);
+        }
+        return std::optional<InstalledHeaderPlan>{};
+    };
+    configure_fixture("PATTERN \"*.h\"");
+    const auto result = plan();
+    check(result && result->generated == Strings{"api/config.h", "src/api/export.h"} &&
+          result->exported == Strings{"api/config.h=api/config.h", "src/api.h=api.h",
+                                      "src/api/export.h=api/export.h", "src/api/inner.h=api/inner.h"},
+          "Simple directory install plus two configured public include roots not inferred");
+    create_file(build / "unlisted.h", "unproven\n");
+    check(!plan(), "Unlisted build root header accepted");
+    fs::remove(build / "unlisted.h");
+    fs::create_symlink(root / "src/api/inner.h", root / "src/api/alias.h");
+    check(!plan(), "Symlink inside installed directory accepted");
+    fs::remove(root / "src/api/alias.h");
+    create_file(root / "src/api/export.h", "source shadow\n");
+    check(!plan(), "Generated install source shadow accepted");
+    fs::remove(root / "src/api/export.h");
+    configure_fixture("PATTERN \"*.h\" PATTERN \"inner.h\" EXCLUDE");
+    check(!plan(), "Additional install filter accepted without proof");
+}
+void configured_c_source_layout_proof() {
+    Fixture f;
+    const auto dir = f.build / "amalgamation";
+    fs::create_directories(dir);
+    const auto first = dir / "one.c", second = dir / "two.c", header = dir / "public.h";
+    create_file(first, "int one(void) { return 1; }\n");
+    create_file(second, "int two(void) { return 2; }\n");
+    create_file(header, "int one(void); int two(void);\n");
+    Json target = {
+        {"type", "STATIC_LIBRARY"}, {"paths", {{"source", "."}, {"build", "."}}},
+        {"backtraceGraph", {{"commands", Json::array({"target_include_directories"})},
+                             {"nodes", Json::array({{{"command", 0}}})}}},
+        {"sources", Json::array({{{"path", first.string()}, {"compileGroupIndex", 0}},
+                                 {{"path", header.string()}},
+                                 {{"path", second.string()}, {"compileGroupIndex", 0}}})},
+        {"compileGroups", Json::array({{{"language", "C"}, {"sourceIndexes", Json::array({0, 2})},
+            {"includes", Json::array({{{"path", dir.string()}, {"backtrace", 0}}})}}})},
+        {"interfaceIncludes", Json::array({{{"path", dir.string()}}})}
+    };
+    const auto plan = [&] { return infer_configured_c_source_layout(target, f.source, f.build); };
+    const auto inferred = plan();
+    check(inferred && inferred->headers == Strings{"amalgamation/public.h"} &&
+          inferred->sources == Strings{"amalgamation/one.c", "amalgamation/two.c"},
+          "Configured C source layout lost actual input list");
+    check(!exists_any(f.source / "amalgamation"), "Read-only inference wrote output");
+    create_file(dir / "extra.h", "/* unrelated */\n");
+    check(!plan(), "Unlisted generated input accepted");
+    fs::remove(dir / "extra.h");
+    target["sources"][0]["isGenerated"] = true;
+    check(!plan(), "Build-rule source accepted");
+    target["sources"][0].erase("isGenerated");
+    target["compileGroups"][0]["sourceIndexes"] = Json::array({0});
+    check(!plan(), "Missing C compile-source index accepted");
+    target["compileGroups"][0]["sourceIndexes"] = Json::array({0, 2});
+    target["orderDependencies"] = Json::array({{{"id", "utility"}}});
+    check(!plan(), "Build utility edge accepted");
+    target.erase("orderDependencies");
+    fs::create_directories(f.source / "amalgamation");
+    check(!plan(), "Shadowing a source directory accepted");
+    fs::remove(f.source / "amalgamation");
+    fs::remove(header);
+    fs::create_symlink(first, header);
+    check(!plan(), "Symlinked header accepted");
+}
+
 void default_public_configured_graph() {
     DefaultFixture f;
     auto &leaf = f.targets.at("Left");
@@ -357,6 +760,10 @@ int main(int argc, char **argv) {
         else if (name == "default_root_trace_requires_single_owner") default_root_trace_requires_single_owner();
         else if (name == "default_independent_products") default_independent_products();
         else if (name == "rejects_cross_product_configured_headers") rejects_cross_product_configured_headers();
+        else if (name == "installed_header_layout_proof") installed_header_layout_proof();
+        else if (name == "installed_header_graph_proof") installed_header_graph_proof();
+        else if (name == "installed_directory_layout_proof") installed_directory_layout_proof();
+        else if (name == "configured_c_source_layout_proof") configured_c_source_layout_proof();
         else if (name == "default_public_configured_graph") default_public_configured_graph();
         else if (name == "exact_private_configured_include_proof") exact_private_configured_include_proof();
         else if (name == "default_private_configured_graph") default_private_configured_graph();
