@@ -81,6 +81,10 @@ CASES = {
     "libjpeg-turbo-public-prelude": ("59-public-header-prelude", "jpeg-static", None),
     "libdeflate-diagnostics": ("60-libdeflate-diagnostics", "libdeflate_static", None),
     "cares-diagnostics": ("61-cares-diagnostics", "c-ares", None),
+    "cares-automatic-headers": ("66-cares-automatic-headers", "c-ares", None),
+    "libxml2-namespaced-headers": ("67-libxml2-namespaced-headers", "LibXml2", None),
+    "libxml2-automatic-headers": ("68-libxml2-automatic-headers", "LibXml2", None),
+    "libuv-linux-links": ("69-libuv-linux-links", "uv_a", None),
     "split-installed-directories": ("62-split-installed-directories/SDK", None, None),
     "split-installed-package-metadata": ("63-split-installed-package-metadata/SDK", None, None),
     "configured-source-list": ("64-configured-source-list/SDK", None, None),
@@ -112,7 +116,7 @@ LINUX_MATH_CASES = {"multi-product-cpp-math17"}
 MULTI_ARCHIVE_CASES = {"multiple-inferred-linux-archives", "multiple-inferred-linux-generated-maps"}
 UNKNOWN_ARCHIVE_CASES = {"find-library-unknown-archive", "find-library-configured-archive"}
 FIND_ARCHIVE_CASES = {"find-library-native-archive"} | UNKNOWN_ARCHIVE_CASES
-LINUX_ONLY_CASES = LINUX_MATH_CASES | MULTI_ARCHIVE_CASES | FIND_ARCHIVE_CASES | {"independent-binary-products", "implicit-cxx-standard", "native-implicit-link-libraries", "libpng-configured-header-utility", "libpng-build-header-utility", "miniz-amalgamation", "miniz-installed-headers", "materialx-core-fileset", "expat-installed-local-flags", "libjpeg-turbo-configured-headers", "libjpeg-turbo-public-prelude", "libdeflate-diagnostics", "cares-diagnostics", "unused-threads-probe"}
+LINUX_ONLY_CASES = LINUX_MATH_CASES | MULTI_ARCHIVE_CASES | FIND_ARCHIVE_CASES | {"independent-binary-products", "implicit-cxx-standard", "native-implicit-link-libraries", "libpng-configured-header-utility", "libpng-build-header-utility", "miniz-amalgamation", "miniz-installed-headers", "materialx-core-fileset", "expat-installed-local-flags", "libjpeg-turbo-configured-headers", "libjpeg-turbo-public-prelude", "libdeflate-diagnostics", "cares-diagnostics", "unused-threads-probe", "cares-automatic-headers", "libxml2-namespaced-headers", "libxml2-automatic-headers", "libuv-linux-links"}
 NESTED_CPP_CASES = {"multi-product-cpp-nested20"}
 CPP_PRODUCT_CASES = {"multi-product-cpp17", "multi-product-cpp20"} | LINUX_MATH_CASES | NESTED_CPP_CASES
 MULTI_PRODUCT_CASES = {"multi-product-selected", "multi-product-automatic"} | CPP_PRODUCT_CASES
@@ -134,7 +138,27 @@ def dump_manifest(package):
 def verify(case, work, converter, manifest_only):
     example, target, assertion = CASES[case]
     source = work / "input"
-    if case == "cares-diagnostics":
+    if case == "libuv-linux-links":
+        upstream = work / "upstream"
+        run("git", "clone", "--depth", "1", "--branch", "v1.51.0",
+            "https://github.com/libuv/libuv.git", upstream)
+        if run("git", "-C", upstream, "rev-parse", "HEAD", stdout=subprocess.PIPE).stdout.strip() != "5152db2cbfeb5582e9c27c5ea1dba2cd9e10759b" or run(
+                "git", "-C", upstream, "status", "--porcelain", stdout=subprocess.PIPE).stdout:
+            raise RuntimeError("libuv pinned checkout mismatch")
+        shutil.copytree(upstream, source, ignore=shutil.ignore_patterns(".git"))
+        original = {file.relative_to(source): hashlib.sha256(file.read_bytes()).hexdigest()
+                    for file in source.rglob("*") if file.is_file()}
+    elif case in {"libxml2-namespaced-headers", "libxml2-automatic-headers"}:
+        upstream = work / "upstream"
+        run("git", "clone", "--depth", "1", "--branch", "v2.14.6",
+            "https://github.com/GNOME/libxml2.git", upstream)
+        if run("git", "-C", upstream, "rev-parse", "HEAD", stdout=subprocess.PIPE).stdout.strip() != "d23960a130c5bb82779c9405fbbf85e65fb3c57c" or run(
+                "git", "-C", upstream, "status", "--porcelain", stdout=subprocess.PIPE).stdout:
+            raise RuntimeError("libxml2 pinned checkout mismatch")
+        shutil.copytree(upstream, source, ignore=shutil.ignore_patterns(".git"))
+        original = {file.relative_to(source): hashlib.sha256(file.read_bytes()).hexdigest()
+                    for file in source.rglob("*") if file.is_file()}
+    elif case in {"cares-diagnostics", "cares-automatic-headers"}:
         upstream = work / "upstream"
         run("git", "clone", "--depth", "1", "--branch", "v1.34.5",
             "https://github.com/c-ares/c-ares.git", upstream)
@@ -386,14 +410,44 @@ def verify(case, work, converter, manifest_only):
                 "-DCMAKE_CXX_EXTENSIONS=OFF", "-DCMAKE_BUILD_TYPE=SwiftPM", "--omit-standard-flags",
                 "--omit-flag=-fvisibility=hidden", "--omit-flag=-fPIC",
                 "--omit-flag=-Wunused-parameter", "--omit-flag=-Wno-missing-braces"]
-    elif case == "cares-diagnostics":
+    elif case == "libuv-linux-links":
+        uv_options = ["-DLIBUV_BUILD_SHARED=OFF", "-DLIBUV_BUILD_TESTS=OFF",
+                      "-DLIBUV_BUILD_BENCH=OFF", "-DCMAKE_BUILD_TYPE=SwiftPM",
+                      "--preserve-compiler-flag=-fno-strict-aliasing", "--preserve-compiler-flag=-fvisibility=hidden"]
+        uv_headers = ("uv.h", "uv/errno.h", "uv/version.h", "uv/unix.h", "uv/linux.h", "uv/threadpool.h")
+        for header in uv_headers:
+            uv_options += ["--export-header", f"include/{header}={header}"]
+        args = [converter, source, target, *uv_options, "--omit-standard-flags", "--stage-dir", staged]
+    elif case in {"libxml2-namespaced-headers", "libxml2-automatic-headers"}:
+        xml_options = ["-DBUILD_SHARED_LIBS=OFF", "-DLIBXML2_WITH_PROGRAMS=OFF",
+                       "-DLIBXML2_WITH_TESTS=OFF", "-DLIBXML2_WITH_PYTHON=OFF",
+                       "-DLIBXML2_WITH_ICONV=OFF", "-DLIBXML2_WITH_MODULES=OFF",
+                       "-DLIBXML2_WITH_THREADS=OFF", "-DCMAKE_BUILD_TYPE=SwiftPM",
+                       "--omit-flag=-fPIC",
+                       "--generated-header", "config.h", "--generated-header", "libxml/xmlversion.h",
+                       "--export-header", "libxml/xmlversion.h=libxml/xmlversion.h"]
+        xml_headers = sorted((source / "include/libxml").glob("*.h"))
+        if len(xml_headers) != 45:
+            raise RuntimeError("libxml2 pinned public header set differs")
+        for header in xml_headers:
+            xml_options += ["--export-header", f"include/libxml/{header.name}=libxml/{header.name}"]
+        if case == "libxml2-automatic-headers":
+            auto_xml_options = xml_options[:9] + ["--omit-standard-flags"]
+            args = [converter, source, *auto_xml_options, "--stage-dir", staged]
+        else:
+            args = [converter, source, target, *xml_options, "--omit-standard-flags", "--stage-dir", staged]
+    elif case in {"cares-diagnostics", "cares-automatic-headers"}:
         cares_options = ["-DCARES_STATIC=ON", "-DCARES_SHARED=OFF", "-DCARES_BUILD_TOOLS=OFF",
                          "-DCARES_BUILD_TESTS=OFF", "-DCMAKE_BUILD_TYPE=SwiftPM", "--module-name", "c_ares",
                          "--generated-header", "ares_build.h", "--generated-header", "ares_config.h"]
         for header in ("include/ares.h", "include/ares_nameser.h", "include/ares_dns.h",
                        "include/ares_dns_record.h", "include/ares_version.h", "ares_build.h"):
             cares_options += ["--export-header", header]
-        args = [converter, source, target, *cares_options, "--omit-standard-flags", "--stage-dir", staged]
+        if case == "cares-automatic-headers":
+            automatic_options = cares_options[:5] + ["--omit-standard-flags"]
+            args = [converter, source, *automatic_options, "--stage-dir", staged]
+        else:
+            args = [converter, source, target, *cares_options, "--omit-standard-flags", "--stage-dir", staged]
     elif case == "libdeflate-diagnostics":
         deflate_options = ["-DLIBDEFLATE_BUILD_STATIC_LIB=ON", "-DLIBDEFLATE_BUILD_SHARED_LIB=OFF",
                            "-DLIBDEFLATE_BUILD_GZIP=OFF", "-DLIBDEFLATE_BUILD_TESTS=OFF",
@@ -620,7 +674,78 @@ def verify(case, work, converter, manifest_only):
                         for file in source.rglob("*") if file.is_file()}:
             raise RuntimeError("MaterialX conversion modified original input")
         print("PASS: MaterialXCore public file set has exact source and configure-generated headers", flush=True)
-    if case == "cares-diagnostics":
+    if case == "libuv-linux-links":
+        manifest = (staged / "Package.swift").read_text()
+        for setting in ('.linkedLibrary("pthread", .when(platforms: [.linux]))',
+                        '.linkedLibrary("rt", .when(platforms: [.linux]))',
+                        '.linkedLibrary("dl")', '.linkedLibrary("m")',
+                        '.unsafeFlags(["-fvisibility=hidden", "-fno-strict-aliasing"])'):
+            if setting not in manifest:
+                raise RuntimeError(f"libuv evaluated link or compile setting absent: {setting}")
+        public = staged / "SwiftPMHeaders/uv_a"
+        if {file.relative_to(public).as_posix() for file in public.rglob("*") if file.is_file()} != set(uv_headers):
+            raise RuntimeError("libuv Linux public header set differs")
+        for name in uv_headers:
+            if (public / name).read_bytes() != (source / "include" / name).read_bytes():
+                raise RuntimeError("libuv public header bytes differ")
+        if run(converter, source, target, *uv_options, "--omit-standard-flags", "--print-manifest",
+               stdout=subprocess.PIPE).stdout != manifest:
+            raise RuntimeError("libuv preview differs")
+        if original != {file.relative_to(source): hashlib.sha256(file.read_bytes()).hexdigest()
+                        for file in source.rglob("*") if file.is_file()}:
+            raise RuntimeError("libuv original source changed")
+        print("PASS: pinned libuv native Linux direct pthread/rt and preserved compiler flags verified", flush=True)
+    if case in {"libxml2-namespaced-headers", "libxml2-automatic-headers"}:
+        public = staged / "SwiftPMHeaders/LibXml2/libxml"
+        expected = {header.name for header in xml_headers} | {"xmlversion.h"}
+        if {header.name for header in public.iterdir()} != expected:
+            raise RuntimeError("libxml2 namespaced public header set differs")
+        if (public / "xmlversion.h").read_bytes() != (staged / "libxml/xmlversion.h").read_bytes() or not (staged / "config.h").is_file():
+            raise RuntimeError("libxml2 generated header staging differs")
+        for header in xml_headers:
+            if (public / header.name).read_bytes() != header.read_bytes():
+                raise RuntimeError("libxml2 installed header differs from upstream")
+        manifest = (staged / "Package.swift").read_text()
+        if case == "libxml2-automatic-headers":
+            if run(converter, source, *auto_xml_options, "--print-manifest", stdout=subprocess.PIPE).stdout != manifest:
+                raise RuntimeError("libxml2 automatic preview differs")
+            explicit = work / "explicit"
+            run(converter, source, target, *xml_options, "--omit-standard-flags", "--stage-dir", explicit)
+            if (explicit / "Package.swift").read_text().replace('name: "LibXml2",\n    products:', 'name: "libxml2",\n    products:', 1) != manifest:
+                raise RuntimeError("libxml2 automatic and explicit manifests differ")
+            for relative in [f"SwiftPMHeaders/LibXml2/libxml/{name}" for name in expected] + ["config.h", "libxml/xmlversion.h"]:
+                if (explicit / relative).read_bytes() != (staged / relative).read_bytes():
+                    raise RuntimeError("libxml2 automatic and explicit headers differ")
+            for name in ("xml2-config", "libxml-2.0.pc", "libxml2-config.cmake", "libxml2-config-version.cmake",
+                         "CPackConfig.cmake", "CPackSourceConfig.cmake"):
+                if (staged / name).exists():
+                    raise RuntimeError("libxml2 generated packaging metadata leaked into package")
+            for label, command in (
+                ("extra-output", 'file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/unproven.h" "#define EXTRA 1")'),
+                ("wrong-namespace", 'install(FILES include/libxml/tree.h DESTINATION include/other)'),
+            ):
+                bad = work / label
+                shutil.copytree(source, bad)
+                script = bad / "CMakeLists.txt"
+                script.write_text(script.read_text() + "\n" + command + "\n")
+                output = work / (label + "-rejected")
+                refused = subprocess.run([converter, bad, *auto_xml_options, "--stage-dir", output],
+                                         text=True, capture_output=True, timeout=180)
+                if not refused.returncode or output.exists():
+                    raise RuntimeError(f"Unproven libxml2 namespace or configure output accepted: {label}")
+            print("PASS: pinned libxml2 automatic installed namespace and configured headers verified", flush=True)
+        elif run(converter, source, target, *xml_options, "--omit-standard-flags", "--print-manifest",
+                 stdout=subprocess.PIPE).stdout != manifest:
+            raise RuntimeError("libxml2 preview differs")
+        rejected = subprocess.run([converter, source, target, *xml_options, "--print-manifest"],
+                                  text=True, capture_output=True, timeout=180)
+        if rejected.returncode == 0 or "Unmapped compiler flags" not in rejected.stderr:
+            raise RuntimeError("unrequested libxml2 diagnostic omission was accepted")
+        if original != {file.relative_to(source): hashlib.sha256(file.read_bytes()).hexdigest()
+                        for file in source.rglob("*") if file.is_file()}:
+            raise RuntimeError("libxml2 original project changed")
+        print(f"PASS: {case} headers and diagnostic filtering verified", flush=True)
+    if case in {"cares-diagnostics", "cares-automatic-headers"}:
         public = staged / "SwiftPMHeaders/c_ares"
         expected = {"ares.h", "ares_nameser.h", "ares_dns.h", "ares_dns_record.h", "ares_version.h", "ares_build.h"}
         if {file.name for file in public.iterdir()} != expected:
@@ -630,8 +755,37 @@ def verify(case, work, converter, manifest_only):
         for name in expected - {"ares_build.h"}:
             if (public / name).read_bytes() != (source / "include" / name).read_bytes():
                 raise RuntimeError("c-ares public header differs from upstream")
-        if run(converter, source, target, *cares_options, "--omit-standard-flags", "--print-manifest",
-               stdout=subprocess.PIPE).stdout != (staged / "Package.swift").read_text():
+        manifest = (staged / "Package.swift").read_text()
+        if case == "cares-automatic-headers":
+            if run(converter, source, *automatic_options, "--print-manifest", stdout=subprocess.PIPE).stdout != manifest:
+                raise RuntimeError("c-ares automatic preview differs")
+            explicit = work / "explicit"
+            run(converter, source, target, *cares_options, "--omit-standard-flags", "--stage-dir", explicit)
+            if (explicit / "Package.swift").read_text().replace('name: "c_ares",\n    products:', 'name: "c-ares",\n    products:', 1) != manifest:
+                raise RuntimeError("c-ares explicit and automatic manifests differ")
+            for header in expected:
+                rel = Path("SwiftPMHeaders/c_ares") / header
+                if (explicit / rel).read_bytes() != (staged / rel).read_bytes():
+                    raise RuntimeError("c-ares automatic and explicit public headers differ")
+            for file in ("ares_build.h", "ares_config.h"):
+                if (explicit / file).read_bytes() != (staged / file).read_bytes():
+                    raise RuntimeError("c-ares automatic and explicit generated headers differ")
+            for file in ("c-ares-config.cmake", "c-ares-config-version.cmake", "CPackConfig.cmake",
+                         "CPackSourceConfig.cmake", "libcares.pc", "src/lib/Makefile.inc.cmake"):
+                if (staged / file).exists():
+                    raise RuntimeError("c-ares configure metadata leaked into package")
+            bad = work / "module-write"
+            shutil.copytree(source, bad)
+            script = bad / "cmake/EnableWarnings.cmake"
+            script.write_text(script.read_text() + '\nfile(WRITE "${PROJECT_BINARY_DIR}/unexpected.cmake" "# extra")\n')
+            output = work / "module-write-rejected"
+            refused = subprocess.run([converter, bad, *automatic_options, "--stage-dir", output],
+                                     text=True, capture_output=True, timeout=180)
+            if not refused.returncode or output.exists():
+                raise RuntimeError("Unproven configure-module write accepted")
+            print("PASS: pinned c-ares targetless automatic headers and source-list evidence; unknown module write rejected", flush=True)
+        elif run(converter, source, target, *cares_options, "--omit-standard-flags", "--print-manifest",
+                 stdout=subprocess.PIPE).stdout != manifest:
             raise RuntimeError("c-ares preview differs")
         rejected = subprocess.run([converter, source, target, *cares_options, "--print-manifest"],
                                   text=True, capture_output=True, timeout=180)
@@ -640,7 +794,7 @@ def verify(case, work, converter, manifest_only):
         if original != {file.relative_to(source): hashlib.sha256(file.read_bytes()).hexdigest()
                         for file in source.rglob("*") if file.is_file()}:
             raise RuntimeError("c-ares original project changed")
-        print("PASS: pinned c-ares explicit headers and opt-in diagnostic filtering verified", flush=True)
+        print(f"PASS: pinned {case} headers and opt-in diagnostic filtering verified", flush=True)
     if case == "libdeflate-diagnostics":
         manifest = (staged / "Package.swift").read_text()
         header = staged / "SwiftPMHeaders/libdeflate_static/libdeflate.h"
@@ -3178,9 +3332,27 @@ target_sources(PlainFileSet PUBLIC FILE_SET headers TYPE HEADERS BASE_DIRS inclu
             run("swift", "run", "--package-path", consumer, "-c", config, "CppConsumer", env=env)
         print("PASS: MaterialXCore builds and runs an independent C++ SwiftPM consumer in Debug and Release")
         return
-    if case == "cares-diagnostics":
+    if case == "libuv-linux-links":
         consumer = work / "Consumer"
-        shutil.copytree(EXAMPLES / "61-cares-diagnostics/Consumer", consumer)
+        shutil.copytree(EXAMPLES / "69-libuv-linux-links/Consumer", consumer)
+        for config in ("debug", "release"):
+            for executable in ("SwiftConsumer", "CConsumer"):
+                run("swift", "run", "--package-path", consumer, "-c", config, executable, env=env)
+        print("PASS: libuv direct Swift and C event loops run timers in Debug and Release without CMake")
+        return
+    if case in {"libxml2-namespaced-headers", "libxml2-automatic-headers"}:
+        consumer = work / "Consumer"
+        shutil.copytree(EXAMPLES / ("68-libxml2-automatic-headers" if case == "libxml2-automatic-headers" else
+                                    "67-libxml2-namespaced-headers") / "Consumer", consumer)
+        for config in ("debug", "release"):
+            for executable in ("SwiftConsumer", "CConsumer"):
+                run("swift", "run", "--package-path", consumer, "-c", config, executable, env=env)
+        print("PASS: libxml2 direct Swift and C XML parsing and XPath evaluation without CMake")
+        return
+    if case in {"cares-diagnostics", "cares-automatic-headers"}:
+        consumer = work / "Consumer"
+        shutil.copytree(EXAMPLES / ("66-cares-automatic-headers" if case == "cares-automatic-headers" else
+                                    "61-cares-diagnostics") / "Consumer", consumer)
         for config in ("debug", "release"):
             for executable in ("SwiftConsumer", "CConsumer"):
                 run("swift", "run", "--package-path", consumer, "-c", config, executable, env=env)

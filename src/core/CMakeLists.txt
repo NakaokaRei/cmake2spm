@@ -22,10 +22,12 @@ add_library(cmake2spm_core STATIC
     installed_directory_layout.cpp
     installed_header_graph.cpp
     installed_headers.cpp
+    installed_namespaced_layout.cpp
     installed_source_layout.cpp
     installed_source_list.cpp
     installed_split_layout.cpp
     installed_split_metadata.cpp
+    installed_split_trace.cpp
     installed_threads_probe.cpp
     installed_trace_layout.cpp
     files.cpp
@@ -33,6 +35,7 @@ add_library(cmake2spm_core STATIC
     manifest.cpp
     narrow_layout.cpp
     native_zlib.cpp
+    native_linux_libraries.cpp
     package_map.cpp
     public_header_fileset.cpp
     public_headers.cpp

@@ -4,6 +4,7 @@
 #include "installed_directory_layout.hpp"
 #include "installed_trace_layout.hpp"
 #include "installed_split_layout.hpp"
+#include "installed_namespaced_layout.hpp"
 #include "files.hpp"
 
 #include <algorithm>
@@ -173,6 +174,10 @@ std::optional<InstalledHeaderPlan> infer_installed_source_headers(
             groups.at(0), root, source_dir, build_root, header_destination);
         if (source_only) return source_only;
         if (cxx) return {};
+        if (source_dir == root && build_dir == build_root)
+            if (const auto namespaced = infer_namespaced_installed_headers(configuration, entry, target, directory, *headers,
+                    header_destination, root, build_root, native_zlib_probe))
+                return namespaced;
         // Projects may additionally export a build-tree copy beside their
         // evaluated installed package configuration. Allow only the exact
         // export filename proven by CMake's installer for this library.

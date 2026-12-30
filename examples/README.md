@@ -81,6 +81,10 @@ commands, generated manifest, and how to run the independent consumer.
 | [63-split-installed-package-metadata](63-split-installed-package-metadata/README.md) | CMake export, package configuration and man pages | [Package.swift](generated/split-installed-package-metadata/Package.swift) | macOS/Linux |
 | [64-configured-source-list](64-configured-source-list/README.md) | Configure-written literal CMake source list | [Package.swift](generated/configured-source-list/Package.swift) | macOS/Linux |
 | [65-unused-threads-probe](65-unused-threads-probe/README.md) | Unused native FindThreads configuration probe | [Package.swift](generated/unused-threads-probe/Package.swift) | Linux |
+| [66-cares-automatic-headers](66-cares-automatic-headers/README.md) | Automatic c-ares installed header and source-list discovery | [Package.swift](generated/cares-automatic-headers/Package.swift) | Linux |
+| [67-libxml2-namespaced-headers](67-libxml2-namespaced-headers/README.md) | Explicit libxml2 namespaced configured headers | [Package.swift](generated/libxml2-namespaced-headers/Package.swift) | Linux |
+| [68-libxml2-automatic-headers](68-libxml2-automatic-headers/README.md) | Automatic libxml2 installed namespace and configured headers | [Package.swift](generated/libxml2-automatic-headers/Package.swift) | Linux |
+| [69-libuv-linux-links](69-libuv-linux-links/README.md) | Native Linux pthread/rt links and preserved local compiler flags | [Package.swift](generated/libuv-linux-links/Package.swift) | Linux |
 
 Generated files under `examples/generated/` are actual converter output,
 not complete buildable packages. Follow each README to regenerate the
