@@ -1,9 +1,33 @@
 #include "header_output.hpp"
 #include "files.hpp"
 
+#include <algorithm>
 #include <system_error>
 
 namespace cmake2spm {
+namespace {
+
+// SwiftPM cannot infer an umbrella layout when <module>.h and a directory
+// are siblings. The export plan already proves every public header, so use
+// an explicit Clang module map without moving or broadening the header set.
+void write_ambiguous_umbrella_map(const fs::path &directory, const std::string &module,
+                                  const std::map<fs::path, fs::path> &headers) {
+    if (!headers.count(module + ".h") ||
+        std::none_of(headers.begin(), headers.end(), [](const auto &entry) {
+            return !entry.first.parent_path().empty();
+        })) return;
+    const auto umbrella = module + ".h";
+    Strings remaining;
+    for (const auto &[relative, source] : headers)
+        if (relative != umbrella) remaining.push_back(relative.generic_string());
+    std::sort(remaining.begin(), remaining.end());
+    std::string map = "module " + module + " {\n  header " + swift(umbrella) + "\n";
+    for (const auto &relative : remaining)
+        map += "  header " + swift(relative) + "\n";
+    create_file(directory / "module.modulemap", map + "  export *\n}\n");
+}
+
+} // namespace
 
 void write_source_package_files(const SourcePackageFiles &files, const std::string &output) {
     const auto &root = files.root;
@@ -38,8 +62,13 @@ void write_source_package_files(const SourcePackageFiles &files, const std::stri
             const auto destination = target.headers / relative;
             fs::create_directories(destination.parent_path());
             fs::copy_file(source, destination);
+            if (files.plain_installed_headers) continue;
             map += "  textual header " + swift(relative.generic_string()) + "\n";
             if (public_roots.count(id)) umbrella += "#include " + swift(relative.generic_string()) + "\n";
+        }
+        if (files.plain_installed_headers) {
+            write_ambiguous_umbrella_map(target.headers, target.name, headers);
+            return;
         }
         if (public_roots.count(id)) {
             create_file(target.headers / umbrella_name, umbrella);
@@ -92,6 +121,7 @@ void write_source_package_files(const SourcePackageFiles &files, const std::stri
                 fs::create_directories(destination.parent_path());
                 fs::copy_file(path, destination);
             }
+            write_ambiguous_umbrella_map(header_root, header_root.filename().string(), exports);
         }
         for (const auto &[id, target] : converted) {
             if (const auto staged = staged_public_headers.find(id); staged != staged_public_headers.end()) {

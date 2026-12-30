@@ -39,8 +39,21 @@ relative to the configure output and copied to the same relative path in
 the staged package. Each selected file must be compiled by the chosen
 target graph; it cannot replace a checked-in file or follow a symlink.
 This does not run any build-time generators or custom commands. For miniz
-with `-DAMALGAMATE_SOURCES=ON`, stage `amalgamation/miniz.c` with this option
-and `amalgamation/miniz.h` with `--generated-header`, then export the header.
+with `-DAMALGAMATE_SOURCES=ON`, the explicit alternative is to stage
+`amalgamation/miniz.c` with this option and `amalgamation/miniz.h` with
+`--generated-header`, then export the header.
+
+Ordinary staged discovery also infers the complete C and header inputs of a
+dependency-free root static C library when CMake lists every generated file
+as a source, all are already regular canonical files in a single public
+build include subdirectory, and that directory contains exactly those files.
+A compiled source must be in the actual sole C compile group, and generated
+headers must not be compiled or shadow source-tree files. The converter
+mirrors the inputs and exports only the listed public headers separately, so
+SwiftPM compiles the generated C sources but not the original collection.
+CMake build-rule outputs, utilities required by the selected target, extra
+files, or ambiguous include roots remain unsupported. See the
+[miniz amalgamation example](../examples/39-miniz-amalgamation/README.md).
 
 When a public header uses a quoted include and expects a generated header beside
 it, specify an additional staged copy with `--generated-header BUILD_PATH=ALIAS`.
@@ -64,6 +77,91 @@ umbrella header basename so SwiftPM can infer the umbrella directory.
 For cmark, export `src/cmark.h`, `src/cmark_export.h`, and `src/cmark_version.h`,
 and keep the two existing `--generated-header` options for the generated files.
 Private headers stay in `src`.
+
+### Infer an evaluated installed header group
+
+Ordinary staged or preview discovery can also use a CMake directory's
+explicit file installer to infer the public header set of a selected local
+static C library with no build or link dependencies. The installed archive
+must match the selected target, and that target must be the only library
+in its CMake directory. The explicit header installer must identify a
+single include destination; every file must match one of the two evaluated
+public source/build include directories also used by the C compiler, and
+every generated input must already exist and have a nonconflicting staged
+destination. Unknown build inputs, ambiguous installers, and other library
+owners are rejected. Known CMake and evaluated installed package metadata
+are not exported. This uses actual File API installer metadata; it never
+calls cmake --install or builds the archive during conversion.
+See [ordinary miniz](../examples/39-miniz-amalgamation/README.md) and
+[cmark](../examples/40-cmark-installed-headers/README.md).
+
+A library without evaluated interface include directories may also qualify
+when the C compiler searches exactly two direct configure-time directories:
+the public one contains only the installed generated headers and
+byte-identical copies of explicitly listed installed source headers, while
+the private one contains only its listed configuration headers. No private
+headers are exported and the original search order is preserved. Both
+directories must have new, nonconflicting destinations.
+See [Jansson](../examples/41-jansson-installed-headers/README.md).
+
+For source-only static C libraries with no build dependencies, an explicit
+installed header can also establish the public API when it is a listed
+non-compiling source in the target's own source directory. Interface include
+paths must be absent, and compile include paths must be absent or identify
+only that same directory;
+the existing validated native math link is supported. An absolute CMake
+include destination is accepted only inside the evaluated installation prefix.
+See [cJSON](../examples/42-cjson-installed-headers/README.md).
+
+For a source-only C or C++ static library whose sole evaluated compile and
+interface include directory is the package root, the explicit installed
+header set also provides a public header directory below that root.
+The C++ case retains normal C++ compile-settings validation and accepts
+only one local source language with no explicit link dependencies.
+See [TinyXML-2](../examples/45-tinyxml2-installed-headers/README.md).
+
+A root-include C++ library can also preserve a namespaced header path when
+its installed include destination exactly matches the source-relative
+header parent. Automatically selected hyphenated CMake target names follow
+the existing SwiftPM underscore normalization rule. See
+[double-conversion](../examples/46-double-conversion-installed/README.md).
+
+When the selected CMake source directory is nested inside the staged
+checkout, an explicit installed header group can also identify the public
+subset of a sibling library directory. All compiled C sources and installed
+headers must belong to the same canonical local directory; its sole ordinary
+interface and compile include paths must agree. The generated package keeps
+the original implementation include path. Simple quoted includes of local
+headers from the installed headers are followed transitively within that
+canonical directory; unrelated implementation headers are not exported.
+Nested, macro-based, missing, or symlinked local includes are not inferred.
+See [LZ4](../examples/43-lz4-installed-headers/README.md).
+
+A sole static C library in a direct CMake child directory may also install
+a public header directory using the exact
+`install(DIRECTORY ... FILES_MATCHING PATTERN "*.h")` form. Its source and
+two build include roots must agree with the evaluated compile and interface
+include paths, and every configure-generated header must appear in an
+explicit installed file group. The CMake File API directory entry is
+corroborated by the exact generated header-only install rule; the rule is
+not executed. Unknown filters, symlinked files, competing concrete targets,
+or unproven build inputs are not inferred.
+See [libcbor](../examples/47-libcbor-installed-directory/README.md).
+
+Two or more source-only static C libraries in the root CMake directory may
+also expose separate installed header groups if each non-compiling header
+source and compiled C source has exactly one owner, each archive installer
+matches, and every local dependency is a proven direct PUBLIC link.
+Native math links are preserved. No interface include directories are
+required. Selecting a product also stages the public headers of its linked
+source-library dependencies, without making the dependencies separate
+products unless selected. See [cJSON Utils](../examples/44-cjson-installed-graph/README.md).
+
+
+When an exported root header named after its SwiftPM target has nested
+header directories alongside it, cmake2spm emits an explicit
+`module.modulemap` listing the exported headers. This avoids SwiftPM's
+ambiguous implicit umbrella-header layout without changing the includes.
 
 ### Infer configure-generated headers
 

@@ -183,7 +183,7 @@ precondition(normalized[0] == 0xC3 && normalized[1] == 0xA9 && normalized[2] == 
     "lz4": (
         "lz4/lz4", "v1.10.0", "537512904744b35e232912055ccf8ec66d768639ff3abe5788d90d792ec5f48b",
         "lz4_static", ["build/cmake", "--header", "lib/lz4.h", "--header", "lib/lz4hc.h",
-         "--header", "lib/lz4frame.h", "--header", "lib/lz4file.h", "-DBUILD_SHARED_LIBS=OFF",
+         "--header", "lib/lz4frame.h", "--header", "lib/lz4file.h", "--header", "lib/lz4frame_static.h", "-DBUILD_SHARED_LIBS=OFF",
          "-DBUILD_STATIC_LIBS=ON", "-DLZ4_BUILD_CLI=OFF", "--omit-flag=-fPIC"],
         """let input: [CChar] = [1, 2, 3, 4]
 var compressed = [CChar](repeating: 0, count: Int(LZ4_compressBound(4)))
@@ -2349,6 +2349,7 @@ def verify(key):
             source = work / "staged"
             args = [*args, "--stage-dir", str(source)]
         preview = None
+        inferred_miniz_installed = None
         if key == "miniz-amalgamated":
             preview = subprocess.check_output(
                 [converter, str(original), target, "--cmake-source", cmake_source,
@@ -2436,6 +2437,19 @@ def verify(key):
             if (source / "zconf.h").read_bytes() == before[Path("zconf.h")]:
                 raise RuntimeError("The staged package needs the configured zconf.h, not the shipped header")
         if key == "cmark":
+            version = subprocess.check_output(["cmake", "--version"], text=True).splitlines()[0].split()[2]
+            if tuple(map(int, version.split(".")[:2])) >= (4, 5):
+                inferred = work / "inferred-cmark"
+                flags = [arg for arg in args if arg.startswith("-D") or arg.startswith("--omit-")]
+                ordinary = [converter, str(original), target, "--cmake-source", cmake_source, *flags]
+                subprocess.run([*ordinary, "--stage-dir", inferred], check=True)
+                expected_tree = {p.relative_to(source): p.read_bytes() for p in source.rglob("*") if p.is_file()}
+                actual_tree = {p.relative_to(inferred): p.read_bytes() for p in inferred.rglob("*") if p.is_file()}
+                if actual_tree != expected_tree or subprocess.check_output([*ordinary, "--print-manifest"]) != (source / "Package.swift").read_bytes():
+                    raise RuntimeError("Inferred installed cmark headers differ from explicit conversion")
+                source.rename(work / "explicit-cmark")
+                inferred.rename(source)
+                print("PASS: actual cmark installed public header list inferred byte-for-byte", flush=True)
             manifest = (source / "Package.swift").read_text()
             if "cLanguageStandard: .c99" not in manifest:
                 raise RuntimeError("CMark must retain ISO C99 in the SwiftPM manifest")
@@ -2472,6 +2486,26 @@ def verify(key):
             if (rejected.returncode == 0 or "alias would overwrite a staged input" not in rejected.stdout
                     or (work / "conflicting").exists()):
                 raise RuntimeError("The staging alias should not overwrite an existing file")
+            version = subprocess.check_output(["cmake", "--version"], text=True).splitlines()[0].split()[2]
+            if tuple(map(int, version.split(".")[:2])) >= (4, 5):
+                inferred = work / "inferred-jansson"
+                flags = [arg for arg in args if arg.startswith("-D") or arg.startswith("--omit-")]
+                ordinary = [converter, str(original), "--cmake-source", cmake_source, *flags,
+                            "-DJANSSON_EXAMPLES=OFF", "-DCMAKE_BUILD_TYPE=SwiftPM", "--omit-standard-flags"]
+                subprocess.run([*ordinary, "--stage-dir", inferred], check=True)
+                public = inferred / "SwiftPMHeaders/jansson"
+                if ({p.name for p in public.iterdir()} != {"jansson.h", "jansson_config.h"} or
+                        (public / "jansson.h").read_bytes() != (original / "src/jansson.h").read_bytes() or
+                        (public / "jansson_config.h").read_bytes() != built or
+                        (inferred / "private_include/jansson_private_config.h").read_bytes() !=
+                        (source / "private_include/jansson_private_config.h").read_bytes() or
+                        subprocess.check_output([*ordinary, "--print-manifest"]) != (inferred / "Package.swift").read_bytes()):
+                    raise RuntimeError("Inferred Jansson install headers, private configuration or preview differ")
+                # Reuse the existing independent Swift Debug/Release smoke
+                # consumer with the automatically inferred public module.
+                source.rename(work / "explicit-jansson")
+                inferred.rename(source)
+                print("PASS: actual Jansson mirrored header installation inferred with private configuration", flush=True)
         if key == "brotli":
             manifest = (source / "Package.swift").read_text()
             if 'dependencies: ["brotlicommon"]' not in manifest:
@@ -2526,6 +2560,19 @@ def verify(key):
             if saved_spec.read_bytes() != (original / "test/spec.txt").read_bytes():
                 raise RuntimeError("The bundled Markdown fixture must match upstream MD4C")
         if key == "miniz-amalgamated":
+            version = subprocess.check_output(["cmake", "--version"], text=True).splitlines()[0].split()[2]
+            if tuple(map(int, version.split(".")[:2])) >= (4, 5):
+                inferred = work / "inferred-miniz"
+                ordinary = [converter, str(original), "-DAMALGAMATE_SOURCES=ON", *MINIZ_OPTIONS]
+                subprocess.run([*ordinary, "--stage-dir", inferred], check=True)
+                expected = {p.relative_to(source): p.read_bytes() for p in source.rglob("*") if p.is_file()}
+                actual = {p.relative_to(inferred): p.read_bytes() for p in inferred.rglob("*") if p.is_file()}
+                if expected != actual or subprocess.check_output([*ordinary, "--print-manifest"]) != preview:
+                    raise RuntimeError("Inferred miniz package differs from the explicit source/header staging")
+                # Exercise the actual automatic output in the independent Swift consumer.
+                source.rename(work / "explicit-miniz")
+                inferred.rename(source)
+                print("PASS: automatic real miniz C and header layout matches explicit conversion", flush=True)
             if preview != (source / "Package.swift").read_bytes():
                 raise RuntimeError("Preview must match the persistent miniz manifest byte-for-byte")
             manifest = (source / "Package.swift").read_text()
@@ -2538,6 +2585,23 @@ def verify(key):
             manifest = (source / "Package.swift").read_text()
             if "cLanguageStandard: .gnu90" not in manifest or not (source / "miniz_export.h").is_file():
                 raise RuntimeError("miniz must retain its GNU C90 mode and generated export header")
+            version = subprocess.check_output(["cmake", "--version"], text=True).splitlines()[0].split()[2]
+            if tuple(map(int, version.split(".")[:2])) >= (4, 5):
+                inferred_miniz_installed = work / "inferred-miniz-installed"
+                explicit = work / "explicit-miniz-installed"
+                ordinary = [converter, str(original), "-DAMALGAMATE_SOURCES=OFF", *MINIZ_OPTIONS]
+                installed = ["miniz.h", "miniz_common.h", "miniz_tdef.h", "miniz_tinfl.h", "miniz_zip.h", "miniz_export.h"]
+                manual = [*ordinary, target, "--generated-header", "miniz_export.h"]
+                for header in installed:
+                    manual.extend(["--export-header", header])
+                subprocess.run([*ordinary, "--stage-dir", inferred_miniz_installed], check=True)
+                subprocess.run([*manual, "--stage-dir", explicit], check=True)
+                expected_tree = {p.relative_to(explicit): p.read_bytes() for p in explicit.rglob("*") if p.is_file()}
+                actual_tree = {p.relative_to(inferred_miniz_installed): p.read_bytes() for p in inferred_miniz_installed.rglob("*") if p.is_file()}
+                if actual_tree != expected_tree or subprocess.check_output([*ordinary, "--print-manifest"]) != (explicit / "Package.swift").read_bytes():
+                    raise RuntimeError("Inferred installed miniz headers differ from explicit export")
+                (inferred_miniz_installed / "CMakeLists.txt").unlink()
+                print("PASS: actual miniz installed header list inferred byte-for-byte", flush=True)
         if key == "libyaml":
             manifest = (source / "Package.swift").read_text()
             if "cLanguageStandard: .gnu99" not in manifest:
@@ -2648,6 +2712,15 @@ let package = Package(
                 if not (bin_path / f"libmd4c.{suffix}").is_file():
                     raise RuntimeError("SwiftPM did not build the expected shared library")
             print(f"PASS: {repo} {tag} ({configuration})", flush=True)
+        if key == "miniz" and inferred_miniz_installed is not None:
+            installed_consumer = work / "installed-consumer"
+            shutil.copytree(consumer, installed_consumer, ignore=shutil.ignore_patterns(".build", ".swiftpm"))
+            package = installed_consumer / "Package.swift"
+            package.write_text(package.read_text().replace(f"../{source.name}", f"../{inferred_miniz_installed.name}"))
+            for configuration in ("debug", "release"):
+                subprocess.run(["swift", "run", "--package-path", str(installed_consumer), "-c", configuration, "Smoke"],
+                               env=env, check=True)
+                print(f"PASS: real miniz installed-header inference independent Swift consumer ({configuration})", flush=True)
         if key == "fmt-implicit":
             print("PASS: fmt builds with the evaluated CMake C++ mode without an explicit standard option", flush=True)
         if key == "pugixml":

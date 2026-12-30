@@ -17,6 +17,7 @@ struct SourcePackageFiles {
     const std::set<std::string> &public_roots;
     const NarrowLayoutPlan &narrow_layout;
     const std::map<std::string, std::string> &private_product_facades;
+    bool plain_installed_headers = false;
 };
 
 // Materialize the verified header plan and commit the manifest last.

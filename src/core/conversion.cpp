@@ -1,5 +1,8 @@
 #include "compiler_metadata.hpp"
 #include "configured_headers.hpp"
+#include "configured_sources.hpp"
+#include "installed_headers.hpp"
+#include "installed_header_graph.hpp"
 #include "conversion.hpp"
 #include "conversion_internal.hpp"
 #include "target_selection.hpp"
@@ -71,9 +74,9 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
     if (!within(root, cmake_root) || !fs::is_regular_file(cmake_root / "CMakeLists.txt"))
         fail("Expected CMakeLists.txt inside the package root.");
     const bool generate_module = !o.header.empty();
-    const bool export_headers = !o.exported_headers.empty();
+    bool export_headers = !o.exported_headers.empty();
     const auto auxiliary = root / "SwiftPMHeaders";
-    const auto header_root = fs::weakly_canonical(export_headers ? auxiliary / o.module_name
+    auto header_root = fs::weakly_canonical(export_headers ? auxiliary / o.module_name
                                       : generate_module ? auxiliary : root / o.headers);
     if (!o.executable && !o.auto_headers && (header_root == root || !within(root, header_root)))
         fail("Public headers must be in a subdirectory.");
@@ -287,6 +290,7 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
     }
     std::map<std::string, std::set<fs::path>> configured_header_proofs;
     bool inferred_public_configured_graph = false;
+    std::string inferred_configured_package_name;
     if (o.auto_configured_headers) {
         const auto reply = build_root / ".cmake/api/v1/reply";
         const auto configured = read_configuration(reply, o.configuration, nullptr, "--auto-configured-headers");
@@ -310,6 +314,56 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
             inferred_public_configured_graph = plan->public_graph;
             o.generated_headers = std::move(plan->generated);
             configured_header_proofs = std::move(plan->by_target);
+        } else {
+            // Some configure-time libraries amalgamate all compiled sources
+            // and public headers into a new build include directory. Infer
+            // only one selected, dependency-free C target and give its exact
+            // headers a separate public directory, never the compiled files.
+            std::optional<ConfiguredCSourcePlan> sources;
+            std::optional<InstalledHeaderPlan> installed;
+            std::string target_name, module_name, package_name;
+            try {
+                const auto configured = read_configuration(reply, o.configuration, nullptr, "--auto-headers");
+                const auto selected = select_targets(o, configured, reply, cmake_root, build_root);
+                if (!o.multiple_products || selected.selected_products.size() == 1) {
+                    const auto target = read_reply(reply_file(reply, selected.entries.at(selected.selected_id)));
+                    target_name = target.at("name").get<std::string>();
+                    module_name = o.multiple_products ? target_name : o.module_name;
+                    if (o.multiple_products) std::replace(module_name.begin(), module_name.end(), '-', '_');
+                    package_name = selected.package_name;
+                    if (std::regex_match(module_name, std::regex("[A-Za-z][A-Za-z0-9_]*")) &&
+                        !exists_any(auxiliary) && auxiliary == fs::weakly_canonical(auxiliary)) {
+                        if (cmake_root == root && (!o.multiple_products || selected.available_products.size() == 1))
+                            sources = infer_configured_c_source_layout(target, root, build_root);
+                        if (!sources)
+                            installed = infer_installed_source_headers(configured, selected.entries.at(selected.selected_id),
+                                                                  target, reply, root, cmake_root, build_root);
+                    }
+                }
+            } catch (const std::exception &) {
+                // Preserve the ordinary strict converter when evidence fails.
+            }
+            if (sources || installed) {
+                inferred_configured_package_name = std::move(package_name);
+                // The selected graph is exactly one static library. Reuse
+                // the existing single-target generated-source/header export
+                // validation and retain the evaluated package name.
+                o.multiple_products = false;
+                o.product_targets.clear();
+                o.target = std::move(target_name);
+                o.module_name = std::move(module_name);
+                o.auto_headers = false;
+                if (sources) {
+                    o.generated_headers = std::move(sources->headers);
+                    o.generated_sources = std::move(sources->sources);
+                    o.exported_headers = o.generated_headers;
+                } else {
+                    o.generated_headers = std::move(installed->generated);
+                    o.exported_headers = std::move(installed->exported);
+                }
+                export_headers = true;
+                header_root = auxiliary / o.module_name;
+            }
         }
     }
     const auto staged_headers = stage_generated_headers(root, build_root, o.generated_headers);
@@ -332,7 +386,7 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
     const auto &selected_id = selection.selected_id;
     const auto &available_products = selection.available_products;
     const auto &selected_products = selection.selected_products;
-    const auto &package_name = selection.package_name;
+    const auto &package_name = inferred_configured_package_name.empty() ? selection.package_name : inferred_configured_package_name;
     const auto &abstract_entries = selection.abstract_entries;
     const auto read_local_target = [&](const std::string &id) -> std::optional<Json> {
         const auto entry = entries.find(id);
@@ -341,8 +395,15 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
     };
     // Infer the narrow layout only for a staged or preview graph proven by a
     // read-only preflight; the normal conversion validation still applies.
+    TargetHeaderFiles installed_header_groups;
+    if (cmake_root == root && eligible_default_configured_headers() &&
+        !exists_any(auxiliary) && auxiliary == fs::weakly_canonical(auxiliary)) {
+        const auto roots = o.multiple_products ? selected_products : std::set<std::string>{selected_id};
+        if (const auto installed = infer_installed_header_graph(configuration, selection, roots, reply, root))
+            installed_header_groups = *installed;
+    }
     bool inferred_private_only = false;
-    if ((o.multiple_products || inferred_public_configured_graph) && !o.narrow_target_path && !o.export_dependency_headers &&
+    if (installed_header_groups.empty() && (o.multiple_products || inferred_public_configured_graph) && !o.narrow_target_path && !o.export_dependency_headers &&
         (staged_output || o.print_manifest) && cmake_root == root &&
         !o.auto_xcframework && !auto_artifact && !package_map && binaries.empty() && !has_fetch &&
         !resource_plan && !o.private_interfaces && !o.public_interface_headers && !o.forward_private_interfaces &&
@@ -643,7 +704,7 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
     const TargetGraphContext graph_context{
         selection, binary_context, compilation_context, auxiliary, header_root, package_map,
         configuration, generator, raw_binary_paths, supplied_headers, built_header_utilities, configured_header_proofs,
-        has_interface_proof, prove_header_only_interface
+        installed_header_groups, has_interface_proof, prove_header_only_interface
     };
     TargetGraphState graph_state{
         converted, fetched_ids, fetch_generated_include, product_header_roots, used_header_utilities,
@@ -690,7 +751,17 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
     std::set<std::string> public_roots = o.multiple_products ? selected_products
         : std::set<std::string>{selected_id};
     std::set<std::string> public_dependency_headers;
-    std::map<std::string, std::map<fs::path, fs::path>> staged_public_headers;
+    auto staged_public_headers = installed_header_groups;
+    if (!installed_header_groups.empty()) {
+        if (converted.size() != installed_header_groups.size()) fail("Installed public header graph did not match converted targets.");
+        for (const auto &[id, headers] : installed_header_groups) {
+            const auto &node = converted.at(id);
+            if (node.cxx || node.dynamic || node.executable || !node.object_artifacts.empty() ||
+                node.headers != auxiliary / node.name)
+                fail("Installed public header graph requires ordinary local static C targets.");
+            for (const auto &[name, source] : headers) reject_exclusion(source, "installed public header");
+        }
+    }
     const std::string umbrella_name = "_cmake2spm_umbrella.h";
     std::map<std::string, fs::path> original_public_headers;
     SourceHeaderLinkSites public_source_links;
@@ -919,7 +990,7 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
               return !entry.second.executable && narrow_hidden_targets.count(entry.first) == 0 &&
                      entry.second.headers.parent_path() == auxiliary;
           })
-        : generate_module || export_headers || (converted.size() > 1 && !narrow_hidden_graph));
+        : generate_module || export_headers || !installed_header_groups.empty() || (converted.size() > 1 && !narrow_hidden_graph));
     if (!o.print_manifest && needs_auxiliary && exists_any(auxiliary)) fail("SwiftPMHeaders already exists; refusing to overwrite it.");
     if (resource_plan) {
         const auto lowercase = [](std::string name) {
@@ -1041,7 +1112,7 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
         narrow_hidden_targets.size(), !private_nodes.empty(),
         generate_module, export_headers, o.multiple_products,
         modulemap, umbrella_name, selected_id, exports, converted, staged_public_headers,
-        public_roots, narrow_layout, private_product_facades
+        public_roots, narrow_layout, private_product_facades, !installed_header_groups.empty()
     }, output);
 }
 

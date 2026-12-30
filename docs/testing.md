@@ -169,7 +169,16 @@ explicit narrow target path and explicit PUBLIC header export layouts.
 `src/cli/main.cpp` handles CLI arguments. `src/core/cmake.cpp` runs configure and
 reads the File API. `src/core/discovery.cpp` lists configured targets;
 `src/core/conversion.cpp` validates and translates the target
-graph. `src/core/manifest.cpp` renders Package.swift, and `src/core/files.cpp` handles
+graph. Installed header inference is split by responsibility:
+`src/core/installed_headers.cpp` attributes the selected CMake archive and
+file installers, `src/core/installed_source_layout.cpp` validates source-only
+and nested source include paths, `src/core/installed_configured_layout.cpp`
+validates configure-time header copies and build include inputs,
+`src/core/installed_directory_layout.cpp` verifies exact header-only
+directory install rules with configured include roots, and
+`src/core/installed_header_graph.cpp` attributes installed public headers
+across linked source targets.
+`src/core/manifest.cpp` renders Package.swift, and `src/core/files.cpp` handles
 staging, path checks and file creation.
 
 The CLI and C++ unit tests link the same core library. The generated

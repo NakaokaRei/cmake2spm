@@ -85,6 +85,44 @@ void narrow_output() {
     check(read(hidden_parent / "Hidden/module.modulemap") == "module Hidden_impl {}\n", "Wrong private module");
 }
 
+void plain_installed_output() {
+    Fixture f;
+    const auto header = f.root / "api.h";
+    create_file(header, "int value(void);\n");
+    Target owner;
+    owner.name = "Public";
+    owner.headers = f.header_root;
+    f.converted.emplace("public", owner);
+    f.public_headers["public"].emplace("api.h", header);
+    auto files = f.files(true);
+    files.plain_installed_headers = true;
+    write_source_package_files(files, "manifest\n");
+    check(read(f.manifest) == "manifest\n", "Installed manifest not written");
+    check(read(owner.headers / "api.h") == read(header), "Installed header copy mismatch");
+    check(!fs::exists(owner.headers / "module.modulemap") && !fs::exists(owner.headers / f.umbrella),
+          "Installed public headers should use SwiftPM's module map generation");
+}
+void explicit_umbrella_layout() {
+    Fixture f;
+    const auto main = f.root / "Public.h", nested = f.root / "detail.h";
+    create_file(main, "#include \"Public/detail.h\"\n");
+    create_file(nested, "int value(void);\n");
+    f.exports.emplace("Public.h", main);
+    f.exports.emplace("Public/detail.h", nested);
+    write_source_package_files(f.files(true, true), "manifest\n");
+    check(read(f.header_root / "module.modulemap") ==
+          "module Public {\n  header \"Public.h\"\n  header \"Public/detail.h\"\n  export *\n}\n",
+          "Ambiguous umbrella layout did not receive exact explicit module map");
+    check(read(f.header_root / "Public.h") == read(main) &&
+          read(f.header_root / "Public/detail.h") == read(nested), "Header bytes changed");
+    Fixture flat;
+    const auto header = flat.root / "Public.h";
+    create_file(header, "int value(void);\n");
+    flat.exports.emplace("Public.h", header);
+    write_source_package_files(flat.files(true, true), "manifest\n");
+    check(!fs::exists(flat.header_root / "module.modulemap"), "Unambiguous umbrella should use SwiftPM default");
+}
+
 void auxiliary_rollback() {
     Fixture f;
     f.exports.emplace("missing.h", f.root / "absent.h");
@@ -122,6 +160,8 @@ int main(int argc, char **argv) {
         if (name == "narrow_output") narrow_output();
         else if (name == "auxiliary_rollback") auxiliary_rollback();
         else if (name == "existing_auxiliary") existing_auxiliary();
+        else if (name == "plain_installed_output") plain_installed_output();
+        else if (name == "explicit_umbrella_layout") explicit_umbrella_layout();
         else return 2;
         return 0;
     } catch (const std::exception &error) {
