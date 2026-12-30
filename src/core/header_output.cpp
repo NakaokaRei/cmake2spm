@@ -2,6 +2,7 @@
 #include "files.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <system_error>
 
 namespace cmake2spm {
@@ -12,11 +13,24 @@ namespace {
 // an explicit Clang module map without moving or broadening the header set.
 void write_ambiguous_umbrella_map(const fs::path &directory, const std::string &module,
                                   const std::map<fs::path, fs::path> &headers) {
-    if (!headers.count(module + ".h") ||
-        std::none_of(headers.begin(), headers.end(), [](const auto &entry) {
+    if (std::none_of(headers.begin(), headers.end(), [](const auto &entry) {
             return !entry.first.parent_path().empty();
         })) return;
-    const auto umbrella = module + ".h";
+    const auto folded = [](std::string name) {
+        std::transform(name.begin(), name.end(), name.begin(),
+            [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        return name;
+    };
+    // A case-insensitive filesystem can resolve Public.h to public.h.
+    // Match that ambiguity portably while naming the actual exported file.
+    const auto candidate = folded(module + ".h");
+    std::string umbrella;
+    for (const auto &[relative, source] : headers) {
+        if (!relative.parent_path().empty() || folded(relative.generic_string()) != candidate) continue;
+        if (!umbrella.empty()) fail("Ambiguous case-insensitive exported umbrella header.");
+        umbrella = relative.generic_string();
+    }
+    if (umbrella.empty()) return;
     Strings remaining;
     for (const auto &[relative, source] : headers)
         if (relative != umbrella) remaining.push_back(relative.generic_string());

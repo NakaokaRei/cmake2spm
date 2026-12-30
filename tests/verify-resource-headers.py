@@ -56,7 +56,7 @@ file(WRITE "${CMAKE_CURRENT_SOURCE_DIR}/base.txt" "changed during configure")
     for incorrect, expected in [
         (['--generated-header', 'generated/missing.h'], 'Missing generated header'),
         (['--prebuilt-header', 'make-definitions=missing.h'], 'must already exist'),
-        (['--generated-source', 'generated/missing.c'], 'without external dependencies or generated C sources'),
+        (['--generated-source', 'generated/missing.c'], 'without external dependencies or generated C/C++ sources'),
     ]:
         result = subprocess.run([*cmd, *incorrect, '--stage-dir', work / 'Rejected'], text=True, capture_output=True)
         assert result.returncode and expected in result.stderr and not (work / 'Rejected').exists(), result.stderr

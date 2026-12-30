@@ -1,11 +1,10 @@
 #include "installed_header_layout.hpp"
+#include "header_dependency_closure.hpp"
 #include "files.hpp"
 
 #include <algorithm>
 #include <cctype>
-#include <fstream>
 #include <regex>
-#include <sstream>
 
 namespace cmake2spm {
 
@@ -80,79 +79,6 @@ std::optional<InstalledHeaderPlan> infer_source_only_install_headers(
     return plan;
 }
 
-namespace {
-
-// The install list is the API boundary, but it can omit a header that
-// an installed header itself includes (LZ4's compatibility header is one
-// example). Follow simple literal quoted includes in the same proven
-// directory only. Do not copy unrelated implementation headers.
-bool include_local_header_dependencies(const fs::path &root, const fs::path &directory,
-                                       InstalledHeaderPlan &plan, std::set<std::string> &names) {
-    static const std::regex directive(R"(^[ \t]*#[ \t]*include\b)");
-    static const std::regex quoted(R"rx(^[ \t]*#[ \t]*include[ \t]*"([A-Za-z0-9_.+-]+\.h)"[ \t\r]*$)rx");
-    static const std::regex system(R"(^[ \t]*#[ \t]*include[ \t]*<([^>]+)>[ \t\r]*$)");
-    // Process physical lines after removing comments and spliced newlines.
-    // Keep quoted/character literals intact, so comment examples cannot
-    // contribute a false dependency.
-    for (std::size_t i = 0; i < plan.exported.size(); ++i) {
-        const auto file = root / plan.exported[i];
-        std::ifstream input(file, std::ios::binary);
-        if (!input) return false;
-        std::string bytes((std::istreambuf_iterator<char>(input)), {});
-        bytes = std::regex_replace(bytes, std::regex(R"(\\\r?\n)"), "");
-        std::string clean;
-        bool block = false, line = false, escaped = false;
-        char literal = 0;
-        for (std::size_t j = 0; j < bytes.size(); ++j) {
-            const char c = bytes[j], next = j + 1 < bytes.size() ? bytes[j + 1] : '\0';
-            if (line) {
-                if (c == '\n') { clean += c; line = false; }
-            } else if (block) {
-                if (c == '*' && next == '/') { block = false; ++j; clean += ' '; }
-                else if (c == '\n') clean += c;
-            } else if (literal) {
-                clean += c;
-                if (escaped) escaped = false;
-                else if (c == '\\') escaped = true;
-                else if (c == literal) literal = 0;
-            } else if (c == '/' && next == '*') {
-                block = true; ++j; clean += ' ';
-            } else if (c == '/' && next == '/') {
-                line = true; ++j; clean += ' ';
-            } else {
-                clean += c;
-                if (c == '"' || c == '\'') literal = c;
-            }
-        }
-        if (block || literal) return false;
-        std::istringstream lines(clean);
-        for (std::string source; std::getline(lines, source);) {
-            if (!std::regex_search(source, directive)) continue;
-            std::smatch match;
-            if (std::regex_match(source, match, system)) {
-                const fs::path name(match[1].str());
-                if (name.is_absolute() || name != name.lexically_normal() ||
-                    std::find(name.begin(), name.end(), "..") != name.end() ||
-                    exists_any(directory / name)) return false;
-                continue;
-            }
-            if (!std::regex_match(source, match, quoted)) return false;
-            const auto dependency = directory / match[1].str();
-            if (dependency.extension() != ".h" ||
-                dependency != fs::canonical(dependency) || !fs::is_regular_file(dependency)) return false;
-            const auto relative = dependency.lexically_relative(root).generic_string();
-            if (std::find(plan.exported.begin(), plan.exported.end(), relative) != plan.exported.end()) continue;
-            auto folded = dependency.filename().generic_string();
-            std::transform(folded.begin(), folded.end(), folded.begin(),
-                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-            if (!names.insert(folded).second) return false;
-            plan.exported.push_back(relative);
-        }
-    }
-    return true;
-}
-
-} // namespace
 
 // A nested CMake project may compile files in a sibling library directory.
 // Prefer its explicit installed header list to exposing every header in the
@@ -201,20 +127,18 @@ std::optional<InstalledHeaderPlan> infer_nested_source_install_headers(
         } else if (file->extension() != ".h") return {};
     }
     if (!compiled) return {};
-    InstalledHeaderPlan plan;
-    std::set<std::string> names;
+    std::set<fs::path> installed;
     for (const auto &path : headers) {
         const auto file = resolve(path.get<std::string>());
         if (!file || !fs::is_regular_file(*file) || file->parent_path() != *public_root ||
-            file->extension() != ".h") return {};
-        auto name = file->filename().generic_string();
-        if (!std::regex_match(name, std::regex("[A-Za-z0-9_.+-]+"))) return {};
-        std::transform(name.begin(), name.end(), name.begin(),
-                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-        if (!names.insert(name).second) return {};
-        plan.exported.push_back(file->lexically_relative(root).generic_string());
+            file->extension() != ".h" || !installed.insert(*file).second)
+            return {};
     }
-    if (plan.exported.empty() || !include_local_header_dependencies(root, *public_root, plan, names)) return {};
+    const auto closure = flat_c_header_closure(*public_root, installed);
+    if (!closure) return {};
+    InstalledHeaderPlan plan;
+    for (const auto &file : *closure)
+        plan.exported.push_back(file.lexically_relative(root).generic_string());
     std::sort(plan.exported.begin(), plan.exported.end());
     return plan;
 }

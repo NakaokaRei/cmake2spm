@@ -64,10 +64,13 @@ out=$(mktemp)
 ./build/cmake2spm . cmake2spm --executable --print-manifest \
   --private-interfaces --auto-fetchcontent --stage-exclude build \
   --stage-exclude SwiftPMFetchContent --stage-exclude SwiftPMHeaders \
-  --macos-minimum 10.15 > "$out" &&
+  --target-exclude examples --target-exclude tests --target-exclude docs \
+  -DBUILD_TESTING=OFF --macos-minimum 10.15 > "$out" &&
   mv "$out" Package.swift
 ```
 
+The target exclusions keep example fixtures, tests and documentation in
+the checkout without letting SwiftPM scan them as source-target resources.
 `--macos-minimum 10.15` records the macOS deployment minimum required by
 `std::filesystem` in the SwiftPM manifest. The flag only changes the manifest;
 it does not change the SDK or configure flags CMake uses.

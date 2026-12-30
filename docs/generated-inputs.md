@@ -33,9 +33,9 @@ assets. Excluded directories must not be required for the configured build;
 choose the matching CMake options (for example, turn off tests). Files outside
 excluded directories still follow the regular-files-only staging rules.
 
-Use repeatable `--generated-source BUILD_C_FILE` with `--stage-dir` for
-a `.c` file already present immediately after CMake configure. Paths are
-relative to the configure output and copied to the same relative path in
+Use repeatable `--generated-source BUILD_SOURCE_FILE` with `--stage-dir` for
+a `.c`, `.cc`, `.cpp`, or `.cxx` file already present immediately after CMake
+configure. Paths are relative to the configure output and copied to the same relative path in
 the staged package. Each selected file must be compiled by the chosen
 target graph; it cannot replace a checked-in file or follow a symlink.
 This does not run any build-time generators or custom commands. For miniz
@@ -43,17 +43,18 @@ with `-DAMALGAMATE_SOURCES=ON`, the explicit alternative is to stage
 `amalgamation/miniz.c` with this option and `amalgamation/miniz.h` with
 `--generated-header`, then export the header.
 
-Ordinary staged discovery also infers the complete C and header inputs of a
-dependency-free root static C library when CMake lists every generated file
+Ordinary staged discovery also infers the complete source and header inputs of a
+dependency-free root static C or C++ library when CMake lists every generated file
 as a source, all are already regular canonical files in a single public
 build include subdirectory, and that directory contains exactly those files.
-A compiled source must be in the actual sole C compile group, and generated
-headers must not be compiled or shadow source-tree files. The converter
+A compiled source must be in the actual sole matching C or C++ compile group,
+and generated headers must not be compiled or shadow source-tree files. The converter
 mirrors the inputs and exports only the listed public headers separately, so
-SwiftPM compiles the generated C sources but not the original collection.
+SwiftPM compiles the generated sources but not the original collection.
 CMake build-rule outputs, utilities required by the selected target, extra
-files, or ambiguous include roots remain unsupported. See the
-[miniz amalgamation example](../examples/39-miniz-amalgamation/README.md).
+files, named C++ modules, or ambiguous include roots remain unsupported. See the
+[miniz amalgamation example](../examples/39-miniz-amalgamation/README.md) and
+[configure-generated C++20 example](../examples/54-configured-cpp-source/README.md).
 
 When a public header uses a quoted include and expects a generated header beside
 it, specify an additional staged copy with `--generated-header BUILD_PATH=ALIAS`.
@@ -131,11 +132,12 @@ checkout, an explicit installed header group can also identify the public
 subset of a sibling library directory. All compiled C sources and installed
 headers must belong to the same canonical local directory; its sole ordinary
 interface and compile include paths must agree. The generated package keeps
-the original implementation include path. Simple quoted includes of local
-headers from the installed headers are followed transitively within that
-canonical directory; unrelated implementation headers are not exported.
-Nested, macro-based, missing, or symlinked local includes are not inferred.
-See [LZ4](../examples/43-lz4-installed-headers/README.md).
+the original implementation include path. For the proven flat C include
+directory, it follows literal quoted and angle-bracket local header
+includes from the declared installed files, including transitive
+dependencies. Nested paths, missing quoted headers, macro-based includes,
+symlinks and unsupported preprocessing directives are not inferred.
+Unrelated headers remain private. See [LZ4](../examples/43-lz4-installed-headers/README.md).
 
 A sole static C library in a direct CMake child directory may also install
 a public header directory using the exact
@@ -167,7 +169,8 @@ source-library dependencies, without making the dependencies separate
 products unless selected. See [cJSON Utils](../examples/44-cjson-installed-graph/README.md).
 
 
-When an exported root header named after its SwiftPM target has nested
+When an exported root header named after its SwiftPM target (including
+case-insensitive matches) has nested
 header directories alongside it, cmake2spm emits an explicit
 `module.modulemap` listing the exported headers. This avoids SwiftPM's
 ambiguous implicit umbrella-header layout without changing the includes.

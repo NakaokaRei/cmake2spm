@@ -21,7 +21,7 @@ def main():
         work = Path(tmp)
         source = work / "source"
         source.mkdir()
-        for path in ("src", "SwiftPMFetchContent", "SwiftPMHeaders"):
+        for path in ("src", "SwiftPMFetchContent", "SwiftPMHeaders", "examples", "tests", "docs"):
             shutil.copytree(ROOT / path, source / path)
         for path in ("CMakeLists.txt", "Package.swift"):
             shutil.copy2(ROOT / path, source / path)
@@ -38,6 +38,7 @@ def main():
         command = [bin_path / "cmake2spm", source, "cmake2spm", "--executable", "--private-interfaces",
                    "--auto-fetchcontent", "--stage-exclude", "SwiftPMFetchContent",
                    "--stage-exclude", "SwiftPMHeaders",
+                   "--target-exclude", "examples", "--target-exclude", "tests", "--target-exclude", "docs",
                    "-DBUILD_TESTING=OFF", "--macos-minimum", "10.15"]
         expected = {path: (source / path).read_bytes() for path in ("Package.swift", HEADER, LICENSE, CORE_MODULE_MAP)}
         (source / "Package.swift").unlink()  # Only the temporary copy, never the checked-in manifest.
@@ -50,6 +51,14 @@ def main():
                                   capture_output=True, check=False, timeout=15)
         if rejected.returncode == 0 or rejected.stdout or b"Expected --macos-minimum" not in rejected.stderr:
             raise RuntimeError("An invalid --macos-minimum must fail before generation")
+        excluded_source = subprocess.run([bin_path / "cmake2spm", regenerated, "cmake2spm", "--executable",
+                                          "--private-interfaces", "--fetchcontent-source",
+                                          "nlohmann_json=SwiftPMFetchContent/nlohmann_json",
+                                          "--stage-exclude", "SwiftPMHeaders", "--target-exclude", "src",
+                                          "-DBUILD_TESTING=OFF", "--print-manifest"],
+                                         capture_output=True, check=False, timeout=120)
+        if excluded_source.returncode == 0 or excluded_source.stdout or b"--target-exclude overlaps" not in excluded_source.stderr:
+            raise RuntimeError("Target exclusions must not hide actual executable or library inputs")
         cmake = regenerated / "CMakeLists.txt"
         original = cmake.read_text(encoding="utf-8")
         second = regenerated / "src" / "core" / "second_static.cpp"

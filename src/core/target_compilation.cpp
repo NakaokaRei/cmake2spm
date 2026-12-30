@@ -333,6 +333,8 @@ void analyze_target_compilation(const CompilationContext &context, CompilationSt
             const auto &entry = target.at("sources").at(position.get<std::size_t>());
             auto path = fs::weakly_canonical(cmake_root / entry.at("path").get<std::string>());
             if (const auto staged = staged_sources.find(path); staged != staged_sources.end()) {
+                if (entry.value("isGenerated", false))
+                    fail("A generated source must already exist after CMake configure, not be a build-rule output.");
                 used_generated_sources.insert(path);
                 path = staged->second;
             }
@@ -436,7 +438,7 @@ void analyze_target_compilation(const CompilationContext &context, CompilationSt
                 const auto has_generated_c = std::any_of(staged_sources.begin(), staged_sources.end(),
                     [&](const auto &entry) { return within(path, entry.first); });
                 if (!was_staged && !has_generated_c)
-                    fail("Build includes require an explicitly staged header or C source.");
+                    fail("Build includes require an explicitly staged header or C/C++ source.");
                 path = (root / path.lexically_relative(build_root)).lexically_normal();
             }
             if (fetch_header_executable && (within(fetched.front().source, path) || within(path, fetched.front().source))) {

@@ -75,10 +75,10 @@ ConfiguredInputPlan plan_configured_inputs(Options &o, const fs::path &root,
             o.generated_headers = std::move(plan->generated);
             result.by_target = std::move(plan->by_target);
         } else {
-            // A single selected target may have configure-generated C
+            // A single selected target may have configure-generated C/C++
             // sources or an installed public header list. Preserve exact headers in their own
             // directory, never the compiled files.
-            std::optional<ConfiguredCSourcePlan> sources;
+            std::optional<ConfiguredSourcePlan> sources;
             std::optional<InstalledHeaderPlan> installed;
             std::string target_name, module_name, package_name;
             try {
@@ -93,7 +93,7 @@ ConfiguredInputPlan plan_configured_inputs(Options &o, const fs::path &root,
                     if (std::regex_match(module_name, std::regex("[A-Za-z][A-Za-z0-9_]*")) &&
                         !exists_any(auxiliary) && auxiliary == fs::weakly_canonical(auxiliary)) {
                         if (cmake_root == root && (!o.multiple_products || selected.available_products.size() == 1))
-                            sources = infer_configured_c_source_layout(target, root, build_root);
+                            sources = infer_configured_source_layout(target, root, build_root);
                         if (!sources && !installed)
                             installed = infer_installed_source_headers(configured, selected.entries.at(selected.selected_id),
                                                                   target, reply, root, cmake_root, build_root);

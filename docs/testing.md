@@ -177,7 +177,8 @@ reads the File API. `src/core/discovery.cpp` lists configured targets;
 graph. Installed header inference is split by responsibility:
 `src/core/installed_headers.cpp` attributes the selected CMake archive and
 file installers, `src/core/installed_source_layout.cpp` validates source-only
-and nested source include paths, `src/core/installed_configured_layout.cpp`
+and nested source include paths, `src/core/header_dependency_closure.cpp`
+proves flat local C header dependencies of an installed header list, `src/core/installed_configured_layout.cpp`
 validates configure-time header copies and build include inputs,
 `src/core/installed_directory_layout.cpp` verifies exact header-only
 directory install rules with configured include roots,
@@ -193,4 +194,7 @@ staging, path checks and file creation.
 
 The CLI and C++ unit tests link the same core library. The generated
 self-host manifest keeps package-relative source and header paths and
-exports only the CLI product.
+exports only the CLI product. It explicitly excludes the repository's
+examples, tests and docs from SwiftPM target scanning; the self-host
+verification retains those directories in the build copy, including
+localization fixtures, and checks the generated exclusions.

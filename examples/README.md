@@ -67,6 +67,8 @@ commands, generated manifest, and how to run the independent consumer.
 | [50-public-header-fileset](50-public-header-fileset/README.md) | Preserve a namespaced PUBLIC file set with generated C++ headers | [Package.swift](generated/public-header-fileset/Package.swift) | Linux / macOS |
 | [51-materialx-core-fileset](51-materialx-core-fileset/README.md) | Real MaterialXCore public file set with source and configure-generated headers | [Package.swift](generated/materialx-core-fileset/Package.swift) | Linux snapshot |
 | [52-multiple-header-filesets](52-multiple-header-filesets/README.md) | Combine multiple PUBLIC source/generated HEADERS sets with a PRIVATE source set | [Package.swift](generated/multiple-header-filesets/Package.swift) | Linux / macOS |
+| [53-automatic-localization-exclusion](53-automatic-localization-exclusion/README.md) | Keep unreferenced CMake localization while excluding it from SwiftPM scanning | [Package.swift](generated/automatic-localization-exclusion/Package.swift) | Linux / macOS |
+| [54-configured-cpp-source](54-configured-cpp-source/README.md) | Infer configure-generated C++20 source and public header | [Package.swift](generated/configured-cpp-source/Package.swift) | Linux / macOS |
 | [56-overlapping-header-file-sets](56-overlapping-header-file-sets/README.md) | Preserve a header in both PUBLIC and PRIVATE HEADERS sets without exposing the private API | [Package.swift](generated/overlapping-header-file-sets/Package.swift) | Linux / macOS |
 
 Generated files under `examples/generated/` are actual converter output,

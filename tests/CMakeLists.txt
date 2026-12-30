@@ -113,7 +113,7 @@ set_target_properties(cmake2spm_narrow_layout_tests PROPERTIES
     CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
 target_include_directories(cmake2spm_narrow_layout_tests PRIVATE ../src/core/include)
 target_link_libraries(cmake2spm_narrow_layout_tests PRIVATE cmake2spm_core nlohmann_json::nlohmann_json)
-foreach(case IN ITEMS single_layout facade_layout cpp_facade_layout cpp_math_facade_layout nested_facade_layout rejected_facade_layout)
+foreach(case IN ITEMS single_layout private_hidden_graph_proof facade_layout cpp_facade_layout cpp_math_facade_layout nested_facade_layout rejected_facade_layout)
     add_test(NAME narrow_layout.${case} COMMAND cmake2spm_narrow_layout_tests ${case})
 endforeach()
 
@@ -183,7 +183,7 @@ add_executable(cmake2spm_target_exclusions_tests unit/target_exclusions_test.cpp
 set_target_properties(cmake2spm_target_exclusions_tests PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
 target_include_directories(cmake2spm_target_exclusions_tests PRIVATE ../src/core/include)
 target_link_libraries(cmake2spm_target_exclusions_tests PRIVATE cmake2spm_core)
-foreach(case IN ITEMS explicit_exclusions invalid_exclusions protected_inputs)
+foreach(case IN ITEMS explicit_exclusions invalid_exclusions protected_inputs inferred_localization)
     add_test(NAME target_exclusions.${case} COMMAND cmake2spm_target_exclusions_tests ${case})
 endforeach()
 
@@ -191,7 +191,7 @@ add_executable(cmake2spm_generated_headers_tests unit/generated_headers_test.cpp
 set_target_properties(cmake2spm_generated_headers_tests PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
 target_include_directories(cmake2spm_generated_headers_tests PRIVATE ../src/core/include)
 target_link_libraries(cmake2spm_generated_headers_tests PRIVATE cmake2spm_core nlohmann_json::nlohmann_json)
-foreach(case IN ITEMS configured_and_existing missing_and_unproven invalid_paths_and_duplicates inferred_configured_headers rejects_inferred_configured_headers root_configure_trace_headers default_root_trace_requires_single_owner default_independent_products configured_input_planning rejects_cross_product_configured_headers installed_header_layout_proof installed_header_graph_proof installed_directory_layout_proof traced_root_installed_header_proof configured_c_source_layout_proof default_public_configured_graph exact_private_configured_include_proof default_private_configured_graph)
+foreach(case IN ITEMS configured_and_existing missing_and_unproven invalid_paths_and_duplicates inferred_configured_headers rejects_inferred_configured_headers root_configure_trace_headers default_root_trace_requires_single_owner default_independent_products configured_input_planning rejects_cross_product_configured_headers installed_header_layout_proof installed_header_graph_proof installed_directory_layout_proof traced_root_installed_header_proof configured_c_source_layout_proof configured_cpp_source_layout_proof default_public_configured_graph exact_private_configured_include_proof default_private_configured_graph)
     add_test(NAME generated_headers.${case} COMMAND cmake2spm_generated_headers_tests ${case})
 endforeach()
 
@@ -219,4 +219,13 @@ target_include_directories(cmake2spm_public_header_fileset_tests PRIVATE ../src/
 target_link_libraries(cmake2spm_public_header_fileset_tests PRIVATE cmake2spm_core nlohmann_json::nlohmann_json)
 foreach(case IN ITEMS proven_members rejects_unproven multiple_sets overlapping_memberships)
     add_test(NAME public_header_fileset.${case} COMMAND cmake2spm_public_header_fileset_tests ${case})
+endforeach()
+
+add_executable(cmake2spm_header_dependency_closure_tests unit/header_dependency_closure_test.cpp)
+set_target_properties(cmake2spm_header_dependency_closure_tests PROPERTIES
+    CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+target_include_directories(cmake2spm_header_dependency_closure_tests PRIVATE ../src/core/include)
+target_link_libraries(cmake2spm_header_dependency_closure_tests PRIVATE cmake2spm_core)
+foreach(case IN ITEMS transitive_support rejects_unproven rejects_unbounded)
+    add_test(NAME header_dependency_closure.${case} COMMAND cmake2spm_header_dependency_closure_tests ${case})
 endforeach()

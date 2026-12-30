@@ -1,0 +1,5 @@
+cmake_minimum_required(VERSION 4.5)
+project(LocalizedSDK LANGUAGES C)
+add_subdirectory(vendor)
+add_library(LocalizedSDK STATIC src/value.c)
+target_include_directories(LocalizedSDK PUBLIC include)
