@@ -14,6 +14,6 @@ struct InstalledHeaderPlan {
 std::optional<InstalledHeaderPlan> infer_installed_source_headers(
     const Json &configuration, const Json &entry, const Json &target,
     const fs::path &reply, const fs::path &root, const fs::path &cmake_root,
-    const fs::path &build_root);
+    const fs::path &build_root, bool native_zlib_probe = false);
 
 } // namespace cmake2spm

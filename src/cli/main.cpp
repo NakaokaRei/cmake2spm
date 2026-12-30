@@ -17,7 +17,7 @@ const char *usage =
     "Usage: cmake2spm PROJECT TARGET (--auto-headers | --headers DIR | --header FILE... | --export-header FILE[=DEST]... | --executable) "
     "[--system-zlib | --system-sqlite3 | --package-map FILE | --auto-xcframework [--ios-device-and-simulator] | --auto-artifactbundle TRIPLE --artifact-version VERSION] [--auto-fetchcontent | --fetchcontent-source NAME=DIR ...] [--treat-fetched-system-includes-as-normal] [--cmake-source DIR] [--configuration NAME] [--module-name NAME] [--macos-minimum VERSION] [--link-library NAME[@linux|@macos] ...] [--preserve-native-link-libraries] "
     "[--stage-dir NEW_DIR --stage-exclude DIR ... --target-exclude DIR ... --narrow-target-path --generated-header BUILD_HEADER[=STAGED_ALIAS] ... | --auto-configured-headers --generated-source BUILD_SOURCE_FILE ...] "
-    "[--private-interfaces | --public-interface-headers] [--forward-private-interfaces] [--export-dependency-headers] [--fetch-generated-header NAME ...] [--prebuilt-header UTILITY=HEADER ...] [--build-header UTILITY=BUILD_HEADER ... | --build-header-utility UTILITY ...] [--resource FILE ...] [--resource-dir DIR ...] [--resource-extension EXT ...] [--configured-resource BUILD_FILE ...] [-DNAME=VALUE ...] [--omit-flag=FLAG ...] [--omit-standard-flags] [--omit-define NAME ...] [--define NAME=VALUE ...] [--print-manifest]\n"
+    "[--private-interfaces | --public-interface-headers] [--forward-private-interfaces] [--export-dependency-headers] [--fetch-generated-header NAME ...] [--prebuilt-header UTILITY=HEADER ...] [--build-header UTILITY=BUILD_HEADER ... | --build-header-utility UTILITY ...] [--resource FILE ...] [--resource-dir DIR ...] [--resource-extension EXT ...] [--configured-resource BUILD_FILE ...] [-DNAME=VALUE ...] [--omit-flag=FLAG ...] [--preserve-compiler-flag=FLAG ...] [--omit-standard-flags] [--omit-define NAME ...] [--define NAME=VALUE ...] [--print-manifest]\n"
     "       cmake2spm PROJECT [TARGET ...] [--stage-dir NEW_DIR | --print-manifest] [CMake options]\n"
     "       cmake2spm PROJECT --list-targets [--cmake-source DIR] [--configuration NAME] [--stage-exclude DIR ...] [-DNAME=VALUE ...]\n"
     "       cmake2spm xcframework --check|--create OUTPUT.xcframework SDK ARCHIVE.a HEADERS [...]\n"
@@ -106,6 +106,7 @@ Options parse(int argc, char **argv) {
         else if (option == "--build-header-utility") o.build_header_utilities.push_back(value());
         else if (option == "--fetch-generated-header") o.fetch_generated_headers.push_back(value());
         else if (option == "--omit-flag") o.omit.push_back(value());
+        else if (option == "--preserve-compiler-flag") o.preserve_compiler_flags.push_back(value());
         else if (arg == "--omit-standard-flags") o.omit_standard_flags = true;
         else if (arg == "--treat-fetched-system-includes-as-normal") o.treat_fetched_system_includes_as_normal = true;
         else if (option == "--omit-define" || option == "--define") {
@@ -173,6 +174,19 @@ Options parse(int argc, char **argv) {
         (has_local_resources || !o.configured_resources.empty() || !o.prebuilt_headers.empty()) &&
         o.headers.empty() && o.header.empty() && o.exported_headers.empty())
         o.auto_headers = true;
+    if (!o.preserve_compiler_flags.empty()) {
+        auto flags = o.preserve_compiler_flags;
+        cmake2spm::consume_preserved_compiler_flags(flags, o.preserve_compiler_flags, o.omit);
+    }
+    if (!o.preserve_compiler_flags.empty() &&
+        (o.list_targets || o.executable || positional.size() != 2 ||
+         (o.headers.empty() && o.exported_headers.empty() && !o.auto_headers) ||
+         (o.stage_dir.empty() && !o.print_manifest) ||
+         !o.package_map.empty() || o.auto_fetchcontent || !o.fetchcontent_sources.empty() ||
+         o.auto_xcframework || !o.artifact_triple.empty() || o.private_interfaces ||
+         o.public_interface_headers || o.export_dependency_headers || o.forward_private_interfaces ||
+         o.narrow_target_path || !o.build_headers.empty() || !o.build_header_utilities.empty()))
+        fail("--preserve-compiler-flag requires one explicitly selected staged or preview static source library.");
     const int header_modes = o.auto_headers + !o.headers.empty() + !o.header.empty() + !o.exported_headers.empty();
     for (const auto &d : o.defines)
         if (d.empty() || d.find('=') == std::string::npos) fail("Expected -DNAME=VALUE");

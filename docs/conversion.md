@@ -131,6 +131,21 @@ conversion still requires explicit handling of each unsupported flag.
 The multi-config tests use
 Ninja, which must be installed for these commands.
 
+### Preserve selected compiler flags for local use
+
+The repeatable `--preserve-compiler-flag=FLAG` option retains exactly
+`-fno-strict-aliasing` or `-fvisibility=hidden` from the evaluated compile
+command as SwiftPM `.unsafeFlags`. It requires an explicitly selected
+standalone static C or C++ source target with a single compile group, staged
+or preview conversion, and no external package or binary mappings. It does
+not insert flags that CMake did not use, translate unknown flags, or
+silently omit conflicting flags.
+
+**This is for local package dependencies only.** SwiftPM accepts a local
+path dependency containing unsafe flags, but rejects a versioned dependency
+product containing them. Do not use this option to produce a distributable
+versioned package. See [local compiler flags](../examples/56a-local-compiler-flags/README.md).
+
 ## How source files and language modes are selected
 
 The converter reads CMake's evaluated compile groups for the selected target,

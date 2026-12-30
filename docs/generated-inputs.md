@@ -85,16 +85,24 @@ Ordinary staged or preview discovery can also use a CMake directory's
 explicit file installer to infer the public header set of a selected local
 static C library with no build or link dependencies. The installed archive
 must match the selected target, and that target must be the only library
-in its CMake directory. The explicit header installer must identify a
-single include destination; every file must match one of the two evaluated
+in its CMake directory. The explicit header installers must identify the same
+include destination, with unique file paths; every file must match one of the two evaluated
 public source/build include directories also used by the C compiler, and
 every generated input must already exist and have a nonconflicting staged
 destination. Unknown build inputs, ambiguous installers, and other library
 owners are rejected. Known CMake and evaluated installed package metadata
 are not exported. This uses actual File API installer metadata; it never
 calls cmake --install or builds the archive during conversion.
-See [ordinary miniz](../examples/39-miniz-amalgamation/README.md) and
-[cmark](../examples/40-cmark-installed-headers/README.md).
+See [ordinary miniz](../examples/39-miniz-amalgamation/README.md),
+[cmark](../examples/40-cmark-installed-headers/README.md), and
+[split installed headers](../examples/55-split-installed-headers/README.md). A sole root C library whose
+compiled files and installed source headers occupy one direct source
+subdirectory can also export its configured public headers from the binary
+root, including a proven native math link. Build-tree metadata is accepted
+only for exact installed package files and narrowly verified configure
+outputs (byte-identical installed documentation copies, the selected
+target's build-tree export, and CPack configuration). See
+[Expat](../examples/57-expat-installed-local-flags/README.md).
 
 A library without evaluated interface include directories may also qualify
 when the C compiler searches exactly two direct configure-time directories:
@@ -174,6 +182,10 @@ case-insensitive matches) has nested
 header directories alongside it, cmake2spm emits an explicit
 `module.modulemap` listing the exported headers. This avoids SwiftPM's
 ambiguous implicit umbrella-header layout without changing the includes.
+For flat C header layouts, an explicit module map also lists the exact
+public headers when the literal include closure of the inferred umbrella
+does not cover a separately installed sibling header. An unproven closure
+or a flat C++ layout keeps its existing implicit module map.
 
 ### Infer a PUBLIC HEADERS file set
 

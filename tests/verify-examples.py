@@ -73,7 +73,10 @@ CASES = {
     "multiple-header-filesets": ("52-multiple-header-filesets/SDK", None, None),
     "automatic-localization-exclusion": ("53-automatic-localization-exclusion/SDK", None, None),
     "configured-cpp-source": ("54-configured-cpp-source/SDK", None, None),
+    "split-installed-headers": ("55-split-installed-headers/SDK", None, None),
     "overlapping-header-file-sets": ("56-overlapping-header-file-sets/SDK", None, None),
+    "local-compiler-flags": ("56a-local-compiler-flags/SDK", "LocalFlags", None),
+    "expat-installed-local-flags": ("57-expat-installed-local-flags", "expat", None),
     "lz4-installed-headers": ("43-lz4-installed-headers", "lz4_static", None),
     "libogg-configured-headers": ("34-libogg", "ogg", None),
     "configured-multi-product": ("35-configured-multi-product/SDK", None, None),
@@ -101,7 +104,7 @@ LINUX_MATH_CASES = {"multi-product-cpp-math17"}
 MULTI_ARCHIVE_CASES = {"multiple-inferred-linux-archives", "multiple-inferred-linux-generated-maps"}
 UNKNOWN_ARCHIVE_CASES = {"find-library-unknown-archive", "find-library-configured-archive"}
 FIND_ARCHIVE_CASES = {"find-library-native-archive"} | UNKNOWN_ARCHIVE_CASES
-LINUX_ONLY_CASES = LINUX_MATH_CASES | MULTI_ARCHIVE_CASES | FIND_ARCHIVE_CASES | {"independent-binary-products", "implicit-cxx-standard", "native-implicit-link-libraries", "libpng-configured-header-utility", "libpng-build-header-utility", "miniz-amalgamation", "miniz-installed-headers", "materialx-core-fileset"}
+LINUX_ONLY_CASES = LINUX_MATH_CASES | MULTI_ARCHIVE_CASES | FIND_ARCHIVE_CASES | {"independent-binary-products", "implicit-cxx-standard", "native-implicit-link-libraries", "libpng-configured-header-utility", "libpng-build-header-utility", "miniz-amalgamation", "miniz-installed-headers", "materialx-core-fileset", "expat-installed-local-flags"}
 NESTED_CPP_CASES = {"multi-product-cpp-nested20"}
 CPP_PRODUCT_CASES = {"multi-product-cpp17", "multi-product-cpp20"} | LINUX_MATH_CASES | NESTED_CPP_CASES
 MULTI_PRODUCT_CASES = {"multi-product-selected", "multi-product-automatic"} | CPP_PRODUCT_CASES
@@ -123,7 +126,18 @@ def dump_manifest(package):
 def verify(case, work, converter, manifest_only):
     example, target, assertion = CASES[case]
     source = work / "input"
-    if case == "materialx-core-fileset":
+    if case == "expat-installed-local-flags":
+        upstream = work / "upstream"
+        run("git", "clone", "--depth", "1", "--branch", "R_2_7_3",
+            "https://github.com/libexpat/libexpat.git", upstream)
+        commit = run("git", "-C", upstream, "rev-parse", "HEAD", stdout=subprocess.PIPE).stdout.strip()
+        if commit != "4575e52f83e0d6d7bd24939eab8952bbc7bc358f" or run(
+                "git", "-C", upstream, "status", "--porcelain", stdout=subprocess.PIPE).stdout:
+            raise RuntimeError("Expat pinned checkout mismatch")
+        shutil.copytree(upstream / "expat", source)
+        original = {file.relative_to(source): hashlib.sha256(file.read_bytes()).hexdigest()
+                    for file in source.rglob("*") if file.is_file()}
+    elif case == "materialx-core-fileset":
         archive = work / "materialx.tar.gz"
         commit = "670d0928feb760bdc7c52f86690aa0837afe35cd"
         digest = "a67f483e0e68beed190ccef3fb0416a74ef7041f74e1c38960d1c19bd25ce2c9"
@@ -334,7 +348,19 @@ def verify(case, work, converter, manifest_only):
                 "-DCMAKE_CXX_EXTENSIONS=OFF", "-DCMAKE_BUILD_TYPE=SwiftPM", "--omit-standard-flags",
                 "--omit-flag=-fvisibility=hidden", "--omit-flag=-fPIC",
                 "--omit-flag=-Wunused-parameter", "--omit-flag=-Wno-missing-braces"]
-    elif case in {"configured-multi-product", "public-header-fileset", "multiple-header-filesets", "automatic-localization-exclusion", "configured-cpp-source", "overlapping-header-file-sets"}:
+    elif case == "expat-installed-local-flags":
+        expat_options = ["-DEXPAT_SHARED_LIBS=OFF", "-DEXPAT_BUILD_TOOLS=OFF",
+                         "-DEXPAT_BUILD_EXAMPLES=OFF", "-DEXPAT_BUILD_TESTS=OFF",
+                         "-DEXPAT_BUILD_DOCS=OFF", "-DEXPAT_BUILD_PKGCONFIG=OFF",
+                         "-DCMAKE_BUILD_TYPE=SwiftPM", "--omit-standard-flags",
+                         "--preserve-compiler-flag=-fno-strict-aliasing",
+                         "--preserve-compiler-flag=-fvisibility=hidden"]
+        args = [converter, source, target, "--auto-headers", *expat_options, "--stage-dir", staged]
+    elif case == "local-compiler-flags":
+        args = [converter, source, "LocalFlags", "--headers", "include",
+                "--preserve-compiler-flag=-fno-strict-aliasing",
+                "--preserve-compiler-flag=-fvisibility=hidden", "--stage-dir", staged]
+    elif case in {"configured-multi-product", "public-header-fileset", "multiple-header-filesets", "automatic-localization-exclusion", "configured-cpp-source", "overlapping-header-file-sets", "split-installed-headers"}:
         args = [converter, source, "--stage-dir", staged]
     elif case in PUBLIC_CONFIGURED_CASES or case == "public-configured-diamond":
         args = [converter, source, "--stage-dir", staged]
@@ -536,6 +562,117 @@ def verify(case, work, converter, manifest_only):
                         for file in source.rglob("*") if file.is_file()}:
             raise RuntimeError("MaterialX conversion modified original input")
         print("PASS: MaterialXCore public file set has exact source and configure-generated headers", flush=True)
+    if case == "expat-installed-local-flags":
+        manifest = (staged / "Package.swift").read_text()
+        public = staged / "SwiftPMHeaders/expat"
+        if {file.name for file in public.iterdir()} != {"expat.h", "expat_external.h", "expat_config.h", "module.modulemap"}:
+            raise RuntimeError("Unexpected Expat public header set")
+        if (public / "module.modulemap").read_text() != 'module expat {\n  header "expat.h"\n  header "expat_config.h"\n  header "expat_external.h"\n  export *\n}\n':
+            raise RuntimeError("Expat incomplete implicit umbrella was not replaced")
+        if (public / "expat_config.h").read_bytes() != (staged / "expat_config.h").read_bytes():
+            raise RuntimeError("Expat generated public header differs from compile input")
+        if '.unsafeFlags(["-fno-strict-aliasing", "-fvisibility=hidden"])' not in manifest:
+            raise RuntimeError("Original Expat compiler flags changed")
+        explicit = work / "explicit"
+        run(converter, source, target, "--generated-header", "expat_config.h",
+            "--export-header", "lib/expat.h", "--export-header", "lib/expat_external.h",
+            "--export-header", "expat_config.h", *expat_options, "--stage-dir", explicit)
+        def tree(root):
+            return {file.relative_to(root): hashlib.sha256(file.read_bytes()).hexdigest()
+                    for file in root.rglob("*") if file.is_file()}
+        if tree(explicit) != tree(staged):
+            raise RuntimeError("Expat inferred and explicit staged packages differ")
+        if run(converter, source, target, "--auto-headers", *expat_options,
+               "--print-manifest", stdout=subprocess.PIPE).stdout != manifest:
+            raise RuntimeError("Expat automatic header preview differs")
+        for label, command in (
+            ("unexpected", 'file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/unknown.h" "/* unproven */")'),
+            ("doc-mutated", 'file(APPEND "${CMAKE_CURRENT_BINARY_DIR}/changelog" "# changed")'),
+            ("duplicate", 'install(FILES lib/expat.h DESTINATION include)'),
+            ("different-destination", 'install(FILES lib/expat.h DESTINATION include/other)'),
+        ):
+            bad = work / label
+            shutil.copytree(source, bad)
+            script = bad / "CMakeLists.txt"
+            script.write_text(script.read_text() + "\n" + command + "\n")
+            output = work / (label + "-rejected")
+            rejected = subprocess.run([converter, bad, target, "--auto-headers", *expat_options,
+                                       "--stage-dir", output], text=True, capture_output=True, timeout=180)
+            if not rejected.returncode or output.exists():
+                raise RuntimeError(f"Unproven Expat installation accepted: {label}")
+        if tree(source) != original:
+            raise RuntimeError("Expat conversion modified the original project")
+        print("PASS: pinned Expat installed source/configured headers and exact native metadata inferred; negative controls rejected", flush=True)
+    if case == "local-compiler-flags":
+        manifest = (staged / "Package.swift").read_text()
+        if '.unsafeFlags(["-fno-strict-aliasing", "-fvisibility=hidden"])' not in manifest:
+            raise RuntimeError("Evaluated compiler flags were not preserved in order")
+        base = [converter, source, "LocalFlags", "--headers", "include"]
+        options = ["--preserve-compiler-flag=-fno-strict-aliasing",
+                   "--preserve-compiler-flag=-fvisibility=hidden"]
+        if run(*base, *options, "--print-manifest", stdout=subprocess.PIPE).stdout != manifest:
+            raise RuntimeError("Local compiler flag preview differs")
+        for label, flag_options in (
+            ("default", []),
+            ("unrequested", ["--preserve-compiler-flag=-fno-strict-aliasing"]),
+            ("unsupported", ["--preserve-compiler-flag=-I/tmp"]),
+            ("contradictory-omit", [*options, "--omit-flag=-fno-strict-aliasing"]),
+        ):
+            output = work / (label + "-rejected")
+            rejected = subprocess.run([*base, *flag_options, "--stage-dir", output], text=True,
+                                      capture_output=True, timeout=180)
+            if not rejected.returncode or output.exists():
+                raise RuntimeError(f"Unproven local compiler flag configuration accepted: {label}")
+        dependent = work / "dependent-input"
+        shutil.copytree(source, dependent)
+        (dependent / "dependency.c").write_text("int dependency(void) { return 0; }\n")
+        cmake_file = dependent / "CMakeLists.txt"
+        cmake_file.write_text(cmake_file.read_text() +
+                              "\nadd_library(Dependency STATIC dependency.c)\n"
+                              "target_link_libraries(LocalFlags PRIVATE Dependency)\n")
+        output = work / "dependent-rejected"
+        rejected = subprocess.run([converter, dependent, "LocalFlags", "--headers", "include",
+                                   *options, "--stage-dir", output], text=True, capture_output=True, timeout=180)
+        if not rejected.returncode or output.exists():
+            raise RuntimeError("Compiler flag preservation accepted a source dependency graph")
+        print("PASS: preserved compiler flags remain opt-in, ordered and fail closed", flush=True)
+    if case == "split-installed-headers":
+        manifest = (staged / "Package.swift").read_bytes()
+        public = staged / "SwiftPMHeaders/SplitHeaders"
+        if ({p.name for p in public.iterdir()} != {"api.h", "config.h"} or
+                (public / "api.h").read_bytes() != (source / "api.h").read_bytes() or
+                (public / "config.h").read_bytes() != (staged / "config.h").read_bytes() or
+                (source / "config.h").exists()):
+            raise RuntimeError("Split installed public header set differs")
+        explicit = work / "explicit"
+        run(converter, source, "SplitHeaders", "--generated-header", "config.h",
+            "--export-header", "api.h", "--export-header", "config.h", "--stage-dir", explicit)
+        unprobed = work / "unprobed"
+        run(converter, source, "--omit-standard-flags", "--stage-dir", unprobed)
+        for candidate in (explicit, unprobed):
+            if (candidate / "Package.swift").read_bytes() != manifest or any(
+                    (candidate / relative).read_bytes() != (staged / relative).read_bytes()
+                    for relative in ("config.h", "SwiftPMHeaders/SplitHeaders/api.h",
+                                     "SwiftPMHeaders/SplitHeaders/config.h")):
+                raise RuntimeError("Explicit or inert-probe-free installation differs")
+        if run(converter, source, "--print-manifest", stdout=subprocess.PIPE).stdout.encode() != manifest:
+            raise RuntimeError("Split install preview differs")
+        for label, command in (
+            ("duplicate", "install(FILES api.h DESTINATION include)"),
+            ("destination", "install(FILES api.h DESTINATION include/different)"),
+            ("optional", "install(FILES api.h DESTINATION include OPTIONAL)"),
+            ("modified-probe", 'file(APPEND "${CMAKE_CURRENT_BINARY_DIR}/cmake2spm-native-zlib.cmake" "# modified")'),
+        ):
+            bad = work / label
+            shutil.copytree(source, bad)
+            cmake_file = bad / "CMakeLists.txt"
+            cmake_file.write_text(cmake_file.read_text() + "\n" + command + "\n")
+            output = work / (label + "-rejected")
+            rejected = subprocess.run([converter, bad, "--stage-dir", output], text=True,
+                                      capture_output=True, timeout=180)
+            if not rejected.returncode or output.exists():
+                raise RuntimeError(f"Unproven split install accepted: {label}")
+        print("PASS: split installed public and generated headers inferred; ambiguous installers and modified probe rejected", flush=True)
     if case == "overlapping-header-file-sets":
         contents = (staged / "Package.swift").read_text()
         public = staged / "SwiftPMHeaders/MembershipSDK"
@@ -2785,6 +2922,49 @@ target_sources(PlainFileSet PUBLIC FILE_SET headers TYPE HEADERS BASE_DIRS inclu
             run("swift", "run", "--package-path", consumer, "-c", config, "CppConsumer", env=env)
         print("PASS: MaterialXCore builds and runs an independent C++ SwiftPM consumer in Debug and Release")
         return
+    if case == "expat-installed-local-flags":
+        consumer = work / "Consumer"
+        shutil.copytree(EXAMPLES / "57-expat-installed-local-flags/Consumer", consumer)
+        for config in ("debug", "release"):
+            for executable in ("SwiftConsumer", "CConsumer"):
+                run("swift", "run", "--package-path", consumer, "-c", config, executable, env=env)
+        print("PASS: Expat local Swift and C consumers parse XML in Debug and Release without CMake")
+        return
+    if case == "local-compiler-flags":
+        consumer = work / "Consumer"
+        shutil.copytree(EXAMPLES / "56a-local-compiler-flags/Consumer", consumer)
+        for config in ("debug", "release"):
+            for executable in ("SwiftConsumer", "CConsumer"):
+                run("swift", "run", "--package-path", consumer, "-c", config, executable, env=env)
+        versioned = work / "Versioned"
+        shutil.copytree(staged, versioned)
+        run("git", "-C", versioned, "init", "-q")
+        run("git", "-C", versioned, "add", ".")
+        run("git", "-C", versioned, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+            "commit", "-q", "-m", "Fixture")
+        run("git", "-C", versioned, "tag", "1.0.0")
+        dependency = work / "VersionConsumer"
+        (dependency / "Sources/Consumer").mkdir(parents=True)
+        (dependency / "Sources/Consumer/main.swift").write_text("import LocalFlags\nprecondition(flag_answer() == 42)\n")
+        (dependency / "Package.swift").write_text(
+            "// swift-tools-version: 5.9\nimport PackageDescription\n" +
+            'let package = Package(name: "VersionConsumer", dependencies: [.package(url: ' +
+            json.dumps(versioned.as_uri()) + ', exact: "1.0.0")], targets: [.executableTarget(name: "Consumer", ' +
+            'dependencies: [.product(name: "LocalFlags", package: "Versioned")])])\n')
+        rejected = subprocess.run(["swift", "build", "--package-path", dependency], env=env,
+                                  capture_output=True, text=True, timeout=180)
+        if not rejected.returncode or "contains unsafe build flags" not in rejected.stderr:
+            raise RuntimeError("Versioned dependency restriction was not confirmed: " + rejected.stderr)
+        print("PASS: local Swift/C consumers build in both configurations; versioned dependency rejects unsafe flags")
+        return
+    if case == "split-installed-headers":
+        consumer = work / "Consumer"
+        shutil.copytree(EXAMPLES / "55-split-installed-headers/Consumer", consumer)
+        for config in ("debug", "release"):
+            for executable in ("SwiftConsumer", "CConsumer"):
+                run("swift", "run", "--package-path", consumer, "-c", config, executable, env=env)
+        print("PASS: split installed headers independent Swift and C consumers without CMake")
+        return
     if case == "overlapping-header-file-sets":
         for folder in ("staged", "reverse"):
             package = work / folder
@@ -3220,6 +3400,12 @@ def snapshot_files(case, work):
                 relative = f"{node}/SwiftPMHeaders/{name}/{basename}"
                 files[relative] = staged / relative
             relative = f"{node}/private/config.h"
+            files[relative] = staged / relative
+    if case == "expat-installed-local-flags":
+        relative = "SwiftPMHeaders/expat/module.modulemap"
+        files[relative] = staged / relative
+    if case == "split-installed-headers":
+        for relative in ("config.h", "SwiftPMHeaders/SplitHeaders/api.h", "SwiftPMHeaders/SplitHeaders/config.h"):
             files[relative] = staged / relative
     if case == "overlapping-header-file-sets":
         relative = "SwiftPMHeaders/MembershipSDK/Public.h"

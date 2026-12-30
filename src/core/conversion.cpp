@@ -654,6 +654,11 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
         }
     }
     const auto &primary = analyzer.analyze(selected_id, false);
+    if (!o.preserve_compiler_flags.empty() &&
+        (o.multiple_products || converted.size() != 1 || primary.dynamic || primary.executable ||
+         (!staged_output && !o.print_manifest)))
+        fail("--preserve-compiler-flag requires one staged or preview static source library without source dependencies.");
+
     std::set<std::string> public_roots = o.multiple_products ? selected_products
         : std::set<std::string>{selected_id};
     std::set<std::string> public_dependency_headers;

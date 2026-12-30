@@ -152,6 +152,23 @@ void flag_filtering() {
           "semantic or forwarding flags were omitted");
 }
 
+void preserved_flags() {
+    Strings flags{"-fvisibility=hidden", "-Wall", "-fno-strict-aliasing"};
+    check(consume_preserved_compiler_flags(flags, {"-fno-strict-aliasing", "-fvisibility=hidden"}, {}) ==
+          Strings{"-fvisibility=hidden", "-fno-strict-aliasing"} && flags == Strings{"-Wall"},
+          "Preserved flags must follow the evaluated command order");
+    const auto reject = [](Strings flags, Strings requested, Strings omitted, std::string_view expected) {
+        rejects([&] { consume_preserved_compiler_flags(flags, requested, omitted); }, expected);
+    };
+    reject({"-I/tmp/x"}, {"-I/tmp/x"}, {}, "Unsupported");
+    reject({"-Wall"}, {"-fno-strict-aliasing"}, {}, "not evaluated");
+    reject({"-fno-strict-aliasing"}, {"-fno-strict-aliasing", "-fno-strict-aliasing"}, {}, "Duplicate");
+    reject({"-fno-strict-aliasing"}, {"-fno-strict-aliasing"}, {"-fno-strict-aliasing"}, "omitted");
+    reject({"-fno-strict-aliasing", "-fstrict-aliasing"}, {"-fno-strict-aliasing"}, {}, "Conflicting");
+    reject({"-fvisibility=hidden", "-fvisibility=default"}, {"-fvisibility=hidden"}, {}, "Conflicting");
+    reject({"-fvisibility=hidden", "-fvisibility=hidden"}, {"-fvisibility=hidden"}, {}, "Duplicate evaluated");
+}
+
 void definitions() {
     std::set<std::string> used;
     const CompileDefinitionEdits edits{{"DATA_PATH", R"("data/presets")"}, {"HIDE", std::nullopt},
@@ -182,6 +199,7 @@ int main(int argc, char **argv) {
         else if (name.rfind("implicit_", 0) == 0) implicit_cxx(name);
         else if (name.rfind("native_math_", 0) == 0) native_math(name);
         else if (name == "flag_filtering") flag_filtering();
+        else if (name == "preserved_flags") preserved_flags();
         else if (name == "definitions") definitions();
         else if (name == "rejected_definitions") rejected_definitions();
         else return 2;

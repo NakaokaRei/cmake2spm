@@ -17,6 +17,9 @@ void validate_compile_standard(bool cxx, const std::string &standard, const std:
 std::string consume_compile_standard(Strings &flags, bool cxx, const std::string &standard,
                                      const std::string &target);
 void consume_definition_flags(Strings &flags, Strings &definitions);
+// Opt-in, portable spelling only; the resulting SwiftPM unsafeFlags cannot
+// be used by versioned package dependencies.
+Strings consume_preserved_compiler_flags(Strings &flags, const Strings &requested, const Strings &omitted);
 Strings unmapped_compile_flags(const Strings &flags, const Strings &omitted, bool omit_standard);
 Strings render_compile_definitions(const Strings &definitions, const CompileDefinitionEdits &edits,
                                    const std::string &target, std::set<std::string> &used_edits);

@@ -195,6 +195,65 @@ bool exact_build_directory(const fs::path &build, const std::optional<fs::path> 
 
 } // namespace
 
+std::set<fs::path> infer_installed_auxiliary_metadata(
+    const fs::path &root, const fs::path &build, const std::string &target_name,
+    const std::set<fs::path> &document_candidates, const std::set<fs::path> &install_metadata) {
+    try {
+        const auto trace = build / "cmake2spm-configure-trace.jsonl";
+        if (trace != fs::weakly_canonical(trace) || !fs::is_regular_file(trace) ||
+            fs::file_size(trace) > 16 * 1024 * 1024 || !no_custom_configuration(build)) return {};
+        const auto script = root / "CMakeLists.txt";
+        if (script != fs::canonical(script)) return {};
+        std::ifstream stream(trace);
+        std::string line;
+        if (!std::getline(stream, line) || Json::parse(line).at("version").at("major") != 1) return {};
+        std::set<fs::path> verified;
+        std::size_t cpack = 0;
+        const auto regular = [](const fs::path &path) {
+            return path == fs::weakly_canonical(path) && fs::is_regular_file(path) &&
+                   fs::file_size(path) <= 2 * 1024 * 1024;
+        };
+        while (std::getline(stream, line)) {
+            const auto record = Json::parse(line);
+            if (fs::path(record.value("file", "")) != script) continue;
+            auto command = record.value("cmd", "");
+            std::transform(command.begin(), command.end(), command.begin(),
+                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            const auto &args = record.at("args");
+            if (command == "set" || command == "unset" || command == "list")
+                for (const auto &arg : args)
+                    if (arg.is_string() && custom_configuration_key(arg.get<std::string>())) return {};
+            if (record.value("frame", 0) != 1 || record.value("global_frame", 0) != 1) continue;
+            if (command == "configure_file" && args.size() == 3 && args.at(2) == "COPYONLY") {
+                const auto input = root / args.at(0).get<std::string>();
+                const auto output = build / args.at(1).get<std::string>();
+                if (!document_candidates.count(output)) continue;
+                if (!within(root, input) || !regular(input) || !regular(output) ||
+                    (input.extension() != "" && input.extension() != ".txt" && input.extension() != ".md") ||
+                    read_bytes(input) != read_bytes(output) || !verified.insert(output).second) return {};
+            } else if (command == "export" && args.size() == 4 && args.at(0) == "TARGETS" &&
+                       args.at(1) == target_name && args.at(2) == "FILE") {
+                const auto output = build / args.at(3).get<std::string>();
+                const bool adjacent = std::any_of(install_metadata.begin(), install_metadata.end(),
+                    [&](const auto &item) { return item.extension() == ".cmake" && item.parent_path() == output.parent_path(); });
+                if (!within(build, output) || output.extension() != ".cmake" || !adjacent || !regular(output) ||
+                    !verified.insert(output).second) return {};
+            } else if (command == "include" && args == Json::array({"CPack"})) {
+                if (++cpack != 1) return {};
+            }
+        }
+        if (!stream.eof()) return {};
+        if (cpack == 1)
+            for (const auto *name : {"CPackConfig.cmake", "CPackSourceConfig.cmake"}) {
+                const auto output = build / name;
+                if (exists_any(output) && regular(output)) verified.insert(output);
+            }
+        return verified;
+    } catch (const std::exception &) {
+        return {};
+    }
+}
+
 std::optional<InstalledHeaderPlan> infer_traced_root_install_headers(
     const Json &configuration, const Json &entry, const Json &target,
     const Json &headers, const fs::path &reply, const fs::path &root,

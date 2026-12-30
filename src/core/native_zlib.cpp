@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <fstream>
+#include <iterator>
 #include <cstdlib>
 
 namespace cmake2spm {
@@ -144,16 +145,8 @@ void require_matching_native_zlib_imports(const fs::path &normal_trace, const fs
         fail("Unsupported imported CMake dependency: ZLIB::ZLIB. Normal native zlib import differs from probe replay.");
 }
 
-bool add_native_zlib_probe(const fs::path &build, Strings &defines) {
-    if (const auto *existing = std::getenv("CMAKE_PROJECT_TOP_LEVEL_INCLUDES"); existing && *existing) return false;
-    for (const auto &define : defines)
-        if (define.substr(0, define.find_first_of(":=")) == "CMAKE_PROJECT_TOP_LEVEL_INCLUDES")
-            return false;
-#if !defined(__linux__) && !defined(__APPLE__)
-    return false;
-#else
-    const auto script = build / "cmake2spm-native-zlib.cmake";
-    create_file(script, R"cmake(
+namespace {
+constexpr char native_zlib_probe_script[] = R"cmake(
 function(_cmake2spm_probe_native_zlib)
   if(NOT TARGET ZLIB::ZLIB OR CMAKE_CROSSCOMPILING OR
      NOT CMAKE_SYSTEM_NAME STREQUAL CMAKE_HOST_SYSTEM_NAME OR
@@ -256,7 +249,33 @@ function(_cmake2spm_probe_native_zlib)
     CONTENT "$<TARGET_FILE:ZLIB::ZLIB>\n$<TARGET_PROPERTY:ZLIB::ZLIB,INTERFACE_INCLUDE_DIRECTORIES>\n${CMAKE_ROOT}\n${CMAKE_LIBRARY_ARCHITECTURE}\n${_sdk}\n${_locations}\n")
 endfunction()
 cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL _cmake2spm_probe_native_zlib)
-)cmake");
+)cmake";
+}
+
+std::optional<fs::path> inert_native_zlib_probe_metadata(const fs::path &build) {
+    const auto script = build / "cmake2spm-native-zlib.cmake";
+    // This script was emitted by the converter, but configure may have
+    // replaced it. Only an unchanged, canonical file from an inert probe
+    // is unrelated build metadata, never a generated compilation input.
+    if (script != fs::weakly_canonical(script) || !fs::is_regular_file(script) ||
+        fs::file_size(script) != sizeof(native_zlib_probe_script) - 1 ||
+        exists_any(build / "cmake2spm-native-zlib")) return {};
+    std::ifstream stream(script, std::ios::binary);
+    const std::string contents{std::istreambuf_iterator<char>(stream), {}};
+    if (stream.bad() || contents != native_zlib_probe_script) return {};
+    return script;
+}
+
+bool add_native_zlib_probe(const fs::path &build, Strings &defines) {
+    if (const auto *existing = std::getenv("CMAKE_PROJECT_TOP_LEVEL_INCLUDES"); existing && *existing) return false;
+    for (const auto &define : defines)
+        if (define.substr(0, define.find_first_of(":=")) == "CMAKE_PROJECT_TOP_LEVEL_INCLUDES")
+            return false;
+#if !defined(__linux__) && !defined(__APPLE__)
+    return false;
+#else
+    const auto script = build / "cmake2spm-native-zlib.cmake";
+    create_file(script, native_zlib_probe_script);
     defines.push_back("CMAKE_PROJECT_TOP_LEVEL_INCLUDES:FILEPATH=" + script.string());
     return true;
 #endif

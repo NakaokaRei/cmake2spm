@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 4.5)
+project(LocalFlags LANGUAGES C)
+add_library(LocalFlags STATIC value.c)
+target_include_directories(LocalFlags PUBLIC include)
+target_compile_options(LocalFlags PRIVATE -fno-strict-aliasing -fvisibility=hidden)
+set_target_properties(LocalFlags PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)

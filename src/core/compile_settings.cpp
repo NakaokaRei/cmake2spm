@@ -92,6 +92,32 @@ void consume_definition_flags(Strings &flags, Strings &definitions) {
     }), flags.end());
 }
 
+Strings consume_preserved_compiler_flags(Strings &flags, const Strings &requested, const Strings &omitted) {
+    if (requested.empty()) return {};
+    std::set<std::string> remaining;
+    for (const auto &flag : requested) {
+        if (flag != "-fno-strict-aliasing" && flag != "-fvisibility=hidden")
+            fail("Unsupported --preserve-compiler-flag: " + flag);
+        if (!remaining.insert(flag).second ||
+            std::find(omitted.begin(), omitted.end(), flag) != omitted.end())
+            fail("Duplicate or omitted --preserve-compiler-flag: " + flag);
+        for (const auto &actual : flags) {
+            const bool conflicting = flag == "-fno-strict-aliasing" ? actual == "-fstrict-aliasing"
+                : actual.rfind("-fvisibility=", 0) == 0 && actual != flag;
+            if (conflicting) fail("Conflicting evaluated compiler flag: " + actual);
+        }
+    }
+    Strings preserved;
+    flags.erase(std::remove_if(flags.begin(), flags.end(), [&](const std::string &flag) {
+        if (std::find(requested.begin(), requested.end(), flag) == requested.end()) return false;
+        if (!remaining.erase(flag)) fail("Duplicate evaluated compiler flag: " + flag);
+        preserved.push_back(flag);
+        return true;
+    }), flags.end());
+    if (!remaining.empty()) fail("Requested compiler flag was not evaluated by CMake: " + *remaining.begin());
+    return preserved;
+}
+
 Strings unmapped_compile_flags(const Strings &flags, const Strings &omitted, bool omit_standard) {
     Strings unsupported;
     for (const auto &flag : flags)
