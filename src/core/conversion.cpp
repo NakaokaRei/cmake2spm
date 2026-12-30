@@ -879,7 +879,7 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
     if (!o.print_manifest && needs_auxiliary && exists_any(auxiliary)) fail("SwiftPMHeaders already exists; refusing to overwrite it.");
     resource_compatibility.validate_targets(o.module_name, binaries, converted, converted_sources);
     for (const auto &[id, target] : converted)
-        reject_exclusion(target.headers, "public header directory");
+        if (!target.executable) reject_exclusion(target.headers, "public header directory");
     if (o.narrow_target_path) {
         std::vector<fs::path> narrow_public_header_roots;
         if (narrow_hidden_graph)

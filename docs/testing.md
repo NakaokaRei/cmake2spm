@@ -194,4 +194,7 @@ staging, path checks and file creation.
 
 The CLI and C++ unit tests link the same core library. The generated
 self-host manifest keeps package-relative source and header paths and
-exports only the CLI product.
+exports only the CLI product. It explicitly excludes the repository's
+examples, tests and docs from SwiftPM target scanning; the self-host
+verification retains those directories in the build copy, including
+localization fixtures, and checks the generated exclusions.
