@@ -1,6 +1,7 @@
 #include "installed_headers.hpp"
 #include "installed_header_layout.hpp"
 #include "installed_directory_layout.hpp"
+#include "installed_trace_layout.hpp"
 #include "files.hpp"
 
 #include <algorithm>
@@ -147,7 +148,7 @@ std::optional<InstalledHeaderPlan> infer_installed_source_headers(
         const auto source_only = infer_source_only_install_headers(target, *headers,
             groups.at(0), root, source_dir, build_root, header_destination);
         if (source_only) return source_only;
-        if (has_link || cxx) return {};
+        if (cxx) return {};
         // Projects may additionally export a build-tree copy beside their
         // evaluated installed package configuration. Allow only the exact
         // export filename proven by CMake's installer for this library.
@@ -160,11 +161,16 @@ std::optional<InstalledHeaderPlan> infer_installed_source_headers(
                     install_metadata.insert(file);
             }
         }
-        if (!populated(target, "interfaceIncludes") && header_destination == "include")
+        if (!has_link && !populated(target, "interfaceIncludes") && header_destination == "include")
             return infer_mirrored_install_headers(target, *headers, groups.at(0).at("includes"),
                                                   root, source_dir, build_root, build_dir);
-        return infer_direct_configured_install_headers(target, *headers, groups.at(0).at("includes"),
-                                                       root, source_dir, build_root, build_dir, install_metadata);
+        if (!has_link)
+            if (const auto configured = infer_direct_configured_install_headers(target, *headers, groups.at(0).at("includes"),
+                                                                                     root, source_dir, build_root, build_dir, install_metadata))
+                return configured;
+        if (source_dir == root && build_dir == build_root)
+            return infer_traced_root_install_headers(configuration, entry, target, *headers, reply, root, build_root, install_metadata);
+        return {};
     } catch (const std::exception &) {
         return {};
     }

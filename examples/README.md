@@ -63,6 +63,11 @@ commands, generated manifest, and how to run the independent consumer.
 | [46-double-conversion-installed](46-double-conversion-installed/README.md) | Preserve installed C++ header namespace and normalize a hyphenated target | [Named](generated/double-conversion-installed/Package.swift), [Automatic Linux](generated/double-conversion-installed/auto-linux/Package.swift) | Linux / macOS |
 | [47-libcbor-installed-directory](47-libcbor-installed-directory/README.md) | Infer header-only installed directory and configure-generated public headers | [Package.swift](generated/libcbor-installed-directory/Package.swift) | Linux / macOS |
 | [48-utf8proc-included-data](48-utf8proc-included-data/README.md) | Preserve an included C data file without compiling it separately | [Package.swift](generated/utf8proc-included-data/Package.swift) | Linux / macOS |
+| [49-json-c-traced-private-header](49-json-c-traced-private-header/README.md) | Infer installed and unlisted configure-generated private C headers | [Package.swift](generated/json-c-traced-private-header/Package.swift) | Linux / macOS |
+| [50-public-header-fileset](50-public-header-fileset/README.md) | Preserve a namespaced PUBLIC file set with generated C++ headers | [Package.swift](generated/public-header-fileset/Package.swift) | Linux / macOS |
+| [51-materialx-core-fileset](51-materialx-core-fileset/README.md) | Real MaterialXCore public file set with source and configure-generated headers | [Package.swift](generated/materialx-core-fileset/Package.swift) | Linux snapshot |
+| [52-multiple-header-filesets](52-multiple-header-filesets/README.md) | Combine multiple PUBLIC source/generated HEADERS sets with a PRIVATE source set | [Package.swift](generated/multiple-header-filesets/Package.swift) | Linux / macOS |
+| [56-overlapping-header-file-sets](56-overlapping-header-file-sets/README.md) | Preserve a header in both PUBLIC and PRIVATE HEADERS sets without exposing the private API | [Package.swift](generated/overlapping-header-file-sets/Package.swift) | Linux / macOS |
 
 Generated files under `examples/generated/` are actual converter output,
 not complete buildable packages. Follow each README to regenerate the

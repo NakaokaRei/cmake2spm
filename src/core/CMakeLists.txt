@@ -5,6 +5,7 @@ add_library(cmake2spm_core STATIC
     compile_settings.cpp
     compiler_metadata.cpp
     configured_headers.cpp
+    configured_input_plan.cpp
     configured_sources.cpp
     conversion.cpp
     conversion_staging.cpp
@@ -21,12 +22,15 @@ add_library(cmake2spm_core STATIC
     installed_header_graph.cpp
     installed_headers.cpp
     installed_source_layout.cpp
+    installed_trace_layout.cpp
     files.cpp
     manifest.cpp
     narrow_layout.cpp
     native_zlib.cpp
     package_map.cpp
+    public_header_fileset.cpp
     public_headers.cpp
+    resource_compatibility.cpp
     resources.cpp
     target_compilation.cpp
     target_exclusions.cpp

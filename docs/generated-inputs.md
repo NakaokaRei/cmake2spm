@@ -148,6 +148,15 @@ not executed. Unknown filters, symlinked files, competing concrete targets,
 or unproven build inputs are not inferred.
 See [libcbor](../examples/47-libcbor-installed-directory/README.md).
 
+For a sole root static C library with explicit installed public headers
+and source/build root include directories, an ordinary unlisted private
+header may be staged when its actual direct configure-file call is
+corroborated by the bounded expanded configure trace. All build header
+and metadata inputs must be accounted for; the initial proof allows only
+known read-only configuration operations and a configure-only documentation
+child. Unproven subprocesses, header mutations, and extra generated inputs
+are rejected. See [json-c](../examples/49-json-c-traced-private-header/README.md).
+
 Two or more source-only static C libraries in the root CMake directory may
 also expose separate installed header groups if each non-compiling header
 source and compiled C source has exactly one owner, each archive installer
@@ -162,6 +171,45 @@ When an exported root header named after its SwiftPM target has nested
 header directories alongside it, cmake2spm emits an explicit
 `module.modulemap` listing the exported headers. This avoids SwiftPM's
 ambiguous implicit umbrella-header layout without changing the includes.
+
+### Infer a PUBLIC HEADERS file set
+
+A selected local static C or C++ library can declare its exact public
+headers with `target_sources(PUBLIC FILE_SET ... TYPE HEADERS)`. Ordinary
+staged or preview discovery recognizes PUBLIC HEADERS sets whose canonical
+source and build bases are within or enclose the selected target's source and
+build directories, respectively. Separate source-only PRIVATE HEADERS sets
+are allowed without exporting their members. The evaluated compile include
+directories must match the union of the declared bases, and the interface
+include directories must match the PUBLIC bases.
+A source header may belong to one PUBLIC and one or more PRIVATE HEADERS
+sets when all those memberships have the same canonical base and distinct
+direct `target_sources` backtraces. The complete `fileSetIndexes` membership is
+used rather than the latest singular index; the public header is exported
+once, while PRIVATE-only headers remain unexported. If the latest set is
+PRIVATE, CMake can omit the shared header from `interfaceSources`; only
+the proven overlapping source membership permits that omission.
+Ambiguous membership cannot fall back to exporting an overlapping PRIVATE
+include directory during automatic discovery.
+Every public header must also be a non-compiling member of the selected
+target's evaluated sources, with a direct target_sources backtrace. A
+configure-generated public header must already exist in the selected
+target's build directory; it cannot overwrite a source input. The converter
+preserves the declared header paths relative to the file-set bases, exports
+only those files and retains normal compile/link settings validation.
+Unlisted build headers, symlinks, conflicting names, other file-set kinds,
+build utilities, and compiled dependency graphs are not inferred by this
+path. A native literal math or Linux dl link remains subject to the
+normal linker validation. This uses the evaluated file-set declaration,
+not an install or build command.
+
+See [PUBLIC header file set](../examples/50-public-header-fileset/README.md)
+[MaterialXCore](../examples/51-materialx-core-fileset/README.md), a C++17
+library with source and configure-generated headers, and
+[multiple public/private file sets](../examples/52-multiple-header-filesets/README.md)
+with independent source and generated include roots, and
+[overlapping header memberships](../examples/56-overlapping-header-file-sets/README.md)
+with both declaration orders.
 
 ### Infer configure-generated headers
 

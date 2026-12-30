@@ -1,4 +1,5 @@
 #include "configured_headers.hpp"
+#include "configured_input_plan.hpp"
 #include "configured_sources.hpp"
 #include "installed_headers.hpp"
 #include "installed_header_graph.hpp"
@@ -242,6 +243,41 @@ void default_independent_products() {
     check(plan && plan->generated == Strings{"left/include/configured.h"} && plan->by_target.size() == 1, "Selected root leaked another generated header");
     f.options.product_targets = {"Plain"};
     check(!f.plan(), "Unexpected inference for ordinary target");
+}
+
+void configured_input_planning() {
+    DefaultFixture f;
+    const auto reply = f.build / ".cmake/api/v1/reply";
+    fs::create_directories(reply);
+    for (const auto &[name, target] : f.targets)
+        create_file(reply / (name + ".json"), target.dump());
+    const Json model{{"version", {{"major", 2}, {"minor", 12}}},
+                     {"configurations", Json::array({f.configuration})}};
+    create_file(reply / "codemodel.json", model.dump());
+    const Json index{{"reply", {{"codemodel-v2", {{"jsonFile", "codemodel.json"}}}}}};
+    create_file(reply / "index-fixture.json", index.dump());
+    const auto auxiliary = f.source / "SwiftPMHeaders";
+    auto options = f.options;
+    const auto plan = [&] (bool eligible) {
+        return plan_configured_inputs(options, f.source, f.source, f.build, auxiliary, eligible, false);
+    };
+    auto result = plan(false);
+    check(result.by_target.empty() && options.generated_headers.empty() && options.multiple_products,
+          "Ineligible inference changed selected mode");
+    result = plan(true);
+    check(result.by_target.size() == 2 &&
+          options.generated_headers == Strings{"left/include/configured.h", "right/include/configured.h"} &&
+          options.multiple_products && !result.public_graph && result.export_directory.empty() &&
+          result.package_name.empty(), "Configured graph did not preserve explicit product mode");
+    check(!exists_any(auxiliary) && !exists_any(f.source / "left/include/configured.h"),
+          "Input planning wrote staged files");
+    options = f.options;
+    fs::remove(reply / "index-fixture.json");
+    result = plan(true);
+    check(result.by_target.empty() && options.generated_headers.empty() && options.multiple_products,
+          "Unproven metadata did not preserve options");
+    options.auto_configured_headers = true;
+    rejects([&] { plan(false); }, "Missing CMake File API index");
 }
 
 void rejects_cross_product_configured_headers() {
@@ -611,6 +647,59 @@ install(FILES api.h DESTINATION include)
     configure_fixture("PATTERN \"*.h\" PATTERN \"inner.h\" EXCLUDE");
     check(!plan(), "Additional install filter accepted without proof");
 }
+void traced_root_installed_header_proof() {
+    TempDirectory tmp;
+    const auto base = fs::canonical(tmp.path), root = base / "source", build = base / "build";
+    fs::create_directories(root / "doc");
+    create_file(root / "public.h.in", "#define PUBLIC_VALUE 42\n");
+    create_file(root / "private.h.in", "#define PRIVATE_VALUE 1\n");
+    create_file(root / "api.h", "#include \"public.h\"\nint value(void);\n");
+    create_file(root / "api.c", "#include \"api.h\"\n#include \"private.h\"\nint value(void) { return PUBLIC_VALUE + PRIVATE_VALUE; }\n");
+    const std::string cmake = R"(cmake_minimum_required(VERSION 3.20)
+project(TraceRoot C)
+configure_file(public.h.in "${CMAKE_CURRENT_BINARY_DIR}/public.h")
+configure_file(private.h.in "${CMAKE_CURRENT_BINARY_DIR}/private.h")
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/check.sym" "TEST { global: *; };")
+add_subdirectory(doc)
+add_library(Api STATIC api.c api.h "${CMAKE_CURRENT_BINARY_DIR}/public.h")
+target_include_directories(Api PUBLIC "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}>"
+ "$<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}>")
+install(TARGETS Api ARCHIVE DESTINATION lib)
+install(FILES api.h "${CMAKE_CURRENT_BINARY_DIR}/public.h" DESTINATION include)
+)";
+    const auto configure_fixture = [&](const std::string &root_extra, const std::string &child_extra) {
+        fs::remove_all(build);
+        fs::remove(root / "CMakeLists.txt");
+        fs::remove(root / "doc/CMakeLists.txt");
+        create_file(root / "CMakeLists.txt", cmake + root_extra);
+        create_file(root / "doc/CMakeLists.txt", "message(STATUS \"documentation disabled\")\n" + child_extra);
+        configure(root, build, {}, true, build / "cmake2spm-configure-trace.jsonl", root / "CMakeLists.txt");
+    };
+    const auto plan = [&] {
+        const auto reply = build / ".cmake/api/v1/reply";
+        const auto configuration = read_configuration(reply, "");
+        for (const auto &entry : configuration.at("targets")) {
+            if (entry.at("name") != "Api") continue;
+            const auto target = read_reply(reply_file(reply, entry));
+            return infer_installed_source_headers(configuration, entry, target, reply, root, root, build);
+        }
+        return std::optional<InstalledHeaderPlan>{};
+    };
+    configure_fixture("", "");
+    const auto result = plan();
+    check(result && result->generated == Strings{"private.h", "public.h"} &&
+          result->exported == Strings{"api.h", "public.h"},
+          "Traced private root header and exact installed public headers not inferred");
+    create_file(build / "unlisted.h", "/* unknown */\n");
+    check(!plan(), "Untraced root header accepted");
+    fs::remove(build / "unlisted.h");
+    configure_fixture("file(APPEND \"${CMAKE_CURRENT_BINARY_DIR}/private.h\" \"/* modified */\")\n", "");
+    check(!plan(), "Configure-time private header mutation accepted");
+    configure_fixture("", "file(WRITE \"${PROJECT_BINARY_DIR}/private.h\" \"/* child mutation */\")\n");
+    check(!plan(), "Unproven child header write accepted");
+    configure_fixture("execute_process(COMMAND \"${CMAKE_COMMAND}\" -E echo invalid)\n", "");
+    check(!plan(), "Unproven configure-time subprocess accepted");
+}
 void configured_c_source_layout_proof() {
     Fixture f;
     const auto dir = f.build / "amalgamation";
@@ -759,10 +848,12 @@ int main(int argc, char **argv) {
         else if (name == "root_configure_trace_headers") root_configure_trace_headers();
         else if (name == "default_root_trace_requires_single_owner") default_root_trace_requires_single_owner();
         else if (name == "default_independent_products") default_independent_products();
+        else if (name == "configured_input_planning") configured_input_planning();
         else if (name == "rejects_cross_product_configured_headers") rejects_cross_product_configured_headers();
         else if (name == "installed_header_layout_proof") installed_header_layout_proof();
         else if (name == "installed_header_graph_proof") installed_header_graph_proof();
         else if (name == "installed_directory_layout_proof") installed_directory_layout_proof();
+        else if (name == "traced_root_installed_header_proof") traced_root_installed_header_proof();
         else if (name == "configured_c_source_layout_proof") configured_c_source_layout_proof();
         else if (name == "default_public_configured_graph") default_public_configured_graph();
         else if (name == "exact_private_configured_include_proof") exact_private_configured_include_proof();

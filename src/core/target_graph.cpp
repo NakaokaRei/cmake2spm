@@ -2,6 +2,7 @@
 #include "target_graph.hpp"
 #include "fetched_public_headers.hpp"
 #include "native_zlib.hpp"
+#include "public_header_fileset.hpp"
 #include "files.hpp"
 
 #include <algorithm>
@@ -185,6 +186,11 @@ const Target &TargetGraphAnalyzer::analyze(const std::string &id, bool object_ed
             ? (o.auto_headers ? read_public_include(target, root, build_root, proven_build_headers) : header_root)
             : auxiliary / result.name;
     }
+
+    if (o.auto_headers && !context.installed_header_groups.count(id) &&
+        !result.headers.empty() && result.headers.parent_path() != auxiliary &&
+        private_fileset_overlaps_public_root(target, cmake_root, result.headers))
+        fail("Cannot infer exact PUBLIC headers from overlapping PRIVATE HEADERS file sets: " + result.name);
 
     if (has_fetch && o.multiple_products && published &&
         std::any_of(fetched.begin(), fetched.end(), [&](const auto &snapshot) {

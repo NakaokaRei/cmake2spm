@@ -1,0 +1,2 @@
+#pragma once
+#define SDK_VALUE @SDK_VALUE@
