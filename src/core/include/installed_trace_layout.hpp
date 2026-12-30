@@ -21,4 +21,11 @@ std::set<fs::path> infer_installed_auxiliary_metadata(
     const fs::path &root, const fs::path &build, const std::string &target_name,
     const std::set<fs::path> &document_candidates, const std::set<fs::path> &install_metadata);
 
+// A root static C target with no interface includes may still have an
+// exact installed API and configure-generated private header inputs.
+std::optional<InstalledHeaderPlan> infer_private_root_install_headers(
+    const Json &configuration, const Json &entry, const Json &target,
+    const Json &headers, const fs::path &root, const fs::path &build,
+    const std::set<fs::path> &install_metadata, const fs::path &reply);
+
 } // namespace cmake2spm

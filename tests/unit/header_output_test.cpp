@@ -191,6 +191,33 @@ void incomplete_flat_umbrella_output() {
         }
     }
 }
+void public_header_prelude_output() {
+    Fixture f;
+    const auto header = f.root / "api.h";
+    create_file(header, "size_t value(FILE *file);\n");
+    Target owner; owner.name = "Public"; owner.headers = f.header_root;
+    f.converted.emplace("public", owner);
+    f.exports.emplace("api.h", header);
+    auto files = f.files(true,true);
+    files.public_header_preludes = {"stddef.h", "stdio.h"};
+    write_source_package_files(files,"manifest\n");
+    check(read(owner.headers / "_cmake2spm_public.h") ==
+          "#pragma once\n#include <stddef.h>\n#include <stdio.h>\n#include \"api.h\"\n",
+          "Prelude order or exact public header set changed");
+    check(read(owner.headers / "module.modulemap") ==
+          "module Public {\n  umbrella header \"_cmake2spm_public.h\"\n  export *\n}\n",
+          "Prelude umbrella not used by the module");
+    check(read(owner.headers / "api.h") == read(header), "Original header bytes changed");
+    const auto reject = [](auto call) {
+        bool rejected = false;
+        try { call(); } catch (const std::runtime_error &) { rejected = true; }
+        check(rejected, "Unproven prelude accepted");
+    };
+    reject([] { validate_public_header_preludes({"../stdio.h"}); });
+    reject([] { validate_public_header_preludes({"stdio.h","stdio.h"}); });
+    reject([] { validate_prelude_exports({{"_CMAKE2SPM_PUBLIC.H","unused"}}); });
+    reject([] { validate_prelude_exports({{"api.hpp","unused"}}); });
+}
 
 void auxiliary_rollback() {
     Fixture f;
@@ -232,6 +259,7 @@ int main(int argc, char **argv) {
         else if (name == "plain_installed_output") plain_installed_output();
         else if (name == "explicit_umbrella_layout") explicit_umbrella_layout();
         else if (name == "incomplete_flat_umbrella_output") incomplete_flat_umbrella_output();
+        else if (name == "public_header_prelude_output") public_header_prelude_output();
         else return 2;
         return 0;
     } catch (const std::exception &error) {

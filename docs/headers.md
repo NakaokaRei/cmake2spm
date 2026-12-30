@@ -279,3 +279,16 @@ roots and extra compile flags or definitions. Target and include-root
 directories must be disjoint. Tests cover shared PRIVATE dependencies in C and
 C++ and nested PRIVATE dependencies in C and C++20, including an unmodified
 pugixml v1.15 source dependency.
+
+## C standard header preludes
+
+Some C libraries require standard headers to be included before their public
+headers. Swift's automatic Clang module import cannot assume that ordering.
+For a standalone local static C library with exact exported public headers,
+repeat `--public-header-prelude` with the required standard C names (for
+example, `stddef.h` and `stdio.h`). The converter generates an umbrella
+header including the requested standard headers first, then the exact
+public export set, plus an explicit module map. Original headers are not
+modified. Supported names are `stddef.h`, `stdint.h`, `stdbool.h`,
+`stdio.h`, `stdlib.h`, `string.h`, and `limits.h`; arbitrary paths and
+duplicates are rejected. See [the libjpeg-turbo example](../examples/59-public-header-prelude/README.md).

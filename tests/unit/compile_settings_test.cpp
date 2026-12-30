@@ -148,6 +148,22 @@ void flag_filtering() {
     consume_definition_flags(flags, definitions);
     check(definitions == Strings{"READY", "LEVEL=3"}, "attached -D flags not extracted");
     check(unmapped_compile_flags(flags, {}, false) == flags, "unrequested omission");
+    const Strings diagnostics{"-Wimplicit-fallthrough", "-Wmissing-field-initializers",
+                              "-Wmissing-prototypes", "-Wundef", "-Wvla",
+                              "-Waggregate-return", "-Wcast-align", "-Wdouble-promotion", "-Wfloat-equal",
+                              "-Wformat-security", "-Winit-self", "-Wjump-misses-init", "-Wlogical-op",
+                              "-Wmissing-braces", "-Wmissing-format-attribute", "-Wmissing-include-dirs",
+                              "-Wnested-externs", "-Wno-coverage-mismatch", "-Wold-style-definition",
+                              "-Wpacked", "-Wredundant-decls", "-Wstrict-overflow", "-Wtrampolines",
+                              "-Wunreachable-code", "-Wunused", "-Wvariadic-macros", "-Wimplicit-fallthrough=3",
+                              "-Werror=implicit-int", "-Werror=implicit-function-declaration", "-fdiagnostics-color=always"};
+    check(unmapped_compile_flags(diagnostics, {}, false) == diagnostics,
+          "diagnostics were dropped without opt-in");
+    check(unmapped_compile_flags(diagnostics, {}, true).empty(),
+          "recognized diagnostic flags were not omitted");
+    check(unmapped_compile_flags({"-Wunknown-custom", "-Wl,-z,now", "-fno-strict-aliasing"}, {}, true) ==
+          Strings{"-Wunknown-custom", "-Wl,-z,now", "-fno-strict-aliasing"},
+          "unrecognized or semantic flags were dropped");
     check(unmapped_compile_flags(flags, {"-D"}, true) == Strings{"-Ofast", "-ffast-math", "-Wp,-DX=2"},
           "semantic or forwarding flags were omitted");
 }

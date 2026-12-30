@@ -73,6 +73,10 @@ commands, generated manifest, and how to run the independent consumer.
 | [56-overlapping-header-file-sets](56-overlapping-header-file-sets/README.md) | Preserve a header in both PUBLIC and PRIVATE HEADERS sets without exposing the private API | [Package.swift](generated/overlapping-header-file-sets/Package.swift) | Linux / macOS |
 | [56a-local-compiler-flags](56a-local-compiler-flags/README.md) | Explicitly preserve compiler flags for a local package | [Package.swift](generated/local-compiler-flags/Package.swift) | Linux / macOS |
 | [57-expat-installed-local-flags](57-expat-installed-local-flags/README.md) | Infer Expat public/configured headers with explicit local compiler flags | [Package.swift](generated/expat-installed-local-flags/Package.swift) | Linux |
+| [58-libjpeg-turbo-configured-headers](58-libjpeg-turbo-configured-headers/README.md) | Infer libjpeg-turbo public and private configure outputs | [Package.swift](generated/libjpeg-turbo-configured-headers/Package.swift) | Linux |
+| [59-public-header-prelude](59-public-header-prelude/README.md) | Emit a C standard-header prelude for direct Swift import | [Package.swift](generated/libjpeg-turbo-public-prelude/Package.swift) | Linux |
+| [60-libdeflate-diagnostics](60-libdeflate-diagnostics/README.md) | Convert a pinned static C library with opt-in diagnostic flags | [Package.swift](generated/libdeflate-diagnostics/Package.swift) | Linux |
+| [61-cares-diagnostics](61-cares-diagnostics/README.md) | Explicit configured public/private headers and diagnostic flags | [Package.swift](generated/cares-diagnostics/Package.swift) | Linux |
 
 Generated files under `examples/generated/` are actual converter output,
 not complete buildable packages. Follow each README to regenerate the

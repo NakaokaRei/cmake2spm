@@ -102,7 +102,12 @@ root, including a proven native math link. Build-tree metadata is accepted
 only for exact installed package files and narrowly verified configure
 outputs (byte-identical installed documentation copies, the selected
 target's build-tree export, and CPack configuration). See
-[Expat](../examples/57-expat-installed-local-flags/README.md).
+[Expat](../examples/57-expat-installed-local-flags/README.md). A root C library
+without interface includes can also qualify when the actual compile roots
+are a source subdirectory and the binary root: the root configure trace
+proves all generated public/private headers, and bounded direct local
+include-script trace evidence accounts for packaging outputs. See
+[libjpeg-turbo](../examples/58-libjpeg-turbo-configured-headers/README.md).
 
 A library without evaluated interface include directories may also qualify
 when the C compiler searches exactly two direct configure-time directories:

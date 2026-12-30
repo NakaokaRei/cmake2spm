@@ -131,6 +131,23 @@ void configure(const fs::path &source, const fs::path &build, const Strings &def
                     std::sort(child_scripts.begin(), child_scripts.end());
                     for (const auto &file : child_scripts) command.push_back("--trace-source=" + file.string());
                 }
+                // Collect bounded direct project-local .cmake include scripts
+                // only for the root configure trace. Full native import and
+                // archive provenance traces remain untouched.
+                std::vector<fs::path> include_scripts;
+                for (const auto &directory : fs::directory_iterator(source)) {
+                    if (directory.symlink_status().type() != fs::file_type::directory) continue;
+                    for (const auto &item : fs::directory_iterator(directory.path())) {
+                        const auto file = item.path();
+                        if (file.extension() == ".cmake" && item.symlink_status().type() == fs::file_type::regular &&
+                            file == fs::weakly_canonical(file) && fs::file_size(file) <= 2 * 1024 * 1024)
+                            include_scripts.push_back(file);
+                    }
+                }
+                if (include_scripts.size() <= 64) {
+                    std::sort(include_scripts.begin(), include_scripts.end());
+                    for (const auto &file : include_scripts) command.push_back("--trace-source=" + file.string());
+                }
             }
         }
         command.push_back("--trace-redirect=" + trace.string());

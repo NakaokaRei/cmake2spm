@@ -52,6 +52,7 @@ namespace cmake2spm {
 void detail::convert(const Options &input, bool allow_existing_ios_bundle,
                      const fs::path &staged_macos_bundle, const fs::path &original_source) {
     auto o = input;
+    validate_public_header_preludes(o.public_header_preludes);
     const auto root = fs::weakly_canonical(o.project);
     const bool staged_output = !o.print_manifest && !o.stage_dir.empty();
     if ((!o.build_headers.empty() || !o.build_header_utilities.empty()) && (original_source.empty() || within(original_source, root) ||
@@ -654,6 +655,15 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
         }
     }
     const auto &primary = analyzer.analyze(selected_id, false);
+    if (!o.public_header_preludes.empty()) {
+        if (!export_headers || o.multiple_products || converted.size() != 1 || primary.cxx ||
+            primary.dynamic || primary.executable || has_fetch || !binaries.empty() || package_map ||
+            o.narrow_target_path || o.export_dependency_headers || resource_plan ||
+            (!staged_output && !o.print_manifest))
+            fail("--public-header-prelude requires a standalone static C library with exact exported headers.");
+        validate_prelude_exports(exports);
+    }
+
     if (!o.preserve_compiler_flags.empty() &&
         (o.multiple_products || converted.size() != 1 || primary.dynamic || primary.executable ||
          (!staged_output && !o.print_manifest)))
@@ -990,7 +1000,7 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
         narrow_hidden_targets.size(), !private_nodes.empty(),
         generate_module, export_headers, o.multiple_products,
         modulemap, umbrella_name, selected_id, exports, converted, staged_public_headers,
-        public_roots, narrow_layout, private_product_facades, !installed_header_groups.empty()
+        public_roots, narrow_layout, private_product_facades, !installed_header_groups.empty(), o.public_header_preludes
     }, output);
 }
 

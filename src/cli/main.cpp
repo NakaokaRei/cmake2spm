@@ -17,7 +17,7 @@ const char *usage =
     "Usage: cmake2spm PROJECT TARGET (--auto-headers | --headers DIR | --header FILE... | --export-header FILE[=DEST]... | --executable) "
     "[--system-zlib | --system-sqlite3 | --package-map FILE | --auto-xcframework [--ios-device-and-simulator] | --auto-artifactbundle TRIPLE --artifact-version VERSION] [--auto-fetchcontent | --fetchcontent-source NAME=DIR ...] [--treat-fetched-system-includes-as-normal] [--cmake-source DIR] [--configuration NAME] [--module-name NAME] [--macos-minimum VERSION] [--link-library NAME[@linux|@macos] ...] [--preserve-native-link-libraries] "
     "[--stage-dir NEW_DIR --stage-exclude DIR ... --target-exclude DIR ... --narrow-target-path --generated-header BUILD_HEADER[=STAGED_ALIAS] ... | --auto-configured-headers --generated-source BUILD_SOURCE_FILE ...] "
-    "[--private-interfaces | --public-interface-headers] [--forward-private-interfaces] [--export-dependency-headers] [--fetch-generated-header NAME ...] [--prebuilt-header UTILITY=HEADER ...] [--build-header UTILITY=BUILD_HEADER ... | --build-header-utility UTILITY ...] [--resource FILE ...] [--resource-dir DIR ...] [--resource-extension EXT ...] [--configured-resource BUILD_FILE ...] [-DNAME=VALUE ...] [--omit-flag=FLAG ...] [--preserve-compiler-flag=FLAG ...] [--omit-standard-flags] [--omit-define NAME ...] [--define NAME=VALUE ...] [--print-manifest]\n"
+    "[--private-interfaces | --public-interface-headers] [--forward-private-interfaces] [--export-dependency-headers] [--fetch-generated-header NAME ...] [--prebuilt-header UTILITY=HEADER ...] [--build-header UTILITY=BUILD_HEADER ... | --build-header-utility UTILITY ...] [--resource FILE ...] [--resource-dir DIR ...] [--resource-extension EXT ...] [--configured-resource BUILD_FILE ...] [-DNAME=VALUE ...] [--public-header-prelude HEADER ...] [--omit-flag=FLAG ...] [--preserve-compiler-flag=FLAG ...] [--omit-standard-flags] [--omit-define NAME ...] [--define NAME=VALUE ...] [--print-manifest]\n"
     "       cmake2spm PROJECT [TARGET ...] [--stage-dir NEW_DIR | --print-manifest] [CMake options]\n"
     "       cmake2spm PROJECT --list-targets [--cmake-source DIR] [--configuration NAME] [--stage-exclude DIR ...] [-DNAME=VALUE ...]\n"
     "       cmake2spm xcframework --check|--create OUTPUT.xcframework SDK ARCHIVE.a HEADERS [...]\n"
@@ -64,6 +64,7 @@ Options parse(int argc, char **argv) {
         else if (option == "--headers") o.headers = value();
         else if (option == "--header") o.header.push_back(value());
         else if (option == "--export-header") o.exported_headers.push_back(value());
+        else if (option == "--public-header-prelude") o.public_header_preludes.push_back(value());
         else if (option == "--resource") o.resources.push_back(value());
         else if (option == "--resource-dir") o.resource_dirs.push_back(value());
         else if (option == "--resource-extension") o.resource_extensions.push_back(value());
@@ -127,6 +128,13 @@ Options parse(int argc, char **argv) {
         else if (!arg.empty() && arg[0] == '-') fail("Unknown option: " + arg);
         else positional.push_back(arg);
     }
+    if (!o.public_header_preludes.empty() &&
+        (o.list_targets || o.executable || (o.stage_dir.empty() && !o.print_manifest) ||
+         !o.headers.empty() || !o.header.empty() || o.narrow_target_path || o.export_dependency_headers ||
+         o.private_interfaces || o.public_interface_headers || o.forward_private_interfaces ||
+         !o.package_map.empty() || o.auto_fetchcontent || !o.fetchcontent_sources.empty() ||
+         o.auto_xcframework || !o.artifact_triple.empty()))
+        fail("--public-header-prelude requires a staged or preview local static C library with exact exported headers.");
     if (o.auto_configured_headers) {
         if (o.list_targets || o.executable || positional.size() != 2 || (o.stage_dir.empty() && !o.print_manifest) ||
             o.auto_fetchcontent || !o.fetchcontent_sources.empty() || o.auto_xcframework || !o.artifact_triple.empty() ||

@@ -38,7 +38,7 @@ std::string read_bytes(const fs::path &file) {
     return {std::istreambuf_iterator<char>(stream), {}};
 }
 
-bool no_custom_configuration(const fs::path &build) {
+bool no_custom_configuration(const fs::path &build, const std::optional<fs::path> &inert_hook = {}) {
     const auto cache = build / "CMakeCache.txt";
     if (cache != fs::canonical(cache) || fs::file_size(cache) > 2 * 1024 * 1024) return false;
     std::ifstream stream(cache);
@@ -47,7 +47,11 @@ bool no_custom_configuration(const fs::path &build) {
         const auto delim = line.find(':');
         const auto equals = line.find('=');
         if (delim == std::string::npos || equals == std::string::npos || delim > equals) continue;
-        if (custom_configuration_key(line.substr(0, delim)) && equals + 1 != line.size()) return false;
+        const auto key = line.substr(0, delim);
+        if (custom_configuration_key(key) && equals + 1 != line.size()) {
+            if (!inert_hook || key != "CMAKE_PROJECT_TOP_LEVEL_INCLUDES" ||
+                line.substr(equals + 1) != inert_hook->string()) return false;
+        }
     }
     return stream.eof();
 }
@@ -333,6 +337,169 @@ std::optional<InstalledHeaderPlan> infer_traced_root_install_headers(
         if (!private_unlisted || public_generated.empty()) return {};
         std::sort(plan.generated.begin(), plan.generated.end());
         std::sort(plan.exported.begin(), plan.exported.end());
+        return plan;
+    } catch (const std::exception &) {
+        return {};
+    }
+}
+
+std::optional<InstalledHeaderPlan> infer_private_root_install_headers(
+    const Json &configuration, const Json &entry, const Json &target,
+    const Json &headers, const fs::path &root, const fs::path &build,
+    const std::set<fs::path> &install_metadata, const fs::path &reply) {
+    try {
+        if (target.at("paths") != Json{{"source","."},{"build","."}} ||
+            populated(target, "interfaceIncludes") || configuration.at("directories").size() != 1)
+            return {};
+        for (const auto &candidate : configuration.at("targets"))
+            if (candidate.at("id") != entry.at("id") &&
+                read_reply(reply_file(reply, candidate)).value("type", "") != "UTILITY") return {};
+        const auto &group = target.at("compileGroups").at(0);
+        if (group.value("language", "") != "C" || group.at("includes").size() != 2) return {};
+        fs::path source_include;
+        bool binary_include = false;
+        for (const auto &include : group.at("includes")) {
+            const fs::path path(include.at("path").get<std::string>());
+            if (!ordinary_installed_include(include) || path != fs::canonical(path) ||
+                !fs::is_directory(path)) return {};
+            if (path == build) { if (binary_include) return {}; binary_include = true; }
+            else { if (!source_include.empty() || path.parent_path() != root) return {}; source_include = path; }
+        }
+        if (!binary_include || source_include.empty()) return {};
+        const auto trace = build / "cmake2spm-configure-trace.jsonl", script = root / "CMakeLists.txt";
+        // This path enters install_metadata only if the converter installed
+        // the native-zlib probe and verified its unchanged, inert contents.
+        const auto probe = build / "cmake2spm-native-zlib.cmake";
+        const auto hook = install_metadata.count(probe) ? std::optional<fs::path>{probe} : std::nullopt;
+        if (trace != fs::weakly_canonical(trace) || !fs::is_regular_file(trace) ||
+            fs::file_size(trace) > 16 * 1024 * 1024 || script != fs::canonical(script) ||
+            !no_custom_configuration(build, hook)) return {};
+        std::ifstream stream(trace);
+        std::string line;
+        if (!std::getline(stream, line) || Json::parse(line).at("version").at("major") != 1) return {};
+        std::set<fs::path> scripts, seen, generated, ephemeral, metadata = install_metadata;
+        std::set<std::string> commands = root_commands, local_functions;
+        for (const auto *name : {"macro","endmacro","break","math","get_property","mark_as_advanced","check_c_source_runs",
+                                "write_basic_package_version_file"}) commands.insert(name);
+        const std::set<std::string> modules{"CheckCSourceCompiles","CheckIncludeFiles","CheckTypeSize",
+                                             "CheckCSourceRuns","CMakePackageConfigHelpers","GNUInstallDirs"};
+        std::map<fs::path, fs::path> packaging_outputs;
+        std::set<std::pair<fs::path, fs::path>> packaging_roots;
+        while (std::getline(stream, line)) {
+            const auto record = Json::parse(line);
+            const fs::path file(record.value("file", ""));
+            const bool top = file == script;
+            if (!top && !scripts.count(file)) return {};
+            if (!top) seen.insert(file);
+            auto command = record.value("cmd", "");
+            std::transform(command.begin(), command.end(), command.begin(),
+                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            const auto &args = record.at("args");
+            if (!commands.count(command) && !local_functions.count(command)) return {};
+            if (command == "function" || command == "macro") {
+                if (args.empty()) return {};
+                auto name = args.at(0).get<std::string>();
+                std::transform(name.begin(), name.end(), name.begin(),
+                               [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                if (!std::regex_match(name, std::regex("[a-z][a-z0-9_]*")) ||
+                    commands.count(name) || !local_functions.insert(name).second) return {};
+            } else if (command == "set" || command == "unset" || command == "list") {
+                for (const auto &arg : args)
+                    if (arg.is_string() && custom_configuration_key(arg.get<std::string>())) return {};
+            } else if (command == "include") {
+                if (args.size() != 1) return {};
+                const auto include = args.at(0).get<std::string>();
+                if (modules.count(include)) continue;
+                const auto local = root / include;
+                if (!top || record.value("frame",0) != 1 || record.value("global_frame",0) != 1 ||
+                    local.extension() != ".cmake" || local.parent_path().parent_path() != root ||
+                    local != fs::canonical(local) || !fs::is_regular_file(local) ||
+                    !scripts.insert(local).second) return {};
+            } else if (command == "file") {
+                const auto op = args.at(0).get<std::string>();
+                if (!top || args.size() < 2 || record.value("frame",0) != 1 ||
+                    record.value("global_frame",0) != 1) return {};
+                const fs::path output(args.at(1).get<std::string>());
+                // Ephemeral linker feature-check scripts are not compilation
+                // headers; only an exact root WRITE/REMOVE pair is accepted.
+                if (output.parent_path() != build || output.extension() != ".map" || exists_any(output)) return {};
+                if (op == "WRITE" && args.size() == 3 && args.at(2).get<std::string>().size() <= 64 * 1024) {
+                    if (!ephemeral.insert(output).second) return {};
+                } else if (op == "REMOVE" && args.size() == 2) {
+                    if (!ephemeral.erase(output)) return {};
+                } else return {};
+            } else if (command == "execute_process" || command == "add_subdirectory") return {};
+            else if (command == "configure_file") {
+                if (record.value("frame",0) != (top ? 1 : 2) ||
+                    record.value("global_frame",0) != (top ? 1 : 2)) return {};
+                if (args.size() != 2 && !(args.size() == 3 && args.at(2) == "@ONLY") &&
+                    !(args.size() == 4 && args.at(2) == "IMMEDIATE" && args.at(3) == "@ONLY")) return {};
+                const auto input = root / args.at(0).get<std::string>();
+                const auto output = build / args.at(1).get<std::string>();
+                if (!within(root,input) || input != fs::canonical(input) || !fs::is_regular_file(input) ||
+                    input.extension() != ".in" || input.stem() != output.filename() ||
+                    !within(build,output) || output != fs::canonical(output) || !fs::is_regular_file(output))
+                    return {};
+                if (top && output.parent_path() == build && output.extension() == ".h") {
+                    if (input.parent_path() != source_include || !generated.insert(output).second) return {};
+                } else if (top && output.parent_path() == build &&
+                           (output.extension() == ".map" || output.extension() == ".cmake")) {
+                    if (!metadata.insert(output).second) return {};
+                } else if (!top && output.parent_path().parent_path() == build &&
+                           input.parent_path().parent_path() == root && !header_extension(output) &&
+                           (output.extension() == "" || output.extension() == ".spec" || output.extension() == ".pc")) {
+                    if (!packaging_outputs.emplace(output,input).second) return {};
+                    if (install_metadata.count(output) && output.extension() == ".pc")
+                        packaging_roots.emplace(output.parent_path(), input.parent_path());
+                } else return {};
+            } else if (command == "write_basic_package_version_file" || command == "configure_package_config_file") {
+                if (top || args.size() < 2) return {};
+                const auto output = build / args.at(command == "write_basic_package_version_file" ? 0 : 1).get<std::string>();
+                if (!install_metadata.count(output) || output.extension() != ".cmake" ||
+                    output != fs::canonical(output)) return {};
+            }
+        }
+        if (!stream.eof() || seen != scripts || !ephemeral.empty() || generated.empty()) return {};
+        for (const auto &[output,input] : packaging_outputs) {
+            if (!packaging_roots.count({output.parent_path(),input.parent_path()})) return {};
+            metadata.insert(output);
+        }
+        if (!exact_build_directory(build, {}, generated, metadata)) return {};
+        InstalledHeaderPlan plan;
+        std::set<std::string> names;
+        bool public_source = false, public_generated = false, compiled = false;
+        for (const auto &item : headers) {
+            const auto path = root / item.get<std::string>();
+            if (path != fs::canonical(path) || !fs::is_regular_file(path) ||
+                path.extension() != ".h") return {};
+            auto name = path.filename().generic_string();
+            if (!std::regex_match(name, std::regex("[A-Za-z0-9_.+-]+"))) return {};
+            std::transform(name.begin(),name.end(),name.begin(),[](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            if (!names.insert(name).second) return {};
+            if (path.parent_path() == source_include) public_source = true;
+            else if (generated.count(path)) public_generated = true;
+            else return {};
+            plan.exported.push_back(path.parent_path() == build ? path.filename().generic_string()
+                                                                  : path.lexically_relative(root).generic_string());
+        }
+        if (!public_source || !public_generated) return {};
+        for (const auto &source : target.at("sources")) {
+            const auto path = root / source.at("path").get<std::string>();
+            if (source.value("isGenerated",false) || path != fs::canonical(path) || !fs::is_regular_file(path)) return {};
+            if (source.contains("compileGroupIndex")) {
+                if (source.at("compileGroupIndex") != 0 || path.extension() != ".c" ||
+                    !within(source_include,path)) return {};
+                compiled = true;
+            } else if (!within(source_include,path) && !generated.count(path)) return {};
+        }
+        if (!compiled) return {};
+        for (const auto &path : generated) {
+            const auto mirror = root / path.filename();
+            if (exists_any(mirror) || mirror != fs::weakly_canonical(mirror)) return {};
+            plan.generated.push_back(path.filename().generic_string());
+        }
+        std::sort(plan.generated.begin(),plan.generated.end());
+        std::sort(plan.exported.begin(),plan.exported.end());
         return plan;
     } catch (const std::exception &) {
         return {};
