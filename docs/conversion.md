@@ -126,7 +126,13 @@ own warning, optimization and debug-information settings, use
 `--omit-standard-flags` to omit the supported subset, for example `-Wall`,
 `-Wextra`, `-Werror`, `-O3`, and `-g`. The converter reports what it omits;
 floating-point options (including `-Ofast`), visibility, PIC flags, and
-arguments forwarded to other tools are not covered. Without the option,
+arguments forwarded to other tools are not covered. The exact diagnostic-only
+flags used by [libdeflate](../examples/60-libdeflate-diagnostics/README.md) include
+`-Wimplicit-fallthrough`, `-Wmissing-field-initializers`,
+`-Wmissing-prototypes`, `-Wundef`, and `-Wvla`. Other explicitly supported
+diagnostics include the GCC warning and diagnostic-display flags in the
+[c-ares example](../examples/61-cares-diagnostics/README.md), not arbitrary
+`-W*` options. Without the option,
 conversion still requires explicit handling of each unsupported flag.
 The multi-config tests use
 Ninja, which must be installed for these commands.

@@ -1,0 +1,4 @@
+module jpeg_static {
+  umbrella header "_cmake2spm_public.h"
+  export *
+}

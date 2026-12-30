@@ -181,9 +181,15 @@ std::optional<InstalledHeaderPlan> infer_installed_source_headers(
                     install_metadata.insert(file);
             }
         }
-        if (!has_link && !populated(target, "interfaceIncludes") && header_destination == "include")
-            return infer_mirrored_install_headers(target, *headers, groups.at(0).at("includes"),
-                                                  root, source_dir, build_root, build_dir);
+        if (!has_link && !populated(target, "interfaceIncludes") && header_destination == "include") {
+            if (const auto mirrored = infer_mirrored_install_headers(target, *headers, groups.at(0).at("includes"),
+                                                             root, source_dir, build_root, build_dir))
+                return mirrored;
+            if (source_dir == root && build_dir == build_root)
+                return infer_private_root_install_headers(configuration, entry, target, *headers,
+                                                         root, build_root, install_metadata, reply);
+            return {};
+        }
         if (!has_link)
             if (const auto configured = infer_direct_configured_install_headers(target, *headers, groups.at(0).at("includes"),
                                                                                      root, source_dir, build_root, build_dir, install_metadata))

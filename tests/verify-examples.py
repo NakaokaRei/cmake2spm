@@ -77,6 +77,10 @@ CASES = {
     "overlapping-header-file-sets": ("56-overlapping-header-file-sets/SDK", None, None),
     "local-compiler-flags": ("56a-local-compiler-flags/SDK", "LocalFlags", None),
     "expat-installed-local-flags": ("57-expat-installed-local-flags", "expat", None),
+    "libjpeg-turbo-configured-headers": ("58-libjpeg-turbo-configured-headers", "jpeg-static", None),
+    "libjpeg-turbo-public-prelude": ("59-public-header-prelude", "jpeg-static", None),
+    "libdeflate-diagnostics": ("60-libdeflate-diagnostics", "libdeflate_static", None),
+    "cares-diagnostics": ("61-cares-diagnostics", "c-ares", None),
     "lz4-installed-headers": ("43-lz4-installed-headers", "lz4_static", None),
     "libogg-configured-headers": ("34-libogg", "ogg", None),
     "configured-multi-product": ("35-configured-multi-product/SDK", None, None),
@@ -104,7 +108,7 @@ LINUX_MATH_CASES = {"multi-product-cpp-math17"}
 MULTI_ARCHIVE_CASES = {"multiple-inferred-linux-archives", "multiple-inferred-linux-generated-maps"}
 UNKNOWN_ARCHIVE_CASES = {"find-library-unknown-archive", "find-library-configured-archive"}
 FIND_ARCHIVE_CASES = {"find-library-native-archive"} | UNKNOWN_ARCHIVE_CASES
-LINUX_ONLY_CASES = LINUX_MATH_CASES | MULTI_ARCHIVE_CASES | FIND_ARCHIVE_CASES | {"independent-binary-products", "implicit-cxx-standard", "native-implicit-link-libraries", "libpng-configured-header-utility", "libpng-build-header-utility", "miniz-amalgamation", "miniz-installed-headers", "materialx-core-fileset", "expat-installed-local-flags"}
+LINUX_ONLY_CASES = LINUX_MATH_CASES | MULTI_ARCHIVE_CASES | FIND_ARCHIVE_CASES | {"independent-binary-products", "implicit-cxx-standard", "native-implicit-link-libraries", "libpng-configured-header-utility", "libpng-build-header-utility", "miniz-amalgamation", "miniz-installed-headers", "materialx-core-fileset", "expat-installed-local-flags", "libjpeg-turbo-configured-headers", "libjpeg-turbo-public-prelude", "libdeflate-diagnostics", "cares-diagnostics"}
 NESTED_CPP_CASES = {"multi-product-cpp-nested20"}
 CPP_PRODUCT_CASES = {"multi-product-cpp17", "multi-product-cpp20"} | LINUX_MATH_CASES | NESTED_CPP_CASES
 MULTI_PRODUCT_CASES = {"multi-product-selected", "multi-product-automatic"} | CPP_PRODUCT_CASES
@@ -126,7 +130,37 @@ def dump_manifest(package):
 def verify(case, work, converter, manifest_only):
     example, target, assertion = CASES[case]
     source = work / "input"
-    if case == "expat-installed-local-flags":
+    if case == "cares-diagnostics":
+        upstream = work / "upstream"
+        run("git", "clone", "--depth", "1", "--branch", "v1.34.5",
+            "https://github.com/c-ares/c-ares.git", upstream)
+        if run("git", "-C", upstream, "rev-parse", "HEAD", stdout=subprocess.PIPE).stdout.strip() != "d3a507e920e7af18a5efb7f9f1d8044ed4750013" or run(
+                "git", "-C", upstream, "status", "--porcelain", stdout=subprocess.PIPE).stdout:
+            raise RuntimeError("c-ares pinned checkout mismatch")
+        shutil.copytree(upstream, source, ignore=shutil.ignore_patterns(".git"))
+        original = {file.relative_to(source): hashlib.sha256(file.read_bytes()).hexdigest()
+                    for file in source.rglob("*") if file.is_file()}
+    elif case == "libdeflate-diagnostics":
+        upstream = work / "upstream"
+        run("git", "clone", "--depth", "1", "--branch", "v1.25",
+            "https://github.com/ebiggers/libdeflate.git", upstream)
+        if run("git", "-C", upstream, "rev-parse", "HEAD", stdout=subprocess.PIPE).stdout.strip() != "c8c56a20f8f621e6a966b716b31f1dedab6a41e3" or run(
+                "git", "-C", upstream, "status", "--porcelain", stdout=subprocess.PIPE).stdout:
+            raise RuntimeError("libdeflate pinned checkout mismatch")
+        shutil.copytree(upstream, source, ignore=shutil.ignore_patterns(".git"))
+        original = {file.relative_to(source): hashlib.sha256(file.read_bytes()).hexdigest()
+                    for file in source.rglob("*") if file.is_file()}
+    elif case in {"libjpeg-turbo-configured-headers", "libjpeg-turbo-public-prelude"}:
+        upstream = work / "upstream"
+        run("git", "clone", "--depth", "1", "--branch", "3.1.2",
+            "https://github.com/libjpeg-turbo/libjpeg-turbo.git", upstream)
+        if run("git", "-C", upstream, "rev-parse", "HEAD", stdout=subprocess.PIPE).stdout.strip() != "4e151a4ad91001b3aa8c2ece2205c15f487ce320" or run(
+                "git", "-C", upstream, "status", "--porcelain", stdout=subprocess.PIPE).stdout:
+            raise RuntimeError("libjpeg-turbo pinned checkout mismatch")
+        shutil.copytree(upstream, source, ignore=shutil.ignore_patterns(".git"))
+        original = {file.relative_to(source): hashlib.sha256(file.read_bytes()).hexdigest()
+                    for file in source.rglob("*") if file.is_file()}
+    elif case == "expat-installed-local-flags":
         upstream = work / "upstream"
         run("git", "clone", "--depth", "1", "--branch", "R_2_7_3",
             "https://github.com/libexpat/libexpat.git", upstream)
@@ -348,6 +382,26 @@ def verify(case, work, converter, manifest_only):
                 "-DCMAKE_CXX_EXTENSIONS=OFF", "-DCMAKE_BUILD_TYPE=SwiftPM", "--omit-standard-flags",
                 "--omit-flag=-fvisibility=hidden", "--omit-flag=-fPIC",
                 "--omit-flag=-Wunused-parameter", "--omit-flag=-Wno-missing-braces"]
+    elif case == "cares-diagnostics":
+        cares_options = ["-DCARES_STATIC=ON", "-DCARES_SHARED=OFF", "-DCARES_BUILD_TOOLS=OFF",
+                         "-DCARES_BUILD_TESTS=OFF", "-DCMAKE_BUILD_TYPE=SwiftPM", "--module-name", "c_ares",
+                         "--generated-header", "ares_build.h", "--generated-header", "ares_config.h"]
+        for header in ("include/ares.h", "include/ares_nameser.h", "include/ares_dns.h",
+                       "include/ares_dns_record.h", "include/ares_version.h", "ares_build.h"):
+            cares_options += ["--export-header", header]
+        args = [converter, source, target, *cares_options, "--omit-standard-flags", "--stage-dir", staged]
+    elif case == "libdeflate-diagnostics":
+        deflate_options = ["-DLIBDEFLATE_BUILD_STATIC_LIB=ON", "-DLIBDEFLATE_BUILD_SHARED_LIB=OFF",
+                           "-DLIBDEFLATE_BUILD_GZIP=OFF", "-DLIBDEFLATE_BUILD_TESTS=OFF",
+                           "-DCMAKE_BUILD_TYPE=SwiftPM"]
+        args = [converter, source, *deflate_options, "--omit-standard-flags", "--stage-dir", staged]
+    elif case in {"libjpeg-turbo-configured-headers", "libjpeg-turbo-public-prelude"}:
+        jpeg_options = ["-DENABLE_SHARED=OFF", "-DENABLE_STATIC=ON", "-DWITH_SIMD=OFF",
+                        "-DWITH_TOOLS=OFF", "-DWITH_TESTS=OFF", "-DWITH_TURBOJPEG=OFF",
+                        "-DCMAKE_BUILD_TYPE=SwiftPM"]
+        if case == "libjpeg-turbo-public-prelude":
+            jpeg_options += ["--public-header-prelude", "stddef.h", "--public-header-prelude", "stdio.h"]
+        args = [converter, source, *jpeg_options, "--stage-dir", staged]
     elif case == "expat-installed-local-flags":
         expat_options = ["-DEXPAT_SHARED_LIBS=OFF", "-DEXPAT_BUILD_TOOLS=OFF",
                          "-DEXPAT_BUILD_EXAMPLES=OFF", "-DEXPAT_BUILD_TESTS=OFF",
@@ -562,6 +616,109 @@ def verify(case, work, converter, manifest_only):
                         for file in source.rglob("*") if file.is_file()}:
             raise RuntimeError("MaterialX conversion modified original input")
         print("PASS: MaterialXCore public file set has exact source and configure-generated headers", flush=True)
+    if case == "cares-diagnostics":
+        public = staged / "SwiftPMHeaders/c_ares"
+        expected = {"ares.h", "ares_nameser.h", "ares_dns.h", "ares_dns_record.h", "ares_version.h", "ares_build.h"}
+        if {file.name for file in public.iterdir()} != expected:
+            raise RuntimeError("c-ares public header set differs")
+        if (public / "ares_build.h").read_bytes() != (staged / "ares_build.h").read_bytes() or not (staged / "ares_config.h").is_file():
+            raise RuntimeError("c-ares configured headers differ")
+        for name in expected - {"ares_build.h"}:
+            if (public / name).read_bytes() != (source / "include" / name).read_bytes():
+                raise RuntimeError("c-ares public header differs from upstream")
+        if run(converter, source, target, *cares_options, "--omit-standard-flags", "--print-manifest",
+               stdout=subprocess.PIPE).stdout != (staged / "Package.swift").read_text():
+            raise RuntimeError("c-ares preview differs")
+        rejected = subprocess.run([converter, source, target, *cares_options, "--print-manifest"],
+                                  text=True, capture_output=True, timeout=180)
+        if rejected.returncode == 0 or "Unmapped compiler flags" not in rejected.stderr:
+            raise RuntimeError("unrequested c-ares warning omission was accepted")
+        if original != {file.relative_to(source): hashlib.sha256(file.read_bytes()).hexdigest()
+                        for file in source.rglob("*") if file.is_file()}:
+            raise RuntimeError("c-ares original project changed")
+        print("PASS: pinned c-ares explicit headers and opt-in diagnostic filtering verified", flush=True)
+    if case == "libdeflate-diagnostics":
+        manifest = (staged / "Package.swift").read_text()
+        header = staged / "SwiftPMHeaders/libdeflate_static/libdeflate.h"
+        if header.read_bytes() != (source / "libdeflate.h").read_bytes():
+            raise RuntimeError("libdeflate public header differs")
+        if run(converter, source, *deflate_options, "--omit-standard-flags",
+               "--print-manifest", stdout=subprocess.PIPE).stdout != manifest:
+            raise RuntimeError("libdeflate automatic preview differs")
+        rejected = subprocess.run([converter, source, *deflate_options, "--print-manifest"],
+                                  text=True, capture_output=True, timeout=180)
+        if rejected.returncode == 0 or "Unmapped compiler flags" not in rejected.stderr:
+            raise RuntimeError("unrequested libdeflate warning omission was accepted")
+        if original != {file.relative_to(source): hashlib.sha256(file.read_bytes()).hexdigest()
+                        for file in source.rglob("*") if file.is_file()}:
+            raise RuntimeError("libdeflate original project changed")
+        print("PASS: pinned libdeflate automatic conversion omits only opt-in diagnostic flags", flush=True)
+    if case in {"libjpeg-turbo-configured-headers", "libjpeg-turbo-public-prelude"}:
+        manifest = (staged / "Package.swift").read_text()
+        public = staged / "SwiftPMHeaders/jpeg_static"
+        expected_headers = {"jconfig.h", "jerror.h", "jmorecfg.h", "jpeglib.h"}
+        if case == "libjpeg-turbo-public-prelude":
+            expected_headers |= {"_cmake2spm_public.h", "module.modulemap"}
+            umbrella = (public / "_cmake2spm_public.h").read_text()
+            if not umbrella.startswith("#pragma once\n#include <stddef.h>\n#include <stdio.h>\n"):
+                raise RuntimeError("C standard header prelude missing or reordered")
+        if {file.name for file in public.iterdir()} != expected_headers:
+            raise RuntimeError("libjpeg-turbo public header set differs")
+        for header in ("jconfig.h", "jconfigint.h", "jversion.h"):
+            if not (staged / header).is_file() or (source / header).exists():
+                raise RuntimeError(f"Generated header not correctly staged: {header}")
+        if (public / "jconfig.h").read_bytes() != (staged / "jconfig.h").read_bytes():
+            raise RuntimeError("Public libjpeg-turbo config differs from compile input")
+        explicit = work / "explicit"
+        run(converter, source, target, "--module-name", "jpeg_static",
+            "--generated-header", "jconfig.h", "--generated-header", "jconfigint.h",
+            "--generated-header", "jversion.h", "--export-header", "src/jpeglib.h",
+            "--export-header", "src/jmorecfg.h", "--export-header", "src/jerror.h",
+            "--export-header", "jconfig.h", *jpeg_options, "--stage-dir", explicit)
+        def tree(root):
+            return {file.relative_to(root): hashlib.sha256(file.read_bytes()).hexdigest()
+                    for file in root.rglob("*") if file.is_file()}
+        # The named conversion uses the requested module as the package
+        # display name, whereas automatic discovery retains the CMake project.
+        # Compare every file and the manifest apart from that exact field.
+        explicit_files, automatic_files = tree(explicit), tree(staged)
+        explicit_files.pop(Path("Package.swift"))
+        automatic_files.pop(Path("Package.swift"))
+        explicit_manifest = (explicit / "Package.swift").read_text()
+        if (explicit_files != automatic_files or
+                explicit_manifest.replace('name: "jpeg_static",\n    products:', 'name: "libjpeg-turbo",\n    products:', 1) != manifest):
+            raise RuntimeError("libjpeg-turbo explicit and automatic staging differ")
+        if run(converter, source, *jpeg_options, "--print-manifest", stdout=subprocess.PIPE).stdout != manifest:
+            raise RuntimeError("libjpeg-turbo automatic preview differs")
+        for label, relative, command in (
+            ("unknown-header", "CMakeLists.txt", 'file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/unlisted.h" "/* unproven */")'),
+            ("duplicate", "CMakeLists.txt", "configure_file(src/jconfigint.h.in jconfigint.h)"),
+            ("opaque", "cmakescripts/BuildPackages.cmake", 'file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/pkgscripts/extra.h" "/* unknown */")'),
+            ("metadata-elsewhere", "cmakescripts/BuildPackages.cmake", "configure_file(release/makerpm.in other/makerpm)"),
+        ):
+            bad = work / label
+            shutil.copytree(source, bad)
+            script = bad / relative
+            script.write_text(script.read_text() + "\n" + command + "\n")
+            output = work / (label + "-rejected")
+            rejected = subprocess.run([converter, bad, *jpeg_options, "--stage-dir", output],
+                                      capture_output=True, text=True, timeout=180)
+            if not rejected.returncode or output.exists():
+                raise RuntimeError(f"Unproven libjpeg-turbo configure output accepted: {label}")
+        if tree(source) != original:
+            raise RuntimeError("libjpeg-turbo original project changed")
+        if case == "libjpeg-turbo-public-prelude":
+            for label, extra in (
+                ("unsafe", ["--public-header-prelude", "../stdio.h"]),
+                ("duplicate-prelude", ["--public-header-prelude", "stdio.h"]),
+                ("broad-headers", ["--headers", "src"]),
+            ):
+                output = work / (label + "-rejected")
+                rejected = subprocess.run([converter, source, *jpeg_options, *extra, "--stage-dir", output],
+                                          capture_output=True, text=True, timeout=180)
+                if not rejected.returncode or output.exists():
+                    raise RuntimeError(f"Unproven public header prelude accepted: {label}")
+        print("PASS: pinned libjpeg-turbo public/private configured headers inferred; packaging metadata and rejected mutations verified", flush=True)
     if case == "expat-installed-local-flags":
         manifest = (staged / "Package.swift").read_text()
         public = staged / "SwiftPMHeaders/expat"
@@ -2922,6 +3079,34 @@ target_sources(PlainFileSet PUBLIC FILE_SET headers TYPE HEADERS BASE_DIRS inclu
             run("swift", "run", "--package-path", consumer, "-c", config, "CppConsumer", env=env)
         print("PASS: MaterialXCore builds and runs an independent C++ SwiftPM consumer in Debug and Release")
         return
+    if case == "cares-diagnostics":
+        consumer = work / "Consumer"
+        shutil.copytree(EXAMPLES / "61-cares-diagnostics/Consumer", consumer)
+        for config in ("debug", "release"):
+            for executable in ("SwiftConsumer", "CConsumer"):
+                run("swift", "run", "--package-path", consumer, "-c", config, executable, env=env)
+        print("PASS: c-ares offline DNS message round-trip in Swift and C Debug and Release without CMake")
+        return
+    if case == "libdeflate-diagnostics":
+        consumer = work / "Consumer"
+        shutil.copytree(EXAMPLES / "60-libdeflate-diagnostics/Consumer", consumer)
+        for config in ("debug", "release"):
+            for executable in ("SwiftConsumer", "CConsumer"):
+                run("swift", "run", "--package-path", consumer, "-c", config, executable, env=env)
+        print("PASS: libdeflate direct Swift and C compression round-trip in Debug and Release without CMake")
+        return
+    if case in {"libjpeg-turbo-configured-headers", "libjpeg-turbo-public-prelude"}:
+        consumer = work / "Consumer"
+        shutil.copytree(EXAMPLES / ("59-public-header-prelude" if case == "libjpeg-turbo-public-prelude" else
+                                    "58-libjpeg-turbo-configured-headers") / "Consumer", consumer)
+        for config in ("debug", "release"):
+            for executable in ("SwiftConsumer", "CConsumer"):
+                run("swift", "run", "--package-path", consumer, "-c", config, executable, env=env)
+        if case == "libjpeg-turbo-public-prelude":
+            print("PASS: libjpeg-turbo direct Swift import and JPEG round-trip in Debug and Release without CMake")
+        else:
+            print("PASS: libjpeg-turbo independent Swift and C JPEG round-trip via C bridge without CMake")
+        return
     if case == "expat-installed-local-flags":
         consumer = work / "Consumer"
         shutil.copytree(EXAMPLES / "57-expat-installed-local-flags/Consumer", consumer)
@@ -3400,6 +3585,9 @@ def snapshot_files(case, work):
                 relative = f"{node}/SwiftPMHeaders/{name}/{basename}"
                 files[relative] = staged / relative
             relative = f"{node}/private/config.h"
+            files[relative] = staged / relative
+    if case == "libjpeg-turbo-public-prelude":
+        for relative in ("SwiftPMHeaders/jpeg_static/_cmake2spm_public.h", "SwiftPMHeaders/jpeg_static/module.modulemap"):
             files[relative] = staged / relative
     if case == "expat-installed-local-flags":
         relative = "SwiftPMHeaders/expat/module.modulemap"

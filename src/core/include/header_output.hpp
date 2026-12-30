@@ -18,7 +18,12 @@ struct SourcePackageFiles {
     const NarrowLayoutPlan &narrow_layout;
     const std::map<std::string, std::string> &private_product_facades;
     bool plain_installed_headers = false;
+    Strings public_header_preludes;
 };
+
+// Only explicitly requested ordinary C standard headers may be emitted.
+void validate_public_header_preludes(const Strings &preludes);
+void validate_prelude_exports(const std::map<fs::path, fs::path> &headers);
 
 // Materialize the verified header plan and commit the manifest last.
 // Staged conversions are protected by the caller's directory transaction.

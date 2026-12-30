@@ -50,7 +50,43 @@ void write_ambiguous_umbrella_map(const fs::path &directory, const std::string &
     create_file(directory / "module.modulemap", map + "  export *\n}\n");
 }
 
+constexpr const char *prelude_umbrella = "_cmake2spm_public.h";
+
+void write_prelude_modulemap(const Target &target, const fs::path &root,
+    const std::map<fs::path, fs::path> &headers, const Strings &preludes) {
+    validate_public_header_preludes(preludes);
+    validate_prelude_exports(headers);
+    std::string umbrella = "#pragma once\n";
+    for (const auto &prelude : preludes) umbrella += "#include <" + prelude + ">\n";
+    for (const auto &[relative, source] : headers)
+        umbrella += "#include " + swift(relative.generic_string()) + "\n";
+    create_file(root / prelude_umbrella, umbrella);
+    create_file(root / "module.modulemap", "module " + target.name +
+        " {\n  umbrella header " + swift(prelude_umbrella) + "\n  export *\n}\n");
+}
+
 } // namespace
+
+void validate_public_header_preludes(const Strings &preludes) {
+    static const std::set<std::string> allowed{"stddef.h", "stdint.h", "stdbool.h", "stdio.h",
+                                             "stdlib.h", "string.h", "limits.h"};
+    std::set<std::string> unique;
+    for (const auto &header : preludes)
+        if (!allowed.count(header) || !unique.insert(header).second)
+            fail("Unsupported or duplicate C standard header prelude: " + header);
+}
+
+void validate_prelude_exports(const std::map<fs::path, fs::path> &headers) {
+    if (headers.empty()) fail("--public-header-prelude requires exact exported C headers.");
+    for (const auto &[path, source] : headers) {
+        auto name = path.generic_string();
+        std::transform(name.begin(), name.end(), name.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if (name == prelude_umbrella || name.rfind(std::string(prelude_umbrella) + "/", 0) == 0 ||
+            path.extension() != ".h")
+            fail("Public header prelude requires unambiguous C header exports: " + path.generic_string());
+    }
+}
 
 void write_source_package_files(const SourcePackageFiles &files, const std::string &output) {
     const auto &root = files.root;
@@ -145,8 +181,13 @@ void write_source_package_files(const SourcePackageFiles &files, const std::stri
                 fs::copy_file(path, destination);
             }
             const auto owner = converted.find(selected_id);
-            write_ambiguous_umbrella_map(header_root, header_root.filename().string(), exports,
-                                         owner != converted.end() && !owner->second.cxx);
+            if (!files.public_header_preludes.empty()) {
+                if (owner == converted.end()) fail("Missing public header prelude owner.");
+                write_prelude_modulemap(owner->second, header_root, exports, files.public_header_preludes);
+            } else {
+                write_ambiguous_umbrella_map(header_root, header_root.filename().string(), exports,
+                                             owner != converted.end() && !owner->second.cxx);
+            }
         }
         for (const auto &[id, target] : converted) {
             if (const auto staged = staged_public_headers.find(id); staged != staged_public_headers.end()) {

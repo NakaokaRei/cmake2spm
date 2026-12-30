@@ -51,6 +51,7 @@ single-product behavior.
 | `--headers DIR` | Expose a conventional public header directory. |
 | `--header FILE` | Generate an explicit Clang module map over named headers. Repeat to list additional files. |
 | `--export-header FILE[=DEST]` | Copy named headers into a staged public include directory. Repeat and preserve required relative paths. |
+| `--public-header-prelude HEADER` | Add an explicitly selected C standard header before exact exported public headers in the generated umbrella (staged/preview). |
 | `--auto-headers` | [Infer one public include directory](headers.md#detect-a-public-include-directory) in the supported case. |
 | `--private-interfaces` | Accept [proven private header-only INTERFACE dependencies](headers.md#private-header-only-cmake-dependencies), including the narrow [FetchContent executable mode](dependencies.md#bundle-a-pinned-fetchcontent-source-dependency). |
 | `--forward-private-interfaces` | Follow a [proven private INTERFACE link](headers.md#combine-public-source-headers-and-private-interface-links) to a local static library or mapped static archive. |

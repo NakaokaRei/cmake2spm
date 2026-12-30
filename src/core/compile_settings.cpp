@@ -22,6 +22,14 @@ bool standard_compile_flag(std::string_view flag) {
         "-Wconversion", "-Wsign-conversion", "-Wshadow", "-Wformat", "-Wformat=2",
         "-Wsign-compare", "-Wpointer-arith", "-Wmissing-declarations",
         "-Wstrict-prototypes", "-Wwrite-strings", "-Wcast-qual",
+        "-Wimplicit-fallthrough", "-Wmissing-field-initializers", "-Wmissing-prototypes", "-Wundef", "-Wvla",
+        "-Waggregate-return", "-Wcast-align", "-Wdouble-promotion", "-Wfloat-equal",
+        "-Wformat-security", "-Winit-self", "-Wjump-misses-init", "-Wlogical-op",
+        "-Wmissing-braces", "-Wmissing-format-attribute", "-Wmissing-include-dirs", "-Wnested-externs",
+        "-Wno-coverage-mismatch", "-Wold-style-definition", "-Wpacked", "-Wredundant-decls",
+        "-Wstrict-overflow", "-Wtrampolines", "-Wunreachable-code", "-Wunused", "-Wvariadic-macros",
+        "-Wimplicit-fallthrough=3", "-Werror=implicit-int", "-Werror=implicit-function-declaration",
+        "-fdiagnostics-color=always",
         "-Wdeclaration-after-statement", "-Wno-long-long", "-Wno-overlength-strings", "-Wno-unused-parameter",
     };
     return flags.count(flag) != 0;

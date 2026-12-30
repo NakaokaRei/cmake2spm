@@ -372,6 +372,59 @@ void auxiliary_install_trace_proof() {
     check(infer().empty(), "Symlinked build export accepted");
 }
 
+void private_root_install_trace_proof() {
+    Fixture f;
+    fs::remove_all(f.build / "configured");
+    const auto src = f.source / "src";
+    fs::create_directory(src);
+    create_file(f.source / "CMakeLists.txt", "# configure\n");
+    create_file(src / "api.c", "int answer(void) { return 42; }\n");
+    create_file(src / "api.h", "int answer(void);\n");
+    create_file(src / "config.h.in", "#define CONFIGURED 42\n");
+    create_file(src / "private.h.in", "#define PRIVATE 1\n");
+    create_file(f.build / "config.h", "#define CONFIGURED 42\n");
+    create_file(f.build / "private.h", "#define PRIVATE 1\n");
+    create_file(f.build / "CMakeCache.txt", "# cache\n");
+    Json entry = {{"id","API"}};
+    Json configuration = {{"directories",Json::array({Json::object()})}, {"targets",Json::array({entry})}};
+    Json target = {{"paths",{{"source","."},{"build","."}}},
+        {"compileGroups",Json::array({{{"language","C"},{"includes",Json::array({
+            {{"path",f.build.string()}},{{"path",src.string()}}})}}})},
+        {"sources",Json::array({{{"path","src/api.c"},{"compileGroupIndex",0}}})}};
+    const Json headers = Json::array({"src/api.h",(f.build / "config.h").string()});
+    const auto trace = f.build / "cmake2spm-configure-trace.jsonl";
+    const auto record = [&](const char *cmd, const Json &args) {
+        return Json{{"cmd",cmd},{"args",args},{"file",(f.source / "CMakeLists.txt").string()},{"frame",1},{"global_frame",1}};
+    };
+    const auto public_config = record("configure_file",Json::array({"src/config.h.in","config.h"}));
+    const auto private_config = record("configure_file",Json::array({"src/private.h.in","private.h"}));
+    const auto write = [&](const std::vector<Json> &records) {
+        fs::remove(trace);
+        std::string lines = "{\"version\":{\"major\":1}}\n";
+        for (const auto &item : records) lines += item.dump() + "\n";
+        create_file(trace, lines);
+    };
+    const auto infer = [&] {
+        return infer_private_root_install_headers(configuration,entry,target,headers,f.source,f.build,{},f.build);
+    };
+    write({public_config, private_config});
+    const auto valid = infer();
+    check(valid && valid->generated == Strings{"config.h","private.h"} &&
+          valid->exported == Strings{"config.h","src/api.h"}, "Private generated header was not isolated");
+    write({public_config});
+    check(!infer(), "Untraced private generated header accepted");
+    write({public_config,private_config,private_config});
+    check(!infer(), "Duplicate configured private header accepted");
+    write({public_config,private_config,record("execute_process",Json::array({"COMMAND","tool"}))});
+    check(!infer(), "Opaque generator accepted");
+    write({public_config,private_config});
+    create_file(f.build / "unknown.h", "#define UNKNOWN 1\n");
+    check(!infer(), "Unknown generated input accepted");
+    fs::remove(f.build / "unknown.h");
+    target["interfaceIncludes"] = target["compileGroups"][0]["includes"];
+    check(!infer(), "Interface-bearing target accepted by private-only proof");
+}
+
 void installed_header_layout_proof() {
     TempDirectory tmp;
     const auto base = fs::canonical(tmp.path), root = base / "source", build = base / "build";
@@ -997,6 +1050,7 @@ int main(int argc, char **argv) {
         else if (name == "installed_header_layout_proof") installed_header_layout_proof();
         else if (name == "subdirectory_configured_install_proof") subdirectory_configured_install_proof();
         else if (name == "auxiliary_install_trace_proof") auxiliary_install_trace_proof();
+        else if (name == "private_root_install_trace_proof") private_root_install_trace_proof();
         else if (name == "installed_header_graph_proof") installed_header_graph_proof();
         else if (name == "installed_directory_layout_proof") installed_directory_layout_proof();
         else if (name == "traced_root_installed_header_proof") traced_root_installed_header_proof();
