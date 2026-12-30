@@ -22,6 +22,10 @@ unit tests use the converter's
 existing nlohmann/json dependency and do not add a test framework dependency.
 The `cmake2spm` CLI and C++ unit tests link the same `cmake2spm_core` static
 library. Individual features stay in separate C++ source files inside the core.
+Configure-time input planning is separate from the conversion orchestration and tests
+verify its target-local evidence and unchanged options when inference is unavailable.
+Resource compatibility tests cover mapping restrictions, case-insensitive input and
+module collisions, and supported target kinds independently of copying resource data.
 Only the CLI is installed and exposed as a SwiftPM product.
 Configure with `-DBUILD_TESTING=OFF` to build only the converter. The Python
 integration tests still build actual generated packages with SwiftPM and run
@@ -53,6 +57,7 @@ runs the consumer with CMake disabled. It does not publish a repository.
 | [zlib](https://github.com/madler/zlib) | 1.3.1 | Compress and decompress from a staged package using generated zconf.h |
 | [fmt](https://github.com/fmtlib/fmt) | 11.2.0 | Format values from a native C++ SwiftPM executable |
 | [MD4C](https://github.com/mity/md4c) | 0.5.2 | Parse Markdown from Swift using a shared library, and run md2html with two static dependencies |
+| [MaterialXCore](https://github.com/AcademySoftwareFoundation/MaterialX) | 1.39.6 | Create a node and verify a typed float from the generated C++ file-set package (Linux) |
 | [miniz](https://github.com/richgel999/miniz) | 3.1.2 | Compress and decompress from Swift in normal and configure-generated amalgamated modes |
 | [LibYAML](https://github.com/yaml/libyaml) | 0.2.5 | Parse YAML from Swift with GNU C99 and a private generated config header |
 | [yaml-cpp](https://github.com/jbeder/yaml-cpp) | 0.9.0 | Parse YAML from C++ while preserving GNU C++11 |
@@ -175,9 +180,14 @@ file installers, `src/core/installed_source_layout.cpp` validates source-only
 and nested source include paths, `src/core/installed_configured_layout.cpp`
 validates configure-time header copies and build include inputs,
 `src/core/installed_directory_layout.cpp` verifies exact header-only
-directory install rules with configured include roots, and
+directory install rules with configured include roots,
+`src/core/installed_trace_layout.cpp` verifies trace-backed private
+configure inputs alongside installed public header groups, and
 `src/core/installed_header_graph.cpp` attributes installed public headers
 across linked source targets.
+`src/core/public_header_fileset.cpp` validates explicit PUBLIC HEADERS file-set
+member and include-root evidence independently of installation, including
+multiple PUBLIC file sets and source-only PRIVATE sets.
 `src/core/manifest.cpp` renders Package.swift, and `src/core/files.cpp` handles
 staging, path checks and file creation.
 

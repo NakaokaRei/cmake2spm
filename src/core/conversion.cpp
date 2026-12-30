@@ -1,7 +1,6 @@
 #include "compiler_metadata.hpp"
 #include "configured_headers.hpp"
-#include "configured_sources.hpp"
-#include "installed_headers.hpp"
+#include "configured_input_plan.hpp"
 #include "installed_header_graph.hpp"
 #include "conversion.hpp"
 #include "conversion_internal.hpp"
@@ -24,6 +23,7 @@
 #include "inferred_archive.hpp"
 #include "manifest.hpp"
 #include "resources.hpp"
+#include "resource_compatibility.hpp"
 #include "target_path.hpp"
 #include "xcframework.hpp"
 #include "xcframework_discovery.hpp"
@@ -116,34 +116,9 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
             fail("archiveHeaders requires a unique XCFramework output.");
     }
     for (const auto &file : o.resources) reject_exclusion(root / fs::path(file), "runtime resource");
-    const auto resource_path_key = [](const fs::path &path) {
-        auto name = path.lexically_normal().generic_string();
-        std::transform(name.begin(), name.end(), name.begin(),
-                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-        return name;
-    };
-    std::set<std::string> local_resource_paths;
-    const auto reject_resource_bundle = [&](const fs::path &bundle) {
-        const auto prefix = resource_path_key(bundle) + "/";
-        const auto entry = local_resource_paths.lower_bound(prefix);
-        if (entry != local_resource_paths.end() && entry->rfind(prefix, 0) == 0)
-            fail("Runtime resource overlaps an XCFramework mapping: " + *entry);
-    };
-    if (resource_plan) {
-        if (package_map)
-            fail("Resources with --package-map require binaryTarget mappings, not Swift package products.");
-        for (const auto &requested : o.resources)
-            local_resource_paths.insert(resource_path_key(requested));
-        for (const auto &[key, binary] : binaries) {
-            if (!binary.url.empty())
-                fail("Resources require a local XCFramework binaryTarget mapping.");
-            reject_resource_bundle(binary.path);
-        }
-    }
+    const ResourceCompatibility resource_compatibility(static_cast<bool>(resource_plan), root, o.resources, mappings);
     const auto reject_resource_archive = [&](const fs::path &archive) {
-        if (resource_plan && within(root, archive) &&
-            local_resource_paths.count(resource_path_key(archive.lexically_relative(root))))
-            fail("Runtime resource overlaps a linked binary archive: " + archive.lexically_relative(root).generic_string());
+        resource_compatibility.reject_archive(archive);
     };
     if ((o.forward_private_interfaces || o.export_dependency_headers) && package_map)
         fail("Header export and INTERFACE forwarding support binaryTarget mappings, not Swift package products.");
@@ -166,10 +141,7 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
     const auto validate_fetched_exclusions = [&] {
         for (const auto &snapshot : fetched) {
             reject_exclusion(snapshot.source, "FetchContent source tree");
-            const auto prefix = resource_path_key(snapshot.source.lexically_relative(root)) + "/";
-            const auto item = local_resource_paths.lower_bound(prefix);
-            if (item != local_resource_paths.end() && item->rfind(prefix, 0) == 0)
-                fail("Runtime resource overlaps a FetchContent source tree: " + *item);
+            resource_compatibility.reject_fetched_tree(snapshot.source);
         }
     };
 
@@ -288,83 +260,14 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
         o.prebuilt_headers = built_header_utilities.inferred_prebuilt;
         prebuilt_headers = plan_prebuilt_headers(root, o.prebuilt_headers, o.generated_headers);
     }
-    std::map<std::string, std::set<fs::path>> configured_header_proofs;
-    bool inferred_public_configured_graph = false;
-    std::string inferred_configured_package_name;
-    if (o.auto_configured_headers) {
-        const auto reply = build_root / ".cmake/api/v1/reply";
-        const auto configured = read_configuration(reply, o.configuration, nullptr, "--auto-configured-headers");
-        const auto selected = select_targets(o, configured, reply, cmake_root, build_root);
-        const auto target = read_reply(reply_file(reply, selected.entries.at(selected.selected_id)));
-        o.generated_headers = infer_configured_headers(target, root, cmake_root, build_root, false, true);
-        for (const auto &path : o.generated_headers)
-            configured_header_proofs[selected.selected_id].insert(build_root / path);
-    } else if (eligible_default_configured_headers()) {
-        // Ordinary discovery is allowed to infer already-configured headers of
-        // independent or proven PRIVATE static roots, but never executes a header utility.
-        const auto reply = build_root / ".cmake/api/v1/reply";
-        std::optional<ConfiguredHeaderPlan> plan;
-        try {
-            const auto configured = read_configuration(reply, o.configuration, nullptr, "--auto-configured-headers");
-            plan = infer_default_configured_headers(o, configured, reply, root, cmake_root, build_root, trace_default_headers && !o.probe_native_zlib);
-        } catch (const std::exception &) {
-            // Older/non-matching File API metadata remains on the existing path.
-        }
-        if (plan) {
-            inferred_public_configured_graph = plan->public_graph;
-            o.generated_headers = std::move(plan->generated);
-            configured_header_proofs = std::move(plan->by_target);
-        } else {
-            // Some configure-time libraries amalgamate all compiled sources
-            // and public headers into a new build include directory. Infer
-            // only one selected, dependency-free C target and give its exact
-            // headers a separate public directory, never the compiled files.
-            std::optional<ConfiguredCSourcePlan> sources;
-            std::optional<InstalledHeaderPlan> installed;
-            std::string target_name, module_name, package_name;
-            try {
-                const auto configured = read_configuration(reply, o.configuration, nullptr, "--auto-headers");
-                const auto selected = select_targets(o, configured, reply, cmake_root, build_root);
-                if (!o.multiple_products || selected.selected_products.size() == 1) {
-                    const auto target = read_reply(reply_file(reply, selected.entries.at(selected.selected_id)));
-                    target_name = target.at("name").get<std::string>();
-                    module_name = o.multiple_products ? target_name : o.module_name;
-                    if (o.multiple_products) std::replace(module_name.begin(), module_name.end(), '-', '_');
-                    package_name = selected.package_name;
-                    if (std::regex_match(module_name, std::regex("[A-Za-z][A-Za-z0-9_]*")) &&
-                        !exists_any(auxiliary) && auxiliary == fs::weakly_canonical(auxiliary)) {
-                        if (cmake_root == root && (!o.multiple_products || selected.available_products.size() == 1))
-                            sources = infer_configured_c_source_layout(target, root, build_root);
-                        if (!sources)
-                            installed = infer_installed_source_headers(configured, selected.entries.at(selected.selected_id),
-                                                                  target, reply, root, cmake_root, build_root);
-                    }
-                }
-            } catch (const std::exception &) {
-                // Preserve the ordinary strict converter when evidence fails.
-            }
-            if (sources || installed) {
-                inferred_configured_package_name = std::move(package_name);
-                // The selected graph is exactly one static library. Reuse
-                // the existing single-target generated-source/header export
-                // validation and retain the evaluated package name.
-                o.multiple_products = false;
-                o.product_targets.clear();
-                o.target = std::move(target_name);
-                o.module_name = std::move(module_name);
-                o.auto_headers = false;
-                if (sources) {
-                    o.generated_headers = std::move(sources->headers);
-                    o.generated_sources = std::move(sources->sources);
-                    o.exported_headers = o.generated_headers;
-                } else {
-                    o.generated_headers = std::move(installed->generated);
-                    o.exported_headers = std::move(installed->exported);
-                }
-                export_headers = true;
-                header_root = auxiliary / o.module_name;
-            }
-        }
+    const auto configured_inputs = plan_configured_inputs(o, root, cmake_root, build_root, auxiliary,
+                                                          eligible_default_configured_headers(), trace_default_headers && !o.probe_native_zlib);
+    const auto &configured_header_proofs = configured_inputs.by_target;
+    const bool inferred_public_configured_graph = configured_inputs.public_graph;
+    const auto &inferred_configured_package_name = configured_inputs.package_name;
+    if (!configured_inputs.export_directory.empty()) {
+        export_headers = true;
+        header_root = configured_inputs.export_directory;
     }
     const auto staged_headers = stage_generated_headers(root, build_root, o.generated_headers);
     const auto &approved_headers = staged_headers.build_inputs;
@@ -508,7 +411,7 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
                                                                           !o.export_dependency_headers && !resource_plan &&
                                                                           o.prebuilt_headers.empty())) {
                 reject_exclusion(root / binary.path, "inferred existing XCFramework");
-                reject_resource_bundle(binary.path);
+                resource_compatibility.reject_bundle(binary.path);
                 bind_import(import_by_bundle, binary.path, name);
                 bind_import(import_by_module, fs::path(binary.name), name);
                 // The named mapping checks each selected archive, module map and include path.
@@ -992,31 +895,7 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
           })
         : generate_module || export_headers || !installed_header_groups.empty() || (converted.size() > 1 && !narrow_hidden_graph));
     if (!o.print_manifest && needs_auxiliary && exists_any(auxiliary)) fail("SwiftPMHeaders already exists; refusing to overwrite it.");
-    if (resource_plan) {
-        const auto lowercase = [](std::string name) {
-            std::transform(name.begin(), name.end(), name.begin(),
-                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-            return name;
-        };
-        const auto resource_name = lowercase(o.module_name + "Resources");
-        for (const auto &[key, binary] : binaries)
-            if (lowercase(binary.name) == resource_name)
-                fail("Resource module name collides with a mapped binary target: " + binary.name);
-        std::set<std::string> compiled_paths;
-        for (const auto &source : converted_sources) compiled_paths.insert(lowercase(source));
-        for (const auto &requested : o.resources)
-            if (compiled_paths.count(lowercase(requested)))
-                fail("Runtime resource overlaps a compiled source: " + requested);
-        for (const auto &[id, target] : converted) {
-            if (target.dynamic && !binaries.empty())
-                fail("Runtime resources with a mapped binary require local static libraries.");
-            if (target.executable || !target.object_artifacts.empty() ||
-                (target.dynamic && converted.size() != 1))
-                fail("Runtime resources require local static libraries or one standalone shared library.");
-            if (lowercase(target.name) == resource_name)
-                fail("Resource module name collides with a converted CMake target: " + target.name);
-        }
-    }
+    resource_compatibility.validate_targets(o.module_name, binaries, converted, converted_sources);
     for (const auto &[id, target] : converted)
         reject_exclusion(target.headers, "public header directory");
     if (o.narrow_target_path) {
@@ -1082,8 +961,11 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
                                         product_ids, exclusions.entries(), ios ? ios->minimum : std::string{});
     for (const auto &[bundle, inputs] : archives_to_pack) {
         fs::create_directories(bundle.parent_path());
+        // Capture an ordinary reference: C++17 cannot capture a structured
+        // binding directly (Clang otherwise accepts it as a C++20 extension).
+        const auto &archive = inputs.archive;
         const auto inferred = std::find_if(inferred_archives.begin(), inferred_archives.end(),
-            [&](const auto &entry) { return inputs.archive == entry.second.archive; });
+            [&archive](const auto &entry) { return archive == entry.second.archive; });
         if (inferred != inferred_archives.end()) {
             // Copy the declared headers only, not the whole source include directory.
             const TempDirectory selected_headers;

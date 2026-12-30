@@ -109,11 +109,30 @@ void configure(const fs::path &source, const fs::path &build, const Strings &def
     create_file(query, "");
     create_file(query.parent_path() / "toolchains-v1", "");
     Strings command{"cmake", "-S", source.string(), "-B", build.string()};
+
     for (const auto &d : defines) command.push_back("-D" + d);
     if (!trace.empty()) {
         command.push_back("--trace-expand");
         command.push_back("--trace-format=json-v1");
-        if (!trace_source.empty()) command.push_back("--trace-source=" + trace_source.string());
+        if (!trace_source.empty()) {
+            command.push_back("--trace-source=" + trace_source.string());
+            if (trace_source == source / "CMakeLists.txt") {
+                // Bounded local child CMakeLists evidence is used only when a later
+                // install/layout proof accounts for every evaluated child directory.
+                // Other trace consumers still inspect just the top-level records.
+                std::vector<fs::path> child_scripts;
+                for (const auto &item : fs::directory_iterator(source)) {
+                    if (item.symlink_status().type() != fs::file_type::directory) continue;
+                    const auto file = item.path() / "CMakeLists.txt";
+                    if (fs::is_regular_file(file) && file == fs::weakly_canonical(file) &&
+                        fs::file_size(file) <= 2 * 1024 * 1024) child_scripts.push_back(file);
+                }
+                if (child_scripts.size() <= 32) {
+                    std::sort(child_scripts.begin(), child_scripts.end());
+                    for (const auto &file : child_scripts) command.push_back("--trace-source=" + file.string());
+                }
+            }
+        }
         command.push_back("--trace-redirect=" + trace.string());
     }
     run(command, diagnostics_to_stderr);

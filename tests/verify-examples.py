@@ -67,6 +67,11 @@ CASES = {
     "double-conversion-installed": ("46-double-conversion-installed", "double-conversion", None),
     "libcbor-installed-directory": ("47-libcbor-installed-directory", "cbor", None),
     "utf8proc-included-data": ("48-utf8proc-included-data", "utf8proc", None),
+    "json-c-traced-private-header": ("49-json-c-traced-private-header", "json-c", None),
+    "public-header-fileset": ("50-public-header-fileset/SDK", None, None),
+    "materialx-core-fileset": ("51-materialx-core-fileset", "MaterialXCore", None),
+    "multiple-header-filesets": ("52-multiple-header-filesets/SDK", None, None),
+    "overlapping-header-file-sets": ("56-overlapping-header-file-sets/SDK", None, None),
     "lz4-installed-headers": ("43-lz4-installed-headers", "lz4_static", None),
     "libogg-configured-headers": ("34-libogg", "ogg", None),
     "configured-multi-product": ("35-configured-multi-product/SDK", None, None),
@@ -94,7 +99,7 @@ LINUX_MATH_CASES = {"multi-product-cpp-math17"}
 MULTI_ARCHIVE_CASES = {"multiple-inferred-linux-archives", "multiple-inferred-linux-generated-maps"}
 UNKNOWN_ARCHIVE_CASES = {"find-library-unknown-archive", "find-library-configured-archive"}
 FIND_ARCHIVE_CASES = {"find-library-native-archive"} | UNKNOWN_ARCHIVE_CASES
-LINUX_ONLY_CASES = LINUX_MATH_CASES | MULTI_ARCHIVE_CASES | FIND_ARCHIVE_CASES | {"independent-binary-products", "implicit-cxx-standard", "native-implicit-link-libraries", "libpng-configured-header-utility", "libpng-build-header-utility", "miniz-amalgamation", "miniz-installed-headers"}
+LINUX_ONLY_CASES = LINUX_MATH_CASES | MULTI_ARCHIVE_CASES | FIND_ARCHIVE_CASES | {"independent-binary-products", "implicit-cxx-standard", "native-implicit-link-libraries", "libpng-configured-header-utility", "libpng-build-header-utility", "miniz-amalgamation", "miniz-installed-headers", "materialx-core-fileset"}
 NESTED_CPP_CASES = {"multi-product-cpp-nested20"}
 CPP_PRODUCT_CASES = {"multi-product-cpp17", "multi-product-cpp20"} | LINUX_MATH_CASES | NESTED_CPP_CASES
 MULTI_PRODUCT_CASES = {"multi-product-selected", "multi-product-automatic"} | CPP_PRODUCT_CASES
@@ -116,7 +121,20 @@ def dump_manifest(package):
 def verify(case, work, converter, manifest_only):
     example, target, assertion = CASES[case]
     source = work / "input"
-    if case == "libspng-native-zlib":
+    if case == "materialx-core-fileset":
+        archive = work / "materialx.tar.gz"
+        commit = "670d0928feb760bdc7c52f86690aa0837afe35cd"
+        digest = "a67f483e0e68beed190ccef3fb0416a74ef7041f74e1c38960d1c19bd25ce2c9"
+        with urllib.request.urlopen(f"https://codeload.github.com/AcademySoftwareFoundation/MaterialX/tar.gz/{commit}", timeout=120) as f:
+            archive.write_bytes(f.read(130_000_001))
+        if hashlib.sha256(archive.read_bytes()).hexdigest() != digest:
+            raise RuntimeError("MaterialX archive SHA-256 mismatch")
+        with tarfile.open(archive) as f:
+            f.extractall(work, filter="data")
+        (work / f"MaterialX-{commit}").rename(source)
+        original = {file.relative_to(source): hashlib.sha256(file.read_bytes()).hexdigest()
+                    for file in source.rglob("*") if file.is_file()}
+    elif case == "libspng-native-zlib":
         # Use an unmodified real project; no downloaded upstream source is
         # committed to the examples tree.
         archive = work / "libspng.tar.gz"
@@ -151,6 +169,16 @@ def verify(case, work, converter, manifest_only):
         with tarfile.open(archive) as f:
             f.extractall(work, filter="data")
         (work / "miniz-3.1.2").rename(source)
+        original = {file.relative_to(source): file.read_bytes() for file in source.rglob("*") if file.is_file()}
+    elif case == "json-c-traced-private-header":
+        archive = work / "json-c.tar.gz"
+        with urllib.request.urlopen("https://codeload.github.com/json-c/json-c/tar.gz/refs/tags/json-c-0.19-20260627", timeout=60) as f:
+            archive.write_bytes(f.read(5_000_001))
+        if hashlib.sha256(archive.read_bytes()).hexdigest() != "f17a6d7d265cf840dfd8f0f46a606d98c6b5b26dc7cfe27275d1546a213086c8":
+            raise RuntimeError("json-c archive SHA-256 mismatch")
+        with tarfile.open(archive) as f:
+            f.extractall(work, filter="data")
+        (work / "json-c-json-c-0.19-20260627").rename(source)
         original = {file.relative_to(source): file.read_bytes() for file in source.rglob("*") if file.is_file()}
     elif case == "utf8proc-included-data":
         archive = work / "utf8proc.tar.gz"
@@ -295,7 +323,16 @@ def verify(case, work, converter, manifest_only):
         triple = f"{platform.machine()}-unknown-linux-gnu"
         args = [converter, source, target, "--headers", "include",
                 "--auto-artifactbundle", triple, "--artifact-version", "1.2.3", "--stage-dir", staged]
-    elif case == "configured-multi-product":
+    elif case == "materialx-core-fileset":
+        args = [converter, source, target, "--stage-dir", staged,
+                "-DMATERIALX_BUILD_GEN_GLSL=OFF", "-DMATERIALX_BUILD_GEN_OSL=OFF",
+                "-DMATERIALX_BUILD_GEN_MDL=OFF", "-DMATERIALX_BUILD_GEN_MSL=OFF",
+                "-DMATERIALX_BUILD_GEN_SLANG=OFF", "-DMATERIALX_BUILD_RENDER=OFF",
+                "-DMATERIALX_BUILD_USE_CCACHE=OFF", "-DMATERIALX_BUILD_TESTS=OFF",
+                "-DCMAKE_CXX_EXTENSIONS=OFF", "-DCMAKE_BUILD_TYPE=SwiftPM", "--omit-standard-flags",
+                "--omit-flag=-fvisibility=hidden", "--omit-flag=-fPIC",
+                "--omit-flag=-Wunused-parameter", "--omit-flag=-Wno-missing-braces"]
+    elif case in {"configured-multi-product", "public-header-fileset", "multiple-header-filesets", "overlapping-header-file-sets"}:
         args = [converter, source, "--stage-dir", staged]
     elif case in PUBLIC_CONFIGURED_CASES or case == "public-configured-diamond":
         args = [converter, source, "--stage-dir", staged]
@@ -310,6 +347,12 @@ def verify(case, work, converter, manifest_only):
                 "-DAMALGAMATE_SOURCES=" + ("ON" if case == "miniz-amalgamation" else "OFF"), "-DBUILD_TESTS=OFF",
                 "-DBUILD_EXAMPLES=OFF", "-DBUILD_SHARED_LIBS=OFF", "-DCMAKE_BUILD_TYPE=SwiftPM",
                 "-DCMAKE_C_COMPILER=gcc", "--omit-standard-flags"]
+    elif case == "json-c-traced-private-header":
+        args = [converter, source, "--stage-dir", staged, "--stage-exclude", "tests", "-DBUILD_TESTING=OFF",
+                "-DBUILD_APPS=OFF", "-DBUILD_SHARED_LIBS=OFF", "-DDISABLE_WERROR=ON", "-DDISABLE_EXTRA_LIBS=ON",
+                "-DCMAKE_BUILD_TYPE=SwiftPM", "-DCMAKE_DISABLE_FIND_PACKAGE_Doxygen=ON", "--omit-standard-flags",
+                "--omit-flag=-ffunction-sections", "--omit-flag=-fdata-sections", "--omit-flag=-fPIC",
+                "--omit-flag=-Wno-error=deprecated-declarations", "--omit-flag=-Wno-shorten-64-to-32"]
     elif case == "utf8proc-included-data":
         args = [converter, source, "--stage-dir", staged, "-DBUILD_SHARED_LIBS=OFF",
                 "-DUTF8PROC_ENABLE_TESTING=OFF", "-DUTF8PROC_INSTALL=ON", "--omit-flag=-fPIC"]
@@ -461,6 +504,149 @@ def verify(case, work, converter, manifest_only):
             raise RuntimeError("PRIVATE source SDK preview differs from staged manifest")
         print(f"PASS: {case} default scoped layout matches preview", flush=True)
     manifest = dump_manifest(staged)
+    if case == "materialx-core-fileset":
+        contents = (staged / "Package.swift").read_text()
+        public = staged / "SwiftPMHeaders/MaterialXCore"
+        names = ("Definition", "Document", "Element", "Exception", "Export", "Geom", "Interface",
+                 "Library", "Look", "Material", "Node", "Property", "Traversal", "Types", "Unit",
+                 "Util", "Value", "Variant", "Generated")
+        headers = {f"MaterialXCore/{name}.h" for name in names}
+        if ({p.relative_to(public).as_posix() for p in public.rglob("*") if p.is_file()} != headers or
+                'publicHeadersPath: "SwiftPMHeaders/MaterialXCore"' not in contents or
+                '.linkedLibrary("dl")' not in contents or
+                (source / "source/MaterialXCore/Generated.h").exists()):
+            raise RuntimeError("MaterialX public header file set differs")
+        explicit = work / "explicit"
+        manual = [converter, source, target, "--stage-dir", explicit, *args[5:],
+                  "--generated-header", "source/MaterialXCore/Generated.h"]
+        for header in sorted(headers):
+            manual += ["--export-header", f"source/{header}={header}"]
+        run(*manual)
+        if ((explicit / "Package.swift").read_text().replace('name: "MaterialXCore",', 'name: "MaterialX",', 1) != contents or
+                any((explicit / "SwiftPMHeaders/MaterialXCore" / header).read_bytes() != (public / header).read_bytes()
+                    for header in headers)):
+            raise RuntimeError("MaterialX explicit and inferred packages differ")
+        shutil.rmtree(explicit)
+        preview = [converter, source, target, "--print-manifest", *args[5:]]
+        if run(*preview, stdout=subprocess.PIPE).stdout != contents:
+            raise RuntimeError("MaterialX preview differs")
+        if original != {file.relative_to(source): hashlib.sha256(file.read_bytes()).hexdigest()
+                        for file in source.rglob("*") if file.is_file()}:
+            raise RuntimeError("MaterialX conversion modified original input")
+        print("PASS: MaterialXCore public file set has exact source and configure-generated headers", flush=True)
+    if case == "overlapping-header-file-sets":
+        contents = (staged / "Package.swift").read_text()
+        public = staged / "SwiftPMHeaders/MembershipSDK"
+        if (not public.is_dir() or {file.name for file in public.iterdir()} != {"Public.h"} or
+                (public / "Public.h").read_bytes() != (source / "include/Public.h").read_bytes() or
+                'publicHeadersPath: "SwiftPMHeaders/MembershipSDK"' not in contents):
+            raise RuntimeError("Overlapping file sets did not preserve exact public header membership")
+        alternate = work / "reverse"
+        run(converter, source, "-DREVERSE_FILE_SETS=ON", "--stage-dir", alternate)
+        if ((alternate / "Package.swift").read_text() != contents or
+                {file.name for file in (alternate / "SwiftPMHeaders/MembershipSDK").iterdir()} != {"Public.h"}):
+            raise RuntimeError("Reversed declaration order changed public exports")
+        if run(converter, source, "--print-manifest", stdout=subprocess.PIPE).stdout != contents:
+            raise RuntimeError("Overlapping header preview differs from staged conversion")
+        cmake_build = work / "cmake-install-build"
+        install = work / "cmake-installed"
+        run("cmake", "-S", source, "-B", cmake_build)
+        run("cmake", "--build", cmake_build, "--config", "Release")
+        run("cmake", "--install", cmake_build, "--config", "Release", "--prefix", install)
+        if ({file.name for file in (install / "include").iterdir()} != {"Public.h"} or
+                (install / "include/Public.h").read_bytes() != (public / "Public.h").read_bytes()):
+            raise RuntimeError("Generated public headers differ from CMake's installed file set")
+        bad = work / "different-base"
+        shutil.copytree(source, bad)
+        cmake = bad / "CMakeLists.txt"
+        cmake.write_text(cmake.read_text().replace("BASE_DIRS include FILES include/Public.h include/Private.h",
+                                                 "BASE_DIRS . FILES include/Public.h include/Private.h"))
+        output = work / "unproven-rejected"
+        rejected = subprocess.run([converter, bad, "--stage-dir", output], capture_output=True,
+                                  text=True, timeout=180)
+        if rejected.returncode == 0 or output.exists():
+            raise RuntimeError("Unproven overlapping membership fell back to broad public headers")
+        print("PASS: CMake overlapping PUBLIC/PRIVATE membership preserves only installed public headers", flush=True)
+    if case == "multiple-header-filesets":
+        contents = (staged / "Package.swift").read_text()
+        public = staged / "SwiftPMHeaders/MultiFileSetSDK"
+        expected = {"SDK/API.hpp", "SDK/Compat.hpp", "SDK/Config.h"}
+        if ({path.relative_to(public).as_posix() for path in public.rglob("*") if path.is_file()} != expected or
+                (source / "generated/SDK/Config.h").exists() or
+                'publicHeadersPath: "SwiftPMHeaders/MultiFileSetSDK"' not in contents or
+                'cxxSettings: [.headerSearchPath("include"), .headerSearchPath("compatibility"), '
+                '.headerSearchPath("generated"), .headerSearchPath("private")]' not in contents):
+            raise RuntimeError("Multiple HEADERS file sets did not preserve exact public headers and local search paths")
+        explicit = work / "explicit"
+        run(converter, source, "MultiFileSetSDK", "--generated-header", "generated/SDK/Config.h",
+            "--export-header", "include/SDK/API.hpp=SDK/API.hpp",
+            "--export-header", "compatibility/SDK/Compat.hpp=SDK/Compat.hpp",
+            "--export-header", "generated/SDK/Config.h=SDK/Config.h", "--stage-dir", explicit)
+        if (explicit / "Package.swift").read_text() != contents or any(
+                (explicit / "SwiftPMHeaders/MultiFileSetSDK" / name).read_bytes() != (public / name).read_bytes()
+                for name in expected):
+            raise RuntimeError("Explicit and inferred multiple file-set packages differ")
+        if run(converter, source, "MultiFileSetSDK", "--print-manifest", stdout=subprocess.PIPE).stdout != contents:
+            raise RuntimeError("Multiple file-set named preview differs from automatic conversion")
+        bad = work / "conflict"
+        shutil.copytree(source, bad)
+        (bad / "compatibility/SDK/API.hpp").write_text("/* conflicting public destination */\n")
+        cmake = bad / "CMakeLists.txt"
+        cmake.write_text(cmake.read_text() + "\ntarget_sources(MultiFileSetSDK PUBLIC FILE_SET compatibility_headers "
+                         "FILES compatibility/SDK/API.hpp)\n")
+        output = work / "conflict-rejected"
+        rejected = subprocess.run([converter, bad, "--stage-dir", output], text=True,
+                                  capture_output=True, timeout=180)
+        if not rejected.returncode or output.exists():
+            raise RuntimeError("Conflicting file-set export paths were accepted")
+        # A conventional include directory is normally usable as-is. Prefer
+        # the explicit file set rather than exposing its unlisted neighbor.
+        plain = work / "plain"
+        (plain / "include").mkdir(parents=True)
+        (plain / "CMakeLists.txt").write_text("""cmake_minimum_required(VERSION 4.5)
+project(PlainFileSet LANGUAGES C)
+add_library(PlainFileSet STATIC value.c)
+target_sources(PlainFileSet PUBLIC FILE_SET headers TYPE HEADERS BASE_DIRS include FILES include/API.h)
+""")
+        (plain / "include/API.h").write_text("int answer(void);\n")
+        (plain / "include/Unlisted.h").write_text("int private_value(void);\n")
+        (plain / "value.c").write_text('#include "API.h"\nint answer(void){return 42;}\n')
+        plain_stage = work / "plain-staged"
+        run(converter, plain, "--stage-dir", plain_stage)
+        if {path.name for path in (plain_stage / "SwiftPMHeaders/PlainFileSet").iterdir()} != {"API.h"}:
+            raise RuntimeError("Declared PUBLIC file set did not take precedence over ordinary include directory")
+        print("PASS: multiple public/private header file sets preserve exact public API and reject collisions", flush=True)
+    if case == "public-header-fileset":
+        contents = (staged / "Package.swift").read_text()
+        public = staged / "SwiftPMHeaders/FileSetSDK"
+        expected = {"FileSet/API.hpp", "FileSet/Config.h"}
+        if ({path.relative_to(public).as_posix() for path in public.rglob("*") if path.is_file()} != expected or
+                (public / "FileSet/Config.h").read_text() != "#pragma once\n#define FILESET_VALUE 40\n" or
+                (source / "src/FileSet/Config.h").exists() or
+                'publicHeadersPath: "SwiftPMHeaders/FileSetSDK"' not in contents):
+            raise RuntimeError("PUBLIC file set lost exact namespaced/generated headers")
+        explicit = work / "explicit"
+        run(converter, source, "FileSetSDK", "--generated-header", "src/FileSet/Config.h",
+            "--export-header", "src/FileSet/API.hpp=FileSet/API.hpp",
+            "--export-header", "src/FileSet/Config.h=FileSet/Config.h", "--stage-dir", explicit)
+        if (explicit / "Package.swift").read_text() != contents or any(
+                (explicit / "SwiftPMHeaders/FileSetSDK" / name).read_bytes() != (public / name).read_bytes()
+                for name in expected):
+            raise RuntimeError("Explicit and inferred file-set package differ")
+        if run(converter, source, "FileSetSDK", "--print-manifest", stdout=subprocess.PIPE).stdout != contents:
+            raise RuntimeError("Named file-set preview differs from automatic conversion")
+        for name, recipe in (("shadow", 'file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/Unknown.h" "/* unlisted */")'),
+                             ("order", 'add_custom_target(generator)\nadd_dependencies(FileSetSDK generator)')):
+            bad = work / name
+            shutil.copytree(source, bad)
+            cmake_file = bad / "src/FileSet/CMakeLists.txt"
+            cmake_file.write_text(cmake_file.read_text() + "\n" + recipe + "\n")
+            output = work / (name + "-rejected")
+            rejected = subprocess.run([converter, bad, "--stage-dir", output], text=True,
+                                      capture_output=True, timeout=180)
+            if not rejected.returncode or output.exists():
+                raise RuntimeError("Unproven PUBLIC file-set layout was accepted")
+        print("PASS: PUBLIC file set preserves exact generated and source headers and rejects unproven inputs", flush=True)
     if case == "native-implicit-link-libraries":
         contents = (staged / "Package.swift").read_text()
         expected = '.linkedLibrary("m", .when(platforms: [.linux]))'
@@ -518,7 +704,7 @@ def verify(case, work, converter, manifest_only):
             raise RuntimeError("Explicit and automatic binary product selection differs")
         subset = work / "subset"
         run(converter, source, "One", "Standalone", *args[2:-2], "--stage-dir", subset)
-        subset_manifest = json.loads(run("swift", "package", "--package-path", subset, "dump-package", stdout=subprocess.PIPE).stdout)
+        subset_manifest = dump_manifest(subset)
         if {t["name"] for t in subset_manifest["targets"]} != {"One", "Standalone", "number"}:
             raise RuntimeError("Unselected binary target was retained")
         for kind, diagnostic in (
@@ -771,7 +957,7 @@ def verify(case, work, converter, manifest_only):
         subset = work / "subset"
         run(converter, source, "Root", "Middle", "--stage-dir", subset)
         subset_manifest = (subset / "Package.swift").read_text()
-        products = json.loads(run("swift", "package", "--package-path", subset, "dump-package", stdout=subprocess.PIPE).stdout)["products"]
+        products = dump_manifest(subset)["products"]
         if {p["name"]: p["targets"] for p in products} != {"Root": ["Root"], "Middle": ["Middle"]} or \
                 'name: "Leaf"' not in subset_manifest or 'dependencies: ["Leaf"]' not in subset_manifest or \
                 (subset / "leaf/SwiftPMHeaders/Leaf/_cmake2spm_umbrella.h").exists():
@@ -781,7 +967,7 @@ def verify(case, work, converter, manifest_only):
         single = work / "single"
         run(converter, source, "Root", "--stage-dir", single)
         single_manifest = (single / "Package.swift").read_text()
-        products = json.loads(run("swift", "package", "--package-path", single, "dump-package", stdout=subprocess.PIPE).stdout)["products"]
+        products = dump_manifest(single)["products"]
         if ({p["name"]: p["targets"] for p in products} != {"Root": ["Root"]} or
                 'dependencies: ["Leaf"]' not in single_manifest or 'dependencies: ["Middle"]' not in single_manifest or
                 single_manifest.count('.headerSearchPath("private")') != 3 or
@@ -973,6 +1159,49 @@ def verify(case, work, converter, manifest_only):
         if rejected.returncode == 0 or destination.exists():
             raise RuntimeError("Unproven extra configure-generated input accepted")
         print("PASS: configured C source and public header match native configure and explicit staging")
+    if case == "json-c-traced-private-header":
+        public = staged / "SwiftPMHeaders/json_c"
+        expected = {"arraylist.h", "debug.h", "json.h", "json_c_version.h", "json_config.h", "json_inttypes.h",
+                    "json_object.h", "json_object_iterator.h", "json_patch.h", "json_pointer.h", "json_tokener.h",
+                    "json_types.h", "json_util.h", "json_visit.h", "linkhash.h", "printbuf.h"}
+        def snapshot(directory):
+            return {p.relative_to(directory): p.read_bytes() for p in directory.rglob("*") if p.is_file()}
+        if ({p.name for p in public.iterdir()} != expected or not (staged / "config.h").is_file() or
+                any((public / name).read_bytes() != (staged / name).read_bytes() for name in expected) or
+                snapshot(source) != original):
+            raise RuntimeError("json-c installed header group or private configuration header mismatch")
+        preview = [arg for arg in args if arg not in ("--stage-dir", staged)]
+        named, explicit = work / "named", work / "explicit"
+        run(*preview, target, "--stage-dir", named)
+        manual = [*preview, target, "--module-name", "json_c"]
+        for path in ("config.h", "json.h", "json_config.h"):
+            manual += ["--generated-header", path]
+        for name in sorted(expected):
+            manual += ["--export-header", name]
+        run(*manual, "--stage-dir", explicit)
+        explicit_files = snapshot(explicit)
+        explicit_files[Path("Package.swift")] = explicit_files[Path("Package.swift")].replace(b'name: "json_c",', b'name: "json-c",', 1)
+        if (explicit_files != snapshot(staged) or snapshot(named) != snapshot(staged) or
+                run(*preview, "--print-manifest", stdout=subprocess.PIPE).stdout != (staged / "Package.swift").read_text()):
+            raise RuntimeError("json-c installed trace layout differs from explicit or preview")
+        for label, recipe in {
+            "unlisted": 'file(WRITE "${PROJECT_BINARY_DIR}/unknown.h" "/* unknown */")',
+            "mutation": 'file(APPEND "${PROJECT_BINARY_DIR}/config.h" "/* modified */")',
+            "other-library": 'add_library(Other STATIC arraylist.c)',
+            "opaque-process": 'execute_process(COMMAND "${CMAKE_COMMAND}" -E echo unproven)',
+            "child-mutation": 'file(APPEND "${PROJECT_BINARY_DIR}/config.h" "/* child */")',
+        }.items():
+            invalid = work / f"invalid-{label}"
+            shutil.copytree(source, invalid, symlinks=True)
+            cmake = invalid / ("doc/CMakeLists.txt" if label == "child-mutation" else "CMakeLists.txt")
+            cmake.write_text(cmake.read_text() + "\n" + recipe + "\n")
+            output = work / f"rejected-{label}"
+            flags = [arg for arg in preview if isinstance(arg, str) and (arg.startswith("-D") or arg.startswith("--omit-"))]
+            result = subprocess.run([converter, invalid, target, "--stage-exclude", "tests", "--stage-dir", output, *flags],
+                                    capture_output=True, text=True, timeout=180)
+            if result.returncode == 0 or output.exists():
+                raise RuntimeError("Unproven json-c traced layout accepted: " + label + ": " + result.stderr)
+        print("PASS: json-c exact installed public headers and unlisted configure-generated private header")
     if case == "utf8proc-included-data":
         public = staged / "SwiftPMHeaders/utf8proc"
         def snapshot(directory):
@@ -2189,8 +2418,9 @@ def verify(case, work, converter, manifest_only):
         print("PASS: README CAdder quick start builds without targeting or header flags", flush=True)
 
     # Prove that the consumer needs neither CMake nor the raw archive it linked.
-    cmake_entry = staged / ("build/cmake/CMakeLists.txt" if case == "lz4-installed-headers" else "CMakeLists.txt")
-    cmake_entry.unlink()
+    # Remove the actual selected CMake entry point, including nested projects.
+    cmake_source = Path(args[args.index("--cmake-source") + 1]) if "--cmake-source" in args else Path(".")
+    (staged / cmake_source / "CMakeLists.txt").unlink()
     if case in MIXED_CASES:
         shutil.rmtree(staged / "SwiftPMFetchContent" / "number_asset")
     blocker = work / "no-cmake"
@@ -2480,6 +2710,50 @@ def verify(case, work, converter, manifest_only):
             raise RuntimeError("PRIVATE SDK consumer unexpectedly exposes Transform API")
         print(f"PASS: {case} generated, built and ran independent consumers in Debug and Release without CMake")
         return
+    if case == "materialx-core-fileset":
+        consumer = work / "Consumer"
+        shutil.copytree(EXAMPLES / "51-materialx-core-fileset/Consumer", consumer)
+        for config in ("debug", "release"):
+            run("swift", "run", "--package-path", consumer, "-c", config, "CppConsumer", env=env)
+        print("PASS: MaterialXCore builds and runs an independent C++ SwiftPM consumer in Debug and Release")
+        return
+    if case == "overlapping-header-file-sets":
+        for folder in ("staged", "reverse"):
+            package = work / folder
+            if folder == "reverse":
+                (package / "CMakeLists.txt").unlink()
+            consumer = work / ("Consumer-" + folder)
+            shutil.copytree(EXAMPLES / "56-overlapping-header-file-sets/Consumer", consumer)
+            if folder == "reverse":
+                manifest = consumer / "Package.swift"
+                manifest.write_text(manifest.read_text().replace("../staged", "../reverse")
+                                    .replace('package: "staged"', 'package: "reverse"'))
+            for config in ("debug", "release"):
+                for executable in ("SwiftConsumer", "CConsumer"):
+                    run("swift", "run", "--package-path", consumer, "-c", config, executable, env=env)
+            rejected = subprocess.run(
+                ["swift", "build", "--package-path", consumer, "--target", "SwiftConsumer",
+                 "-Xswiftc", "-DCHECK_PRIVATE_API"], env=env, capture_output=True, text=True, timeout=180)
+            if rejected.returncode == 0 or "cannot find 'MEMBERSHIP_PRIVATE_VALUE' in scope" not in rejected.stderr + rejected.stdout:
+                raise RuntimeError(f"Private-only file-set header was exposed: {rejected.stderr}")
+        print("PASS: both overlapping file-set declaration orders build C and Swift consumers without CMake; private API rejected")
+        return
+    if case == "multiple-header-filesets":
+        consumer = work / "Consumer"
+        shutil.copytree(EXAMPLES / "52-multiple-header-filesets/Consumer", consumer)
+        for config in ("debug", "release"):
+            for executable in ("SwiftConsumer", "CppConsumer"):
+                run("swift", "run", "--package-path", consumer, "-c", config, executable, env=env)
+        print("PASS: multiple header file-set independent Swift/C++ consumers in Debug and Release without CMake")
+        return
+    if case == "public-header-fileset":
+        consumer = work / "Consumer"
+        shutil.copytree(EXAMPLES / "50-public-header-fileset/Consumer", consumer)
+        for config in ("debug", "release"):
+            for executable in ("SwiftConsumer", "CppConsumer"):
+                run("swift", "run", "--package-path", consumer, "-c", config, executable, env=env)
+        print("PASS: PUBLIC file-set independent Swift/C++ consumers in Debug and Release without CMake")
+        return
     if case == "native-implicit-link-libraries":
         consumer = work / "Consumer"
         shutil.copytree(EXAMPLES / "31-native-implicit-link-libraries/Consumer", consumer)
@@ -2606,7 +2880,7 @@ def verify(case, work, converter, manifest_only):
                 run("swift", "run", "--package-path", consumer, "-c", config, executable, env=env)
         print("PASS: configured C source independent Swift and C consumers without CMake")
         return
-    if case in {"libcbor-installed-directory", "utf8proc-included-data"}:
+    if case in {"libcbor-installed-directory", "utf8proc-included-data", "json-c-traced-private-header"}:
         consumer = work / "Consumer"
         shutil.copytree(EXAMPLES / example / "Consumer", consumer)
         for config in ("debug", "release"):
@@ -2864,6 +3138,15 @@ def snapshot_files(case, work):
                 files[relative] = staged / relative
             relative = f"{node}/private/config.h"
             files[relative] = staged / relative
+    if case == "overlapping-header-file-sets":
+        relative = "SwiftPMHeaders/MembershipSDK/Public.h"
+        files[relative] = staged / relative
+    if case == "multiple-header-filesets":
+        relative = "SwiftPMHeaders/MultiFileSetSDK/SDK/Config.h"
+        files[relative] = staged / relative
+    if case == "public-header-fileset":
+        relative = "SwiftPMHeaders/FileSetSDK/FileSet/Config.h"
+        files[relative] = staged / relative
     if case == "libyaml-configure-trace":
         files["config.h"] = staged / "include/config.h"
     if case == "private-configured-graph":
