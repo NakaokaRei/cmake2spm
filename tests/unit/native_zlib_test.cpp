@@ -2,6 +2,7 @@
 #include "files.hpp"
 
 #include <iostream>
+#include <fstream>
 #include <stdexcept>
 #include <string_view>
 
@@ -55,6 +56,26 @@ void private_edge(std::string_view which) {
     check(!direct_private_native_zlib_edge(consumer, edge), "Unproven private link was accepted");
 }
 
+void inert_probe_metadata() {
+    TempDirectory work;
+    const auto build = fs::canonical(work.path);
+    Strings defines;
+    check(add_native_zlib_probe(build, defines), "Native probe was not installed");
+    const auto path = build / "cmake2spm-native-zlib.cmake";
+    check(inert_native_zlib_probe_metadata(build) == path, "Inert unmodified probe not recognized");
+    fs::create_directory(build / "cmake2spm-native-zlib");
+    check(!inert_native_zlib_probe_metadata(build), "Active probe metadata accepted");
+    fs::remove(build / "cmake2spm-native-zlib");
+    // Mutating bytes without changing length must also fail.
+    std::fstream file(path, std::ios::in | std::ios::out | std::ios::binary);
+    file.put('#');
+    file.close();
+    check(!inert_native_zlib_probe_metadata(build), "Modified probe accepted");
+    fs::rename(path, build / "other.cmake");
+    fs::create_symlink(build / "other.cmake", path);
+    check(!inert_native_zlib_probe_metadata(build), "Symlink probe accepted");
+}
+
 void probe_preserves_hook() {
     TempDirectory build;
     Strings defines{"CMAKE_PROJECT_TOP_LEVEL_INCLUDES:FILEPATH=custom.cmake"};
@@ -68,6 +89,7 @@ int main(int argc, char **argv) {
     try {
         if (argc != 2) throw std::runtime_error("Expected case");
         if (std::string_view(argv[1]) == "preserve_hook") probe_preserves_hook();
+        else if (std::string_view(argv[1]) == "inert_probe_metadata") inert_probe_metadata();
         else private_edge(argv[1]);
         return 0;
     } catch (const std::exception &error) {

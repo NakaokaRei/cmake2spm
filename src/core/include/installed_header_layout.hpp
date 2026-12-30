@@ -29,4 +29,9 @@ std::optional<InstalledHeaderPlan> infer_direct_configured_install_headers(
     const fs::path &root, const fs::path &source_dir, const fs::path &build_root,
     const fs::path &build_dir, const std::set<fs::path> &install_metadata);
 
+std::optional<InstalledHeaderPlan> infer_subdirectory_configured_install_headers(
+    const Json &target, const Json &headers, const Json &includes,
+    const fs::path &root, const fs::path &build_root,
+    const std::set<fs::path> &install_metadata);
+
 } // namespace cmake2spm

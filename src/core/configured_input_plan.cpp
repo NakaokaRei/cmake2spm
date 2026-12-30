@@ -50,13 +50,31 @@ ConfiguredInputPlan plan_configured_inputs(Options &o, const fs::path &root,
                     const auto target_name = target.at("name").get<std::string>();
                     auto module_name = o.multiple_products ? target_name : o.module_name;
                     if (o.multiple_products) std::replace(module_name.begin(), module_name.end(), '-', '_');
-                    if (std::regex_match(module_name, std::regex("[A-Za-z][A-Za-z0-9_]*")))
+                    if (std::regex_match(module_name, std::regex("[A-Za-z][A-Za-z0-9_]*"))) {
                         if (auto headers = infer_public_header_fileset(target, root, build_root)) {
                             apply_selection(selected.package_name, target_name, std::move(module_name));
                             o.generated_headers = std::move(headers->generated);
                             o.exported_headers = std::move(headers->exported);
                             return result;
                         }
+                        // A SwiftPM publicHeadersPath cannot be the package
+                        // root or configured binary root. The general header
+                        // plan may stage a header there, but cannot export it.
+                        // Prefer the exact installed header set in this case.
+                        const auto includes = target.value("interfaceIncludes", Json::array());
+                        const bool root_include = std::any_of(includes.begin(), includes.end(), [&](const Json &include) {
+                            const fs::path path(include.at("path").get<std::string>());
+                            return path == root || path == build_root;
+                        });
+                        if (root_include)
+                            if (auto headers = infer_installed_source_headers(configured,
+                                    selected.entries.at(selected.selected_id), target, reply, root, cmake_root, build_root, o.probe_native_zlib)) {
+                                apply_selection(selected.package_name, target_name, std::move(module_name));
+                                o.generated_headers = std::move(headers->generated);
+                                o.exported_headers = std::move(headers->exported);
+                                return result;
+                            }
+                    }
                 }
             } catch (const std::exception &) {
                 // Inference is optional; preserve the normal strict path
@@ -96,7 +114,7 @@ ConfiguredInputPlan plan_configured_inputs(Options &o, const fs::path &root,
                             sources = infer_configured_source_layout(target, root, build_root);
                         if (!sources && !installed)
                             installed = infer_installed_source_headers(configured, selected.entries.at(selected.selected_id),
-                                                                  target, reply, root, cmake_root, build_root);
+                                                                  target, reply, root, cmake_root, build_root, o.probe_native_zlib);
                     }
                 }
             } catch (const std::exception &) {

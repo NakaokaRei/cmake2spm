@@ -1,4 +1,5 @@
 #include "header_output.hpp"
+#include "header_dependency_closure.hpp"
 #include "files.hpp"
 
 #include <algorithm>
@@ -9,13 +10,15 @@ namespace cmake2spm {
 namespace {
 
 // SwiftPM cannot infer an umbrella layout when <module>.h and a directory
-// are siblings. The export plan already proves every public header, so use
-// an explicit Clang module map without moving or broadening the header set.
+// are siblings. A flat C umbrella can also miss a separately installed
+// sibling header. Enumerate exactly the proven public headers rather
+// than broadening the module to unspecified directory contents.
 void write_ambiguous_umbrella_map(const fs::path &directory, const std::string &module,
-                                  const std::map<fs::path, fs::path> &headers) {
-    if (std::none_of(headers.begin(), headers.end(), [](const auto &entry) {
-            return !entry.first.parent_path().empty();
-        })) return;
+                                  const std::map<fs::path, fs::path> &headers, bool flat_c) {
+    const bool nested = std::any_of(headers.begin(), headers.end(), [](const auto &entry) {
+        return !entry.first.parent_path().empty();
+    });
+    if (!nested && (!flat_c || headers.size() < 2)) return;
     const auto folded = [](std::string name) {
         std::transform(name.begin(), name.end(), name.begin(),
             [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
@@ -31,6 +34,12 @@ void write_ambiguous_umbrella_map(const fs::path &directory, const std::string &
         umbrella = relative.generic_string();
     }
     if (umbrella.empty()) return;
+    if (!nested) {
+        const auto closure = flat_c_header_closure(directory, {directory / umbrella});
+        if (!closure || std::all_of(headers.begin(), headers.end(), [&](const auto &entry) {
+                return closure->count(directory / entry.first) != 0;
+            })) return;
+    }
     Strings remaining;
     for (const auto &[relative, source] : headers)
         if (relative != umbrella) remaining.push_back(relative.generic_string());
@@ -81,7 +90,7 @@ void write_source_package_files(const SourcePackageFiles &files, const std::stri
             if (public_roots.count(id)) umbrella += "#include " + swift(relative.generic_string()) + "\n";
         }
         if (files.plain_installed_headers) {
-            write_ambiguous_umbrella_map(target.headers, target.name, headers);
+            write_ambiguous_umbrella_map(target.headers, target.name, headers, !target.cxx);
             return;
         }
         if (public_roots.count(id)) {
@@ -135,7 +144,9 @@ void write_source_package_files(const SourcePackageFiles &files, const std::stri
                 fs::create_directories(destination.parent_path());
                 fs::copy_file(path, destination);
             }
-            write_ambiguous_umbrella_map(header_root, header_root.filename().string(), exports);
+            const auto owner = converted.find(selected_id);
+            write_ambiguous_umbrella_map(header_root, header_root.filename().string(), exports,
+                                         owner != converted.end() && !owner->second.cxx);
         }
         for (const auto &[id, target] : converted) {
             if (const auto staged = staged_public_headers.find(id); staged != staged_public_headers.end()) {

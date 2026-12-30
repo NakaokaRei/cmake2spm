@@ -1,0 +1,6 @@
+module expat {
+  header "expat.h"
+  header "expat_config.h"
+  header "expat_external.h"
+  export *
+}

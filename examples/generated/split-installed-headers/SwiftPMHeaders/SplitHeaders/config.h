@@ -1,0 +1,1 @@
+#define SPLIT_VALUE 42

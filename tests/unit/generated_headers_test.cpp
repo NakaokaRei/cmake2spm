@@ -2,6 +2,8 @@
 #include "configured_input_plan.hpp"
 #include "configured_sources.hpp"
 #include "installed_headers.hpp"
+#include "installed_header_layout.hpp"
+#include "installed_trace_layout.hpp"
 #include "installed_header_graph.hpp"
 #include "files.hpp"
 #include "cmake.hpp"
@@ -292,6 +294,84 @@ void rejects_cross_product_configured_headers() {
     check(!f.plan(), "Unlisted generated header should not be inferred");
     check(!exists_any(f.source / "left/include/configured.h"), "Failed preflight wrote a staged input");
 }
+void subdirectory_configured_install_proof() {
+    Fixture f;
+    const auto lib = f.source / "lib";
+    fs::create_directory(lib);
+    create_file(lib / "api.c", "int answer(void) { return 42; }\n");
+    create_file(lib / "api.h", "int answer(void);\n");
+    create_file(f.build / "config.h", "#define CONFIGURED 42\n");
+    // Remove the unused default fixture header to model the exact build root.
+    fs::remove_all(f.build / "configured");
+    const auto includes = Json::array({{{"path", f.build.string()}}, {{"path", lib.string()}}});
+    Json target = {{"interfaceIncludes", includes},
+                   {"sources", Json::array({{{"path", "lib/api.c"}, {"compileGroupIndex", 0}}})}};
+    const Json headers = Json::array({"lib/api.h", (f.build / "config.h").string()});
+    const auto infer = [&] {
+        return infer_subdirectory_configured_install_headers(target, headers, includes, f.source, f.build, {});
+    };
+    const auto valid = infer();
+    check(valid && valid->generated == Strings{"config.h"} &&
+          valid->exported == Strings{"config.h", "lib/api.h"}, "Exact subdirectory header set not recovered");
+    create_file(f.source / "other.c", "int other(void) { return 0; }\n");
+    target["sources"].push_back({{"path", "other.c"}, {"compileGroupIndex", 0}});
+    check(!infer(), "Unowned compiled source accepted");
+    target["sources"].erase(1);
+    target["interfaceIncludes"][1]["isSystem"] = true;
+    check(!infer(), "System public root accepted");
+    target["interfaceIncludes"][1].erase("isSystem");
+    create_file(f.build / "unlisted.h", "#define OTHER 0\n");
+    check(!infer(), "Unlisted build header accepted");
+}
+
+void auxiliary_install_trace_proof() {
+    Fixture f;
+    const auto script = f.source / "CMakeLists.txt";
+    const auto trace = f.build / "cmake2spm-configure-trace.jsonl";
+    create_file(script, "# root configure\n");
+    create_file(f.build / "CMakeCache.txt", "# cache\n");
+    create_file(f.source / "Changes", "Documentation\n");
+    const auto doc = f.build / "changelog";
+    create_file(doc, "Documentation\n");
+    fs::create_directory(f.build / "cmake");
+    const auto installed = f.build / "cmake/Config.cmake";
+    const auto exported = f.build / "cmake/Targets.cmake";
+    create_file(installed, "# install metadata\n");
+    create_file(exported, "# build metadata\n");
+    const auto cpack = f.build / "CPackConfig.cmake";
+    create_file(cpack, "# CPack\n");
+    const auto record = [&](const char *cmd, const Json &args) {
+        return Json{{"cmd",cmd},{"args",args},{"file",script.string()},{"frame",1},{"global_frame",1}};
+    };
+    const auto copy = record("configure_file", Json::array({"Changes","changelog","COPYONLY"}));
+    const auto export_target = record("export", Json::array({"TARGETS","API","FILE","cmake/Targets.cmake"}));
+    const auto include = record("include", Json::array({"CPack"}));
+    const auto write = [&](const std::vector<Json> &records) {
+        fs::remove(trace);
+        std::string lines = "{\"version\":{\"major\":1}}\n";
+        for (const auto &item : records) lines += item.dump() + "\n";
+        create_file(trace, lines);
+    };
+    const auto infer = [&] {
+        return infer_installed_auxiliary_metadata(f.source, f.build, "API", {doc}, {installed});
+    };
+    write({copy, export_target, include});
+    check(infer() == std::set<fs::path>{doc, exported, cpack}, "Exact auxiliary configure metadata not proved");
+    write({copy, record("export", Json::array({"TARGETS","Other","FILE","cmake/Targets.cmake"}))});
+    check(infer() == std::set<fs::path>{doc}, "Unrelated export or CPack file accepted");
+    write({copy, copy, export_target});
+    check(infer().empty(), "Duplicate documentation producer accepted");
+    write({copy, export_target, include});
+    fs::remove(doc); create_file(doc, "Changed documentation\n");
+    check(infer().empty(), "Nonidentical documentation copy accepted");
+    fs::remove(doc); create_file(doc, "Documentation\n");
+    write({copy, export_target, record("set", Json::array({"CMAKE_MODULE_PATH","other"}))});
+    check(infer().empty(), "Custom CMake module search accepted");
+    write({copy, export_target, include});
+    fs::remove(exported); fs::create_symlink(installed, exported);
+    check(infer().empty(), "Symlinked build export accepted");
+}
+
 void installed_header_layout_proof() {
     TempDirectory tmp;
     const auto base = fs::canonical(tmp.path), root = base / "source", build = base / "build";
@@ -336,6 +416,22 @@ void installed_header_layout_proof() {
     check(valid && valid->generated == Strings{"export.h"} && valid->exported == Strings{"api.h", "export.h"},
           "Exact installed headers not recovered");
     check(!exists_any(root / "export.h"), "Read-only header inference wrote to source");
+    const auto combined = directory;
+    directory["installers"][1]["paths"].erase(1);
+    directory["installers"].push_back({{"type", "file"}, {"backtrace", 0}, {"destination", "include"},
+                                       {"paths", Json::array({(build / "export.h").string()})}});
+    const auto split = plan();
+    check(split && split->generated == valid->generated && split->exported == valid->exported,
+          "Split installation groups did not preserve the exact header set");
+    directory["installers"][2]["destination"] = "include/other";
+    check(!plan(), "Different install destinations accepted");
+    directory["installers"][2]["destination"] = "include";
+    directory["installers"][2]["paths"].push_back("api.h");
+    check(!plan(), "Duplicate header across install groups accepted");
+    directory["installers"][2]["paths"].erase(1);
+    directory["installers"][2]["isOptional"] = true;
+    check(!plan(), "Optional install group accepted");
+    directory = combined;
     directory["installers"][0]["targetId"] = "Other-id";
     check(!plan(), "Unrelated installation target accepted");
     directory["installers"][0]["targetId"] = "API-id";
@@ -899,6 +995,8 @@ int main(int argc, char **argv) {
         else if (name == "configured_input_planning") configured_input_planning();
         else if (name == "rejects_cross_product_configured_headers") rejects_cross_product_configured_headers();
         else if (name == "installed_header_layout_proof") installed_header_layout_proof();
+        else if (name == "subdirectory_configured_install_proof") subdirectory_configured_install_proof();
+        else if (name == "auxiliary_install_trace_proof") auxiliary_install_trace_proof();
         else if (name == "installed_header_graph_proof") installed_header_graph_proof();
         else if (name == "installed_directory_layout_proof") installed_directory_layout_proof();
         else if (name == "traced_root_installed_header_proof") traced_root_installed_header_proof();

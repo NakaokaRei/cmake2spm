@@ -189,6 +189,11 @@ void analyze_target_compilation(const CompilationContext &context, CompilationSt
     const auto &fetch_direct_link_sites = inputs.fetch_direct_link_sites;
     std::set<fs::path> used_forwarded_raw_headers, public_header_roots;
     const auto groups = target.value("compileGroups", Json::array());
+    if (!o.preserve_compiler_flags.empty() &&
+        (type != "STATIC_LIBRARY" || id != selected_id || groups.size() != 1 ||
+         object_edge || !object_ids.empty() || !result.dependencies.empty() || has_fetch ||
+         !context.binaries.empty() || !o.package_map.empty() || o.narrow_target_path))
+        fail("--preserve-compiler-flag requires a standalone homogeneous static source library.");
     const bool mixed = groups.size() == 2 &&
         ((groups.at(0).value("language", "") == "C" && groups.at(1).value("language", "") == "CXX") ||
          (groups.at(0).value("language", "") == "CXX" && groups.at(1).value("language", "") == "C"));
@@ -322,6 +327,7 @@ void analyze_target_compilation(const CompilationContext &context, CompilationSt
                 return true;
             }), flags.end());
         }
+        const auto preserved_flags = consume_preserved_compiler_flags(flags, o.preserve_compiler_flags, o.omit);
         const auto unsupported = unmapped_compile_flags(flags, o.omit, o.omit_standard_flags);
         if (!unsupported.empty())
             fail("Unmapped compiler flags: " + join(unsupported) + " (target " + result.name + ")");
@@ -508,6 +514,13 @@ void analyze_target_compilation(const CompilationContext &context, CompilationSt
             definitions, id == selected_id ? o.compile_definition_edits : no_definition_edits,
             result.name, edited_definitions);
         settings.insert(settings.end(), defines.begin(), defines.end());
+        if (!preserved_flags.empty()) {
+            Strings literals;
+            for (const auto &flag : preserved_flags) literals.push_back(swift(flag));
+            settings.push_back(".unsafeFlags([" + join(literals) + "])");
+            std::cerr << "Preserving compiler flags as unsafeFlags for local use only; versioned SwiftPM dependencies reject them: "
+                      << join(preserved_flags) << '\n';
+        }
         if (mixed) {
             if (!first_group_settings) first_group_settings = result.settings;
             else if (*first_group_settings != result.settings)

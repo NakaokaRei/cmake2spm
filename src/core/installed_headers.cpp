@@ -1,4 +1,5 @@
 #include "installed_headers.hpp"
+#include "native_zlib.hpp"
 #include "installed_header_layout.hpp"
 #include "installed_directory_layout.hpp"
 #include "installed_trace_layout.hpp"
@@ -34,7 +35,7 @@ std::optional<fs::path> install_destination(const Json &target, const fs::path &
 std::optional<InstalledHeaderPlan> infer_installed_source_headers(
     const Json &configuration, const Json &entry, const Json &target,
     const fs::path &reply, const fs::path &root, const fs::path &cmake_root,
-    const fs::path &build_root) {
+    const fs::path &build_root, bool native_zlib_probe) {
     try {
         if (target.value("type", "") != "STATIC_LIBRARY" || target.value("imported", false) ||
             target.at("id") != entry.at("id")) return {};
@@ -98,7 +99,10 @@ std::optional<InstalledHeaderPlan> infer_installed_source_headers(
         std::optional<Json> headers;
         fs::path header_destination;
         bool installed_target = false;
-        std::set<fs::path> install_metadata, exported_metadata_names;
+        std::set<fs::path> install_metadata, exported_metadata_names, document_candidates;
+        if (native_zlib_probe)
+            if (const auto metadata = inert_native_zlib_probe_metadata(build_root))
+                install_metadata.insert(*metadata);
         const auto &installers = directory.at("installers");
         for (const auto &installer : installers) {
             const fs::path raw_destination(installer.value("destination", ""));
@@ -111,21 +115,37 @@ std::optional<InstalledHeaderPlan> infer_installed_source_headers(
                 installed_target = true;
             }
             if (destination && !destination->empty() && *destination->begin() == "include") {
-                if (headers || type != "file" || !direct_install(directory, installer) ||
+                if (type != "file" || !direct_install(directory, installer) ||
                     installer.contains("rename") ||
                     installer.value("isOptional", false) || installer.value("isExcludeFromAll", false))
                     return {};
-                headers = installer.at("paths");
-                header_destination = *destination;
+                const auto &paths = installer.at("paths");
+                if (!paths.is_array() || paths.empty()) return {};
+                if (!headers) {
+                    headers = paths;
+                    header_destination = *destination;
+                } else {
+                    if (header_destination != *destination) return {};
+                    for (const auto &path : paths) {
+                        if (std::find(headers->begin(), headers->end(), path) != headers->end()) return {};
+                        headers->push_back(path);
+                    }
+                }
             } else if (type == "file" && direct_install(directory, installer)) {
                 // A project may configure package metadata in the same binary
                 // directory. Only recognize evaluated installed .cmake/.pc
                 // outputs, not arbitrary files with those extensions.
                 for (const auto &path : installer.at("paths")) {
                     const auto file = cmake_root / path.get<std::string>();
-                    if (within(build_dir, file) && file == fs::weakly_canonical(file) &&
-                        fs::is_regular_file(file) && (file.extension() == ".cmake" || file.extension() == ".pc"))
-                        install_metadata.insert(file);
+                    if (within(build_dir, file) && file == fs::weakly_canonical(file) && fs::is_regular_file(file)) {
+                        if (file.extension() == ".cmake" || file.extension() == ".pc")
+                            install_metadata.insert(file);
+                        else if (destination && within(fs::path("share/doc"), *destination) &&
+                                 file.parent_path() == build_root && !installer.contains("rename") &&
+                                 !installer.value("isOptional", false) && !installer.value("isExcludeFromAll", false) &&
+                                 (file.extension() == "" || file.extension() == ".txt" || file.extension() == ".md"))
+                            document_candidates.insert(file);
+                    }
                 }
             } else if (type == "export" && direct_install(directory, installer)) {
                 const auto owners = installer.value("exportTargets", Json::array());
@@ -168,6 +188,17 @@ std::optional<InstalledHeaderPlan> infer_installed_source_headers(
             if (const auto configured = infer_direct_configured_install_headers(target, *headers, groups.at(0).at("includes"),
                                                                                      root, source_dir, build_root, build_dir, install_metadata))
                 return configured;
+        if (source_dir == root && build_dir == build_root && header_destination == "include") {
+            // Only the narrowed subdirectory layout uses this extra metadata
+            // proof. The existing root and mirrored layouts remain unchanged.
+            auto metadata = install_metadata;
+            const auto auxiliary = infer_installed_auxiliary_metadata(root, build_root,
+                target.at("name").get<std::string>(), document_candidates, install_metadata);
+            metadata.insert(auxiliary.begin(), auxiliary.end());
+            if (const auto subdirectory = infer_subdirectory_configured_install_headers(target, *headers,
+                    groups.at(0).at("includes"), root, build_root, metadata))
+                return subdirectory;
+        }
         if (source_dir == root && build_dir == build_root)
             return infer_traced_root_install_headers(configuration, entry, target, *headers, reply, root, build_root, install_metadata);
         return {};

@@ -144,6 +144,54 @@ void explicit_umbrella_layout() {
     }
 }
 
+void incomplete_flat_umbrella_output() {
+    for (const bool plain_installed : {false, true}) {
+        for (const bool uncovered : {false, true}) {
+            Fixture f;
+            const auto header = f.root / "Public.h";
+            create_file(header, "#pragma once\n#include \"included.h\"\n// #include \"config.h\"\n");
+            create_file(f.root / "included.h", "int value(void);\n");
+            create_file(f.root / "config.h", "#define CONFIG_VALUE 42\n");
+            Target owner;
+            owner.name = "Public";
+            owner.headers = f.header_root;
+            f.converted.emplace("public", owner);
+            auto &headers = plain_installed ? f.public_headers["public"] : f.exports;
+            headers.emplace("Public.h", header);
+            headers.emplace("included.h", f.root / "included.h");
+            if (uncovered) headers.emplace("config.h", f.root / "config.h");
+            auto files = f.files(true, !plain_installed);
+            files.plain_installed_headers = plain_installed;
+            write_source_package_files(files, "manifest\n");
+            const auto map = owner.headers / "module.modulemap";
+            if (uncovered)
+                check(read(map) == "module Public {\n  header \"Public.h\"\n  header \"config.h\"\n  header \"included.h\"\n  export *\n}\n",
+                      "Incomplete flat C umbrella did not emit exact header list");
+            else
+                check(!exists_any(map), "Complete literal C umbrella was unnecessarily replaced");
+        }
+        for (const bool cxx : {false, true}) {
+            Fixture f;
+            const auto header = f.root / "Public.h";
+            create_file(header, cxx ? "int value();\n" : "#include UNRESOLVED_HEADER\n");
+            create_file(f.root / "config.h", "#define CONFIG_VALUE 42\n");
+            Target owner;
+            owner.name = "Public";
+            owner.cxx = cxx;
+            owner.headers = f.header_root;
+            f.converted.emplace("public", owner);
+            auto &headers = plain_installed ? f.public_headers["public"] : f.exports;
+            headers.emplace("Public.h", header);
+            headers.emplace("config.h", f.root / "config.h");
+            auto files = f.files(true, !plain_installed);
+            files.plain_installed_headers = plain_installed;
+            write_source_package_files(files, "manifest\n");
+            check(!exists_any(owner.headers / "module.modulemap"),
+                  "Unproven C or C++ flat umbrella was changed");
+        }
+    }
+}
+
 void auxiliary_rollback() {
     Fixture f;
     f.exports.emplace("missing.h", f.root / "absent.h");
@@ -183,6 +231,7 @@ int main(int argc, char **argv) {
         else if (name == "existing_auxiliary") existing_auxiliary();
         else if (name == "plain_installed_output") plain_installed_output();
         else if (name == "explicit_umbrella_layout") explicit_umbrella_layout();
+        else if (name == "incomplete_flat_umbrella_output") incomplete_flat_umbrella_output();
         else return 2;
         return 0;
     } catch (const std::exception &error) {

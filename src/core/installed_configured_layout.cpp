@@ -189,4 +189,47 @@ std::optional<InstalledHeaderPlan> infer_direct_configured_install_headers(
     return plan;
 }
 
+// A sole root library can place its public and implementation files in one
+// direct source subdirectory, while configure writes public headers at the
+// binary root. Prove the exact directory ownership before reusing the
+// same source/build root and installed-member checks.
+std::optional<InstalledHeaderPlan> infer_subdirectory_configured_install_headers(
+    const Json &target, const Json &headers, const Json &includes,
+    const fs::path &root, const fs::path &build_root,
+    const std::set<fs::path> &install_metadata) {
+    const auto &interface_includes = target.at("interfaceIncludes");
+    if (interface_includes.size() != 2) return {};
+    fs::path source_include;
+    bool build_include = false;
+    for (const auto &include : interface_includes) {
+        const fs::path path(include.at("path").get<std::string>());
+        if (!ordinary_installed_include(include) || path != fs::canonical(path) ||
+            !fs::is_directory(path)) return {};
+        if (path == build_root) {
+            if (build_include) return {};
+            build_include = true;
+        } else {
+            if (!source_include.empty() || path.parent_path() != root) return {};
+            source_include = path;
+        }
+    }
+    if (!build_include || source_include.empty()) return {};
+    bool public_source = false, public_generated = false;
+    for (const auto &item : headers) {
+        const auto path = root / item.get<std::string>();
+        if (path.parent_path() == source_include) public_source = true;
+        else if (path.parent_path() == build_root) public_generated = true;
+        else return {};
+    }
+    if (!public_source || !public_generated) return {};
+    for (const auto &source : target.at("sources")) {
+        const auto path = root / source.at("path").get<std::string>();
+        if (source.contains("compileGroupIndex")) {
+            if (path.parent_path() != source_include) return {};
+        } else if (path.parent_path() != source_include && path.parent_path() != build_root) return {};
+    }
+    return infer_direct_configured_install_headers(target, headers, includes, root, source_include,
+                                                    build_root, build_root, install_metadata);
+}
+
 } // namespace cmake2spm

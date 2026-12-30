@@ -69,7 +69,10 @@ commands, generated manifest, and how to run the independent consumer.
 | [52-multiple-header-filesets](52-multiple-header-filesets/README.md) | Combine multiple PUBLIC source/generated HEADERS sets with a PRIVATE source set | [Package.swift](generated/multiple-header-filesets/Package.swift) | Linux / macOS |
 | [53-automatic-localization-exclusion](53-automatic-localization-exclusion/README.md) | Keep unreferenced CMake localization while excluding it from SwiftPM scanning | [Package.swift](generated/automatic-localization-exclusion/Package.swift) | Linux / macOS |
 | [54-configured-cpp-source](54-configured-cpp-source/README.md) | Infer configure-generated C++20 source and public header | [Package.swift](generated/configured-cpp-source/Package.swift) | Linux / macOS |
+| [55-split-installed-headers](55-split-installed-headers/README.md) | Infer separate installed source and configured public headers | [Package.swift](generated/split-installed-headers/Package.swift) | Linux / macOS |
 | [56-overlapping-header-file-sets](56-overlapping-header-file-sets/README.md) | Preserve a header in both PUBLIC and PRIVATE HEADERS sets without exposing the private API | [Package.swift](generated/overlapping-header-file-sets/Package.swift) | Linux / macOS |
+| [56a-local-compiler-flags](56a-local-compiler-flags/README.md) | Explicitly preserve compiler flags for a local package | [Package.swift](generated/local-compiler-flags/Package.swift) | Linux / macOS |
+| [57-expat-installed-local-flags](57-expat-installed-local-flags/README.md) | Infer Expat public/configured headers with explicit local compiler flags | [Package.swift](generated/expat-installed-local-flags/Package.swift) | Linux |
 
 Generated files under `examples/generated/` are actual converter output,
 not complete buildable packages. Follow each README to regenerate the
