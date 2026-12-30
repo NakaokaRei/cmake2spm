@@ -393,17 +393,19 @@ std::map<fs::path, fs::path> stage_generated_sources(const fs::path &root, const
     std::map<fs::path, fs::path> staged;
     for (const fs::path raw : requested_paths) {
         const auto relative = raw.lexically_normal();
-        if (raw.empty() || raw.is_absolute() || relative.extension() != ".c" ||
+        const auto extension = relative.extension();
+        if (raw.empty() || raw.is_absolute() ||
+            (extension != ".c" && extension != ".cc" && extension != ".cpp" && extension != ".cxx") ||
             std::find(raw.begin(), raw.end(), "..") != raw.end())
-            fail("Expected a relative configure-generated .c file: " + raw.string());
+            fail("Expected a relative configure-generated C or C++ source file: " + raw.string());
         const auto source = build_root / relative;
         if (source != fs::weakly_canonical(source) || !fs::is_regular_file(source))
-            fail("Missing configure-generated C source or source is a symlink: " + raw.string());
+            fail("Missing configure-generated source or source is a symlink: " + raw.string());
         const auto destination = root / relative;
         if (destination != fs::weakly_canonical(destination) || exists_any(destination))
-            fail("Generated C source would overwrite or follow a staged input: " + raw.string());
+            fail("Generated source would overwrite or follow a staged input: " + raw.string());
         if (!staged.emplace(source, destination).second)
-            fail("Duplicate generated C source: " + raw.string());
+            fail("Duplicate generated source: " + raw.string());
     }
     for (const auto &[source, destination] : staged) {
         fs::create_directories(destination.parent_path());

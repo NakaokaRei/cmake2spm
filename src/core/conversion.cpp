@@ -6,6 +6,7 @@
 #include "conversion_internal.hpp"
 #include "target_selection.hpp"
 #include "target_exclusions.hpp"
+#include "localized_exclusions.hpp"
 #include "target_compilation.hpp"
 #include "target_graph.hpp"
 #include "narrow_layout.hpp"
@@ -59,7 +60,9 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
     if (o.auto_configured_headers && (original_source.empty() || within(original_source, root) ||
         (!staged_output && !o.print_manifest)))
         fail("--auto-configured-headers requires a disposable conversion source tree.");
-    TargetExclusions exclusions(root, o.target_excludes, staged_output);
+    const bool automatic_localization = input.auto_headers && input.target_excludes.empty() &&
+        (staged_output || o.print_manifest);
+    TargetExclusions exclusions(root, o.target_excludes, staged_output, automatic_localization);
     const auto portable_key = portable_target_path;
     const auto reject_exclusion = [&](const fs::path &path, const char *kind) {
         exclusions.protect(path, kind);
@@ -839,7 +842,7 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
     }
     for (const auto &[file, destination] : staged_sources)
         if (!used_generated_sources.count(file))
-            fail("Generated C source is not compiled by the selected target graph: " +
+            fail("Generated source is not compiled by the selected target graph: " +
                  destination.lexically_relative(root).generic_string());
     if (c_dialects.size() > 1) {
         if (c_dialects.count("") != 0)
@@ -856,31 +859,10 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
     const bool narrow_public_cxx = narrow_public_graph && primary.cxx;
     std::set<std::string> narrow_hidden_targets;
     if (o.narrow_target_path && !narrow_public_graph &&
-        converted.size() > (o.multiple_products ? product_ids.size() : 1)) {
-        // analyze() already rejects cycles and evaluates one target per dependency ID.
-        // Generic CMake build dependencies can include the transitive link closure.
-        // Narrow only when each emitted SwiftPM edge matches a proven PRIVATE link.
-        const std::set<std::string> roots = o.multiple_products ? selected_products
-            : std::set<std::string>{selected_id};
-        auto reachable = roots;
-        for (const auto &id : roots) {
-            const auto &published = converted.at(id);
-            reachable.insert(published.reachable.begin(), published.reachable.end());
-        }
-        const bool proven = reachable.size() == converted.size() &&
-            std::all_of(converted.begin(), converted.end(), [&](const auto &entry) {
-                const auto &[id, target] = entry;
-                const auto &links = narrow_private_links[id];
-                return reachable.count(id) != 0 && direct_dependencies.at(id) == links &&
-                    target.dependencies.size() == links.size() &&
-                    std::all_of(links.begin(), links.end(), [&](const auto &dependency) {
-                        return converted.count(dependency) != 0;
-                    });
-            });
-        if (proven)
-            for (const auto &id : reachable)
-                if (roots.count(id) == 0) narrow_hidden_targets.insert(id);
-    }
+        converted.size() > (o.multiple_products ? product_ids.size() : 1))
+        narrow_hidden_targets = infer_private_hidden_targets(converted,
+            o.multiple_products ? selected_products : std::set<std::string>{selected_id},
+            narrow_private_links, direct_dependencies);
     const bool narrow_hidden_graph = !narrow_hidden_targets.empty();
     if (narrow_hidden_graph) {
         std::set<fs::path> module_names;
@@ -942,18 +924,27 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
                                      private_headers, staged_public_headers, public_roots, product_ids,
                                      narrow_layout.module_maps, private_product_facades, portable_key);
     }
-    if (staged_output && converted.size() == 1 && !primary.executable && !primary.dynamic &&
+    if ((staged_output || automatic_localization) && converted.size() == 1 && !primary.executable && !primary.dynamic &&
         !has_fetch && binaries.empty()) {
-        for (const auto &path : localized_strings_directories(root)) {
+        const auto directories = localized_strings_directories(root);
+        const bool infer = automatic_localization && primary.directory == "." && !resource_plan && !package_map &&
+            !directories.empty() && protect_localization_inputs(exclusions, configuration,
+                read_reply(reply_file(reply, entries.at(selected_id))), reply, root, cmake_root);
+        for (const auto &path : directories) {
             const auto key = portable_key(path);
             if (primary.directory != "." && !within(portable_key(primary.directory), key)) continue;
             if (within("swiftpmresources", key) || exclusions.overlaps(path))
                 continue;
             const auto name = path.generic_string();
             if (!std::regex_match(name, std::regex("[A-Za-z0-9_./+ -]+"))) continue;
-            std::cerr << "SwiftPM may scan localized strings in " << swift(name)
-                      << " and require defaultLocalization. If they are not SwiftPM resources, rerun with "
-                      << "--target-exclude " << swift(name) << " to keep the files without scanning them.\n";
+            if (infer && exclusions.infer_localized_strings(path)) {
+                std::cerr << "Excluded unreferenced localized strings from SwiftPM target scanning: " << swift(name) << "\n";
+                continue;
+            }
+            if (staged_output)
+                std::cerr << "SwiftPM may scan localized strings in " << swift(name)
+                          << " and require defaultLocalization. If they are not SwiftPM resources, rerun with "
+                          << "--target-exclude " << swift(name) << " to keep the files without scanning them.\n";
         }
     }
     const auto output = render_manifest(root, package_name, converted, primary, c_dialect, cxx_standard,

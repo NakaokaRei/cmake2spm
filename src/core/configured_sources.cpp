@@ -7,7 +7,7 @@
 
 namespace cmake2spm {
 
-std::optional<ConfiguredCSourcePlan> infer_configured_c_source_layout(
+std::optional<ConfiguredSourcePlan> infer_configured_source_layout(
     const Json &target, const fs::path &root, const fs::path &build_root) {
     try {
         if (target.value("type", "") != "STATIC_LIBRARY" || target.value("imported", false) ||
@@ -19,9 +19,11 @@ std::optional<ConfiguredCSourcePlan> infer_configured_c_source_layout(
             if (populated(target, key)) return {};
         const auto &groups = target.at("compileGroups");
         const auto &public_includes = target.at("interfaceIncludes");
-        if (groups.size() != 1 || groups.at(0).value("language", "") != "C" ||
-            public_includes.size() != 1) return {};
+        if (groups.size() != 1 || public_includes.size() != 1) return {};
         const auto &group = groups.at(0);
+        const auto language = group.value("language", "");
+        if (language != "C" && language != "CXX") return {};
+        const bool cxx = language == "CXX";
         const auto &includes = group.at("includes");
         if (includes.size() != 1) return {};
         const auto ordinary = [](const Json &include) {
@@ -47,7 +49,7 @@ std::optional<ConfiguredCSourcePlan> infer_configured_c_source_layout(
         std::set<fs::path> approved;
         std::set<std::string> portable_names;
         std::set<std::size_t> compiled, reported;
-        ConfiguredCSourcePlan result;
+        ConfiguredSourcePlan result;
         const auto &sources = target.at("sources");
         for (std::size_t i = 0; i < sources.size(); ++i) {
             const auto &entry = sources.at(i);
@@ -64,11 +66,14 @@ std::optional<ConfiguredCSourcePlan> infer_configured_c_source_layout(
             if (!portable_names.insert(name).second) return {};
             const auto relative = file.lexically_relative(build_root).generic_string();
             if (entry.contains("compileGroupIndex")) {
-                if (entry.at("compileGroupIndex") != 0 || file.extension() != ".c") return {};
+                const auto extension = file.extension();
+                if (entry.at("compileGroupIndex") != 0 ||
+                    (cxx ? extension != ".cc" && extension != ".cpp" && extension != ".cxx" : extension != ".c"))
+                    return {};
                 compiled.insert(i);
                 result.sources.push_back(relative);
             } else {
-                if (file.extension() != ".h") return {};
+                if (cxx ? !header_extension(file) : file.extension() != ".h") return {};
                 result.headers.push_back(relative);
             }
         }

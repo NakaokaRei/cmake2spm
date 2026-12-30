@@ -7,6 +7,34 @@
 
 namespace cmake2spm {
 
+std::set<std::string> infer_private_hidden_targets(
+    const std::map<std::string, Target> &converted, const std::set<std::string> &roots,
+    std::map<std::string, std::set<std::string>> &private_links,
+    const std::map<std::string, std::set<std::string>> &direct_dependencies) {
+    // The graph analyzer already rejects cycles and evaluates one target per ID.
+    // Generic CMake build dependencies can include the transitive link closure.
+    std::set<std::string> hidden;
+    auto reachable = roots;
+    for (const auto &id : roots) {
+        const auto &published = converted.at(id);
+        reachable.insert(published.reachable.begin(), published.reachable.end());
+    }
+    const bool proven = reachable.size() == converted.size() &&
+        std::all_of(converted.begin(), converted.end(), [&](const auto &entry) {
+            const auto &[id, target] = entry;
+            const auto &links = private_links[id];
+            return reachable.count(id) != 0 && direct_dependencies.at(id) == links &&
+                target.dependencies.size() == links.size() &&
+                std::all_of(links.begin(), links.end(), [&](const auto &dependency) {
+                    return converted.count(dependency) != 0;
+                });
+        });
+    if (proven)
+        for (const auto &id : reachable)
+            if (roots.count(id) == 0) hidden.insert(id);
+    return hidden;
+}
+
 void apply_narrow_target_layout(const fs::path &root, std::map<std::string, Target> &converted,
                                 const NarrowLayoutGraph &graph, NarrowLayoutPlan &plan,
                                 PortablePathKey portable_key) {

@@ -13,6 +13,7 @@ add_library(cmake2spm_core STATIC
     fetchcontent.cpp
     fetch_resolution.cpp
     fetched_public_headers.cpp
+    header_dependency_closure.cpp
     header_output.cpp
     header_utility.cpp
     imported_archive_trace.cpp
@@ -24,6 +25,7 @@ add_library(cmake2spm_core STATIC
     installed_source_layout.cpp
     installed_trace_layout.cpp
     files.cpp
+    localized_exclusions.cpp
     manifest.cpp
     narrow_layout.cpp
     native_zlib.cpp

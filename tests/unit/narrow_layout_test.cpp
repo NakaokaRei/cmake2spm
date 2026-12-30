@@ -30,6 +30,37 @@ fs::path portable_key(const fs::path &path) {
     return fs::path(key);
 }
 
+void private_hidden_graph_proof() {
+    std::map<std::string, Target> converted;
+    converted["left"].reachable = {"mid", "leaf"};
+    converted["right"].reachable = {"leaf"};
+    converted["mid"].reachable = {"leaf"};
+    converted["leaf"] = Target{};
+    converted["left"].dependencies = {"mid"};
+    converted["right"].dependencies = {"leaf"};
+    converted["mid"].dependencies = {"leaf"};
+    std::map<std::string, std::set<std::string>> links{
+        {"left", {"mid"}}, {"right", {"leaf"}}, {"mid", {"leaf"}}, {"leaf", {}}};
+    auto direct = links;
+    const std::set<std::string> roots{"left", "right"};
+    const auto infer = [&] { return infer_private_hidden_targets(converted, roots, links, direct); };
+    check(infer() == std::set<std::string>{"leaf", "mid"}, "Nested shared PRIVATE graph was not proved");
+    check(infer_private_hidden_targets(converted, {"left", "right", "mid"}, links, direct) ==
+          std::set<std::string>{"leaf"}, "A separately selected root was hidden");
+    direct["left"].insert("leaf");
+    check(infer().empty(), "Unproven direct link accepted");
+    direct = links;
+    converted["right"].dependencies.push_back("mid");
+    check(infer().empty(), "Extra emitted edge accepted");
+    converted["right"].dependencies.pop_back();
+    converted["unreachable"] = Target{};
+    check(infer().empty(), "Unreachable target accepted");
+    converted.erase("unreachable");
+    links["right"] = {"missing"};
+    direct = links;
+    check(infer().empty(), "Unevaluated dependency accepted");
+}
+
 void single_layout() {
     TempDirectory work;
     const auto root = fs::canonical(work.path);
@@ -175,6 +206,7 @@ int main(int argc, char **argv) {
     try {
         const std::string_view name(argv[1]);
         if (name == "single_layout") single_layout();
+        else if (name == "private_hidden_graph_proof") private_hidden_graph_proof();
         else if (name == "facade_layout") facade_layout();
         else if (name == "cpp_facade_layout") cpp_facade_layout();
         else if (name == "cpp_math_facade_layout") cpp_math_facade_layout();

@@ -4,9 +4,10 @@
 in `build/cmake` and its source/header files in `lib`. The evaluated
 public include directory also contains implementation headers such as
 `xxhash.h`, but CMake installs only four LZ4 public headers. The converter
-uses that explicit install list plus the compatibility header
-`lz4file.h` includes, `lz4frame_static.h`, instead of exposing all of `lib`
-as a SwiftPM public header directory.
+uses that explicit install list and follows the literal local header
+includes needed to import it. In particular, `lz4file.h` includes
+`lz4frame_static.h`, which the CMake install list omits. The converter
+exports that supporting header without exposing the unrelated `xxhash.h`.
 
 Requires CMake 4.5+, Swift 6.2+, and a native C compiler. From the repository root:
 

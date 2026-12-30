@@ -499,7 +499,9 @@ void installed_header_layout_proof() {
     check(!nested_plan(), "Symlink dependency accepted");
     fs::remove(root / "lib/api.h");
     create_file(root / "lib/api.h", "#include <private.h>\n");
-    check(!nested_plan(), "Local angle include accepted without explicit export");
+    const auto angle_closure = nested_plan();
+    check(angle_closure && angle_closure->exported == Strings{"lib/api.h", "lib/private.h"},
+          "Proven flat angle include closure was not exported");
     fs::remove(root / "lib/api.h");
     create_file(root / "lib/api.h", "int value(void);\n");
     directory["installers"][1]["paths"].push_back("../../api.h");
@@ -719,7 +721,7 @@ void configured_c_source_layout_proof() {
             {"includes", Json::array({{{"path", dir.string()}, {"backtrace", 0}}})}}})},
         {"interfaceIncludes", Json::array({{{"path", dir.string()}}})}
     };
-    const auto plan = [&] { return infer_configured_c_source_layout(target, f.source, f.build); };
+    const auto plan = [&] { return infer_configured_source_layout(target, f.source, f.build); };
     const auto inferred = plan();
     check(inferred && inferred->headers == Strings{"amalgamation/public.h"} &&
           inferred->sources == Strings{"amalgamation/one.c", "amalgamation/two.c"},
@@ -743,6 +745,52 @@ void configured_c_source_layout_proof() {
     fs::remove(header);
     fs::create_symlink(first, header);
     check(!plan(), "Symlinked header accepted");
+}
+
+void configured_cpp_source_layout_proof() {
+    Fixture f;
+    const auto dir = f.build / "amalgamation";
+    fs::create_directories(dir);
+    const auto first = dir / "one.cpp", second = dir / "two.cxx", third = dir / "three.cc", header = dir / "public.hpp";
+    create_file(first, "int one() { return 1; }\n");
+    create_file(second, "int two() { return 2; }\n");
+    create_file(third, "int three() { return 3; }\n");
+    create_file(header, "int one(); int two(); int three();\n");
+    Json target = {
+        {"type", "STATIC_LIBRARY"}, {"paths", {{"source", "."}, {"build", "."}}},
+        {"backtraceGraph", {{"commands", Json::array({"target_include_directories"})},
+                             {"nodes", Json::array({{{"command", 0}}})}}},
+        {"sources", Json::array({{{"path", first.string()}, {"compileGroupIndex", 0}},
+                                 {{"path", header.string()}},
+                                 {{"path", second.string()}, {"compileGroupIndex", 0}},
+                                 {{"path", third.string()}, {"compileGroupIndex", 0}}})},
+        {"compileGroups", Json::array({{{"language", "CXX"}, {"sourceIndexes", Json::array({0, 2, 3})},
+            {"includes", Json::array({{{"path", dir.string()}, {"backtrace", 0}}})}}})},
+        {"interfaceIncludes", Json::array({{{"path", dir.string()}}})}
+    };
+    const auto plan = [&] { return infer_configured_source_layout(target, f.source, f.build); };
+    const auto inferred = plan();
+    check(inferred && inferred->headers == Strings{"amalgamation/public.hpp"} &&
+          inferred->sources == Strings{"amalgamation/one.cpp", "amalgamation/three.cc", "amalgamation/two.cxx"},
+          "Configured C++ source layout lost actual input list");
+    check(!exists_any(f.source / "amalgamation"), "Read-only inference wrote output");
+    target["compileGroups"][0]["language"] = "C";
+    check(!plan(), "C++ sources accepted in C compile group");
+    target["compileGroups"][0]["language"] = "CXX";
+    create_file(dir / "extra.hpp", "/* unrelated */\n");
+    check(!plan(), "Unlisted generated C++ header accepted");
+    fs::remove(dir / "extra.hpp");
+    target["sources"][0]["isGenerated"] = true;
+    check(!plan(), "Build-rule C++ source accepted");
+    target["sources"][0].erase("isGenerated");
+    const auto staged = stage_generated_sources(f.source, f.build, inferred->sources);
+    check(staged.size() == 3 && fs::is_regular_file(f.source / "amalgamation/one.cpp") &&
+          fs::is_regular_file(f.source / "amalgamation/three.cc") &&
+          fs::is_regular_file(f.source / "amalgamation/two.cxx"), "C++ sources not staged");
+    rejects([&] { stage_generated_sources(f.source, f.build, {"amalgamation/one.cpp"}); },
+            "would overwrite");
+    rejects([&] { stage_generated_sources(f.source, f.build, {"amalgamation/public.hpp"}); },
+            "Expected a relative configure-generated C or C++ source");
 }
 
 void default_public_configured_graph() {
@@ -855,6 +903,7 @@ int main(int argc, char **argv) {
         else if (name == "installed_directory_layout_proof") installed_directory_layout_proof();
         else if (name == "traced_root_installed_header_proof") traced_root_installed_header_proof();
         else if (name == "configured_c_source_layout_proof") configured_c_source_layout_proof();
+        else if (name == "configured_cpp_source_layout_proof") configured_cpp_source_layout_proof();
         else if (name == "default_public_configured_graph") default_public_configured_graph();
         else if (name == "exact_private_configured_include_proof") exact_private_configured_include_proof();
         else if (name == "default_private_configured_graph") default_private_configured_graph();

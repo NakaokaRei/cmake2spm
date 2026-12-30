@@ -71,6 +71,8 @@ CASES = {
     "public-header-fileset": ("50-public-header-fileset/SDK", None, None),
     "materialx-core-fileset": ("51-materialx-core-fileset", "MaterialXCore", None),
     "multiple-header-filesets": ("52-multiple-header-filesets/SDK", None, None),
+    "automatic-localization-exclusion": ("53-automatic-localization-exclusion/SDK", None, None),
+    "configured-cpp-source": ("54-configured-cpp-source/SDK", None, None),
     "overlapping-header-file-sets": ("56-overlapping-header-file-sets/SDK", None, None),
     "lz4-installed-headers": ("43-lz4-installed-headers", "lz4_static", None),
     "libogg-configured-headers": ("34-libogg", "ogg", None),
@@ -332,7 +334,7 @@ def verify(case, work, converter, manifest_only):
                 "-DCMAKE_CXX_EXTENSIONS=OFF", "-DCMAKE_BUILD_TYPE=SwiftPM", "--omit-standard-flags",
                 "--omit-flag=-fvisibility=hidden", "--omit-flag=-fPIC",
                 "--omit-flag=-Wunused-parameter", "--omit-flag=-Wno-missing-braces"]
-    elif case in {"configured-multi-product", "public-header-fileset", "multiple-header-filesets", "overlapping-header-file-sets"}:
+    elif case in {"configured-multi-product", "public-header-fileset", "multiple-header-filesets", "automatic-localization-exclusion", "configured-cpp-source", "overlapping-header-file-sets"}:
         args = [converter, source, "--stage-dir", staged]
     elif case in PUBLIC_CONFIGURED_CASES or case == "public-configured-diamond":
         args = [converter, source, "--stage-dir", staged]
@@ -567,6 +569,72 @@ def verify(case, work, converter, manifest_only):
         if rejected.returncode == 0 or output.exists():
             raise RuntimeError("Unproven overlapping membership fell back to broad public headers")
         print("PASS: CMake overlapping PUBLIC/PRIVATE membership preserves only installed public headers", flush=True)
+    if case == "configured-cpp-source":
+        contents = (staged / "Package.swift").read_text()
+        if ('sources: ["generated/value.cpp"]' not in contents or 'cxxLanguageStandard: .cxx20' not in contents or
+                (source / "generated").exists() or
+                (staged / "generated/value.hpp").read_bytes() != (staged / "SwiftPMHeaders/ConfiguredCpp/value.hpp").read_bytes()):
+            raise RuntimeError("Configure-generated C++ source or public header differed")
+        explicit = work / "explicit"
+        run(converter, source, "ConfiguredCpp", "--generated-source", "generated/value.cpp",
+            "--generated-header", "generated/value.hpp", "--export-header", "generated/value.hpp",
+            "--stage-dir", explicit)
+        if (explicit / "Package.swift").read_text() != contents or any(
+                (explicit / name).read_bytes() != (staged / name).read_bytes()
+                for name in ("generated/value.cpp", "generated/value.hpp", "SwiftPMHeaders/ConfiguredCpp/value.hpp")):
+            raise RuntimeError("Explicit and inferred generated C++ packages differ")
+        if run(converter, source, "ConfiguredCpp", "--print-manifest", stdout=subprocess.PIPE).stdout != contents:
+            raise RuntimeError("Generated C++ named preview differs")
+        for label, command in (
+            ("extra", 'file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/generated/extra.hpp" "/* unlisted */")'),
+            ("build-rule", 'add_custom_target(later)\nadd_dependencies(ConfiguredCpp later)'),
+            ("shadow", 'file(WRITE "${CMAKE_CURRENT_SOURCE_DIR}/generated/value.cpp" "int shadow;")'),
+        ):
+            bad = work / label
+            shutil.copytree(source, bad)
+            cmake_file = bad / "CMakeLists.txt"
+            cmake_file.write_text(cmake_file.read_text() + "\n" + command + "\n")
+            output = work / (label + "-rejected")
+            rejected = subprocess.run([converter, bad, "--stage-dir", output], text=True,
+                                      capture_output=True, timeout=180)
+            if not rejected.returncode or output.exists():
+                raise RuntimeError(f"Unproven generated C++ input accepted: {label}")
+        print("PASS: configure-generated C++ source and header inferred and unsafe layouts rejected", flush=True)
+    if case == "automatic-localization-exclusion":
+        contents = (staged / "Package.swift").read_text()
+        relative = "vendor/locales/en.lproj"
+        resource = relative + "/Localizable.strings"
+        if (f'exclude: ["{relative}"]' not in contents or
+                (staged / resource).read_bytes() != (source / resource).read_bytes() or
+                (source / "Package.swift").exists()):
+            raise RuntimeError("Unreferenced strings were not safely excluded")
+        if run(converter, source, "--print-manifest", stdout=subprocess.PIPE).stdout != contents:
+            raise RuntimeError("Automatic localization preview differs")
+        for label, command in (
+            ("installed", f'install(FILES "${{CMAKE_CURRENT_SOURCE_DIR}}/{resource}" DESTINATION share/locales)'),
+            ("installed-directory", 'install(DIRECTORY vendor/locales DESTINATION share)'),
+            ("source", f'target_sources(LocalizedSDK PRIVATE "{resource}")'),
+            ("include", 'target_include_directories(LocalizedSDK PRIVATE vendor/locales)'),
+            ("opaque", 'install(CODE "message(STATUS NoInstallRun)")'),
+        ):
+            bad = work / label
+            shutil.copytree(source, bad)
+            cmake_file = bad / "CMakeLists.txt"
+            cmake_file.write_text(cmake_file.read_text() + "\n" + command + "\n")
+            protected = run(converter, bad, "--print-manifest", stdout=subprocess.PIPE).stdout
+            if f'exclude: ["{relative}"]' in protected:
+                raise RuntimeError(f"Referenced or unproven localization excluded: {label}")
+        mixed = work / "mixed-localization"
+        shutil.copytree(source, mixed)
+        (mixed / relative / "runtime.json").write_text("{}\n")
+        mixed_manifest = run(converter, mixed, "--print-manifest", stdout=subprocess.PIPE).stdout
+        if f'exclude: ["{relative}"]' in mixed_manifest:
+            raise RuntimeError("Mixed localization directory was automatically excluded")
+        explicit = run(converter, source, "LocalizedSDK", "--headers", "include", "--print-manifest",
+                       stdout=subprocess.PIPE).stdout
+        if f'exclude: ["{relative}"]' in explicit:
+            raise RuntimeError("Explicit header selection unexpectedly inferred a target exclusion")
+        print("PASS: automatic localization excludes only unreferenced strings with evaluated CMake evidence", flush=True)
     if case == "multiple-header-filesets":
         contents = (staged / "Package.swift").read_text()
         public = staged / "SwiftPMHeaders/MultiFileSetSDK"
@@ -1359,7 +1427,7 @@ target_sources(PlainFileSet PUBLIC FILE_SET headers TYPE HEADERS BASE_DIRS inclu
         if ({p.name for p in public.iterdir()} != public_names or
                 any((public / name).read_bytes() != (source / "lib" / name).read_bytes() for name in public_names) or
                 not (staged / "lib/xxhash.h").is_file() or snapshot(source) != original):
-            raise RuntimeError("LZ4 did not preserve installed headers and their required compatibility include")
+            raise RuntimeError("LZ4 did not preserve the installed headers and their exact local support closure")
         preview = [arg for arg in args if arg not in ("--stage-dir", staged)]
         explicit, named = work / "explicit", work / "named"
         manual = [*preview, target]
@@ -1390,7 +1458,7 @@ target_sources(PlainFileSet PUBLIC FILE_SET headers TYPE HEADERS BASE_DIRS inclu
             # not infer a narrower public install group without ownership.
             if result.returncode == 0 and (output / "SwiftPMHeaders/lz4_static").exists():
                 raise RuntimeError("Unproven LZ4 install header subset inferred: " + label)
-        print("PASS: LZ4 nested CMake installed header subset preserves source and private xxHash implementation")
+        print("PASS: LZ4 installed public headers and literal support closure preserve private xxHash implementation")
     if case == "cjson-installed-graph":
         def snapshot(directory):
             return {p.relative_to(directory): p.read_bytes() for p in directory.rglob("*") if p.is_file()}
@@ -2738,6 +2806,21 @@ target_sources(PlainFileSet PUBLIC FILE_SET headers TYPE HEADERS BASE_DIRS inclu
                 raise RuntimeError(f"Private-only file-set header was exposed: {rejected.stderr}")
         print("PASS: both overlapping file-set declaration orders build C and Swift consumers without CMake; private API rejected")
         return
+    if case == "configured-cpp-source":
+        consumer = work / "Consumer"
+        shutil.copytree(EXAMPLES / "54-configured-cpp-source/Consumer", consumer)
+        for config in ("debug", "release"):
+            for executable in ("SwiftConsumer", "CppConsumer"):
+                run("swift", "run", "--package-path", consumer, "-c", config, executable, env=env)
+        print("PASS: configure-generated C++ independent Swift and C++ consumers without CMake")
+        return
+    if case == "automatic-localization-exclusion":
+        consumer = work / "Consumer"
+        shutil.copytree(EXAMPLES / "53-automatic-localization-exclusion/Consumer", consumer)
+        for config in ("debug", "release"):
+            run("swift", "run", "--package-path", consumer, "-c", config, "Consumer", env=env)
+        print("PASS: automatically excluded localization remains in the package and the consumer runs without CMake")
+        return
     if case == "multiple-header-filesets":
         consumer = work / "Consumer"
         shutil.copytree(EXAMPLES / "52-multiple-header-filesets/Consumer", consumer)
@@ -3141,6 +3224,9 @@ def snapshot_files(case, work):
     if case == "overlapping-header-file-sets":
         relative = "SwiftPMHeaders/MembershipSDK/Public.h"
         files[relative] = staged / relative
+    if case == "configured-cpp-source":
+        for relative in ("generated/value.cpp", "SwiftPMHeaders/ConfiguredCpp/value.hpp"):
+            files[relative] = staged / relative
     if case == "multiple-header-filesets":
         relative = "SwiftPMHeaders/MultiFileSetSDK/SDK/Config.h"
         files[relative] = staged / relative

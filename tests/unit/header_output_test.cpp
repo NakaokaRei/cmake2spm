@@ -121,6 +121,27 @@ void explicit_umbrella_layout() {
     flat.exports.emplace("Public.h", header);
     write_source_package_files(flat.files(true, true), "manifest\n");
     check(!fs::exists(flat.header_root / "module.modulemap"), "Unambiguous umbrella should use SwiftPM default");
+
+    for (const auto plain_installed : {false, true}) {
+        Fixture mixed;
+        const auto source = mixed.root / "api.hpp";
+        create_file(source, "int value();\n");
+        Target owner;
+        owner.name = "Public";
+        owner.cxx = true;
+        owner.headers = mixed.header_root;
+        mixed.converted.emplace("public", owner);
+        auto &headers = plain_installed ? mixed.public_headers["public"] : mixed.exports;
+        headers.emplace("public.h", source);
+        headers.emplace("nested/api.hpp", source);
+        auto files = mixed.files(true, !plain_installed);
+        files.plain_installed_headers = plain_installed;
+        write_source_package_files(files, "manifest\n");
+        check(read(owner.headers / "module.modulemap") ==
+              "module Public {\n  header \"public.h\"\n  header \"nested/api.hpp\"\n  export *\n}\n",
+              "Case-insensitive umbrella layout should name exact C++ headers");
+        check(read(owner.headers / "nested/api.hpp") == read(source), "Nested C++ header changed");
+    }
 }
 
 void auxiliary_rollback() {

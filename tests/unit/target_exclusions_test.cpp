@@ -59,6 +59,31 @@ void invalid_exclusions() {
             "overlaps a target exclusion");
 }
 
+void inferred_localization() {
+    Fixture f;
+    create_file(f.root / "Examples/fr.lproj/Localizable.strings", "\"text\" = \"value\";\n");
+    fs::create_directories(f.root / "vendor/en.lproj");
+    create_file(f.root / "vendor/en.lproj/Localizable.strings", "\"text\" = \"value\";\n");
+    fs::create_directories(f.root / "mixed/de.lproj");
+    create_file(f.root / "mixed/de.lproj/Localizable.strings", "\"text\" = \"value\";\n");
+    create_file(f.root / "mixed/de.lproj/input.txt", "data");
+    fs::create_directories(f.root / "linked/es.lproj");
+    fs::create_symlink(f.root / "vendor/en.lproj/Localizable.strings",
+                       f.root / "linked/es.lproj/Localizable.strings");
+
+    TargetExclusions preview(f.root, {}, false, true);
+    preview.protect(f.root / "Examples", "CMake resource or source input");
+    check(preview.infer_localized_strings("vendor/en.lproj"), "Unreferenced strings should be excluded in preview");
+    check(!preview.infer_localized_strings("vendor/en.lproj"), "Duplicate automatic exclusion accepted");
+    check(!preview.infer_localized_strings("Examples/fr.lproj"), "Protected localization excluded");
+    check(!preview.infer_localized_strings("mixed/de.lproj"), "Mixed localization contents excluded");
+    check(!preview.infer_localized_strings("linked/es.lproj"), "Symlinked localization excluded");
+    check(!preview.infer_localized_strings("../other.lproj"), "Out-of-tree localization excluded");
+    check(preview.entries() == Strings{"vendor/en.lproj"}, "Wrong automatic exclusions");
+    check(fs::is_regular_file(f.root / "vendor/en.lproj/Localizable.strings"), "Inference removed source file");
+    TargetExclusions disabled(f.root, {}, false);
+    check(!disabled.infer_localized_strings("vendor/en.lproj"), "Disabled preview inferred exclusion");
+}
 void protected_inputs() {
     Fixture f;
     TargetExclusions staged(f.root, {}, true);
@@ -83,6 +108,7 @@ int main(int argc, char **argv) {
         if (name == "explicit_exclusions") explicit_exclusions();
         else if (name == "invalid_exclusions") invalid_exclusions();
         else if (name == "protected_inputs") protected_inputs();
+        else if (name == "inferred_localization") inferred_localization();
         else return 2;
         return 0;
     } catch (const std::exception &error) {

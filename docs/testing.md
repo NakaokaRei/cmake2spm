@@ -177,7 +177,8 @@ reads the File API. `src/core/discovery.cpp` lists configured targets;
 graph. Installed header inference is split by responsibility:
 `src/core/installed_headers.cpp` attributes the selected CMake archive and
 file installers, `src/core/installed_source_layout.cpp` validates source-only
-and nested source include paths, `src/core/installed_configured_layout.cpp`
+and nested source include paths, `src/core/header_dependency_closure.cpp`
+proves flat local C header dependencies of an installed header list, `src/core/installed_configured_layout.cpp`
 validates configure-time header copies and build include inputs,
 `src/core/installed_directory_layout.cpp` verifies exact header-only
 directory install rules with configured include roots,

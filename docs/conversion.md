@@ -161,7 +161,7 @@ a `.dynamic` product, with SwiftPM's naming and install metadata (not CMake's
 `OUTPUT_NAME` or versioned soname). Custom link flags and explicit dependencies
 of shared libraries are rejected. Each target
 normally has one homogeneous C or C++ compile group, checked-in sources (or
-explicitly staged configure-generated C sources), in-tree includes and simple
+explicitly staged configure-generated C/C++ sources), in-tree includes and simple
 definitions. A standalone local static library with `--headers` can also
 contain one C and one C++ compile group with matching definitions and include
 paths. SwiftPM keeps the two language standards but applies target settings
@@ -255,11 +255,20 @@ be packaged.
 ### Diagnose unexpected localized resources
 
 SwiftPM can find localized resources in a `.lproj` folder even when the
-manifest lists compiled sources explicitly. In a staged package with one
-local static library, cmake2spm reports unclaimed `.lproj` directories with
-direct `.strings` files that may trigger a `defaultLocalization` error.
-If a reported directory is not meant to be a SwiftPM resource, pass its
-path to `--target-exclude` and choose a new staging destination. This keeps
-the directory in the staged checkout and only excludes it from SwiftPM's
-scan. The diagnostic does not pick a default language, exclude files, or
-change the manifest.
+manifest lists compiled sources explicitly. Ordinary automatic header
+discovery for one local, root-scoped static library excludes otherwise
+unreferenced `.lproj` directories containing only regular, direct
+`.strings` files from the generated target's scan. Source and install
+inputs from the evaluated CMake File API, compiled sources, include
+directories, and explicit resources are protected. Mixed contents,
+opaque installers, external dependencies, or an explicit resource
+plan are not inferred by this path. The source and localization files
+remain in the staged package; no default language is invented.
+See [automatic localization exclusion](../examples/53-automatic-localization-exclusion/README.md).
+
+For other staged static-library conversions, cmake2spm reports unclaimed
+localization directories that may trigger a `defaultLocalization` error.
+If a reported directory is not intended for SwiftPM's resource bundle,
+pass its path to `--target-exclude` and choose a new staging destination.
+This keeps the directory in the staged checkout and excludes only its
+SwiftPM scan.

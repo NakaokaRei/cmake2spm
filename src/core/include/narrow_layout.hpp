@@ -23,6 +23,13 @@ struct NarrowLayoutPlan {
     std::set<fs::path> private_parents;
 };
 
+// Identify non-product targets only if every emitted dependency is a proven
+// direct PRIVATE link and the selected products account for the whole graph.
+std::set<std::string> infer_private_hidden_targets(
+    const std::map<std::string, Target> &converted, const std::set<std::string> &roots,
+    std::map<std::string, std::set<std::string>> &private_links,
+    const std::map<std::string, std::set<std::string>> &direct_dependencies);
+
 // Assign per-target source directories and plan scoped header staging.
 void apply_narrow_target_layout(const fs::path &root, std::map<std::string, Target> &converted,
                                 const NarrowLayoutGraph &graph, NarrowLayoutPlan &plan,
