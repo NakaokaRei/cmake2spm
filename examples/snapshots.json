@@ -601,6 +601,24 @@
       "mixed/root/SwiftPMHeaders/Root/module.modulemap"
     ]
   },
+  "private-interface-source-leaves": {
+    "directBuild": true,
+    "directory": "78-private-interface-source-leaves/SDK",
+    "files": [
+      "Package.swift",
+      "SwiftPMHeaders/First/module.modulemap",
+      "SwiftPMHeaders/Second/module.modulemap",
+      "SwiftPMHeaders/Third/module.modulemap"
+    ]
+  },
+  "private-interface-xxhash-leaves": {
+    "directory": "78-private-interface-source-leaves/OSS",
+    "files": [
+      "Package.swift",
+      "SwiftPMHeaders/Offset/module.modulemap",
+      "SwiftPMHeaders/xxhash/module.modulemap"
+    ]
+  },
   "private-source-sdk-auto": {
     "directory": "08-private-source-sdk/variants/private-source-sdk-auto",
     "files": [

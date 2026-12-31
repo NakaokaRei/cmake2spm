@@ -17,6 +17,7 @@ from zipfile import ZipFile
 from example_snapshots import copy_example_source, read_snapshot_index, snapshot_directory, INDEX_PATH
 from example_workers import bounded_build_args, configure_build_jobs, positive_int, verify_selected
 from executable_examples import verify_executable_chain
+from interface_examples import verify_private_interface_leaves
 
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLES = ROOT / "examples"
@@ -118,6 +119,8 @@ CASES = {
     "independent-binary-products": ("29-independent-binary-products/SDK", None, None),
     "implicit-cxx-standard": ("30-implicit-cxx-standard/SDK", None, None),
     "native-implicit-link-libraries": ("31-native-implicit-link-libraries/SDK", None, None),
+    "private-interface-xxhash-leaves": ("78-private-interface-source-leaves/OSS", "SDK", None),
+    "private-interface-source-leaves": ("78-private-interface-source-leaves/SDK", "SDK", None),
     "executable-source-chain": ("76-executable-source-chain/Tool", None, None),
     "executable-source-chain-all": ("76-executable-source-chain/Tool", None, None),
     "executable-source-chain-cpp": ("76-executable-source-chain/ToolCpp", None, None),
@@ -395,6 +398,10 @@ def verify(case, work, converter, manifest_only):
         if case in {"build-header-utility", "unlisted-configured-header"}:
             original = {p.relative_to(source): p.read_bytes() for p in source.rglob("*") if p.is_file()}
     staged = work / ("CAdder" if case == "c-adder" else "staged")
+    if case == "private-interface-xxhash-leaves":
+        run("python3", EXAMPLES / "77-executable-xxhash-chain/prepare.py", source)
+    if case in {"private-interface-source-leaves", "private-interface-xxhash-leaves"}:
+        return verify_private_interface_leaves(case, work, converter, source, staged, manifest_only, run, dump_manifest)
     if case == "executable-xxhash-chain":
         run("python3", EXAMPLES / "77-executable-xxhash-chain/prepare.py", source)
     if case in {"executable-source-chain", "executable-source-chain-all", "executable-source-chain-cpp", "executable-xxhash-chain"}:
@@ -4292,6 +4299,11 @@ let package = Package(name: "ExampleConsumer",
 def snapshot_files(case, work):
     staged = work / ("CAdder" if case == "c-adder" else "staged")
     files = {"Package.swift": staged / "Package.swift"}
+    if case in {"private-interface-source-leaves", "private-interface-xxhash-leaves"}:
+        modules = ("xxhash", "Offset") if case == "private-interface-xxhash-leaves" else ("First", "Second", "Third")
+        for module in modules:
+            relative = f"SwiftPMHeaders/{module}/module.modulemap"
+            files[relative] = staged / relative
     if case in {"executable-source-chain", "executable-source-chain-all", "executable-source-chain-cpp"}:
         for module in ("One", "Two", "Three", "Four"):
             relative = f"SwiftPMHeaders/{module}/module.modulemap"
