@@ -13,6 +13,7 @@ add_library(cmake2spm_core STATIC
     fetchcontent.cpp
     fetch_resolution.cpp
     fetched_public_headers.cpp
+    forwarded_source_graph.cpp
     header_dependency_closure.cpp
     header_output.cpp
     header_utility.cpp
