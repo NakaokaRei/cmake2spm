@@ -7,9 +7,7 @@ import shutil
 import subprocess
 import tempfile
 
-def prepare(project):
-    project = Path(project).resolve()
-    name, value = "Number", 40
+def prepare_binary(project, name, value):
     with tempfile.TemporaryDirectory() as temp:
         work = Path(temp)
         headers = work / "Headers"
@@ -18,8 +16,8 @@ def prepare(project):
 #ifdef __cplusplus
 extern "C" {{
 #endif
-typedef int NumberValue;
-NumberValue {name.lower()}_value(void);
+{"typedef int NumberValue;" if name == "Number" else ""}
+{"NumberValue" if name == "Number" else "int"} {name.lower()}_value(void);
 #ifdef __cplusplus
 }}
 #endif
@@ -51,7 +49,16 @@ NumberValue {name.lower()}_value(void);
                                         "SupportedArchitectures": ["arm64"], "SupportedPlatform": "macos"}]
             }))
 
+def prepare(project, mixed_private=False):
+    project = Path(project).resolve()
+    prepare_binary(project, "Number", 40)
+    if mixed_private:
+        prepare_binary(project, "Side", 20)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("project", type=Path)
-    prepare(parser.parse_args().project)
+    parser.add_argument("--mixed-private", action="store_true")
+    args = parser.parse_args()
+    prepare(args.project, args.mixed_private)
