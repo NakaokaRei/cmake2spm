@@ -229,3 +229,12 @@ target_link_libraries(cmake2spm_header_dependency_closure_tests PRIVATE cmake2sp
 foreach(case IN ITEMS transitive_support rejects_unproven rejects_unbounded nested_entry_proof)
     add_test(NAME header_dependency_closure.${case} COMMAND cmake2spm_header_dependency_closure_tests ${case})
 endforeach()
+
+add_executable(cmake2spm_executable_link_tests unit/executable_link_test.cpp)
+set_target_properties(cmake2spm_executable_link_tests PROPERTIES
+    CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+target_include_directories(cmake2spm_executable_link_tests PRIVATE ../src/core/include)
+target_link_libraries(cmake2spm_executable_link_tests PRIVATE cmake2spm_core nlohmann_json::nlohmann_json)
+foreach(case IN ITEMS valid_chain invalid_chain)
+    add_test(NAME executable_link.${case} COMMAND cmake2spm_executable_link_tests ${case})
+endforeach()

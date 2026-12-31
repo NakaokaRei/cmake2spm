@@ -651,8 +651,8 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
             auto next = id;
             while (!direct_dependencies.at(next).empty()) {
                 const auto &links = direct_dependencies.at(next);
-                if (links.size() != 1 || archives.size() == 2)
-                    fail("Executable static dependencies must form one chain of at most two libraries: " +
+                if (links.size() != 1)
+                    fail("Executable static dependencies must form one non-branching chain: " +
                          converted.at(id).name);
                 next = *links.begin();
                 const auto dependency = read_reply(reply_file(reply, entries.at(next)));

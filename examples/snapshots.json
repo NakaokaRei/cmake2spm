@@ -112,6 +112,50 @@
       "auto-linux/Package.swift"
     ]
   },
+  "executable-source-chain": {
+    "directBuild": true,
+    "directory": "76-executable-source-chain/Tool",
+    "files": [
+      "Package.swift",
+      "SwiftPMHeaders/Four/module.modulemap",
+      "SwiftPMHeaders/One/module.modulemap",
+      "SwiftPMHeaders/Three/module.modulemap",
+      "SwiftPMHeaders/Two/module.modulemap"
+    ]
+  },
+  "executable-source-chain-all": {
+    "directory": "76-executable-source-chain/variants/all",
+    "files": [
+      "Package.swift",
+      "SwiftPMHeaders/Four/module.modulemap",
+      "SwiftPMHeaders/One/module.modulemap",
+      "SwiftPMHeaders/Three/module.modulemap",
+      "SwiftPMHeaders/Two/module.modulemap"
+    ]
+  },
+  "executable-source-chain-cpp": {
+    "directBuild": true,
+    "directory": "76-executable-source-chain/ToolCpp",
+    "files": [
+      "Package.swift",
+      "SwiftPMHeaders/Four/module.modulemap",
+      "SwiftPMHeaders/One/module.modulemap",
+      "SwiftPMHeaders/Three/module.modulemap",
+      "SwiftPMHeaders/Two/module.modulemap"
+    ]
+  },
+  "executable-xxhash-chain": {
+    "directory": "77-executable-xxhash-chain/Output",
+    "files": [
+      "Package.swift",
+      "SwiftPMHeaders/Lib1/module.modulemap",
+      "SwiftPMHeaders/Lib2/module.modulemap",
+      "SwiftPMHeaders/Lib3/module.modulemap",
+      "SwiftPMHeaders/Lib4/module.modulemap",
+      "SwiftPMHeaders/Lib5/module.modulemap",
+      "SwiftPMHeaders/xxhash/module.modulemap"
+    ]
+  },
   "expat-installed-local-flags": {
     "directory": "57-expat-installed-local-flags",
     "files": [

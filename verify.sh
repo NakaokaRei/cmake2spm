@@ -538,7 +538,7 @@ if(EXTRA_TRANSITIVE_DEP)
     add_library(deep-lib STATIC deep.c)
     target_link_libraries(Lib PRIVATE deep-lib)
 endif()
-if(TOO_DEEP)
+if(EXTENDED_CHAIN)
     add_library(Deeper STATIC deeper.c)
     target_link_libraries(deep-lib PRIVATE Deeper)
 endif()
@@ -567,7 +567,6 @@ reject_exe 'does not accept public header options' Tool --header main.h
 reject_exe 'does not accept extra linker libraries' Tool --link-library m
 reject_exe 'Unsupported executable link flag' Tool -DEXTRA_LINK_OPTION=ON
 reject_exe 'requires an in-tree static dependency' Tool -DEXTRA_SYSTEM_LIBRARY=ON
-reject_exe 'at most two in-tree static dependencies' LinkedTool -DEXTRA_TRANSITIVE_DEP=ON -DTOO_DEEP=ON
 reject_exe 'must form one non-branching chain' LinkedTool -DEXTRA_TRANSITIVE_DEP=ON -DBRANCH=ON
 reject_exe 'Invalid or duplicate SwiftPM target name' LinkedTool -DEXTRA_TRANSITIVE_DEP=ON --module-name deep_lib
 "$bin" "$work/ExecGraph" Tool --executable --print-manifest >"$work/tool.swift"
@@ -582,7 +581,10 @@ printf 'int deep(void);\n' > "$work/ExecGraph/library.c"
 cat "$work/rewrite.c" >> "$work/ExecGraph/library.c"
 "$bin" "$work/ExecGraph" LinkedTool --executable --stage-dir "$work/Chain" -DEXTRA_TRANSITIVE_DEP=ON
 grep -F 'dependencies: ["deep_lib"]' "$work/Chain/Package.swift" >/dev/null
-for pair in Standalone:Tool ExecOut:LinkedTool Chain:LinkedTool; do
+printf 'int deeper(void); int deep(void) { return deeper() - 1; }\n' > "$work/ExecGraph/deep.c"
+"$bin" "$work/ExecGraph" LinkedTool --executable --stage-dir "$work/ExtendedChain" -DEXTRA_TRANSITIVE_DEP=ON -DEXTENDED_CHAIN=ON
+grep -F 'dependencies: ["Deeper"]' "$work/ExtendedChain/Package.swift" >/dev/null
+for pair in Standalone:Tool ExecOut:LinkedTool Chain:LinkedTool ExtendedChain:LinkedTool; do
     rm "$work/${pair%:*}/CMakeLists.txt"
     PATH="$work/no-cmake:$PATH" swift run --package-path "$work/${pair%:*}" "${pair#*:}"
 done

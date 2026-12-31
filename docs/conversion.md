@@ -249,9 +249,9 @@ explicit Debug](https://github.com/Cyan4973/xxHash/blob/v0.8.3/cmake_unofficial/
 and `swift build -c debug` does not recreate that project-specific definition.
 
 `--executable` replaces the public header options. It supports a selected
-standalone C/C++ executable or a linear chain of up to two in-tree static
-libraries. The ordered archive paths must match the configured link command.
-The tool and its libraries are built from sources. Use Unix Makefiles or
+standalone C/C++ executable or a non-branching chain of in-tree static
+libraries with no fixed depth limit. The ordered archive paths must match the configured link command.
+The tool and its libraries are built from sources. See the [four-library chain](../examples/76-executable-source-chain/README.md) and the [six-library chain using xxHash](../examples/77-executable-xxhash-chain/README.md). Both explicit executable selection and automatic product discovery support non-branching chains. Use Unix Makefiles or
 Ninja; the linker language must match the executable source language.
 Internal dependency names may use hyphens, mapped to underscores unless
 the result collides. Extra CMake linker flags, system or external link inputs,
