@@ -22,7 +22,7 @@ swift run --package-path "$work/Consumer" CConsumer
 ```
 
 Both independent consumers parse XML and evaluate XPath with a result of
-42. See the generated Linux [Package.swift](../generated/libxml2-automatic-headers/Package.swift).
+42. See the generated Linux [Package.swift](./Package.swift).
 This is a selected static configuration, not blanket support for every
 libxml2 feature or cross-platform configured header.
 

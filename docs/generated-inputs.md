@@ -26,12 +26,13 @@ generated inputs are rejected. Configure-time outputs are host-specific;
 generate separately for each target environment. Staged mode protects the
 checkout from ordinary project configure writes, but does not sandbox CMake.
 
-Use repeatable `--stage-exclude DIR` to omit an existing, project-relative
-directory from the disposable discovery or staged conversion copy. This is
-useful when disabled test or documentation folders contain symlinks or large
-assets. Excluded directories must not be required for the configured build;
-choose the matching CMake options (for example, turn off tests). Files outside
-excluded directories still follow the regular-files-only staging rules.
+Use repeatable `--stage-exclude PATH` to omit an existing, project-relative
+regular file or directory from the disposable discovery or staged conversion
+copy. This is useful for local CMake build directories or checked-in generated
+manifests (`--stage-exclude Package.swift`). Excluded inputs must not be
+required for the configured build; choose the matching CMake options (for
+example, turn off tests). Symlinks and paths outside the project are rejected.
+Files outside excluded paths still follow the regular-files-only staging rules.
 
 Use repeatable `--generated-source BUILD_SOURCE_FILE` with `--stage-dir` for
 a `.c`, `.cc`, `.cpp`, or `.cxx` file already present immediately after CMake

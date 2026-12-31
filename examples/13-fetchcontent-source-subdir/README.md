@@ -30,7 +30,7 @@ selects its own Debug or Release configuration. Both consumers compare the
 hash of an empty input to the expected value. Relative parent traversal or
 absolute source subdirectory overrides are rejected in automatic acquisition.
 
-See the [generated manifest](../generated/fetchcontent-source-subdir/Package.swift)
+See the [generated manifest](./Package.swift)
 and the reproducible check:
 
 ```sh

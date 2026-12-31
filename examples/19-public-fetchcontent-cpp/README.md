@@ -37,8 +37,8 @@ ordinary-header source project, and the upstream position-independent code
 flag is explicitly omitted for SwiftPM. No target names, dependency map,
 or FetchContent acquisition flag is needed.
 
-The generated [C++17](../generated/public-fetchcontent-cpp17/Package.swift)
-and [C++20](../generated/public-fetchcontent-cpp20/Package.swift) manifests
+The generated [C++17](variants/public-fetchcontent-cpp17/Package.swift)
+and [C++20](variants/public-fetchcontent-cpp20/Package.swift) manifests
 have five public products and one PRIVATE pugixml target. The independent
 Omega consumer verifies 85, and the Alpha consumer verifies 42. The Swift
 consumer enables Swift's C++ interoperability. Pugixml headers are not

@@ -40,7 +40,7 @@ swift run --package-path "$work/Consumer" CConsumer
 
 The Swift consumer decodes a synthetic 1x1 RGBA PNG into `[42, 17, 99, 255]`;
 the C consumer encodes and decodes the same pixels. Neither invokes CMake.
-The [generated Linux manifest](../generated/libpng-configured-header-utility/Package.swift)
+The [generated Linux manifest](variants/libpng-configured-header-utility/Package.swift)
 contains exactly libpng's selected C sources, its public header export, and
 native zlib/libm linkage. The native architecture is evaluated by CMake, so
 macOS has different hardware definitions and does not require separate libm
@@ -78,7 +78,7 @@ outputs and checks their unique utility rule ownership. Both methods use the
 same committed manifest snapshot; the runner compares their actual staged
 files byte-for-byte.
 
-The [AWK-generated Linux manifest](../generated/libpng-build-header-utility/Package.swift)
+The [AWK-generated Linux manifest](variants/libpng-build-header-utility/Package.swift)
 is identical to the fallback manifest, but the actual `pnglibconf.h` now
 records the configured zlib version (not the fallback's unknown value).
 The private `pngprefix.h` is also generated. To run the independent consumers

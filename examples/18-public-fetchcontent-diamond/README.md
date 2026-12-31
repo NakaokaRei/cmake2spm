@@ -28,7 +28,7 @@ swift run --package-path "$work/Consumer" CConsumer
 swift run --package-path "$work/Consumer" AlphaConsumer
 ```
 
-The [generated manifest](../generated/public-fetchcontent-diamond/Package.swift)
+The [generated manifest](./Package.swift)
 includes five public products, preserves each direct dependency, and emits
 one internal cJSON target. This conversion verifies the evaluated public
 include paths and their CMake provenance across the transitive graph.

@@ -16,10 +16,10 @@ using cmake2spm::Strings;
 const char *usage =
     "Usage: cmake2spm PROJECT TARGET (--auto-headers | --headers DIR | --header FILE... | --export-header FILE[=DEST]... | --executable) "
     "[--system-zlib | --system-sqlite3 | --package-map FILE | --auto-xcframework [--ios-device-and-simulator] | --auto-artifactbundle TRIPLE --artifact-version VERSION] [--auto-fetchcontent | --fetchcontent-source NAME=DIR ...] [--treat-fetched-system-includes-as-normal] [--cmake-source DIR] [--configuration NAME] [--module-name NAME] [--macos-minimum VERSION] [--link-library NAME[@linux|@macos] ...] [--preserve-native-link-libraries] "
-    "[--stage-dir NEW_DIR --stage-exclude DIR ... --target-exclude DIR ... --narrow-target-path --generated-header BUILD_HEADER[=STAGED_ALIAS] ... | --auto-configured-headers --generated-source BUILD_SOURCE_FILE ...] "
+    "[--stage-dir NEW_DIR --stage-exclude PATH ... --target-exclude DIR ... --narrow-target-path --generated-header BUILD_HEADER[=STAGED_ALIAS] ... | --auto-configured-headers --generated-source BUILD_SOURCE_FILE ...] "
     "[--private-interfaces | --public-interface-headers] [--forward-private-interfaces] [--export-dependency-headers] [--fetch-generated-header NAME ...] [--prebuilt-header UTILITY=HEADER ...] [--build-header UTILITY=BUILD_HEADER ... | --build-header-utility UTILITY ...] [--resource FILE ...] [--resource-dir DIR ...] [--resource-extension EXT ...] [--configured-resource BUILD_FILE ...] [-DNAME=VALUE ...] [--public-header-prelude HEADER ...] [--omit-flag=FLAG ...] [--preserve-compiler-flag=FLAG ...] [--omit-standard-flags] [--omit-define NAME ...] [--define NAME=VALUE ...] [--print-manifest]\n"
     "       cmake2spm PROJECT [TARGET ...] [--stage-dir NEW_DIR | --print-manifest] [CMake options]\n"
-    "       cmake2spm PROJECT --list-targets [--cmake-source DIR] [--configuration NAME] [--stage-exclude DIR ...] [-DNAME=VALUE ...]\n"
+    "       cmake2spm PROJECT --list-targets [--cmake-source DIR] [--configuration NAME] [--stage-exclude PATH ...] [-DNAME=VALUE ...]\n"
     "       cmake2spm xcframework --check|--create OUTPUT.xcframework SDK ARCHIVE.a HEADERS [...]\n"
     "       cmake2spm artifactbundle --create OUTPUT.artifactbundle TRIPLE ARCHIVE.a HEADERS VERSION [LICENSE]\n"
     "With --auto-xcframework and per-target resources or prebuilt headers, a single named target can infer public headers.\n"

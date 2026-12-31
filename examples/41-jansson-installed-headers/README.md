@@ -25,7 +25,7 @@ swift run --package-path "$work/Consumer" SwiftConsumer
 swift run --package-path "$work/Consumer" CConsumer
 ```
 
-The [generated manifest](../generated/jansson-installed-headers/Package.swift)
+The [generated manifest](./Package.swift)
 retains both evaluated compile include directories but exposes only
 jansson.h and jansson_config.h. No CMake install or native generator is invoked.
 Both consumers parse a JSON object and check its integer value.

@@ -17,7 +17,7 @@ swift run --package-path "$work/Consumer" SwiftConsumer
 swift run --package-path "$work/Consumer" CConsumer
 ```
 
-The [generated manifest](../generated/configured-multi-product/Package.swift)
+The [generated manifest](./Package.swift)
 contains three independent products and separately scoped public include roots.
 Both consumers check the values 17, 23 and 2. The output C package contains the
 mirrored headers, not the original build paths. Unproven generated files and

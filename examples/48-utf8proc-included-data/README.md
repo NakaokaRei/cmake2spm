@@ -21,7 +21,7 @@ swift run --package-path "$work/Consumer" CConsumer
 swift run --package-path "$work/Consumer" SwiftConsumer
 ```
 
-The [generated manifest](../generated/utf8proc-included-data/Package.swift)
+The [generated manifest](./Package.swift)
 contains exactly one compiled source. Both consumers normalize decomposed
 UTF-8 to its NFC representation.
 

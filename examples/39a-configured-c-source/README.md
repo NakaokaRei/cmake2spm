@@ -10,9 +10,9 @@ retains the C source for SwiftPM to compile and exports only the header.
   --stage-dir /tmp/configured-source-package
 ```
 
-See the [generated Package.swift](../generated/configured-c-source/Package.swift),
-[configured C source](../generated/configured-c-source/generated/sdk.c) and
-[configured header](../generated/configured-c-source/generated/sdk.h).
+See the [generated Package.swift](./Package.swift),
+[configured C source](./generated/sdk.c) and
+[configured header](./generated/sdk.h).
 The equivalent explicit flags are `--generated-source generated/sdk.c`,
 `--generated-header generated/sdk.h` and `--export-header generated/sdk.h`
 with the selected target `ConfiguredSourceSDK`.

@@ -24,9 +24,9 @@ swift run --package-path "$work/Consumer" CppConsumer
 swift run --package-path "$work/Consumer" SwiftConsumer
 ```
 
-The [automatic Linux manifest](../generated/double-conversion-installed/auto-linux/Package.swift)
+The [automatic Linux manifest](./auto-linux/Package.swift)
 retains the native Linux math linkage; macOS uses its native libSystem.
-To generate the [portable named manifest](../generated/double-conversion-installed/Package.swift)
+To generate the [portable named manifest](./Package.swift)
 with an explicit Linux-only link setting instead, add
 `double-conversion --auto-headers --module-name double_conversion --link-library m@linux`
 after the source path and omit `--preserve-native-link-libraries`.

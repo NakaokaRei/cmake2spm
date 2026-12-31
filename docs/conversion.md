@@ -115,7 +115,7 @@ letting the converter guess:
 ```sh
 CMAKE_GENERATOR="Ninja Multi-Config" ./build/cmake2spm examples/01-c-adder/CAdder --list-targets --configuration Debug
 CMAKE_GENERATOR="Ninja Multi-Config" ./build/cmake2spm examples/01-c-adder/CAdder CAdder --headers include \
-  --configuration Debug --omit-flag=-g
+  --configuration Debug --omit-flag=-g --print-manifest
 ```
 
 This selects one CMake snapshot for both the target inventory and the

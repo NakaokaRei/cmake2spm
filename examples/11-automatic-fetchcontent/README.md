@@ -31,7 +31,7 @@ source configuration. It does not force an installed dependency to be
 downloaded from source. Internet access is needed for conversion, not for
 building the staged Swift package.
 
-The [generated Package.swift](../generated/automatic-fetchcontent/Package.swift)
+The [generated Package.swift](./Package.swift)
 contains Alpha and Beta products, with one internal cJSON target. Both
 consumers check 42 and 43. For explicit acquisition and offline local source
 instructions, see [09-multiple-fetchcontent](../09-multiple-fetchcontent/README.md).

@@ -30,7 +30,7 @@ The project disables cJSON's optional tests and compiler diagnostics.
 The conversion supplies the policy minimum required by cJSON's legacy
 CMake file and explicitly omits the visibility flag. Both consumers select
 Alpha and Beta and verify 42 and 43. cJSON is one internal compilation target,
-not its own SwiftPM product. The [generated manifest](../generated/multiple-fetchcontent/Package.swift)
+not its own SwiftPM product. The [generated manifest](./Package.swift)
 is committed and CI compares the regenerated output, builds independent
 Swift and C consumers in Debug and Release, and rejects access to cJSON's
 private API.

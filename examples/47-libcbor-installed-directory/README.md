@@ -27,7 +27,7 @@ swift run --package-path "$work/Consumer" CConsumer
 swift run --package-path "$work/Consumer" SwiftConsumer
 ```
 
-See the [generated manifest](../generated/libcbor-installed-directory/Package.swift).
+See the [generated manifest](./Package.swift).
 Both consumers decode a CBOR integer. The supported install-directory form
 is limited to the exact `FILES_MATCHING PATTERN "*.h"` rule; other filters,
 unproven build files, and competing target owners are not inferred.
@@ -38,5 +38,5 @@ python3 tests/verify-examples.py --case libcbor-installed-directory --check-snap
 
 Since `cbor.h` and the `cbor/` header directory are siblings, SwiftPM cannot
 infer its usual umbrella header layout. The converter writes an explicit
-[module.modulemap](../generated/libcbor-installed-directory/SwiftPMHeaders/cbor/module.modulemap)
+[module.modulemap](./SwiftPMHeaders/cbor/module.modulemap)
 for precisely the exported headers, without rewriting the upstream files.

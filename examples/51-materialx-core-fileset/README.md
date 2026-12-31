@@ -9,7 +9,7 @@ other MaterialX modules are not part of this example.
 
 This example uses Linux (the evaluated library links `dl`), CMake 4.5+,
 Swift 6.2+, and a C++17 compiler. The upstream archive is approximately
-110 MB. The checked-in [Linux Package.swift](../generated/materialx-core-fileset/Package.swift)
+110 MB. The checked-in [Linux Package.swift](./Package.swift)
 is the actual converter output, not a manually rewritten manifest.
 
 ```sh

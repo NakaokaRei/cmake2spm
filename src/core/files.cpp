@@ -69,20 +69,22 @@ bool header_extension(const fs::path &path) {
     return extension == ".h" || extension == ".hpp" || extension == ".hh" || extension == ".hxx";
 }
 
-void copy_checkout(const fs::path &source, const fs::path &staged, const Strings &excluded_dirs,
+void copy_checkout(const fs::path &source, const fs::path &staged, const Strings &excluded_paths,
                    fs::path *versioned_macos_bundle) {
     fs::path versioned_framework;
     std::map<fs::path, fs::path> permitted_aliases;
     if (versioned_macos_bundle && !versioned_macos_bundle->empty())
         fail("Expected an empty macOS framework staging result.");
     std::set<fs::path> excludes;
-    for (const fs::path dir : excluded_dirs) {
-        auto path = (source / dir).lexically_normal();
+    for (const fs::path requested : excluded_paths) {
+        auto path = (source / requested).lexically_normal();
         if (path.filename().empty()) path = path.parent_path();
-        if (dir.empty() || dir.is_absolute() || std::find(dir.begin(), dir.end(), "..") != dir.end() ||
+        const auto status = fs::symlink_status(path);
+        if (requested.empty() || requested.is_absolute() ||
+            std::find(requested.begin(), requested.end(), "..") != requested.end() ||
             path == source || !within(source, path) || path != fs::weakly_canonical(path) ||
-            !fs::is_directory(path))
-            fail("--stage-exclude must name an existing directory inside the project without symlinks: " + dir.string());
+            (!fs::is_directory(status) && !fs::is_regular_file(status)))
+            fail("--stage-exclude must name an existing file or directory inside the project without symlinks: " + requested.string());
         excludes.insert(path);
     }
     for (auto entry = fs::recursive_directory_iterator(source); entry != fs::recursive_directory_iterator(); ++entry) {

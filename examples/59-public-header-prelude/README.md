@@ -28,9 +28,9 @@ macro and a C API result, as well as running the independent JPEG round-trip
 consumer. This Linux fixture uses the same limited, SIMD-disabled build
 as [example 58](../58-libjpeg-turbo-configured-headers/README.md).
 
-Actual generated [Package.swift](../generated/libjpeg-turbo-public-prelude/Package.swift),
-[umbrella header](../generated/libjpeg-turbo-public-prelude/SwiftPMHeaders/jpeg_static/_cmake2spm_public.h)
-and [module map](../generated/libjpeg-turbo-public-prelude/SwiftPMHeaders/jpeg_static/module.modulemap).
+Actual generated [Package.swift](./Package.swift),
+[umbrella header](./SwiftPMHeaders/jpeg_static/_cmake2spm_public.h)
+and [module map](./SwiftPMHeaders/jpeg_static/module.modulemap).
 
 ```sh
 python3 tests/verify-examples.py --case libjpeg-turbo-public-prelude --check-snapshots

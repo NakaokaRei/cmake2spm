@@ -37,8 +37,8 @@ cp -R examples/08-private-source-sdk/Consumer "$work/"
 swift run --package-path "$work/Consumer" SwiftConsumer
 ```
 
-Generated manifests: [automatic](../generated/private-source-sdk-auto/Package.swift)
-and [SDK only](../generated/private-source-sdk-single/Package.swift).
+Generated manifests: [automatic](variants/private-source-sdk-auto/Package.swift)
+and [SDK only](variants/private-source-sdk-single/Package.swift).
 CI runs independent Swift and C consumers and rejects private API access:
 
 ```sh

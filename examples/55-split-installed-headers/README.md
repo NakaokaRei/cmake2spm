@@ -19,8 +19,8 @@ swift run --package-path "$work/Consumer" CConsumer
 ```
 
 Both consumers check the value 42 and the exported macro. See the actual
-[Package.swift](../generated/split-installed-headers/Package.swift) and
-[configured header](../generated/split-installed-headers/SwiftPMHeaders/SplitHeaders/config.h).
+[Package.swift](./Package.swift) and
+[configured header](./SwiftPMHeaders/SplitHeaders/config.h).
 
 The explicit equivalent is:
 

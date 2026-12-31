@@ -16,8 +16,8 @@ The same output can be generated using an explicit target and
 `--auto-configured-headers`, or by supplying
 `--headers include --generated-header generated/config.h`.
 
-Review the [generated Package.swift](../generated/unlisted-configured-header/Package.swift)
-and [configured header](../generated/unlisted-configured-header/generated/config.h).
+Review the [generated Package.swift](./Package.swift)
+and [configured header](./generated/config.h).
 The test compares native CMake output, checks default and explicit
 conversion and preview equivalence, rejects ambiguous or overwritten
 headers, and runs independent C and Swift consumers without CMake.

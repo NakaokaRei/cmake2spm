@@ -31,7 +31,7 @@ swift run --package-path "$work/Consumer" CppConsumer
 swift run --package-path "$work/Consumer" AlphaConsumer
 ```
 
-The [generated manifest](../generated/mixed-public-fetchcontent-cpp20/Package.swift)
+The [generated manifest](./Package.swift)
 preserves the direct dependencies and evaluated include order. Every local
 library is a separate product. The private pugixml include path is verified
 against its direct CMake link; its headers are not publicly exported.

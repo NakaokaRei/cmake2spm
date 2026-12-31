@@ -26,8 +26,8 @@ swift run --package-path "$work/Consumer" CConsumer
 
 Explicitly selecting yaml with --auto-configured-headers produces the same
 staged files. Both consumers verify the library version and parse a YAML mapping. See the
-[generated manifest](../generated/libyaml-configure-trace/Package.swift)
-and [configure-generated header snapshot](../generated/libyaml-configure-trace/config.h).
+[generated manifest](./Package.swift)
+and [configure-generated header snapshot](./config.h).
 The trace itself is discarded; it is not part of the generated package.
 
 ```sh

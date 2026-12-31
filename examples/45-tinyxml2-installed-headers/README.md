@@ -28,8 +28,8 @@ swift run --package-path "$work/Consumer" CppConsumer
 swift run --package-path "$work/Consumer" SwiftConsumer
 ```
 
-- [C++17 generated manifest](../generated/tinyxml2-installed-cpp17/Package.swift)
-- [C++20 generated manifest](../generated/tinyxml2-installed-cpp20/Package.swift)
+- [C++17 generated manifest](variants/tinyxml2-installed-cpp17/Package.swift)
+- [C++20 generated manifest](variants/tinyxml2-installed-cpp20/Package.swift)
 
 To use C++20, set `CMAKE_CXX_STANDARD=20` in the converter command and
 `cxxLanguageStandard: .cxx20` in the consumer manifest. The C++ consumer

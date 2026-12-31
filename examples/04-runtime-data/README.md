@@ -6,8 +6,8 @@ CMake does not change how the library finds it.
 
 The converter creates an additional SwiftPM product, `RuntimeDataResources`,
 which packages the file and provides the generated resource accessor.
-Inspect [Package.swift](../generated/runtime-data/Package.swift) and
-[Resources.swift](../generated/runtime-data/Resources.swift).
+Inspect [Package.swift](./Package.swift) and
+[Resources.swift](./Resources.swift).
 
 ## Convert and run
 

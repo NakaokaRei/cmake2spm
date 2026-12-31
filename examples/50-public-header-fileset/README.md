@@ -21,8 +21,8 @@ swift run --package-path "$work/Consumer" CppConsumer
 ```
 
 Both consumers verify the value 42. No CMake build or install is necessary.
-See the [generated manifest](../generated/public-header-fileset/Package.swift)
-and [generated public header](../generated/public-header-fileset/SwiftPMHeaders/FileSetSDK/FileSet/Config.h).
+See the [generated manifest](./Package.swift)
+and [generated public header](./SwiftPMHeaders/FileSetSDK/FileSet/Config.h).
 
 ```sh
 python3 tests/verify-examples.py --case public-header-fileset --check-snapshots

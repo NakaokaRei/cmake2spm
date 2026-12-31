@@ -19,6 +19,23 @@ if "$bin" "$work/CAdder" CAdder --headers include; then
     echo 'Generator should refuse to overwrite Package.swift' >&2
     exit 1
 fi
+# Regenerate the checked-in manifest in a separate staging root. Only the
+# named regular file is excluded; the original package remains untouched.
+"$bin" "$work/CAdder" CAdder --headers include --stage-exclude Package.swift --stage-dir "$work/staged-cadder"
+cmp "$work/CAdder/Package.swift" "$work/staged-cadder/Package.swift"
+ln -s Package.swift "$work/CAdder/alias.swift"
+if "$bin" "$work/CAdder" CAdder --headers include --stage-exclude alias.swift --print-manifest >"$work/alias.swift.log" 2>&1; then
+    echo 'Stage exclusion must reject symlink files' >&2
+    exit 1
+fi
+grep -F 'must name an existing file or directory inside the project without symlinks' "$work/alias.swift.log" >/dev/null
+rm "$work/CAdder/alias.swift"
+if "$bin" "$work/CAdder" CAdder --headers include --stage-exclude Package.swift --stage-exclude src/adder.c --stage-dir "$work/missing-source" >"$work/missing-source.log" 2>&1; then
+    echo 'A required CMake source cannot be excluded and still converted' >&2
+    exit 1
+fi
+test ! -e "$work/missing-source"
+
 if cmake --version | awk -F '[ .]+' 'NR == 1 { exit !($3 > 4 || ($3 == 4 && $4 >= 5)) }'; then
     "$bin" "$work/CAdder" CAdder --auto-headers --print-manifest > "$work/auto.swift"
     cmp "$work/auto.swift" "$work/CAdder/Package.swift"
@@ -273,7 +290,7 @@ if "$bin" "$work/Discovery" --list-targets --cmake-source project --stage-exclud
     exit 1
 fi
 test ! -s "$work/targets.txt"
-grep -F 'must name an existing directory inside the project' "$work/targets.log" >/dev/null
+grep -F 'must name an existing file or directory inside the project' "$work/targets.log" >/dev/null
 test -L "$work/Discovery/optional/not-a-file"
 if "$bin" "$work/Discovery" --list-targets --headers include >"$work/targets.txt" 2>"$work/targets.log"; then
     echo 'Discovery should reject conversion-only options' >&2

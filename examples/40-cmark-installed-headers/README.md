@@ -25,7 +25,7 @@ swift run --package-path "$work/Consumer" SwiftConsumer
 swift run --package-path "$work/Consumer" CConsumer
 ```
 
-The [generated manifest](../generated/cmark-installed-headers/Package.swift)
+The [generated manifest](./Package.swift)
 retains the C99 library and its compile definition. Both consumers check
 that a parsed Markdown heading has level 2. The three exported headers and
 the generated inputs are byte-identical to explicit staging.

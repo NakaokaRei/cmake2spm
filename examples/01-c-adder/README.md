@@ -6,8 +6,16 @@
 - Public headers: `CAdder/include/`
 - Private compile definition: `ADDER_BIAS=1`
 
-The [generated Package.swift](../generated/c-adder/Package.swift) preserves
+The [generated Package.swift](CAdder/Package.swift) preserves
 these settings. SwiftPM compiles the library from source.
+
+## Build the checked-in package
+
+From the repository root, SwiftPM can build the checked-in generated manifest directly:
+
+```sh
+swift build --package-path examples/01-c-adder/CAdder
+```
 
 ## Convert and run
 
@@ -17,7 +25,7 @@ discovery are automatic:
 
 ```sh
 work="$(mktemp -d)"
-./build/cmake2spm examples/01-c-adder/CAdder --stage-dir "$work/CAdder"
+./build/cmake2spm examples/01-c-adder/CAdder --stage-exclude Package.swift --stage-dir "$work/CAdder"
 cat "$work/CAdder/Package.swift"
 ```
 
@@ -26,7 +34,7 @@ new work directory:
 
 ```sh
 work="$(mktemp -d)"
-./build/cmake2spm examples/01-c-adder/CAdder CAdder --headers include --stage-dir "$work/CAdder"
+./build/cmake2spm examples/01-c-adder/CAdder CAdder --headers include --stage-exclude Package.swift --stage-dir "$work/CAdder"
 ```
 
 Build the package and run the separate Swift consumer:

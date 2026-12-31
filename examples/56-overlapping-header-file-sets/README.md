@@ -22,8 +22,8 @@ swift run --package-path "$work/Consumer" CConsumer
 Both consumers check 42. The private macro cannot be imported by Swift.
 Use `-DREVERSE_FILE_SETS=ON` for the other declaration order (a fresh
 staging directory is required). See the
-[generated Package.swift](../generated/overlapping-header-file-sets/Package.swift)
-and [exported public header](../generated/overlapping-header-file-sets/SwiftPMHeaders/MembershipSDK/Public.h).
+[generated Package.swift](./Package.swift)
+and [exported public header](./SwiftPMHeaders/MembershipSDK/Public.h).
 
 ```sh
 python3 tests/verify-examples.py --case overlapping-header-file-sets --check-snapshots

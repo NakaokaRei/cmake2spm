@@ -31,7 +31,7 @@ swift run --package-path "$work/Consumer" CConsumer
 swift run --package-path "$work/Consumer" SwiftConsumer
 ```
 
-The [generated manifest](../generated/json-c-traced-private-header/Package.swift)
+The [generated manifest](./Package.swift)
 retains only compiled C sources and the installed public header set. Both
 consumers parse a JSON object and retrieve its nested integer.
 

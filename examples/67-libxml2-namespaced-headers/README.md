@@ -30,7 +30,7 @@ swift run --package-path "$work/Consumer" CConsumer
 
 Both independent consumers parse XML and evaluate an XPath expression
 whose result must be 42. See the actual Linux
-[Package.swift](../generated/libxml2-namespaced-headers/Package.swift).
+[Package.swift](./Package.swift).
 
 ```sh
 python3 tests/verify-examples.py --case libxml2-namespaced-headers --check-snapshots

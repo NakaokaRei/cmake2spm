@@ -22,7 +22,7 @@ swift run --package-path "$work/Consumer" AlphaConsumer
 ```
 
 No dependency map, target selection, or acquisition flag is needed. The
-[generated manifest](../generated/public-source-fetchcontent/Package.swift)
+[generated manifest](./Package.swift)
 publishes Alpha and Beta separately; cJSON is an internal compilation target
 with an empty module map. The Beta-only consumers verify that the public
 Alpha type is available and that the private cJSON API is not exposed.

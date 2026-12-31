@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 import subprocess
 import tempfile
+from example_snapshots import copy_example_source
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -37,7 +38,7 @@ def run_consumer(work, consumer, executable, env, dynamic_product=None):
 
 def check_modular_resource(work, env):
     source = work / "modular-source"
-    shutil.copytree(ROOT / "examples/02-modular-cpp", source)
+    copy_example_source(ROOT / "examples/02-modular-cpp", source)
     resource = "data/nested/value.txt"
     write(source, resource, "42\n")
     facade = source / "src/facade.cpp"

@@ -25,7 +25,7 @@ swift run --package-path "$work/Consumer" CConsumer
 
 Selecting `ogg --auto-configured-headers` explicitly is also supported and produces
 identical staged files. Both independent consumers pack and recover the same bit values. The
-[generated manifest](../generated/libogg-configured-headers/Package.swift)
+[generated manifest](./Package.swift)
 contains the two C sources and one public include directory. The generated
 header remains inside that directory instead of being added as a source
 file or located at an absolute machine-specific build path.

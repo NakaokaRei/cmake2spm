@@ -34,7 +34,7 @@ source and binary subdirectory suffixes must agree. Arbitrary unrelated custom
 binary directories and generated inputs are not inferred. Both consumers check
 42 while TinyValue remains an internal target.
 
-See the [generated manifest](../generated/nested-fetchcontent-source-subdir/Package.swift)
+See the [generated manifest](./Package.swift)
 and run the example check:
 
 ```sh
