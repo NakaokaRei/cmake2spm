@@ -65,11 +65,14 @@ jobs:
       - name: Verify cmake2spm can build itself with SwiftPM
         if: ${{ inputs.suite == 'core' }}
         run: python tests/verify-self-host.py
+      - name: Verify bounded example worker selection and failure handling
+        if: ${{ inputs.suite == 'core' }}
+        run: python tests/verify-example-workers.py
       - name: Build and run repository examples
         id: verify_examples
         if: ${{ inputs.suite == 'core' }}
         run: |
-          python tests/verify-examples.py --check-snapshots \
+          python tests/verify-examples.py --workers 2 --build-jobs 2 --check-snapshots \
             --output "$RUNNER_TEMP/cmake2spm-example-builds" \
             --artifacts "$RUNNER_TEMP/cmake2spm-example-manifests"
       - name: Verify private header-only INTERFACE libraries

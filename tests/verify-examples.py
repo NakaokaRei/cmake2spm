@@ -9,11 +9,13 @@ import platform
 import re
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 import urllib.request
 from zipfile import ZipFile
 from example_snapshots import copy_example_source, read_snapshot_index, snapshot_directory, INDEX_PATH
+from example_workers import bounded_build_args, configure_build_jobs, positive_int, verify_selected
 
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLES = ROOT / "examples"
@@ -133,7 +135,11 @@ MULTI_PRODUCT_CASES = {"multi-product-selected", "multi-product-automatic"} | CP
 
 
 def run(*args, **kwargs):
-    return subprocess.run(args, check=True, text=True, timeout=180, **kwargs)
+    return subprocess.run(bounded_build_args(args), check=True, text=True, timeout=180, **kwargs)
+
+
+def rejected_swift_build(args, **kwargs):
+    return subprocess.run(bounded_build_args(args), **kwargs)
 
 
 def dump_manifest(package):
@@ -3479,7 +3485,7 @@ target_sources(PlainFileSet PUBLIC FILE_SET headers TYPE HEADERS BASE_DIRS inclu
         for config in ("debug", "release"):
             for executable in ("SwiftConsumer", "CConsumer"):
                 run("swift", "run", "--package-path", consumer, "-c", config, executable, env=env)
-        rejected = subprocess.run(["swift", "build", "--package-path", consumer, "--target", "SwiftConsumer",
+        rejected = rejected_swift_build(["swift", "build", "--package-path", consumer, "--target", "SwiftConsumer",
                                    "-Xswiftc", "-DCHECK_PRIVATE_API"], env=env, text=True, capture_output=True, timeout=180)
         if rejected.returncode == 0 or "cannot find 'cJSON_Version' in scope" not in rejected.stdout + rejected.stderr:
             raise RuntimeError("Private Git dependency API leaked")
@@ -3493,7 +3499,7 @@ target_sources(PlainFileSet PUBLIC FILE_SET headers TYPE HEADERS BASE_DIRS inclu
         for config in ("debug", "release"):
             for executable in ("SwiftConsumer", "CConsumer"):
                 run("swift", "run", "--package-path", consumer, "-c", config, executable, env=env)
-        rejected = subprocess.run(["swift", "build", "--package-path", consumer, "--target", "SwiftConsumer",
+        rejected = rejected_swift_build(["swift", "build", "--package-path", consumer, "--target", "SwiftConsumer",
                                    "-Xswiftc", "-DCHECK_PRIVATE_API"], env=env, text=True, capture_output=True, timeout=180)
         if rejected.returncode == 0 or "cannot find 'outer_value' in scope" not in rejected.stdout + rejected.stderr:
             raise RuntimeError(f"Fetched internal API escaped: {rejected.stderr}")
@@ -3852,7 +3858,7 @@ target_sources(PlainFileSet PUBLIC FILE_SET headers TYPE HEADERS BASE_DIRS inclu
             'let package = Package(name: "VersionConsumer", dependencies: [.package(url: ' +
             json.dumps(versioned.as_uri()) + ', exact: "1.0.0")], targets: [.executableTarget(name: "Consumer", ' +
             'dependencies: [.product(name: "LocalFlags", package: "Versioned")])])\n')
-        rejected = subprocess.run(["swift", "build", "--package-path", dependency], env=env,
+        rejected = rejected_swift_build(["swift", "build", "--package-path", dependency], env=env,
                                   capture_output=True, text=True, timeout=180)
         if not rejected.returncode or "contains unsafe build flags" not in rejected.stderr:
             raise RuntimeError("Versioned dependency restriction was not confirmed: " + rejected.stderr)
@@ -3988,7 +3994,7 @@ target_sources(PlainFileSet PUBLIC FILE_SET headers TYPE HEADERS BASE_DIRS inclu
             for config in ("debug", "release"):
                 for executable in ("SwiftConsumer", "CConsumer"):
                     run("swift", "run", "--package-path", consumer, "-c", config, executable, env=env)
-            rejected = subprocess.run(["swift", "build", "--package-path", consumer, "--target", "SwiftConsumer",
+            rejected = rejected_swift_build(["swift", "build", "--package-path", consumer, "--target", "SwiftConsumer",
                                        "-Xswiftc", "-DCHECK_PRIVATE_CONFIG"], env=env, text=True, capture_output=True, timeout=180)
             if rejected.returncode == 0 or "cannot find 'SIDE_OFFSET' in scope" not in rejected.stderr + rejected.stdout:
                 raise RuntimeError("Private configured diamond macro escaped the public module")
@@ -4011,7 +4017,7 @@ target_sources(PlainFileSet PUBLIC FILE_SET headers TYPE HEADERS BASE_DIRS inclu
             for config in ("debug", "release"):
                 for executable in ("SwiftConsumer", "CppConsumer" if cpp else "CConsumer"):
                     run("swift", "run", "--package-path", selected_consumer, "-c", config, executable, env=env)
-        rejected = subprocess.run(["swift", "build", "--package-path", consumer, "--target", "SwiftConsumer",
+        rejected = rejected_swift_build(["swift", "build", "--package-path", consumer, "--target", "SwiftConsumer",
                                    "-Xswiftc", "-DCHECK_PRIVATE_CONFIG"], env=env, capture_output=True, text=True, timeout=180)
         if rejected.returncode == 0 or "cannot find 'LEAF_VALUE' in scope" not in rejected.stderr + rejected.stdout:
             raise RuntimeError("Configured implementation macro escaped the public Swift module")
@@ -4505,6 +4511,10 @@ def archive_verified_examples(cases, destination):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--case", choices=CASES, action="append", help="Run only this example; repeatable.")
+    parser.add_argument("--workers", type=positive_int, default=1,
+                        help="Verify independent cases concurrently (default: 1).")
+    parser.add_argument("--build-jobs", type=positive_int,
+                        help="Limit SwiftPM and CMake build concurrency per case.")
     parser.add_argument("--output", type=Path, help="Save inputs and generated packages in a new directory.")
     parser.add_argument("--artifacts", type=Path,
                         help="Copy checked generated files to a new artifact directory.")
@@ -4517,6 +4527,10 @@ def main():
     snapshots.add_argument("--update-snapshots", action="store_true",
                            help="Refresh committed snapshots after successful consumer builds.")
     options = parser.parse_args()
+    if options.workers > 1 and options.build_jobs is None:
+        parser.error("--workers > 1 requires --build-jobs to bound compiler concurrency")
+    configure_build_jobs(options.build_jobs)
+    sys.stdout.reconfigure(line_buffering=True)
     if set(read_snapshot_index()) != set(CASES):
         parser.error("Every verification case must have an example-local entry in examples/snapshots.json")
     if options.artifacts:
@@ -4548,8 +4562,8 @@ def main():
                 continue
             work = root / case
             work.mkdir()
-            verify(case, work, converter, options.manifest_only)
             verified.append((case, work))
+        verify_selected(verify, verified, converter, options.manifest_only, options.workers, options.build_jobs)
         if options.check_snapshots or options.update_snapshots:
             sync_snapshots(verified, options.update_snapshots)
             verify_checked_in_packages(verified)
