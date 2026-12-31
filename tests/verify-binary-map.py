@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Build test XCFrameworks from public synthetic sources, never checked-in binaries."""
+import argparse
 import hashlib
 import json
 import os
@@ -291,6 +292,76 @@ target_link_libraries(sample-sdk PRIVATE sample-child)
     plist.write_bytes(plistlib.dumps(metadata))
     reject("Ambiguous macOS XCFramework slice")
     print("PASS: transitive XCFramework mappings from named imports inside and outside the bundle", flush=True)
+
+
+def verify_mixed_forwarding(work):
+    example = Path(__file__).resolve().parents[1] / "examples/82-private-interface-mapped-binaries"
+    source = work / "source"
+    shutil.copytree(example / "SDK", source)
+    (source / "Package.swift").unlink()
+    shutil.rmtree(source / "SwiftPMHeaders")
+    run("python3", str(example / "prepare.py"), str(source))
+    converter = os.environ.get("CMAKE2SPM_BIN", str(Path(__file__).resolve().parents[1] / "build/cmake2spm"))
+    command = [converter, str(source), "SampleSDK", "--headers", "include",
+               "--forward-private-interfaces", "--package-map", str(source / "package-map.json"),
+               "--macos-minimum", "13.0", "-DCMAKE_OSX_ARCHITECTURES=arm64"]
+    stage = work / "staged"
+    env = os.environ.copy()
+    if platform.system() != "Darwin":
+        # Prove the Linux inspection path does not depend on a proprietary
+        # plutil or a particular Swift distribution providing it.
+        blocker = work / "no-plutil"
+        blocker.mkdir()
+        (blocker / "plutil").write_text("#!/bin/sh\nexit 99\n")
+        (blocker / "plutil").chmod(0o755)
+        env["PATH"] = str(blocker) + os.pathsep + env["PATH"]
+        plist = source / "Vendor" / "Second.xcframework" / "Info.plist"
+        plist.write_bytes(plistlib.dumps(plistlib.loads(plist.read_bytes()), fmt=plistlib.FMT_BINARY))
+    preview = run(*command, "--print-manifest", stdout=subprocess.PIPE, env=env).stdout
+    run(*command, "--stage-dir", str(stage), env=env)
+    assert preview == (stage / "Package.swift").read_text()
+    for relative in ("Package.swift", "SwiftPMHeaders/Offset/module.modulemap"):
+        assert (stage / relative).read_bytes() == (example / "SDK" / relative).read_bytes(), relative
+    package = json.loads(run("swift", "package", "--package-path", str(stage), "dump-package",
+                             capture_output=True).stdout)
+    graph = {t["name"]: (t["type"], [d["byName"][0] for d in t["dependencies"]]) for t in package["targets"]}
+    assert graph == {"SampleSDK": ("regular", ["First", "Offset", "Second"]),
+                     "Offset": ("regular", []), "First": ("binary", []), "Second": ("binary", [])}, graph
+    if platform.system() == "Darwin":
+        run_swift_consumer(stage, work / "consumer")
+    cmake = source / "CMakeLists.txt"
+    recipe = cmake.read_text()
+    for label, edited in (
+        ("public", recipe.replace("PRIVATE Implementation", "PUBLIC Implementation")),
+        ("duplicate", recipe.replace("First::Binary Offset Second::Binary", "First::Binary Offset Second::Binary First::Binary")),
+        ("direct", recipe.replace("PRIVATE Implementation", "PRIVATE Implementation First::Binary")),
+        ("direct-first", recipe.replace("PRIVATE Implementation", "PRIVATE First::Binary Implementation")),
+        ("unmapped", recipe.replace("First::Binary Offset Second::Binary", "First::Binary Offset m")),
+        ("extra-include", recipe + "\ntarget_include_directories(Implementation INTERFACE include)\n"),
+    ):
+        cmake.write_text(edited)
+        output = work / label
+        rejected = subprocess.run([*command, "--stage-dir", str(output)], capture_output=True, text=True)
+        diagnostic = "Duplicate mapped binary link" if label.startswith("direct") else "Unsupported PRIVATE INTERFACE static forwarding"
+        assert rejected.returncode and not output.exists() and diagnostic in rejected.stderr, (label, rejected.stderr)
+    cmake.write_text(recipe)
+    if platform.system() != "Darwin":
+        plist = source / "Vendor" / "Second.xcframework" / "Info.plist"
+        original_plist = plist.read_bytes()
+        for label, invalid in (
+            ("duplicate-plist", b'<?xml version="1.0"?><plist version="1.0"><dict><key>A</key><string>x</string><key>A</key><string>y</string></dict></plist>'),
+            ("unsupported-plist-value", plistlib.dumps({"Blob": b"x"})),
+        ):
+            plist.write_bytes(invalid)
+            output = work / label
+            rejected = subprocess.run([*command, "--stage-dir", str(output)], capture_output=True, text=True, env=env)
+            assert rejected.returncode and not output.exists() and "python3 failed" in rejected.stderr, rejected.stderr
+        plist.write_bytes(original_plist)
+    for name in ("First", "Second"):
+        original, = (source / "Vendor" / f"{name}.xcframework").rglob("*.a")
+        staged_archive = stage / original.relative_to(source)
+        assert staged_archive.read_bytes() == original.read_bytes()
+    print("PASS: mixed PRIVATE INTERFACE named static XCFrameworks and source leaf match snapshots; unsafe wrappers rejected", flush=True)
 
 
 def verify_private_cxx_mapped_headers(work, *, forward=False):
@@ -803,6 +874,13 @@ let package = Package(name: "Smoke", dependencies: [.package(path: "../staged")]
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--mixed-only", action="store_true")
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory(prefix="cmake2spm-mixed-forwarding-") as scratch:
+        verify_mixed_forwarding(Path(scratch).resolve())
+    if args.mixed_only:
+        raise SystemExit(0)
     with tempfile.TemporaryDirectory(prefix="cmake2spm-binary-") as scratch:
         verify(Path(scratch).resolve())
     with tempfile.TemporaryDirectory(prefix="cmake2spm-private-cxx-binary-") as scratch:

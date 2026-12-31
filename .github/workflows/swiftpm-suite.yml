@@ -39,6 +39,11 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libsqlite3-dev
+      - name: Install LLVM archive tool for Mach-O manifest tests
+        if: ${{ inputs.suite == 'sdk' && (runner.os == 'Linux') }}
+        run: |
+          if ! command -v llvm-ar >/dev/null; then sudo apt-get install -y llvm; fi
+          llvm-ar --version
       - name: Print toolchain versions
         run: |
           swift --version
@@ -143,6 +148,9 @@ jobs:
       - name: Verify transitive XCFramework mappings
         if: ${{ inputs.suite == 'sdk' && (runner.os == 'macOS') }}
         run: python3 tests/verify-binary-map.py
+      - name: Verify mixed INTERFACE binary manifest on Linux
+        if: ${{ inputs.suite == 'sdk' && (runner.os == 'Linux') }}
+        run: python3 tests/verify-binary-map.py --mixed-only
       - name: Verify inferred static archive packaging
         if: ${{ inputs.suite == 'sdk' }}
         run: python3 tests/verify-inferred-archive.py

@@ -125,6 +125,7 @@ target_link_libraries(Wrapper PRIVATE XXHash::Binary)
     assert (generated / "LICENSE.xxHash").read_bytes() == (source / "LICENSE").read_bytes()
     if sdk == "macosx" and not unknown:
         verify_forwarded_xcframework(work / "forwarded", source, binary, artifact)
+        verify_forwarded_xcframework(work / "forwarded-mixed", source, binary, artifact, mixed=True)
 
     shutil.rmtree(generated / "archive-headers")
     (generated / "libxxhash.a").unlink()
@@ -193,7 +194,7 @@ let package = Package(name: "Smoke", {platforms}dependencies: [.package(path: ".
             assert run("swift", "run", "--package-path", consumer, "-c", config, "Smoke", env=env).strip() == "xxHash OK"
 
 
-def verify_forwarded_xcframework(work, source, binary, artifact):
+def verify_forwarded_xcframework(work, source, binary, artifact, *, mixed=False):
     project = work / "project"
     relative = Path("Vendor/XXHashBinary.xcframework")
     local = project / relative
@@ -229,6 +230,18 @@ add_library(Wrapper STATIC wrapper.cpp)
 target_include_directories(Wrapper PUBLIC include)
 target_link_libraries(Wrapper PRIVATE XXHashInterface)
 """)
+    if mixed:
+        (project / "offset/include").mkdir(parents=True)
+        (project / "offset/include/Offset.h").write_text("unsigned int offset(void);\n")
+        (project / "offset/offset.c").write_text('#include "Offset.h"\nunsigned int offset(void) { return 0; }\n')
+        cmake = project / "CMakeLists.txt"
+        cmake.write_text(cmake.read_text().replace("LANGUAGES CXX", "LANGUAGES C CXX").replace("add_library(XXHashInterface INTERFACE)",
+            "add_library(Offset STATIC offset/offset.c)\ntarget_include_directories(Offset PUBLIC offset/include)\n"
+            "add_library(XXHashInterface INTERFACE)").replace(
+            "XXHashInterface INTERFACE XXHash::Binary", "XXHashInterface INTERFACE XXHash::Binary Offset"))
+        wrapper = project / "wrapper.cpp"
+        wrapper.write_text(wrapper.read_text().replace('#include <xxhash.h>', '#include <xxhash.h>\nextern "C" {\n#include "Offset.h"\n}').replace(
+            'return XXH32("", 0, 0);', 'return XXH32("", 0, 0) + offset();'))
     mapping = work / "mapping.json"
     mapping.write_text(json.dumps({"XXHash::Binary": {"binaryTarget": {"path": relative.as_posix()}}}))
     generated = work / "generated"
@@ -237,12 +250,19 @@ target_link_libraries(Wrapper PRIVATE XXHashInterface)
         "-DCMAKE_OSX_ARCHITECTURES=arm64", env={**os.environ, "CMAKE_GENERATOR": "Ninja"})
     manifest = json.loads(run("swift", "package", "--package-path", generated, "dump-package"))
     graph = {t["name"]: (t["type"], [d["byName"][0] for d in t["dependencies"]]) for t in manifest["targets"]}
-    assert graph == {"Wrapper": ("regular", ["XXHashBinary"]), "XXHashBinary": ("binary", [])}, graph
+    expected = {"Wrapper": ("regular", ["XXHashBinary"]), "XXHashBinary": ("binary", [])}
+    if mixed:
+        expected["Wrapper"][1].append("Offset")
+        expected["Offset"] = ("regular", [])
+    assert graph == expected, graph
     assert (generated / archive).read_bytes() == (project / archive).read_bytes()
     assert (generated / "LICENSE.xxHash").read_bytes() == (source / "LICENSE").read_bytes()
     (generated / "CMakeLists.txt").unlink()
     exercise_consumer(work, "macosx", [])
-    print("PASS: forwarded xxHash v0.8.3 XCFramework built and ran in Debug and Release", flush=True)
+    if mixed:
+        print("PASS: mixed forwarded xxHash v0.8.3 XCFramework and local source built and ran in Debug and Release", flush=True)
+    else:
+        print("PASS: forwarded xxHash v0.8.3 XCFramework built and ran in Debug and Release", flush=True)
 
 
 def probe_xcframework_location(work, bundle, slices, env):

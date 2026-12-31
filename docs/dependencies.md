@@ -66,7 +66,7 @@ triple and minimum-version flags are omitted from the manifest. Archives built
 for a newer macOS minimum or a conflicting `--macos-minimum` are rejected.
 Alternate sysroots, non-matching target triples, and compiler driver arguments
 are not supported.
-To inspect a generated manifest on Linux, use a JSON-capable `plutil` and specify
+To inspect a generated manifest on Linux, use Python 3 (standard-library plist parsing) and specify
 `-DCMAKE_OSX_ARCHITECTURES=arm64` or `x86_64`. The bundle name must match its SwiftPM module name.
 The imported include path must be the slice's `Headers` directory. A module map
 is required unless the XCFramework is local and linked directly and privately
@@ -83,8 +83,12 @@ single dependency of a project-owned `INTERFACE` target that the static source
 library links `PRIVATE`. The wrapper may not add its own usage requirements.
 The converter validates the imported archive and its headers and emits only
 the source and binary targets, not a SwiftPM target for the wrapper. This
-case still requires a module map. Public wrappers and multiple forwarded
-libraries are not supported.
+case still requires a module map. On macOS, a flat wrapper may also forward
+multiple distinct named local static imports and ordinary local static source
+leaves, on the same conditions, using an explicit map. Each binary is validated
+independently. See the [mixed binary and source example](../examples/82-private-interface-mapped-binaries/README.md).
+Public wrappers, nested binary graphs, remote or raw archives in a mixed wrapper,
+and mixed iOS wrappers remain unsupported.
 
 #### Existing local iOS XCFrameworks
 
