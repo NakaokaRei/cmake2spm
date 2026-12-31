@@ -32,8 +32,8 @@ swift run --package-path "$work/Consumer" CConsumer
 ```
 
 Both consumers parse XML and access the generated public configuration macro.
-The explicit [module map](../generated/expat-installed-local-flags/SwiftPMHeaders/expat/module.modulemap) exposes the otherwise uncovered configured sibling header. See the actual Linux
-[Package.swift](../generated/expat-installed-local-flags/Package.swift).
+The explicit [module map](./SwiftPMHeaders/expat/module.modulemap) exposes the otherwise uncovered configured sibling header. See the actual Linux
+[Package.swift](./Package.swift).
 Generated configuration headers are compared against the explicit conversion
 in CI rather than committed across platforms.
 

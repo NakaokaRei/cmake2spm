@@ -17,8 +17,8 @@ The C++17 variant also links a PRIVATE header-only INTERFACE target,
 definition are preserved without creating another SwiftPM target.
 
 Inspect the actual generated manifests:
-[C SDK](../generated/mixed-sdk/Package.swift) and
-[C++17 SDK](../generated/mixed-sdk-private-cpp/Package.swift).
+[C SDK](variants/mixed-sdk/Package.swift) and
+[C++17 SDK](variants/mixed-sdk-private-cpp/Package.swift).
 
 ## Convert and run
 

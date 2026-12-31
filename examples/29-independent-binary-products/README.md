@@ -34,10 +34,10 @@ swift run --package-path "$work/Consumer" CConsumer
 The same automatic selection can be expressed explicitly as
 `cmake2spm "$work/input" One Two Standalone ...` with the same options.
 Selecting only `One Standalone` will omit `Two` and the unused `bonus` artifact.
-The actual [Package.swift](../generated/independent-binary-products/Package.swift)
+The actual [Package.swift](./Package.swift)
 and both generated module maps
-([number](../generated/independent-binary-products/SwiftPMBinaryArtifacts/number.artifactbundle/include/module.modulemap),
-[bonus](../generated/independent-binary-products/SwiftPMBinaryArtifacts/bonus.artifactbundle/include/module.modulemap))
+([number](./SwiftPMBinaryArtifacts/number.artifactbundle/include/module.modulemap),
+[bonus](./SwiftPMBinaryArtifacts/bonus.artifactbundle/include/module.modulemap))
 are checked by the example runner.
 
 ```sh

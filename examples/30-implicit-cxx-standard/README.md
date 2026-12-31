@@ -7,7 +7,7 @@ compile group has neither an explicit language standard nor a `-std=` flag.
 
 The converter reads the compiler's CMake identification data and verifies
 it against the same configure's CMake File API toolchain. The generated
-[Package.swift](../generated/implicit-cxx-standard/Package.swift) therefore
+[Package.swift](SDK/Package.swift) therefore
 contains `cxxLanguageStandard: .gnucxx17`; the original CMake project is
 not changed. Other compilers can report different defaults. The example
 snapshot corresponds to the Ubuntu/GCC default mode.
@@ -15,7 +15,7 @@ snapshot corresponds to the Ubuntu/GCC default mode.
 ```sh
 work="$(mktemp -d)"
 cp -R examples/30-implicit-cxx-standard/SDK "$work/input"
-./build/cmake2spm "$work/input" --stage-dir "$work/staged"
+./build/cmake2spm "$work/input" --stage-exclude Package.swift --stage-dir "$work/staged"
 cp -R examples/30-implicit-cxx-standard/Consumer "$work/"
 swift run --package-path "$work/Consumer" SwiftConsumer
 swift run --package-path "$work/Consumer" CppConsumer
@@ -27,4 +27,10 @@ Ubuntu suite checks the snapshot and builds both consumers without CMake.
 
 ```sh
 python3 tests/verify-examples.py --case implicit-cxx-standard --check-snapshots
+```
+
+## Build the checked-in package
+
+```sh
+swift build --package-path examples/30-implicit-cxx-standard/SDK
 ```

@@ -16,8 +16,8 @@ swift run --package-path "$work/Consumer" CConsumer
 ```
 
 Both independent consumers verify the result 42 and public constant 40.
-See the generated [Package.swift](../generated/split-installed-directories/Package.swift)
-and [public config](../generated/split-installed-directories/SwiftPMHeaders/SplitDirectoryHeaders/api_config.h).
+See the generated [Package.swift](./Package.swift)
+and [public config](./SwiftPMHeaders/SplitDirectoryHeaders/api_config.h).
 This bounded layout supports direct local configure/install declarations
 and one static C library, not arbitrary custom CMake code.
 

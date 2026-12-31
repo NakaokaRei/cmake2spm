@@ -16,7 +16,7 @@ local archive location and ordinary C headers is required. Configured
 imports are accepted only if Debug, Release and any other declared
 locations all point to one archive. Configuration mappings, distinct
 archives, additional usage requirements and shared libraries are not inferred.
-The actual generated [Package.swift for the UNKNOWN variant](../generated/find-library-unknown-archive/Package.swift)
+The actual generated [Package.swift for the UNKNOWN variant](variants/find-library-unknown-archive/Package.swift)
 is identical to the STATIC variant. Use the following extra CMake options
 to additionally exercise the configured UNKNOWN declaration:
 
@@ -27,7 +27,7 @@ to additionally exercise the configured UNKNOWN declaration:
 
 These are arguments to the conversion command below, not a separate shell
 command. SwiftPM chooses its own optimization/debug settings. The actual
-[configured variant Package.swift](../generated/find-library-configured-archive/Package.swift)
+[configured variant Package.swift](variants/find-library-configured-archive/Package.swift)
 is also identical; CI compares the CMake Debug and Release previews.
 
 The converter can infer the complete public C header tree, provided the
@@ -55,8 +55,8 @@ swift run --package-path "$work/Consumer" SwiftConsumer
 swift run --package-path "$work/Consumer" CConsumer
 ```
 
-The actual generated [Package.swift](../generated/find-library-native-archive/Package.swift)
-and [module.modulemap](../generated/find-library-native-archive/SwiftPMBinaryArtifacts/number.artifactbundle/include/module.modulemap)
+The actual generated [Package.swift](variants/find-library-native-archive/Package.swift)
+and [module.modulemap](variants/find-library-native-archive/SwiftPMBinaryArtifacts/number.artifactbundle/include/module.modulemap)
 describe a binary target with the two nested public headers. The prebuilt
 archive bytes are retained exactly. Both independent consumers expect 42.
 

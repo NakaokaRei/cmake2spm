@@ -28,7 +28,7 @@ Both consumers perform an actual JPEG compression/decompression round-trip.
 The C bridge includes the standard headers that upstream's `jpeglib.h`
 requires before inclusion; Swift imports the bridge. A direct Swift import
 of the upstream headers does not supply those typedef prerequisites. See the actual Linux
-[Package.swift](../generated/libjpeg-turbo-configured-headers/Package.swift).
+[Package.swift](./Package.swift).
 
 ```sh
 python3 tests/verify-examples.py --case libjpeg-turbo-configured-headers --check-snapshots

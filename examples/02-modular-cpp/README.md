@@ -8,8 +8,16 @@ ModularCPP ── PRIVATE ── math-engine
 
 `ModularCPP` exposes a C-compatible public API through `include/`.
 `math-engine` is an implementation dependency. The
-[generated Package.swift](../generated/modular-cpp/Package.swift) compiles
+[generated Package.swift](./Package.swift) compiles
 both targets from source (the dependency is named `math_engine`).
+
+## Build the checked-in package
+
+From the repository root, SwiftPM can build the checked-in generated manifest directly:
+
+```sh
+swift build --package-path examples/02-modular-cpp
+```
 
 ## Convert and run
 
@@ -19,7 +27,7 @@ root, following the [examples index](../README.md).
 ```sh
 work="$(mktemp -d)"
 ./build/cmake2spm examples/02-modular-cpp ModularCPP \
-  --headers include --stage-dir "$work/staged"
+  --headers include --stage-exclude Package.swift --stage-exclude SwiftPMHeaders --stage-dir "$work/staged"
 cat "$work/staged/Package.swift"
 swift build --package-path "$work/staged"
 ```

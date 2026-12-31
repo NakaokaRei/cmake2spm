@@ -35,7 +35,7 @@ relative to toolchain system paths are not preserved. The converter checks
 ordinary-before-system ordering, rejects unrelated system directories, and
 does not use unsafe flags. Review the tradeoff before enabling this option.
 
-The [generated manifest](../generated/fetched-system-includes/Package.swift)
+The [generated manifest](./Package.swift)
 keeps gtest internal. Both consumers check 42 and cannot use the private
 GoogleTest headers. The project is compiled from the staged sources without
 CMake. Conversion without the explicit SYSTEM-include option is rejected. The

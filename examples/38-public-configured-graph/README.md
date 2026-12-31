@@ -36,8 +36,8 @@ Both consumers link through Root and verify that the public LeafValue type
 remains usable. The result is 42. Source directories are disjoint; each
 target has its own generated private header and local header search path,
 and none of the private macros is part of the public modules. See the actual
-[C manifest and staged metadata](../generated/public-configured-graph/)
-and [C++20 manifest and staged metadata](../generated/public-configured-graph-cpp20/).
+[C manifest and staged metadata](variants/public-configured-graph/)
+and [C++20 manifest and staged metadata](variants/public-configured-graph-cpp20/).
 Selecting all three explicitly produces the same package. Selecting Root and
 Middle alone still retains Leaf as a transitive target, without publishing a
 separate Leaf product. Selecting just Root also retains both transitive

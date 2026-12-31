@@ -19,13 +19,13 @@ setting is added.
 ```sh
 work="$(mktemp -d)"
 cp -R examples/31-native-implicit-link-libraries/SDK "$work/input"
-./build/cmake2spm "$work/input" --preserve-native-link-libraries --stage-dir "$work/staged"
+./build/cmake2spm "$work/input" --preserve-native-link-libraries --stage-exclude Package.swift --stage-dir "$work/staged"
 cp -R examples/31-native-implicit-link-libraries/Consumer "$work/"
 swift run --package-path "$work/Consumer" SwiftConsumer
 swift run --package-path "$work/Consumer" CConsumer
 ```
 
-The actual [Linux Package.swift](../generated/native-implicit-link-libraries/Package.swift)
+The actual [Linux Package.swift](SDK/Package.swift)
 is committed for review. The fixture's CMake source needs no explicit
 link-library mapping. The runner also checks that an already declared
 math library is not duplicated, and that the conversion cannot replace an
@@ -33,4 +33,10 @@ alternate toolchain or sysroot.
 
 ```sh
 python3 tests/verify-examples.py --case native-implicit-link-libraries --check-snapshots
+```
+
+## Build the checked-in package
+
+```sh
+swift build --package-path examples/31-native-implicit-link-libraries/SDK
 ```

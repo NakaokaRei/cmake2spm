@@ -1,0 +1,669 @@
+{
+  "automatic-fetchcontent": {
+    "directory": "11-automatic-fetchcontent",
+    "files": [
+      "Package.swift",
+      "SwiftPMHeaders/cjson/module.modulemap"
+    ]
+  },
+  "automatic-localization-exclusion": {
+    "directBuild": true,
+    "directory": "53-automatic-localization-exclusion/SDK",
+    "files": [
+      "Package.swift"
+    ]
+  },
+  "build-header-utility": {
+    "directory": "36-build-header-utility",
+    "files": [
+      "Package.swift",
+      "generated/version.h"
+    ]
+  },
+  "c-adder": {
+    "directBuild": true,
+    "directory": "01-c-adder/CAdder",
+    "files": [
+      "Package.swift"
+    ]
+  },
+  "cares-automatic-headers": {
+    "directory": "66-cares-automatic-headers",
+    "files": [
+      "Package.swift"
+    ]
+  },
+  "cares-diagnostics": {
+    "directory": "61-cares-diagnostics",
+    "files": [
+      "Package.swift"
+    ]
+  },
+  "cjson-installed-graph": {
+    "directory": "44-cjson-installed-graph",
+    "files": [
+      "Package.swift",
+      "base/Package.swift",
+      "utils/Package.swift"
+    ]
+  },
+  "cjson-installed-headers": {
+    "directory": "42-cjson-installed-headers",
+    "files": [
+      "Package.swift"
+    ]
+  },
+  "cmark-installed-headers": {
+    "directory": "40-cmark-installed-headers",
+    "files": [
+      "Package.swift"
+    ]
+  },
+  "configured-c-source": {
+    "directory": "39a-configured-c-source",
+    "files": [
+      "Package.swift",
+      "generated/sdk.c",
+      "generated/sdk.h"
+    ]
+  },
+  "configured-cpp-source": {
+    "directory": "54-configured-cpp-source",
+    "files": [
+      "Package.swift",
+      "SwiftPMHeaders/ConfiguredCpp/value.hpp",
+      "generated/value.cpp"
+    ]
+  },
+  "configured-fetchcontent": {
+    "directory": "12-configured-fetchcontent",
+    "files": [
+      "Package.swift",
+      "SwiftPMHeaders/cjson/module.modulemap",
+      "SwiftPMHeaders/pugixml_static/module.modulemap"
+    ]
+  },
+  "configured-header-build-include": {
+    "directory": "33-configured-header-build-include",
+    "files": [
+      "Package.swift"
+    ]
+  },
+  "configured-multi-product": {
+    "directory": "35-configured-multi-product",
+    "files": [
+      "Package.swift"
+    ]
+  },
+  "configured-source-list": {
+    "directory": "64-configured-source-list",
+    "files": [
+      "Package.swift",
+      "SwiftPMHeaders/SplitDirectoryHeaders/api.h",
+      "SwiftPMHeaders/SplitDirectoryHeaders/api_config.h",
+      "api_config.h",
+      "private_config.h"
+    ]
+  },
+  "double-conversion-installed": {
+    "directory": "46-double-conversion-installed",
+    "files": [
+      "Package.swift",
+      "auto-linux/Package.swift"
+    ]
+  },
+  "expat-installed-local-flags": {
+    "directory": "57-expat-installed-local-flags",
+    "files": [
+      "Package.swift",
+      "SwiftPMHeaders/expat/module.modulemap"
+    ]
+  },
+  "fetchcontent-source-subdir": {
+    "directory": "13-fetchcontent-source-subdir",
+    "files": [
+      "Package.swift",
+      "SwiftPMHeaders/xxhash/module.modulemap"
+    ]
+  },
+  "fetched-multitarget-gmock": {
+    "directory": "22-multiple-targets-gmock",
+    "files": [
+      "Package.swift",
+      "SwiftPMHeaders/gmock/module.modulemap",
+      "SwiftPMHeaders/gtest/module.modulemap"
+    ]
+  },
+  "fetched-system-includes": {
+    "directory": "15-fetched-system-includes",
+    "files": [
+      "Package.swift",
+      "SwiftPMHeaders/gtest/module.modulemap"
+    ]
+  },
+  "find-library-configured-archive": {
+    "directory": "28-find-library-native-archive/variants/find-library-configured-archive",
+    "files": [
+      "Package.swift",
+      "SwiftPMBinaryArtifacts/number.artifactbundle/include/module.modulemap"
+    ]
+  },
+  "find-library-native-archive": {
+    "directory": "28-find-library-native-archive/variants/find-library-native-archive",
+    "files": [
+      "Package.swift",
+      "SwiftPMBinaryArtifacts/number.artifactbundle/include/module.modulemap"
+    ]
+  },
+  "find-library-unknown-archive": {
+    "directory": "28-find-library-native-archive/variants/find-library-unknown-archive",
+    "files": [
+      "Package.swift",
+      "SwiftPMBinaryArtifacts/number.artifactbundle/include/module.modulemap"
+    ]
+  },
+  "implicit-cxx-standard": {
+    "directBuild": true,
+    "directory": "30-implicit-cxx-standard/SDK",
+    "files": [
+      "Package.swift"
+    ]
+  },
+  "independent-binary-products": {
+    "directory": "29-independent-binary-products",
+    "files": [
+      "Package.swift",
+      "SwiftPMBinaryArtifacts/bonus.artifactbundle/include/module.modulemap",
+      "SwiftPMBinaryArtifacts/number.artifactbundle/include/module.modulemap"
+    ]
+  },
+  "jansson-installed-headers": {
+    "directory": "41-jansson-installed-headers",
+    "files": [
+      "Package.swift"
+    ]
+  },
+  "json-c-traced-private-header": {
+    "directory": "49-json-c-traced-private-header",
+    "files": [
+      "Package.swift"
+    ]
+  },
+  "libcbor-installed-directory": {
+    "directory": "47-libcbor-installed-directory",
+    "files": [
+      "Package.swift",
+      "SwiftPMHeaders/cbor/module.modulemap"
+    ]
+  },
+  "libdeflate-diagnostics": {
+    "directory": "60-libdeflate-diagnostics",
+    "files": [
+      "Package.swift"
+    ]
+  },
+  "libjpeg-turbo-configured-headers": {
+    "directory": "58-libjpeg-turbo-configured-headers",
+    "files": [
+      "Package.swift"
+    ]
+  },
+  "libjpeg-turbo-public-prelude": {
+    "directory": "59-public-header-prelude",
+    "files": [
+      "Package.swift",
+      "SwiftPMHeaders/jpeg_static/_cmake2spm_public.h",
+      "SwiftPMHeaders/jpeg_static/module.modulemap"
+    ]
+  },
+  "libogg-configured-headers": {
+    "directory": "34-libogg",
+    "files": [
+      "Package.swift"
+    ]
+  },
+  "libpng-build-header-utility": {
+    "directory": "32-libpng/variants/libpng-build-header-utility",
+    "files": [
+      "Package.swift"
+    ]
+  },
+  "libpng-configured-header-utility": {
+    "directory": "32-libpng/variants/libpng-configured-header-utility",
+    "files": [
+      "Package.swift"
+    ]
+  },
+  "libspng-native-zlib": {
+    "directory": "26-libspng",
+    "files": [
+      "Package.swift"
+    ]
+  },
+  "libuv-linux-links": {
+    "directory": "69-libuv-linux-links",
+    "files": [
+      "Package.swift"
+    ]
+  },
+  "libxml2-automatic-headers": {
+    "directory": "68-libxml2-automatic-headers",
+    "files": [
+      "Package.swift"
+    ]
+  },
+  "libxml2-namespaced-headers": {
+    "directory": "67-libxml2-namespaced-headers",
+    "files": [
+      "Package.swift"
+    ]
+  },
+  "libyaml-configure-trace": {
+    "directory": "37-libyaml",
+    "files": [
+      "Package.swift",
+      "config.h"
+    ]
+  },
+  "local-compiler-flags": {
+    "directBuild": true,
+    "directory": "56a-local-compiler-flags/SDK",
+    "files": [
+      "Package.swift"
+    ]
+  },
+  "lz4-installed-headers": {
+    "directory": "43-lz4-installed-headers",
+    "files": [
+      "Package.swift"
+    ]
+  },
+  "materialx-core-fileset": {
+    "directory": "51-materialx-core-fileset",
+    "files": [
+      "Package.swift"
+    ]
+  },
+  "miniz-amalgamation": {
+    "directory": "39-miniz-amalgamation/variants/miniz-amalgamation",
+    "files": [
+      "Package.swift"
+    ]
+  },
+  "miniz-installed-headers": {
+    "directory": "39-miniz-amalgamation/variants/miniz-installed-headers",
+    "files": [
+      "Package.swift"
+    ]
+  },
+  "mixed-public-fetchcontent-cpp20": {
+    "directory": "20-mixed-public-fetchcontent-cpp",
+    "files": [
+      "Package.swift",
+      "SwiftPMHeaders/pugixml_static/module.modulemap"
+    ]
+  },
+  "mixed-sdk": {
+    "directory": "03-mixed-sdk/variants/mixed-sdk",
+    "files": [
+      "Package.swift"
+    ]
+  },
+  "mixed-sdk-private-cpp": {
+    "directory": "03-mixed-sdk/variants/mixed-sdk-private-cpp",
+    "files": [
+      "Package.swift"
+    ]
+  },
+  "modular-cpp": {
+    "directBuild": true,
+    "directory": "02-modular-cpp",
+    "files": [
+      "Package.swift",
+      "SwiftPMHeaders/math_engine/module.modulemap"
+    ]
+  },
+  "multi-product-automatic": {
+    "directory": "05-multi-product/variants/multi-product-automatic",
+    "files": [
+      "Package.swift"
+    ]
+  },
+  "multi-product-cpp-math17": {
+    "directory": "06-multi-product-cpp/variants/multi-product-cpp-math17",
+    "files": [
+      "Package.swift",
+      "SwiftPMPrivateProducts/Hidden/include/module.modulemap",
+      "SwiftPMPrivateProducts/Hidden/shim.cpp"
+    ]
+  },
+  "multi-product-cpp-nested20": {
+    "directory": "06-multi-product-cpp/variants/multi-product-cpp-nested20",
+    "files": [
+      "Package.swift",
+      "SwiftPMPrivateProducts/Detail/include/module.modulemap",
+      "SwiftPMPrivateProducts/Detail/shim.cpp",
+      "SwiftPMPrivateProducts/Hidden/include/module.modulemap",
+      "SwiftPMPrivateProducts/Hidden/shim.cpp"
+    ]
+  },
+  "multi-product-cpp17": {
+    "directory": "06-multi-product-cpp/variants/multi-product-cpp17",
+    "files": [
+      "Package.swift",
+      "SwiftPMPrivateProducts/Hidden/include/module.modulemap",
+      "SwiftPMPrivateProducts/Hidden/shim.cpp"
+    ]
+  },
+  "multi-product-cpp20": {
+    "directory": "06-multi-product-cpp/variants/multi-product-cpp20",
+    "files": [
+      "Package.swift",
+      "SwiftPMPrivateProducts/Hidden/include/module.modulemap",
+      "SwiftPMPrivateProducts/Hidden/shim.cpp"
+    ]
+  },
+  "multi-product-selected": {
+    "directory": "05-multi-product/variants/multi-product-selected",
+    "files": [
+      "Package.swift"
+    ]
+  },
+  "multiple-fetchcontent": {
+    "directory": "09-multiple-fetchcontent",
+    "files": [
+      "Package.swift",
+      "SwiftPMHeaders/cjson/module.modulemap"
+    ]
+  },
+  "multiple-fetchcontent-cpp20": {
+    "directory": "10-multiple-fetchcontent-cpp",
+    "files": [
+      "Package.swift",
+      "SwiftPMHeaders/pugixml_static/module.modulemap"
+    ]
+  },
+  "multiple-header-filesets": {
+    "directory": "52-multiple-header-filesets",
+    "files": [
+      "Package.swift",
+      "SwiftPMHeaders/MultiFileSetSDK/SDK/Config.h"
+    ]
+  },
+  "multiple-inferred-linux-archives": {
+    "directory": "27-multiple-inferred-archives/variants/multiple-inferred-linux-archives",
+    "files": [
+      "Package.swift"
+    ]
+  },
+  "multiple-inferred-linux-generated-maps": {
+    "directory": "27-multiple-inferred-archives/variants/multiple-inferred-linux-generated-maps",
+    "files": [
+      "Package.swift",
+      "SwiftPMBinaryArtifacts/First.artifactbundle/include/module.modulemap",
+      "SwiftPMBinaryArtifacts/Second.artifactbundle/include/module.modulemap"
+    ]
+  },
+  "multiple-targets-fetchcontent": {
+    "directory": "21-multiple-targets-fetchcontent",
+    "files": [
+      "Package.swift",
+      "SwiftPMHeaders/Inner/module.modulemap",
+      "SwiftPMHeaders/Outer/module.modulemap"
+    ]
+  },
+  "native-implicit-link-libraries": {
+    "directBuild": true,
+    "directory": "31-native-implicit-link-libraries/SDK",
+    "files": [
+      "Package.swift"
+    ]
+  },
+  "native-zlib": {
+    "directBuild": true,
+    "directory": "25-native-zlib/SDK",
+    "files": [
+      "Package.swift"
+    ]
+  },
+  "nested-fetchcontent-source-subdir": {
+    "directory": "14-nested-fetchcontent-source-subdir",
+    "files": [
+      "Package.swift",
+      "SwiftPMHeaders/TinyValue/module.modulemap"
+    ]
+  },
+  "normal-pinned-git": {
+    "directory": "23-normal-pinned-git",
+    "files": [
+      "Package.swift",
+      "SwiftPMHeaders/cjson/module.modulemap"
+    ]
+  },
+  "normal-pinned-git-subdir": {
+    "directory": "24-normal-git-source-subdir",
+    "files": [
+      "Package.swift",
+      "SwiftPMHeaders/xxhash/module.modulemap"
+    ]
+  },
+  "overlapping-header-file-sets": {
+    "directory": "56-overlapping-header-file-sets",
+    "files": [
+      "Package.swift",
+      "SwiftPMHeaders/MembershipSDK/Public.h"
+    ]
+  },
+  "private-configured-graph": {
+    "directory": "36-private-configured-graph",
+    "files": [
+      "Package.swift",
+      "SwiftPMHeaders/Leaf/module.modulemap",
+      "SwiftPMHeaders/Middle/module.modulemap",
+      "all/Package.swift",
+      "mixed/Package.swift",
+      "mixed/leaf/SwiftPMHeaders/Leaf/module.modulemap",
+      "mixed/middle/SwiftPMHeaders/Middle/module.modulemap",
+      "mixed/root/SwiftPMHeaders/Root/module.modulemap"
+    ]
+  },
+  "private-source-sdk-auto": {
+    "directory": "08-private-source-sdk/variants/private-source-sdk-auto",
+    "files": [
+      "Package.swift",
+      "SwiftPMPrivateProducts/Detail/include/module.modulemap",
+      "SwiftPMPrivateProducts/Detail/shim.c",
+      "SwiftPMPrivateProducts/Transform/include/module.modulemap",
+      "SwiftPMPrivateProducts/Transform/shim.c",
+      "detail/SwiftPMHeaders/Detail/module.modulemap",
+      "sdk/SwiftPMHeaders/SDK/module.modulemap",
+      "transform/SwiftPMHeaders/Transform/module.modulemap"
+    ]
+  },
+  "private-source-sdk-single": {
+    "directory": "08-private-source-sdk/variants/private-source-sdk-single",
+    "files": [
+      "Package.swift",
+      "detail/SwiftPMHeaders/Detail/module.modulemap",
+      "sdk/SwiftPMHeaders/SDK/module.modulemap",
+      "transform/SwiftPMHeaders/Transform/module.modulemap"
+    ]
+  },
+  "public-configured-diamond": {
+    "directory": "38a-public-configured-diamond",
+    "files": [
+      "Package.swift",
+      "leaf/SwiftPMHeaders/Leaf/_cmake2spm_umbrella.h",
+      "leaf/SwiftPMHeaders/Leaf/module.modulemap",
+      "leaf/private/config.h",
+      "middle/SwiftPMHeaders/Middle/_cmake2spm_umbrella.h",
+      "middle/SwiftPMHeaders/Middle/module.modulemap",
+      "middle/private/config.h",
+      "root/SwiftPMHeaders/Root/_cmake2spm_umbrella.h",
+      "root/SwiftPMHeaders/Root/module.modulemap",
+      "root/private/config.h",
+      "side/SwiftPMHeaders/Side/_cmake2spm_umbrella.h",
+      "side/SwiftPMHeaders/Side/module.modulemap",
+      "side/private/config.h",
+      "single/Package.swift",
+      "single/leaf/SwiftPMHeaders/Leaf/module.modulemap",
+      "single/middle/SwiftPMHeaders/Middle/module.modulemap",
+      "single/side/SwiftPMHeaders/Side/module.modulemap"
+    ]
+  },
+  "public-configured-graph": {
+    "directory": "38-public-configured-graph/variants/public-configured-graph",
+    "files": [
+      "Package.swift",
+      "leaf/SwiftPMHeaders/Leaf/_cmake2spm_umbrella.h",
+      "leaf/SwiftPMHeaders/Leaf/module.modulemap",
+      "leaf/private/config.h",
+      "middle/SwiftPMHeaders/Middle/_cmake2spm_umbrella.h",
+      "middle/SwiftPMHeaders/Middle/module.modulemap",
+      "middle/private/config.h",
+      "root/SwiftPMHeaders/Root/_cmake2spm_umbrella.h",
+      "root/SwiftPMHeaders/Root/module.modulemap",
+      "root/private/config.h",
+      "single/Package.swift",
+      "single/leaf/SwiftPMHeaders/Leaf/module.modulemap",
+      "single/middle/SwiftPMHeaders/Middle/module.modulemap",
+      "subset/Package.swift",
+      "subset/leaf/SwiftPMHeaders/Leaf/module.modulemap"
+    ]
+  },
+  "public-configured-graph-cpp20": {
+    "directory": "38-public-configured-graph/variants/public-configured-graph-cpp20",
+    "files": [
+      "Package.swift",
+      "leaf/SwiftPMHeaders/Leaf/_cmake2spm_umbrella.h",
+      "leaf/SwiftPMHeaders/Leaf/module.modulemap",
+      "leaf/private/config.h",
+      "middle/SwiftPMHeaders/Middle/_cmake2spm_umbrella.h",
+      "middle/SwiftPMHeaders/Middle/module.modulemap",
+      "middle/private/config.h",
+      "root/SwiftPMHeaders/Root/_cmake2spm_umbrella.h",
+      "root/SwiftPMHeaders/Root/module.modulemap",
+      "root/private/config.h",
+      "single/Package.swift",
+      "single/leaf/SwiftPMHeaders/Leaf/module.modulemap",
+      "single/middle/SwiftPMHeaders/Middle/module.modulemap",
+      "subset/Package.swift",
+      "subset/leaf/SwiftPMHeaders/Leaf/module.modulemap"
+    ]
+  },
+  "public-fetchcontent-cpp17": {
+    "directory": "19-public-fetchcontent-cpp/variants/public-fetchcontent-cpp17",
+    "files": [
+      "Package.swift",
+      "SwiftPMHeaders/pugixml_static/module.modulemap"
+    ]
+  },
+  "public-fetchcontent-cpp20": {
+    "directory": "19-public-fetchcontent-cpp/variants/public-fetchcontent-cpp20",
+    "files": [
+      "Package.swift",
+      "SwiftPMHeaders/pugixml_static/module.modulemap"
+    ]
+  },
+  "public-fetchcontent-diamond": {
+    "directory": "18-public-fetchcontent-diamond",
+    "files": [
+      "Package.swift",
+      "SwiftPMHeaders/cjson/module.modulemap"
+    ]
+  },
+  "public-header-fileset": {
+    "directory": "50-public-header-fileset",
+    "files": [
+      "Package.swift",
+      "SwiftPMHeaders/FileSetSDK/FileSet/Config.h"
+    ]
+  },
+  "public-source-fetchcontent": {
+    "directory": "17-public-source-fetchcontent",
+    "files": [
+      "Package.swift",
+      "SwiftPMHeaders/cjson/module.modulemap"
+    ]
+  },
+  "public-source-sdk": {
+    "directory": "07-public-source-sdk/Output",
+    "files": [
+      "Package.swift",
+      "sdk/SwiftPMHeaders/SDK/module.modulemap",
+      "transform/SwiftPMHeaders/Transform/module.modulemap",
+      "value/SwiftPMHeaders/Value/module.modulemap"
+    ]
+  },
+  "runtime-data": {
+    "directory": "04-runtime-data",
+    "files": [
+      "Package.swift",
+      "Resources.swift"
+    ]
+  },
+  "split-installed-directories": {
+    "directory": "62-split-installed-directories",
+    "files": [
+      "Package.swift",
+      "SwiftPMHeaders/SplitDirectoryHeaders/api.h",
+      "SwiftPMHeaders/SplitDirectoryHeaders/api_config.h",
+      "api_config.h",
+      "private_config.h"
+    ]
+  },
+  "split-installed-headers": {
+    "directory": "55-split-installed-headers",
+    "files": [
+      "Package.swift",
+      "SwiftPMHeaders/SplitHeaders/api.h",
+      "SwiftPMHeaders/SplitHeaders/config.h",
+      "config.h"
+    ]
+  },
+  "split-installed-package-metadata": {
+    "directory": "63-split-installed-package-metadata",
+    "files": [
+      "Package.swift",
+      "SwiftPMHeaders/SplitDirectoryHeaders/api.h",
+      "SwiftPMHeaders/SplitDirectoryHeaders/api_config.h",
+      "api_config.h",
+      "private_config.h"
+    ]
+  },
+  "tinyxml2-installed-cpp17": {
+    "directory": "45-tinyxml2-installed-headers/variants/tinyxml2-installed-cpp17",
+    "files": [
+      "Package.swift"
+    ]
+  },
+  "tinyxml2-installed-cpp20": {
+    "directory": "45-tinyxml2-installed-headers/variants/tinyxml2-installed-cpp20",
+    "files": [
+      "Package.swift"
+    ]
+  },
+  "unlisted-configured-header": {
+    "directory": "37a-unlisted-configured-header",
+    "files": [
+      "Package.swift",
+      "generated/config.h"
+    ]
+  },
+  "unused-threads-probe": {
+    "directory": "65-unused-threads-probe",
+    "files": [
+      "Package.swift",
+      "SwiftPMHeaders/SplitDirectoryHeaders/api.h",
+      "SwiftPMHeaders/SplitDirectoryHeaders/api_config.h",
+      "api_config.h",
+      "private_config.h"
+    ]
+  },
+  "utf8proc-included-data": {
+    "directory": "48-utf8proc-included-data",
+    "files": [
+      "Package.swift"
+    ]
+  }
+}

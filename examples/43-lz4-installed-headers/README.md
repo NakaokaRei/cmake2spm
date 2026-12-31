@@ -24,7 +24,7 @@ swift run --package-path "$work/Consumer" SwiftConsumer
 swift run --package-path "$work/Consumer" CConsumer
 ```
 
-The [generated manifest](../generated/lz4-installed-headers/Package.swift)
+The [generated manifest](./Package.swift)
 preserves the original C source list, namespace definition and implementation
 include directory, while exposing only `lz4.h`, `lz4hc.h`,
 `lz4frame.h`, `lz4file.h`, and its required `lz4frame_static.h`. Both consumers check compression and

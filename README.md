@@ -47,7 +47,7 @@ package without naming the target or its public headers:
 
 ```sh
 out="$(mktemp -d)/CAdder"
-"$tool" examples/01-c-adder/CAdder --stage-dir "$out"
+"$tool" examples/01-c-adder/CAdder --stage-exclude Package.swift --stage-dir "$out"
 swift build --package-path "$out"
 ```
 
@@ -55,9 +55,11 @@ With **CMake 4.2–4.4**, select the target and headers explicitly instead:
 
 ```sh
 out="$(mktemp -d)/CAdder"
-"$tool" examples/01-c-adder/CAdder CAdder --headers include --stage-dir "$out"
+"$tool" examples/01-c-adder/CAdder CAdder --headers include --stage-exclude Package.swift --stage-dir "$out"
 swift build --package-path "$out"
 ```
+
+The bundled [CAdder Package.swift](examples/01-c-adder/CAdder/Package.swift) is checked in and can also be built directly with SwiftPM. The exclusion above leaves the original manifest untouched while regenerating a fresh package.
 
 To see the names CMake configured for a project, use `--list-targets`.
 

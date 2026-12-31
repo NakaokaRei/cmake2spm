@@ -31,7 +31,7 @@ normal, observed and offline configurations alike. No dependency names,
 mapping file or FetchContent acquisition flag is needed. The verified
 staged package includes both source trees and builds without CMake.
 
-The [generated manifest](../generated/configured-fetchcontent/Package.swift)
+The [generated manifest](./Package.swift)
 contains two public products and two internal source-library targets.
 The CMake wrapper explicitly declares pugixml's Unix math dependency so
 that XMLSDK can link independently through the Swift compiler driver.

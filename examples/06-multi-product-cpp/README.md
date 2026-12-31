@@ -30,10 +30,10 @@ use a new stage directory. The converter preserves the CMake dialect and
 the generated facade contains a C++ translation unit. Integration tests
 verify both dialects.
 
-Inspect the actual [C++17 manifest](../generated/multi-product-cpp17/Package.swift) and
-[C++20 manifest](../generated/multi-product-cpp20/Package.swift), including the generated
-[C++ facade module map](../generated/multi-product-cpp20/SwiftPMPrivateProducts/Hidden/include/module.modulemap)
-and [shim.cpp](../generated/multi-product-cpp20/SwiftPMPrivateProducts/Hidden/shim.cpp).
+Inspect the actual [C++17 manifest](variants/multi-product-cpp17/Package.swift) and
+[C++20 manifest](variants/multi-product-cpp20/Package.swift), including the generated
+[C++ facade module map](variants/multi-product-cpp20/SwiftPMPrivateProducts/Hidden/include/module.modulemap)
+and [shim.cpp](variants/multi-product-cpp20/SwiftPMPrivateProducts/Hidden/shim.cpp).
 
 Run both configurations with independent Swift/C++ clients and check snapshots:
 
@@ -59,7 +59,7 @@ python3 tests/verify-examples.py --case multi-product-cpp-math17 \
   --check-snapshots --output "$work/verified"
 ```
 
-See the actual [Linux C++17 math manifest](../generated/multi-product-cpp-math17/Package.swift).
+See the actual [Linux C++17 math manifest](variants/multi-product-cpp-math17/Package.swift).
 The independent Swift and C++ consumers produce the same results as the
 original example, in Debug and Release. This option is deliberately limited
 to Linux; it does not imply arbitrary system-library mapping.
@@ -95,8 +95,8 @@ python3 tests/verify-examples.py --case multi-product-cpp-nested20 \
   --check-snapshots --output "$work/verified"
 ```
 
-Inspect the generated [nested C++20 manifest](../generated/multi-product-cpp-nested20/Package.swift)
-and the [Detail module map](../generated/multi-product-cpp-nested20/SwiftPMPrivateProducts/Detail/include/module.modulemap).
+Inspect the generated [nested C++20 manifest](variants/multi-product-cpp-nested20/Package.swift)
+and the [Detail module map](variants/multi-product-cpp-nested20/SwiftPMPrivateProducts/Detail/include/module.modulemap).
 The nested consumers exit successfully with RootA = 42, RootB = 43,
 Hidden = 2 and Detail = 2. CI verifies both build configurations on macOS
 and Linux without the original include directories or CMake.

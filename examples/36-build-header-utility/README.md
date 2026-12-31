@@ -20,8 +20,8 @@ The equivalent explicit command uses
 Without an explicit utility option, conversion refuses to execute the generator.
 Both opt-in commands retain exactly the build-generated header in the staged package
 without modifying the input source tree. The
-[generated Package.swift](../generated/build-header-utility/Package.swift)
-and [generated header](../generated/build-header-utility/generated/version.h)
+[generated Package.swift](./Package.swift)
+and [generated header](./generated/version.h)
 are committed as snapshots. SwiftPM compiles the C implementation directly;
 it does not need CMake or execute the original generator.
 

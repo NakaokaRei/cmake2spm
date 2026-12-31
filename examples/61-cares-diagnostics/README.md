@@ -26,7 +26,7 @@ swift run --package-path "$work/Consumer" CConsumer
 
 Both consumers create, serialize and parse a DNS query locally, with no
 network request. They check the decoded identifier, name, type and class.
-See the actual Linux [Package.swift](../generated/cares-diagnostics/Package.swift).
+See the actual Linux [Package.swift](./Package.swift).
 
 ```sh
 python3 tests/verify-examples.py --case cares-diagnostics --check-snapshots

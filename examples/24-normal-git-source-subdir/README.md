@@ -20,7 +20,7 @@ and explicitly disables submodules. The command requires CMake 4.5 or
 newer and Git; it does not specify a dependency name or acquisition
 option. cmake2spm verifies the clean checkout, source entry and actual
 target graph before staging without Git metadata. Its
-[generated manifest](../generated/normal-pinned-git-subdir/Package.swift)
+[generated manifest](./Package.swift)
 matches the manifest of the [archive variant](../13-fetchcontent-source-subdir/README.md).
 Both independent consumers verify the expected hash of an empty input.
 

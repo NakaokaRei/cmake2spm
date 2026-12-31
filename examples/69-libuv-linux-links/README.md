@@ -26,7 +26,7 @@ swift run --package-path "$work/Consumer" CConsumer
 
 Both consumers initialize an independent event loop, fire a timer once,
 close its handle and cleanly close the loop. See the generated Linux
-[Package.swift](../generated/libuv-linux-links/Package.swift).
+[Package.swift](./Package.swift).
 No network request is performed; the staged configuration targets Linux.
 
 ```sh

@@ -21,7 +21,7 @@ With CMake 4.5+ (File API codemodel v2.12), replace the explicit header options
 with `--auto-headers`:
 
 ```sh
-./build/cmake2spm examples/01-c-adder/CAdder CAdder --auto-headers
+./build/cmake2spm examples/01-c-adder/CAdder CAdder --auto-headers --print-manifest
 ```
 
 This uses the selected library's public include metadata, not its private

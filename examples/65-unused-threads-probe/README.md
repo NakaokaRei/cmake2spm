@@ -17,7 +17,7 @@ swift run --package-path "$work/Consumer" CConsumer
 ```
 
 Both consumers verify the result 42 and public constant 40.
-See the generated [Package.swift](../generated/unused-threads-probe/Package.swift).
+See the generated [Package.swift](./Package.swift).
 
 ```sh
 python3 tests/verify-examples.py --case unused-threads-probe --check-snapshots

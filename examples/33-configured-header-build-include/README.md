@@ -23,7 +23,7 @@ swift run --package-path "$work/Consumer" CConsumer
 Both consumers expect 42. The original source tree is unmodified and the
 utility's `utility-ran` marker is never created. An unrelated generated-header
 alias cannot replace the actual build-relative include evidence.
-See the [generated manifest](../generated/configured-header-build-include/Package.swift).
+See the [generated manifest](./Package.swift).
 
 ```sh
 python3 tests/verify-examples.py --case configured-header-build-include --check-snapshots

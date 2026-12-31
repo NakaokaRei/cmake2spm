@@ -13,10 +13,10 @@ import tarfile
 import tempfile
 import urllib.request
 from zipfile import ZipFile
+from example_snapshots import copy_example_source, read_snapshot_index, snapshot_directory, INDEX_PATH
 
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLES = ROOT / "examples"
-SNAPSHOTS = EXAMPLES / "generated"
 CASES = {
     "c-adder": ("01-c-adder/CAdder", "CAdder", None),
     "modular-cpp": ("02-modular-cpp", "ModularCPP", "modular_answer() == 42"),
@@ -360,7 +360,7 @@ def verify(case, work, converter, manifest_only):
         (work / "ogg-1.3.6").rename(source)
         original = {file.relative_to(source): file.read_bytes() for file in source.rglob("*") if file.is_file()}
     else:
-        shutil.copytree(EXAMPLES / example, source)
+        copy_example_source(EXAMPLES / example, source)
         if case in {"build-header-utility", "unlisted-configured-header"}:
             original = {p.relative_to(source): p.read_bytes() for p in source.rglob("*") if p.is_file()}
     staged = work / ("CAdder" if case == "c-adder" else "staged")
@@ -3028,7 +3028,7 @@ target_sources(PlainFileSet PUBLIC FILE_SET headers TYPE HEADERS BASE_DIRS inclu
         quick = work / "quick-start"
         quick.mkdir()
         output = quick / "CAdder"
-        run(converter, EXAMPLES / example, "--stage-dir", output)
+        run(converter, EXAMPLES / example, "--stage-exclude", "Package.swift", "--stage-dir", output)
         run("swift", "build", "--package-path", output)
         print("PASS: README CAdder quick start builds without targeting or header flags", flush=True)
 
@@ -3832,6 +3832,9 @@ let package = Package(name: "ExampleConsumer",
 def snapshot_files(case, work):
     staged = work / ("CAdder" if case == "c-adder" else "staged")
     files = {"Package.swift": staged / "Package.swift"}
+    if case == "modular-cpp":
+        relative = "SwiftPMHeaders/math_engine/module.modulemap"
+        files[relative] = staged / relative
     if case == "libcbor-installed-directory":
         files["SwiftPMHeaders/cbor/module.modulemap"] = staged / "SwiftPMHeaders/cbor/module.modulemap"
     if case == "unlisted-configured-header":
@@ -3973,19 +3976,46 @@ def snapshot_files(case, work):
 
 def sync_snapshots(cases, update):
     # Copy only the declared generated files, never a whole staged package.
+    index = read_snapshot_index()
     for case, work in cases:
         for name, generated in snapshot_files(case, work).items():
-            snapshot = SNAPSHOTS / case / name
+            snapshot = snapshot_directory(case, index) / name
             if update:
                 snapshot.parent.mkdir(parents=True, exist_ok=True)
                 snapshot.write_bytes(generated.read_bytes())
-            elif not snapshot.is_file() or snapshot.read_bytes() != generated.read_bytes():
+                if name not in index[case]["files"]:
+                    index[case]["files"].append(name)
+                    index[case]["files"].sort()
+            elif name not in index[case]["files"] or not snapshot.is_file() or snapshot.read_bytes() != generated.read_bytes():
                 raise RuntimeError(
                     f"Generated {case}/{name} differs from {snapshot.relative_to(ROOT)}. "
                     "Inspect the changes and rerun with --update-snapshots on a supported platform."
                 )
         if not update:
             print(f"PASS: {case} generated files match committed snapshots")
+    if update:
+        INDEX_PATH.write_text(json.dumps(index, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+
+def verify_checked_in_packages(cases):
+    """Build direct examples from their checked-in manifest, without CMake."""
+    index = read_snapshot_index()
+    for case, work in cases:
+        if not index[case].get("directBuild", False):
+            continue
+        package = work / "checked-in"
+        shutil.copytree(snapshot_directory(case, index), package,
+                        ignore=shutil.ignore_patterns(".build", ".swiftpm"))
+        blocker = work / "checked-in-no-cmake"
+        blocker.mkdir()
+        script = blocker / "cmake"
+        script.write_text("#!/bin/sh\nexit 99\n")
+        script.chmod(0o755)
+        env = {**os.environ, "PATH": str(blocker) + os.pathsep + os.environ["PATH"]}
+        for config in ("debug", "release"):
+            run("swift", "build", "--package-path", package, "--scratch-path",
+                work / "checked-in-build", "-c", config, env=env)
+        print(f"PASS: {case} checked-in Package.swift builds without CMake")
 
 
 def archive_verified_examples(cases, destination):
@@ -4017,6 +4047,8 @@ def main():
     snapshots.add_argument("--update-snapshots", action="store_true",
                            help="Refresh committed snapshots after successful consumer builds.")
     options = parser.parse_args()
+    if set(read_snapshot_index()) != set(CASES):
+        parser.error("Every verification case must have an example-local entry in examples/snapshots.json")
     if options.artifacts:
         if not options.check_snapshots:
             parser.error("--artifacts requires --check-snapshots")
@@ -4050,6 +4082,7 @@ def main():
             verified.append((case, work))
         if options.check_snapshots or options.update_snapshots:
             sync_snapshots(verified, options.update_snapshots)
+            verify_checked_in_packages(verified)
         if options.artifacts:
             archive_verified_examples(verified, options.artifacts.resolve())
 

@@ -34,9 +34,12 @@ and the Swift toolchain installed on each runner.
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 ./build/cmake2spm examples/01-c-adder/CAdder --list-targets
-./build/cmake2spm examples/01-c-adder/CAdder CAdder --headers include
-swift build --package-path examples/01-c-adder/CAdder
-swift run --package-path examples/01-c-adder/Consumer Consumer
+work=$(mktemp -d)
+./build/cmake2spm examples/01-c-adder/CAdder CAdder --headers include \
+  --stage-exclude Package.swift --stage-dir "$work/CAdder"
+swift build --package-path "$work/CAdder"
+cp -R examples/01-c-adder/Consumer "$work/Consumer"
+swift run --package-path "$work/Consumer" Consumer
 ```
 
 In this bundled example, the first argument is the CAdder project directory and the
@@ -48,7 +51,10 @@ Pass `--cmake-source path` if CMake's source root is a subdirectory. Use
 `--header path/to/public.h` (repeatable) for an explicit Clang module map, or
 `--headers dir` for a conventional public include directory. Paths are
 relative to the package root. Supply CMake cache values as `-DNAME=VALUE`.
-The tool refuses to overwrite an existing package manifest.
+The tool refuses to overwrite an existing package manifest. The bundled
+CAdder manifest is checked in beside CMakeLists.txt; use `--stage-exclude
+Package.swift` to regenerate it into a separate directory, or just run
+`swift build --package-path examples/01-c-adder/CAdder`.
 
 ## Build cmake2spm itself with SwiftPM
 

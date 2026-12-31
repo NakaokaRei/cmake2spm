@@ -24,7 +24,7 @@ swift run --package-path "$work/Consumer" SwiftConsumer
 swift run --package-path "$work/Consumer" CConsumer
 ```
 
-The [generated manifest](../generated/cjson-installed-headers/Package.swift)
+The [generated manifest](./Package.swift)
 contains an actual public header directory instead of an empty module map.
 Both consumers parse a JSON array and check its value.
 

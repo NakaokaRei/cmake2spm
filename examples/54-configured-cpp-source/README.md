@@ -19,9 +19,9 @@ swift run --package-path "$work/Consumer" CppConsumer
 ```
 
 Both consumers verify 42. See the actual
-[Package.swift](../generated/configured-cpp-source/Package.swift),
-[generated source](../generated/configured-cpp-source/generated/value.cpp)
-and [public header](../generated/configured-cpp-source/SwiftPMHeaders/ConfiguredCpp/value.hpp).
+[Package.swift](./Package.swift),
+[generated source](./generated/value.cpp)
+and [public header](./SwiftPMHeaders/ConfiguredCpp/value.hpp).
 
 The equivalent explicit conversion is:
 

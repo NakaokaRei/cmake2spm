@@ -37,7 +37,7 @@ option does not preserve SYSTEM-specific diagnostics or lookup relative
 to toolchain system paths. Unverified, unrelated or external include
 directories are not accepted.
 
-The [generated manifest](../generated/fetched-multitarget-gmock/Package.swift)
+The [generated manifest](./Package.swift)
 has one public product, TestSDK, and two internal source targets. Both
 consumers verify 42 without accessing the private GoogleMock/GoogleTest
 headers. The Swift consumer enables C++ interoperability.

@@ -15,7 +15,7 @@ Requires CMake 4.5+, Swift 6.2+, and a native C compiler.
 work="$(mktemp -d)"
 ./build/cmake2spm examples/56a-local-compiler-flags/SDK LocalFlags --headers include \
   --preserve-compiler-flag=-fno-strict-aliasing \
-  --preserve-compiler-flag=-fvisibility=hidden --stage-dir "$work/staged"
+  --preserve-compiler-flag=-fvisibility=hidden --stage-exclude Package.swift --stage-dir "$work/staged"
 cat "$work/staged/Package.swift"
 cp -R examples/56a-local-compiler-flags/Consumer "$work/"
 swift run --package-path "$work/Consumer" SwiftConsumer
@@ -23,9 +23,15 @@ swift run --package-path "$work/Consumer" CConsumer
 ```
 
 Both consumers check 42 via a local path dependency. See the actual
-[Package.swift](../generated/local-compiler-flags/Package.swift).
+[Package.swift](SDK/Package.swift).
 The CI test also verifies that a local versioned Git dependency is rejected.
 
 ```sh
 python3 tests/verify-examples.py --case local-compiler-flags --check-snapshots
+```
+
+## Build the checked-in package
+
+```sh
+swift build --package-path examples/56a-local-compiler-flags/SDK
 ```

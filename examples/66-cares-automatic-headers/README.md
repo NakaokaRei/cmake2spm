@@ -22,7 +22,7 @@ swift run --package-path "$work/Consumer" CConsumer
 
 The independent consumers create, serialize and parse a DNS query
 offline, verifying the identifier, name, type and class. See the
-actual Linux [Package.swift](../generated/cares-automatic-headers/Package.swift).
+actual Linux [Package.swift](./Package.swift).
 The CMake configure-selected headers reflect the current host; this
 example does not claim a cross-platform generated configuration.
 

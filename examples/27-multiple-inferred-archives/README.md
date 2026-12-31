@@ -22,7 +22,7 @@ swift run --package-path "$work/Consumer" SwiftConsumer
 swift run --package-path "$work/Consumer" CConsumer
 ```
 
-The [generated Linux manifest](../generated/multiple-inferred-linux-archives/Package.swift)
+The [generated Linux manifest](variants/multiple-inferred-linux-archives/Package.swift)
 contains separate binary targets First and Second and preserves Second
 then First in the source target's dependencies. The archives generated
 for this synthetic example are genuine native prebuilt archives, not
@@ -52,9 +52,9 @@ cp -R examples/27-multiple-inferred-archives/Consumer "$work/"
 swift run --package-path "$work/Consumer" SwiftConsumer
 ```
 
-The [generated manifest](../generated/multiple-inferred-linux-generated-maps/Package.swift)
-is unchanged. The actual generated [First module map](../generated/multiple-inferred-linux-generated-maps/SwiftPMBinaryArtifacts/First.artifactbundle/include/module.modulemap)
-and [Second module map](../generated/multiple-inferred-linux-generated-maps/SwiftPMBinaryArtifacts/Second.artifactbundle/include/module.modulemap)
+The [generated manifest](variants/multiple-inferred-linux-generated-maps/Package.swift)
+is unchanged. The actual generated [First module map](variants/multiple-inferred-linux-generated-maps/SwiftPMBinaryArtifacts/First.artifactbundle/include/module.modulemap)
+and [Second module map](variants/multiple-inferred-linux-generated-maps/SwiftPMBinaryArtifacts/Second.artifactbundle/include/module.modulemap)
 enumerate exactly the two CMake file sets. The source tree is untouched;
 an ambiguous module/archive name or C++ consumer still requires an explicit map.
 

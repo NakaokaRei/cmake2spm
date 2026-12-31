@@ -17,7 +17,7 @@ swift run --package-path "$work/Consumer" CConsumer
 ```
 
 Both consumers verify the result 42 and public constant 40.
-See the generated [Package.swift](../generated/split-installed-package-metadata/Package.swift).
+See the generated [Package.swift](./Package.swift).
 No installation or packaging command is run during conversion.
 
 ```sh

@@ -26,7 +26,7 @@ their evaluated source ownership and dependency relationship. Neither
 exports its implementation headers to an SDK consumer. Both consumers
 verify 42.
 
-See the [generated manifest](../generated/multiple-targets-fetchcontent/Package.swift). See the [GoogleMock/GoogleTest example](../22-multiple-targets-gmock/README.md) for the same compiled-target relationship using a real pinned archive.
+See the [generated manifest](./Package.swift). See the [GoogleMock/GoogleTest example](../22-multiple-targets-gmock/README.md) for the same compiled-target relationship using a real pinned archive.
 
 ```sh
 python3 tests/verify-examples.py --case multiple-targets-fetchcontent --check-snapshots

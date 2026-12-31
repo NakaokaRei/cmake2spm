@@ -19,10 +19,10 @@ swift run --package-path "$work/Consumer" CConsumer
 ```
 
 Both consumers expect 42 and the independent C consumer checks that the
-private implementation headers are not visible. The [generated manifest](../generated/private-configured-graph/Package.swift)
+private implementation headers are not visible. The [generated manifest](./Package.swift)
 keeps all three compilation targets but only one public product. The private
-[Leaf module map](../generated/private-configured-graph/SwiftPMHeaders/Leaf/module.modulemap)
-and [Middle module map](../generated/private-configured-graph/SwiftPMHeaders/Middle/module.modulemap)
+[Leaf module map](./SwiftPMHeaders/Leaf/module.modulemap)
+and [Middle module map](./SwiftPMHeaders/Middle/module.modulemap)
 remain empty. Explicitly selecting both `--generated-header` paths produces
 identical staged files. Unlisted build inputs or generated PUBLIC headers
 are not inferred by this mode.
@@ -43,7 +43,7 @@ swift run --package-path "$work/ConsumerAll" SwiftConsumer
 swift run --package-path "$work/ConsumerAll" CConsumer
 ```
 
-The [all-products generated manifest](../generated/private-configured-graph/all/Package.swift)
+The [all-products generated manifest](./all/Package.swift)
 keeps each public include directory separate. Both consumers explicitly select
 all products and check 42, 41, and 40.
 
@@ -62,6 +62,6 @@ swift run --package-path "$work/ConsumerMixed" SwiftConsumer
 swift run --package-path "$work/ConsumerMixed" CConsumer
 ```
 
-The [mixed manifest](../generated/private-configured-graph/mixed/Package.swift)
+The [mixed manifest](./mixed/Package.swift)
 publishes only Root, exposes the ordinary Middle public header, and retains
 the private Leaf dependency and per-target configure-generated headers.

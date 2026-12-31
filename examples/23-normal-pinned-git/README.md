@@ -25,7 +25,7 @@ swift run --package-path "$work/Consumer" CConsumer
 The conversion verifies the ordinary CMake checkout and independently
 observed pin, requires the exact clean origin and commit, compares the
 source bytes and evaluated graph after offline staging, and drops the Git
-repository metadata. The [generated manifest](../generated/normal-pinned-git/Package.swift)
+repository metadata. The [generated manifest](./Package.swift)
 contains two public products and one private cJSON target. No acquisition
 flag, dependency name, or mapping file is required. Both consumers check
 42 and 43 without importing cJSON's private API, running CMake or cloning

@@ -24,7 +24,7 @@ The converter selects all three products automatically, narrows each target's
 path and stages its transitive public headers. Only the SDK product is needed
 by the consumer. Both programs check that the resulting value is 42.
 
-The [generated Package.swift](../generated/public-source-sdk/Package.swift)
+The [generated Package.swift](Output/Package.swift)
 shows the three products and target dependencies. CI compares the automatic
 and explicit layouts and tests both consumers in Debug and Release without
 CMake:

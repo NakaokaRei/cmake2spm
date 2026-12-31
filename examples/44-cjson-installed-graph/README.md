@@ -28,9 +28,9 @@ swift run --package-path "$work/Consumer" SwiftConsumer
 swift run --package-path "$work/Consumer" CConsumer
 ```
 
-- [Both products](../generated/cjson-installed-graph/Package.swift)
-- [Utils product with cJSON dependency](../generated/cjson-installed-graph/utils/Package.swift)
-- [cJSON product alone](../generated/cjson-installed-graph/base/Package.swift)
+- [Both products](./Package.swift)
+- [Utils product with cJSON dependency](./utils/Package.swift)
+- [cJSON product alone](./base/Package.swift)
 
 To select one product, add `cjson_utils` or `cjson` after the source path.
 The same C and Swift consumer checks the Utils library's JSON Pointer API.

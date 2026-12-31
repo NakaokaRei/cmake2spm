@@ -40,7 +40,7 @@ If CMake prefers a non-SDK zlib installation on macOS, append
 command, where the SDK path is obtained from
 `xcrun --sdk macosx --show-sdk-path`. Use a fresh stage directory.
 
-The [generated manifest](../generated/libspng-native-zlib/Package.swift)
+The [generated manifest](./Package.swift)
 preserves the target's C99 dialect and `SPNG_STATIC` compile definition,
 and links `z` followed by `m`. The C consumer encodes and decodes a synthetic
 RGBA pixel; the Swift consumer independently decodes a PNG and checks all

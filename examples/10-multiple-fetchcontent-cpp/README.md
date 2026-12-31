@@ -32,7 +32,7 @@ standard library module target when scanning is enabled; cmake2spm does
 not convert C++ language modules. Do not disable scanning for projects
 that require them. The example explicitly omits the CMake PIC flag.
 
-The [generated Package.swift](../generated/multiple-fetchcontent-cpp20/Package.swift)
+The [generated Package.swift](./Package.swift)
 contains two products, C++20, and one internal pugixml compilation target
 with no public pugixml headers. Both consumers return success after
 checking 42 and 43. To rerun the verification:

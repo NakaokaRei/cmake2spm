@@ -22,7 +22,7 @@ swift run --package-path "$work/Consumer" CConsumer
 
 Both consumers compress and decompress actual data and exit successfully only
 if the bytes match. See the generated Linux
-[Package.swift](../generated/libdeflate-diagnostics/Package.swift).
+[Package.swift](./Package.swift).
 
 ```sh
 python3 tests/verify-examples.py --case libdeflate-diagnostics --check-snapshots
