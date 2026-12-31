@@ -10,7 +10,9 @@ All nested source links are PRIVATE. cJSON's direct native math link is
 retained in the generated SwiftPM target. The wrapper is not a target in
 SwiftPM and the implementation headers remain private. The converter proves
 the evaluated compile, link and build dependencies recursively; it rejects
-public nested links, unknown links, cycles and overlapping forwarded branches.
+public nested links, unknown links, cycles and an explicit root also reached
+through another branch. Shared transitive dependencies are covered in
+[example 80](../80-private-interface-shared-source/README.md).
 
 Requires CMake 4.5+ and SwiftPM on macOS/Linux. From the repository root:
 

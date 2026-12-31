@@ -323,7 +323,7 @@ const Target &TargetGraphAnalyzer::analyze(const std::string &id, bool object_ed
     std::map<fs::path, bool> mapped_includes;
     fs::path system_sqlite_include;
     std::optional<std::pair<fs::path, std::size_t>> native_zlib_include;
-    std::set<std::string> private_interface_links, forwarded_interfaces, forwarded_leaves;
+    std::set<std::string> private_interface_links, forwarded_interfaces, forwarded_leaves, forwarded_roots;
     const auto public_compile = target.value("interfaceCompileDependencies", Json::array());
     TargetBinaryLinker binary_linker(binary_context, binary_state, target_binary_links,
                                     target, id, type, object_edge, result, public_compile);
@@ -445,10 +445,14 @@ const Target &TargetGraphAnalyzer::analyze(const std::string &id, bool object_ed
                                             return node;
                                         });
                                     if (!descendants) reject();
-                                    // Reject overlapping branches rather than silently
-                                    // changing the effective archive link sequence.
-                                    for (const auto &child : *descendants)
-                                        if (direct.count(child) || !forwarded_leaves.insert(child).second) reject();
+                                    // A shared transitive static target has one proven
+                                    // identity and is compiled once. A root that is
+                                    // also a descendant (or a direct link) still
+                                    // changes the explicit archive sequence.
+                                    for (const auto &child : *descendants) {
+                                        if (direct.count(child) || forwarded_roots.count(child)) reject();
+                                        forwarded_leaves.insert(child);
+                                    }
                                 }
                                 add_dependency(leaf, analyze(leaf, false));
                             };
@@ -467,6 +471,7 @@ const Target &TargetGraphAnalyzer::analyze(const std::string &id, bool object_ed
                                     if (direct.count(leaf) || !forwarded_leaves.insert(leaf).second ||
                                         abstract_entries.count(leaf))
                                         reject();
+                                    forwarded_roots.insert(leaf);
                                     add_local_leaf(leaf);
                                 }
                                 private_interface_links.insert(dependency_id);
@@ -499,6 +504,7 @@ const Target &TargetGraphAnalyzer::analyze(const std::string &id, bool object_ed
                             const auto leaf = links.front().at("id").get<std::string>();
                             if (direct.count(leaf) || !forwarded_leaves.insert(leaf).second)
                                 reject();
+                            forwarded_roots.insert(leaf);
                             const auto abstract_leaf = abstract_entries.find(leaf);
                             if (abstract_leaf != abstract_entries.end()) {
                                 const auto actual = read_reply(reply_file(reply, abstract_leaf->second));

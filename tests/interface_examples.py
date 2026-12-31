@@ -5,7 +5,8 @@ from shutil import copytree
 
 
 def verify_private_interface_leaves(case, work, converter, source, staged, manifest_only, run, dump_manifest):
-    recursive = case == 'private-interface-source-graph'
+    shared = case == 'private-interface-shared-source'
+    recursive = shared or case == 'private-interface-source-graph'
     real_oss = recursive or case == 'private-interface-xxhash-leaves'
     options = ['SDK', '--headers', 'include' if real_oss else 'top/include', '--forward-private-interfaces']
     if real_oss:
@@ -26,6 +27,8 @@ def verify_private_interface_leaves(case, work, converter, source, staged, manif
                     'xxhash': set(), 'cjson': set()}
         if '.linkedLibrary("m")' not in preview:
             raise RuntimeError('Forwarded source graph lost the native math link')
+    if shared:
+        expected['JsonParser'].add('xxhash')
     targets = {target['name']: {edge['byName'][0] for edge in target['dependencies']}
                for target in manifest['targets']}
     if targets != expected or {product['name'] for product in manifest['products']} != {'SDK'}:
@@ -69,6 +72,26 @@ def verify_private_interface_leaves(case, work, converter, source, staged, manif
             if rejected.returncode == 0 or output.exists() or 'PRIVATE INTERFACE' not in rejected.stderr:
                 raise RuntimeError(f'{label} was not rejected as expected: {rejected.stderr}')
         print(f'PASS: {case} rejects PUBLIC nested links, cycles, unknown inputs and linker options')
+    if shared:
+        cmake = (source / 'CMakeLists.txt').read_text()
+        for label, changed in (
+            ('shared-explicit-first', cmake.replace('Implementation INTERFACE HashFacade JsonFacade',
+                                                     'Implementation INTERFACE xxhash HashFacade JsonFacade')),
+            ('shared-explicit-last', cmake.replace('Implementation INTERFACE HashFacade JsonFacade',
+                                                    'Implementation INTERFACE HashFacade JsonFacade xxhash')),
+            ('shared-direct', cmake.replace('SDK PRIVATE Implementation', 'SDK PRIVATE Implementation xxhash')),
+            ('shared-direct-first', cmake.replace('SDK PRIVATE Implementation', 'SDK PRIVATE xxhash Implementation')),
+        ):
+            variant = work / label
+            copytree(source, variant)
+            (variant / 'CMakeLists.txt').write_text(changed)
+            output = work / (label + '-out')
+            rejected = subprocess.run([converter, variant, *options, '--stage-dir', output],
+                                      capture_output=True, text=True, timeout=180)
+            if rejected.returncode == 0 or output.exists() or not any(
+                    reason in rejected.stderr for reason in ('PRIVATE INTERFACE', 'also linked directly')):
+                raise RuntimeError(f'{label} was not rejected as expected: {rejected.stderr}')
+        print(f'PASS: {case} rejects shared descendants explicitly forwarded or directly linked in either order')
     if manifest_only:
         print(f'PASS: {case} generated a readable SwiftPM manifest')
         return
