@@ -3,6 +3,7 @@
 #include "configured_headers.hpp"
 #include "target_graph.hpp"
 #include "fetched_public_headers.hpp"
+#include "forwarded_source_graph.hpp"
 #include "native_zlib.hpp"
 #include "public_header_fileset.hpp"
 #include "files.hpp"
@@ -421,14 +422,38 @@ const Target &TargetGraphAnalyzer::analyze(const std::string &id, bool object_ed
                                 if (actual.at("type") != "STATIC_LIBRARY" || !within(cmake_root, owner) ||
                                     !within(build_root, output) || within(build_root / "_deps", output))
                                     reject();
-                                for (const auto *field : {"dependencies", "orderDependencies", "objectDependencies",
-                                                          "linkLibraries", "interfaceLinkLibraries", "compileDependencies",
-                                                          "interfaceCompileDependencies", "archive"})
-                                    if (populated(actual, field)) reject();
+                                const auto fields = {"dependencies", "orderDependencies", "objectDependencies",
+                                                     "linkLibraries", "interfaceLinkLibraries", "compileDependencies",
+                                                     "interfaceCompileDependencies", "archive"};
+                                if (std::any_of(fields.begin(), fields.end(), [&](const char *field) {
+                                        return populated(actual, field);
+                                    })) {
+                                    // Preserve the conservative single-leaf restrictions in
+                                    // binary/fetched compositions. In source-only mode, prove
+                                    // the complete PRIVATE graph before flattening the wrapper.
+                                    if (has_fetch || !binaries.empty() || package_map) reject();
+                                    const auto descendants = prove_forwarded_source_graph(leaf,
+                                        [&](const std::string &child) -> std::optional<Json> {
+                                            if (!entries.count(child) || abstract_entries.count(child)) return {};
+                                            const auto node = read_reply(reply_file(reply, entries.at(child)));
+                                            if (!has_interface_proof(node.at("name").get<std::string>())) return {};
+                                            const auto &paths = node.at("paths");
+                                            const auto src = fs::weakly_canonical(cmake_root / paths.at("source").get<std::string>());
+                                            const auto out = fs::weakly_canonical(build_root / paths.at("build").get<std::string>());
+                                            if (!within(cmake_root, src) || !within(build_root, out) ||
+                                                within(build_root / "_deps", out)) return {};
+                                            return node;
+                                        });
+                                    if (!descendants) reject();
+                                    // Reject overlapping branches rather than silently
+                                    // changing the effective archive link sequence.
+                                    for (const auto &child : *descendants)
+                                        if (direct.count(child) || !forwarded_leaves.insert(child).second) reject();
+                                }
                                 add_dependency(leaf, analyze(leaf, false));
                             };
                             // Multiple forwarded libraries are supported only for distinct, ordinary
-                            // project-owned static leaves. Binary/raw mappings retain the single-leaf
+                            // project-owned static source branches. Binary/raw mappings retain the single-leaf
                             // mode because their link and include provenance is different.
                             if (links.size() > 1) {
                                 if (mapped_ios || populated(imported, "interfaceIncludes") ||

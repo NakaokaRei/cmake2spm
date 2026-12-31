@@ -5,10 +5,13 @@ from shutil import copytree
 
 
 def verify_private_interface_leaves(case, work, converter, source, staged, manifest_only, run, dump_manifest):
-    real_oss = case == 'private-interface-xxhash-leaves'
+    recursive = case == 'private-interface-source-graph'
+    real_oss = recursive or case == 'private-interface-xxhash-leaves'
     options = ['SDK', '--headers', 'include' if real_oss else 'top/include', '--forward-private-interfaces']
     if real_oss:
         options.append('-DCMAKE_BUILD_TYPE=SwiftPM')
+    if recursive:
+        options.extend(['-DCMAKE_POLICY_VERSION_MINIMUM=3.5', '--omit-flag=-fvisibility=hidden'])
     preview = run(converter, source, *options, '--print-manifest', stdout=subprocess.PIPE).stdout
     run(converter, source, *options, '--stage-dir', staged)
     if (staged / 'Package.swift').read_text() != preview:
@@ -17,6 +20,12 @@ def verify_private_interface_leaves(case, work, converter, source, staged, manif
     expected = {'SDK': {'First', 'Second', 'Third'}, 'First': set(), 'Second': set(), 'Third': set()}
     if real_oss:
         expected = {'SDK': {'xxhash', 'Offset'}, 'xxhash': set(), 'Offset': set()}
+    if recursive:
+        expected = {'SDK': {'HashFacade', 'JsonFacade'}, 'HashFacade': {'xxhash'},
+                    'JsonFacade': {'JsonParser'}, 'JsonParser': {'cjson'},
+                    'xxhash': set(), 'cjson': set()}
+        if '.linkedLibrary("m")' not in preview:
+            raise RuntimeError('Forwarded source graph lost the native math link')
     targets = {target['name']: {edge['byName'][0] for edge in target['dependencies']}
                for target in manifest['targets']}
     if targets != expected or {product['name'] for product in manifest['products']} != {'SDK'}:
@@ -31,7 +40,7 @@ def verify_private_interface_leaves(case, work, converter, source, staged, manif
             ('duplicate', cmake.replace('Implementation INTERFACE First Second Third', 'Implementation INTERFACE First Second Third First')),
             ('direct', cmake.replace('SDK PRIVATE Implementation', 'SDK PRIVATE Implementation First')),
             ('definition', cmake + '\ntarget_compile_definitions(Implementation INTERFACE EXTRA=1)\n'),
-            ('nonleaf', cmake + '\ntarget_link_libraries(Second PRIVATE Third)\n'),
+            ('overlap', cmake + '\ntarget_link_libraries(Second PRIVATE Third)\n'),
         ):
             variant = work / label
             copytree(source, variant)
@@ -42,13 +51,31 @@ def verify_private_interface_leaves(case, work, converter, source, staged, manif
             diagnostic = 'also linked directly' if label == 'direct' else 'PRIVATE INTERFACE'
             if rejected.returncode == 0 or output.exists() or diagnostic not in rejected.stderr:
                 raise RuntimeError(f'{label} was not rejected as expected: {rejected.stderr}')
-        print(f'PASS: {case} rejects public, duplicate, direct overlap, compile requirements and nonleaf forwarding')
+        print(f'PASS: {case} rejects public, duplicate, direct overlap, compile requirements and overlapping forwarded branches')
+    if recursive:
+        cmake = (source / 'CMakeLists.txt').read_text()
+        for label, changed in (
+            ('nested-public', cmake.replace('JsonFacade PRIVATE JsonParser', 'JsonFacade PUBLIC JsonParser')),
+            ('nested-cycle', cmake + '\ntarget_link_libraries(JsonParser PRIVATE JsonFacade)\n'),
+            ('nested-unknown', cmake + '\ntarget_link_libraries(JsonParser PRIVATE unknown_local_library)\n'),
+            ('nested-options', cmake + '\ntarget_link_options(JsonParser INTERFACE -Wl,--as-needed)\n'),
+        ):
+            variant = work / label
+            copytree(source, variant)
+            (variant / 'CMakeLists.txt').write_text(changed)
+            output = work / (label + '-out')
+            rejected = subprocess.run([converter, variant, *options, '--stage-dir', output],
+                                      capture_output=True, text=True, timeout=180)
+            if rejected.returncode == 0 or output.exists() or 'PRIVATE INTERFACE' not in rejected.stderr:
+                raise RuntimeError(f'{label} was not rejected as expected: {rejected.stderr}')
+        print(f'PASS: {case} rejects PUBLIC nested links, cycles, unknown inputs and linker options')
     if manifest_only:
         print(f'PASS: {case} generated a readable SwiftPM manifest')
         return
     for config in ('Debug', 'Release'):
         build = work / ('native-' + config)
-        run('cmake', '-S', source, '-B', build, f'-DCMAKE_BUILD_TYPE={config}')
+        compatibility = ['-DCMAKE_POLICY_VERSION_MINIMUM=3.5'] if recursive else []
+        run('cmake', '-S', source, '-B', build, f'-DCMAKE_BUILD_TYPE={config}', *compatibility)
         run('cmake', '--build', build, '--target', 'Original')
         if run(build / 'Original', stdout=subprocess.PIPE).stdout.strip() != '42':
             raise RuntimeError('Original CMake client returned the wrong answer')

@@ -108,11 +108,14 @@ A non-imported CMake `INTERFACE` library can forward a private link to a
 local static library or to a static archive matched by a `binaryTarget`
 mapping. Use `--forward-private-interfaces` for that case. The wrapper
 does not become a SwiftPM target. A wrapper can also forward multiple distinct
-project-owned static leaves without additional usage requirements. Each leaf
-must have no compiled dependencies; repeated links, direct-link overlap and
-public forwarding are rejected. The private headers stay private. See the
-[three-leaf C++20 example](../examples/78-private-interface-source-leaves/README.md).
-Forwarding binary/archive mappings remains restricted to one leaf per wrapper. Add `--private-interfaces` separately
+project-owned static branches without additional usage requirements. In a
+source-only package, the converter can prove nested PRIVATE source links and
+direct native math links recursively. Repeated links, direct-link overlap,
+overlap between forwarded branches, arbitrary external links and PUBLIC
+forwarding remain rejected. The private headers stay private. See the
+[three-leaf C++20 example](../examples/78-private-interface-source-leaves/README.md)
+and [recursive xxHash/cJSON example](../examples/79-private-interface-source-graph/README.md).
+Binary/archive and fetched compositions retain the single-leaf/non-recursive restrictions. Add `--private-interfaces` separately
 for implementation-only header-only dependencies. These options can
 work together with local static XCFramework mappings:
 
