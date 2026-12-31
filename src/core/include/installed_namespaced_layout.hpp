@@ -9,6 +9,6 @@ namespace cmake2spm {
 std::optional<InstalledHeaderPlan> infer_namespaced_installed_headers(
     const Json &configuration, const Json &entry, const Json &target, const Json &directory,
     const Json &headers, const fs::path &header_destination, const fs::path &root,
-    const fs::path &build, bool native_zlib_probe);
+    const fs::path &build, bool native_zlib_probe, bool native_threads = false);
 
 } // namespace cmake2spm

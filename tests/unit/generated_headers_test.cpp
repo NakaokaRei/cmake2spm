@@ -470,9 +470,9 @@ void namespaced_install_headers_proof() {
     create_file(build / "config.h", "#define PRIVATE 2");
     create_file(build / "CMakeCache.txt", "# fixture");
     const Json entry{{"id","API-id"}};
-    const Json configuration{{"targets",Json::array({entry})},{"directories",Json::array({{{"source","."},{"build","."}}})}};
+    Json configuration{{"targets",Json::array({entry})},{"directories",Json::array({{{"source","."},{"build","."}}})}};
     const auto includes = Json::array({{{"path",(root / "include").generic_string()}},{{"path",build.generic_string()}}});
-    const Json target{{"name","API"},{"paths",{{"source","."},{"build","."}}},{"interfaceIncludes",includes},
+    Json target{{"name","API"},{"paths",{{"source","."},{"build","."}}},{"interfaceIncludes",includes},
         {"compileGroups",Json::array({{{"language","C"},{"includes",includes}}})},
         {"sources",Json::array({{{"path","api.c"},{"compileGroupIndex",0}},{{"path","include/API/api.h"}}})}};
     const Json directory{
@@ -488,8 +488,8 @@ void namespaced_install_headers_proof() {
     create_file(build / "cmake2spm-configure-trace.jsonl", "{\"version\":{\"major\":1}}\n" +
         record("include/API/version.h.in", "API/version.h").dump() + "\n" +
         record("config.h.cmake.in", "config.h").dump() + "\n");
-    const auto plan = [&](const fs::path &destination = "include/SDK/API") {
-        return infer_namespaced_installed_headers(configuration,entry,target,directory,headers,destination,root,build,false);
+    const auto plan = [&](const fs::path &destination = "include/SDK/API", bool threads = false) {
+        return infer_namespaced_installed_headers(configuration,entry,target,directory,headers,destination,root,build,false,threads);
     };
     const auto valid = plan();
     check(valid && valid->generated == Strings{"API/version.h","config.h"} &&
@@ -502,9 +502,40 @@ void namespaced_install_headers_proof() {
     create_file(build / "unproven.h", "#define OTHER 1");
     check(!plan(), "Unknown generated header accepted");
     fs::remove(build / "unproven.h");
+    // The outer native dependency verifier owns the proof of the actual
+    // imported target. Independently exercise exact namespaced trace shape.
+    configuration["abstractTargets"] = Json::array({{{"name","Threads::Threads"}}});
+    target["linkLibraries"] = Json::array({{{"fragment","m"}},{{"id","threads"}}});
+    const auto trace = build / "cmake2spm-configure-trace.jsonl";
+    const auto command = [&](const char *cmd, Json args) {
+        return Json{{"file",(root / "CMakeLists.txt").generic_string()},{"frame",1},{"global_frame",1},
+                    {"cmd",cmd},{"args",args}};
+    };
+    const auto find = command("find_package",Json::array({"Threads","REQUIRED"}));
+    const auto check_threads = command("list",Json::array({"APPEND","CMAKE_REQUIRED_LIBRARIES","Threads::Threads"}));
+    const auto link = command("target_link_libraries",Json::array({"API","PRIVATE","Threads::Threads"}));
+    const auto math = command("target_link_libraries",Json::array({"API","PRIVATE","m"}));
+    const auto write_trace = [&](const std::vector<Json> &records) {
+        fs::remove(trace);
+        std::string lines = "{\"version\":{\"major\":1}}\n";
+        for (const auto &item : records) lines += item.dump() + "\n";
+        lines += record("include/API/version.h.in","API/version.h").dump() + "\n";
+        lines += record("config.h.cmake.in","config.h").dump() + "\n";
+        create_file(trace,lines);
+    };
+    write_trace({find,check_threads,math,link});
+    check(plan("include/SDK/API",true).has_value(),"Proven Threads namespace trace rejected");
+    check(!plan(),"Imported Threads without proof accepted");
+    write_trace({find,check_threads,math,find,link});
+    check(!plan("include/SDK/API",true),"Duplicate Threads package lookup accepted");
+    write_trace({find,check_threads,math});
+    check(!plan("include/SDK/API",true),"Missing Threads link trace accepted");
+    write_trace({find,command("list",Json::array({"APPEND","CMAKE_REQUIRED_LIBRARIES","Other"})),math,link});
+    check(!plan("include/SDK/API",true),"Unproven required-library trace accepted");
+    write_trace({find,check_threads,math,link});
     fs::create_directories(root / "API");
     create_file(root / "API/version.h", "shadow");
-    check(!plan(), "Existing generated source path accepted");
+    check(!plan("include/SDK/API",true), "Existing generated source path accepted");
 }
 
 void local_configure_module_proof() {

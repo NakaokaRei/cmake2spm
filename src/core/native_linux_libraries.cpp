@@ -4,6 +4,9 @@
 #include <algorithm>
 #include <fstream>
 #include <regex>
+#if defined(__linux__)
+#include <features.h>
+#endif
 
 namespace cmake2spm {
 namespace {
@@ -118,8 +121,8 @@ bool verified_linux_system_link(const Json &target, const Json &link, const fs::
 #else
     try {
         const auto fragment = link.value("fragment","");
-        const auto name = fragment == "-lpthread" ? "pthread" : fragment == "-lrt" ? "rt" : fragment;
-        if ((name != "pthread" && name != "rt") || target.value("type","") != "STATIC_LIBRARY" ||
+        const auto name = fragment == "-lpthread" ? "pthread" : fragment == "-lrt" ? "rt" : fragment == "-lm" ? "m" : fragment;
+        if ((name != "pthread" && name != "rt" && name != "m") || target.value("type","") != "STATIC_LIBRARY" ||
             target.value("imported",false) || link.contains("id") || link.contains("targetId") || !is_direct_link(target,link))
             return false;
         const auto &groups = target.at("compileGroups");
@@ -136,6 +139,89 @@ bool verified_linux_system_link(const Json &target, const Json &link, const fs::
         }
         const auto compiler = native_compile_driver(build,groups.at(0).at("language").get<std::string>());
         return compiler && native_library_file(*compiler,name);
+    } catch (const std::exception &) {
+        return false;
+    }
+#endif
+}
+
+bool verified_linux_libc_threads_probe(const fs::path &build, const fs::path &builtin,
+                                       const std::string &language) {
+#if !defined(__linux__) || (!defined(__x86_64__) && !defined(__aarch64__)) || !defined(__GLIBC__)
+    (void)build; (void)builtin; (void)language;
+    return false;
+#else
+#if !__GLIBC_PREREQ(2,34)
+    return false;
+#endif
+    try {
+        const auto compiler = native_compile_driver(build, language);
+        if (!compiler || !native_library_file(*compiler, "c")) return false;
+        const auto &links = compiler->at("implicit").at("linkLibraries");
+        if (!links.is_array() || std::count(links.begin(), links.end(), Json("c")) != 1 ||
+            std::find(links.begin(), links.end(), Json("pthread")) != links.end()) return false;
+        const auto driver = compiler->at("path").get<std::string>();
+        const auto cache_path = build / "CMakeCache.txt";
+        std::ifstream cache(cache_path);
+        std::size_t found = 0;
+        for (std::string line; std::getline(cache,line);) {
+            if (line.rfind("CMAKE_HAVE_LIBC_PTHREAD:",0) == 0 &&
+                (line != "CMAKE_HAVE_LIBC_PTHREAD:INTERNAL=1" || ++found != 1)) return false;
+            if (line.rfind("CMAKE_TRY_COMPILE_TARGET_TYPE:",0) == 0 &&
+                line.substr(line.find('=') + 1) != "EXECUTABLE") return false;
+        }
+        if (!cache.eof() || found != 1) return false;
+        const auto log = build / "CMakeFiles/CMakeConfigureLog.yaml";
+        if (!regular(log) || fs::file_size(log) > 8 * 1024 * 1024 || !regular(builtin)) return false;
+        std::ifstream input(log);
+        // Match one actual CMake try_compile event, not a preseeded cache
+        // variable. Recognize only the ordinary executable link command
+        // emitted by Ninja or Unix Makefiles; additional flags or libraries
+        // require their own translation proof.
+        std::vector<std::string> lines;
+        std::size_t proven = 0;
+        const auto verify_event = [&]() {
+            const auto has = [&](const std::string &line) {
+                return std::count(lines.begin(), lines.end(), line) == 1;
+            };
+            const auto mentions = std::count(lines.begin(), lines.end(), "      variable: \"CMAKE_HAVE_LIBC_PTHREAD\"");
+            if (!mentions) return true;
+            if (mentions != 1) return false;
+            if (++proven != 1 || !has("    kind: \"try_compile-v1\"") ||
+                !has("      - \"Performing Test CMAKE_HAVE_LIBC_PTHREAD\"") ||
+                !has("      cached: true") || !has("      exitCode: 0")) return false;
+            const auto prefix = "      - \"" + builtin.generic_string() + ":";
+            const std::string check = language == "C" ? " (check_c_source_compiles)\"" : " (check_cxx_source_compiles)\"";
+            bool source_check = false, libc_check = false;
+            std::size_t executable_links = 0;
+            for (const auto &line : lines) {
+                if (line.rfind(prefix,0) == 0) {
+                    const auto suffix = line.find(' ',prefix.size());
+                    if (suffix == std::string::npos ||
+                        !std::regex_match(line.substr(prefix.size(), suffix - prefix.size()), std::regex("[0-9]+"))) return false;
+                    const auto call = line.substr(suffix);
+                    if (call == check) source_check = true;
+                    if (call == " (_threads_check_libc)\"") libc_check = true;
+                }
+                if (line.rfind("        ",0) != 0 || line.find(" -o cmTC_") == std::string::npos) continue;
+                auto tokens = split_flags(line);
+                const bool ninja = tokens.size() == 9 && tokens[0] == "[2/2]" &&
+                    tokens[1] == ":" && tokens[2] == "&&" && tokens[7] == "&&" && tokens[8] == ":";
+                if (ninja) tokens = Strings(tokens.begin()+3,tokens.begin()+7);
+                if (tokens.size() != 4 || tokens[0] != driver || tokens[2] != "-o" ||
+                    !std::regex_match(tokens[3], std::regex("cmTC_[0-9a-f]+"))) return false;
+                const auto object = "CMakeFiles/" + tokens[3] + ".dir/src." + (language == "C" ? "c" : "cxx") + ".o";
+                if (tokens[1] != object || ++executable_links != 1) return false;
+            }
+            return source_check && libc_check && executable_links == 1;
+        };
+        for (std::string line; std::getline(input,line);) {
+            if (line == "  -") {
+                if (!verify_event()) return false;
+                lines.clear();
+            } else lines.push_back(line);
+        }
+        return input.eof() && verify_event() && proven == 1;
     } catch (const std::exception &) {
         return false;
     }

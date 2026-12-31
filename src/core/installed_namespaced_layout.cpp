@@ -109,7 +109,7 @@ std::optional<RootMetadata> metadata_for(const Json &directory, const Json &entr
 std::optional<std::set<fs::path>> verify_trace(
     const fs::path &root, const fs::path &build, const fs::path &namespace_path,
     const std::set<fs::path> &public_generated, const RootMetadata &metadata,
-    const std::optional<fs::path> &hook, const std::string &target_name, bool native_math) {
+    const std::optional<fs::path> &hook, const std::string &target_name, bool native_math, bool native_threads) {
     const auto trace = build / "cmake2spm-configure-trace.jsonl";
     if (!regular(trace) || fs::file_size(trace) > 16 * 1024 * 1024 || !local_cache(build, hook)) return {};
     std::ifstream stream(trace);
@@ -119,13 +119,14 @@ std::optional<std::set<fs::path>> verify_trace(
     std::set<fs::path> generated, staged_headers, public_seen, program_installs;
     auto expected_metadata = metadata.packaging.configured_files;
     expected_metadata.insert(metadata.programs.begin(), metadata.programs.end());
-    bool package_helpers = false, cpack = false, math_seen = false;
+    bool package_helpers = false, cpack = false, math_seen = false, threads_seen = false,
+         threads_link_seen = false, required_threads_seen = false;
     static const std::set<std::string> commands{
         "cmake_minimum_required","project","option","set","if","else","elseif","endif",
         "foreach","endforeach","list","math","string","cmake_dependent_option","check_symbol_exists",
         "check_c_source_compiles","check_include_files","add_library","target_include_directories",
         "target_link_libraries","set_target_properties","install","configure_file",
-        "include","file","configure_package_config_file","write_basic_package_version_file"};
+        "include","file","configure_package_config_file","write_basic_package_version_file","find_package"};
     static const std::set<std::string> modules{
         "CheckCSourceCompiles","CheckFunctionExists","CheckIncludeFiles","CheckLibraryExists",
         "CheckStructHasMember","CheckSymbolExists","CMakeDependentOption","CMakePackageConfigHelpers",
@@ -139,7 +140,10 @@ std::optional<std::set<fs::path>> verify_trace(
         if (!commands.count(command)) return {};
         for (const auto &arg : args)
             if (arg.is_string() && (protected_key(arg.get<std::string>()) || arg == "CMAKE_ROOT" ||
-                                    arg == "CMAKE_FIND_PACKAGE_REDIRECTS_DIR")) return {};
+                                    arg == "CMAKE_FIND_PACKAGE_REDIRECTS_DIR" ||
+                                    (native_threads && arg == "CMAKE_REQUIRED_LIBRARIES" && command != "list") ||
+                                    (native_threads && arg == "Threads::Threads" &&
+                                     command != "list" && command != "target_link_libraries"))) return {};
         if (command == "include") {
             if (args.size() != 1 || !modules.count(args.at(0).get<std::string>())) return {};
             if (args.at(0) == "CMakePackageConfigHelpers") { if (package_helpers) return {}; package_helpers = true; }
@@ -152,10 +156,21 @@ std::optional<std::set<fs::path>> verify_trace(
                 if (!fs::path(args.at(2).get<std::string>()).is_absolute() ||
                     !fs::path(args.at(3).get<std::string>()).is_absolute()) return {};
             } else return {};
+        } else if (command == "find_package") {
+            if (!native_threads || threads_seen || args != Json::array({"Threads","REQUIRED"})) return {};
+            threads_seen = true;
+        } else if (command == "list" && args.size() >= 2 && args.at(1) == "CMAKE_REQUIRED_LIBRARIES" &&
+                   native_threads) {
+            if (!threads_seen || required_threads_seen ||
+                args != Json::array({"APPEND","CMAKE_REQUIRED_LIBRARIES","Threads::Threads"})) return {};
+            required_threads_seen = true;
         } else if (command == "target_link_libraries") {
-            if (!native_math || math_seen || args.size() != 3 || args.at(0) != target_name ||
-                (args.at(1) != "PRIVATE" && args.at(1) != "PUBLIC") || args.at(2) != "m") return {};
-            math_seen = true;
+            if (args.size() != 3 || args.at(0) != target_name ||
+                (args.at(1) != "PRIVATE" && args.at(1) != "PUBLIC")) return {};
+            if (args.at(2) == "m" && native_math && !math_seen) math_seen = true;
+            else if (args.at(2) == "Threads::Threads" && native_threads && threads_seen && !threads_link_seen)
+                threads_link_seen = true;
+            else return {};
         } else if (command == "configure_package_config_file" || command == "write_basic_package_version_file") {
             if (!package_helpers || args.empty()) return {};
             const std::size_t index = command == "configure_package_config_file" ? 1 : 0;
@@ -192,7 +207,8 @@ std::optional<std::set<fs::path>> verify_trace(
         }
     }
     if (!stream.eof() || public_seen != public_generated || staged_headers.size() <= public_generated.size() ||
-        program_installs != metadata.programs || math_seen != native_math) return {};
+        program_installs != metadata.programs || math_seen != native_math ||
+        threads_seen != native_threads || threads_link_seen != native_threads) return {};
     auto expected = expected_metadata;
     expected.insert(staged_headers.begin(), staged_headers.end());
     if (generated != expected) return {};
@@ -223,10 +239,12 @@ std::optional<std::set<fs::path>> verify_trace(
 std::optional<InstalledHeaderPlan> infer_namespaced_installed_headers(
     const Json &configuration, const Json &entry, const Json &target, const Json &directory,
     const Json &headers, const fs::path &header_destination, const fs::path &root,
-    const fs::path &build, bool native_zlib_probe) {
+    const fs::path &build, bool native_zlib_probe, bool native_threads) {
     try {
+        const auto abstract = configuration.value("abstractTargets", Json::array());
         if (configuration.at("directories").size() != 1 || configuration.at("targets").size() != 1 ||
-            populated(configuration,"abstractTargets") || configuration.at("targets").at(0).at("id") != entry.at("id") ||
+            (native_threads ? abstract.size() != 1 || abstract.at(0).value("name","") != "Threads::Threads"
+                            : !abstract.empty()) || configuration.at("targets").at(0).at("id") != entry.at("id") ||
             target.at("paths") != Json{{"source","."},{"build","."}} ||
             target.at("compileGroups").size() != 1 || target.at("compileGroups").at(0).at("language") != "C") return {};
         const auto include_root = root / "include";
@@ -274,8 +292,12 @@ std::optional<InstalledHeaderPlan> infer_namespaced_installed_headers(
         const auto metadata = metadata_for(directory,entry,header_destination,root,build);
         if (!metadata) return {};
         const auto hook = native_zlib_probe ? inert_native_zlib_probe_metadata(build) : std::optional<fs::path>{};
+        const auto links = target.value("linkLibraries", Json::array());
+        const bool native_math = std::any_of(links.begin(), links.end(), [](const Json &link) {
+            return link.value("fragment","") == "m";
+        });
         const auto verified = verify_trace(root,build,namespace_path,public_generated,*metadata,hook,
-            target.at("name").get<std::string>(),populated(target,"linkLibraries"));
+            target.at("name").get<std::string>(),native_math,native_threads);
         if (!verified) return {};
         for (const auto &file : *verified) {
             const auto relative = file.lexically_relative(build);

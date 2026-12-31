@@ -1,0 +1,6 @@
+module WorkerA {
+  requires cplusplus
+  textual header "WorkerA.h"
+  header "_cmake2spm_umbrella.h"
+  export *
+}

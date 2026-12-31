@@ -267,6 +267,13 @@
       "Package.swift"
     ]
   },
+  "libxml2-native-threads": {
+    "directory": "73-libxml2-native-threads",
+    "files": [
+      "Package.swift",
+      "automatic/Package.swift"
+    ]
+  },
   "libyaml-configure-trace": {
     "directory": "37-libyaml",
     "files": [
@@ -413,6 +420,13 @@
       "SwiftPMBinaryArtifacts/Second.artifactbundle/include/module.modulemap"
     ]
   },
+  "multiple-native-threads": {
+    "directBuild": true,
+    "directory": "74-multiple-native-threads/SDK",
+    "files": [
+      "Package.swift"
+    ]
+  },
   "multiple-targets-fetchcontent": {
     "directory": "21-multiple-targets-fetchcontent",
     "files": [
@@ -426,6 +440,73 @@
     "directory": "31-native-implicit-link-libraries/SDK",
     "files": [
       "Package.swift"
+    ]
+  },
+  "native-private-threads": {
+    "directBuild": true,
+    "directory": "72-native-private-threads/SDK",
+    "files": [
+      "Package.swift"
+    ]
+  },
+  "native-private-threads-links": {
+    "directBuild": true,
+    "directory": "72-native-private-threads/SDKNativeLinks",
+    "files": [
+      "Package.swift"
+    ]
+  },
+  "native-private-threads-subdir": {
+    "directBuild": true,
+    "directory": "72-native-private-threads/SDKSubdir",
+    "files": [
+      "Package.swift"
+    ]
+  },
+  "native-threads-deep": {
+    "directory": "75-native-threads-source-graph/variants/deep",
+    "files": [
+      "Package.swift",
+      "SwiftPMHeaders/WorkerA/module.modulemap",
+      "SwiftPMHeaders/WorkerB/module.modulemap",
+      "all/A/SwiftPMHeaders/WorkerA/module.modulemap",
+      "all/B/SwiftPMHeaders/WorkerB/module.modulemap",
+      "all/C/SwiftPMHeaders/WorkerC/module.modulemap",
+      "all/Package.swift",
+      "all/SwiftPMPrivateProducts/WorkerA/include/_cmake2spm_umbrella.h",
+      "all/SwiftPMPrivateProducts/WorkerA/include/module.modulemap",
+      "all/SwiftPMPrivateProducts/WorkerA/shim.cpp",
+      "all/SwiftPMPrivateProducts/WorkerB/include/_cmake2spm_umbrella.h",
+      "all/SwiftPMPrivateProducts/WorkerB/include/module.modulemap",
+      "all/SwiftPMPrivateProducts/WorkerB/shim.cpp"
+    ]
+  },
+  "native-threads-nonleaf": {
+    "directory": "75-native-threads-source-graph/variants/nonleaf",
+    "files": [
+      "Package.swift",
+      "SwiftPMHeaders/WorkerA/module.modulemap",
+      "all/A/SwiftPMHeaders/WorkerA/module.modulemap",
+      "all/B/SwiftPMHeaders/WorkerB/_cmake2spm_umbrella.h",
+      "all/B/SwiftPMHeaders/WorkerB/module.modulemap",
+      "all/Package.swift",
+      "all/SwiftPMPrivateProducts/WorkerA/include/_cmake2spm_umbrella.h",
+      "all/SwiftPMPrivateProducts/WorkerA/include/module.modulemap",
+      "all/SwiftPMPrivateProducts/WorkerA/shim.cpp"
+    ]
+  },
+  "native-threads-source-graph": {
+    "directory": "75-native-threads-source-graph",
+    "files": [
+      "Package.swift",
+      "SwiftPMHeaders/WorkerA/module.modulemap",
+      "all/A/SwiftPMHeaders/WorkerA/module.modulemap",
+      "all/B/SwiftPMHeaders/WorkerB/_cmake2spm_umbrella.h",
+      "all/B/SwiftPMHeaders/WorkerB/module.modulemap",
+      "all/Package.swift",
+      "all/SwiftPMPrivateProducts/WorkerA/include/_cmake2spm_umbrella.h",
+      "all/SwiftPMPrivateProducts/WorkerA/include/module.modulemap",
+      "all/SwiftPMPrivateProducts/WorkerA/shim.cpp"
     ]
   },
   "native-zlib": {
@@ -609,6 +690,12 @@
     "files": [
       "Package.swift",
       "Resources.swift"
+    ]
+  },
+  "spdlog-native-threads": {
+    "directory": "71-spdlog-native-threads",
+    "files": [
+      "Package.swift"
     ]
   },
   "split-installed-directories": {

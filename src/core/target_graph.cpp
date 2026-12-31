@@ -1,4 +1,5 @@
 #include "native_linux_libraries.hpp"
+#include "installed_threads_probe.hpp"
 #include "configured_headers.hpp"
 #include "target_graph.hpp"
 #include "fetched_public_headers.hpp"
@@ -590,6 +591,17 @@ const Target &TargetGraphAnalyzer::analyze(const std::string &id, bool object_ed
                                 system_zlib_id = dependency_id;
                             } else if (system_zlib_id != dependency_id || !native_zlib_include)
                                 fail("Native ZLIB interface must match its direct PRIVATE link.");
+                            continue;
+                        }
+                        if (name == "Threads::Threads" && !has_fetch && !is_fetched && binaries.empty() && !package_map &&
+                            !object_edge && object_ids.empty() && cmake_root == root &&
+                            !o.private_interfaces && !o.public_interface_headers && !o.forward_private_interfaces && o.extra_libraries.empty() &&
+                            !o.stage_dir.empty() && verify_native_libc_threads_link(configuration, target,
+                                abstract->second, imported, link, root, build_root)) {
+                            // This exact native glibc link has no CMake usage
+                            // requirements or extra linker input to translate.
+                            // The proof also permits a source dependency leaf;
+                            // all other graph edges retain normal validation.
                             continue;
                         }
                         if (name != "ZLIB::ZLIB" || !o.system_zlib || id != selected_id ||
