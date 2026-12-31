@@ -500,9 +500,11 @@ const Target &TargetGraphAnalyzer::analyze(const std::string &id, bool object_ed
                                 processed_forwarder = true;
                                 continue;
                             }
-                            // Multiple forwarded libraries are supported only for distinct, ordinary
-                            // project-owned static source branches. Binary/raw mappings retain the single-leaf
-                            // mode because their link and include provenance is different.
+                            // A flat wrapper may forward distinct local static source
+                            // leaves and named local macOS static binary mappings.
+                            // Each imported archive is independently verified against
+                            // its slice; raw, remote, nested binary and iOS mixtures
+                            // retain their existing restrictions.
                             if (links.size() > 1) {
                                 if (mapped_ios || populated(imported, "interfaceIncludes") ||
                                     compile.size() != links.size())
@@ -512,11 +514,22 @@ const Target &TargetGraphAnalyzer::analyze(const std::string &id, bool object_ed
                                         !is_direct_link(imported, edge) || !same_edge(compile, edge))
                                         reject();
                                     const auto leaf = edge.at("id").get<std::string>();
-                                    if (direct.count(leaf) || !forwarded_leaves.insert(leaf).second ||
-                                        abstract_entries.count(leaf))
+                                    if (direct.count(leaf) || !forwarded_leaves.insert(leaf).second)
                                         reject();
                                     forwarded_roots.insert(leaf);
-                                    add_local_leaf(leaf);
+                                    if (const auto abstract_leaf = abstract_entries.find(leaf);
+                                        abstract_leaf != abstract_entries.end()) {
+                                        const auto actual = read_reply(reply_file(reply, abstract_leaf->second));
+                                        const auto mapped = binaries.find(actual.at("name").get<std::string>());
+                                        if (!actual.value("imported", false) || mapped == binaries.end() ||
+                                            !mapped->second.url.empty() || actual.at("type") != "STATIC_LIBRARY" ||
+                                            !plain_imported_library(actual))
+                                            reject();
+                                        binary_linker.add_named(actual, mapped->second, leaf,
+                                                              link.at("backtrace").get<std::size_t>(), true);
+                                    } else {
+                                        add_local_leaf(leaf);
+                                    }
                                 }
                                 private_interface_links.insert(dependency_id);
                                 processed_forwarder = true;

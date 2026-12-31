@@ -143,6 +143,9 @@ jobs:
       - name: Verify transitive XCFramework mappings
         if: ${{ inputs.suite == 'sdk' && (runner.os == 'macOS') }}
         run: python3 tests/verify-binary-map.py
+      - name: Verify mixed INTERFACE binary manifest on Linux
+        if: ${{ inputs.suite == 'sdk' && (runner.os == 'Linux') }}
+        run: python3 tests/verify-binary-map.py --mixed-only
       - name: Verify inferred static archive packaging
         if: ${{ inputs.suite == 'sdk' }}
         run: python3 tests/verify-inferred-archive.py

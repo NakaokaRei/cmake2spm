@@ -1,0 +1,4 @@
+{
+  "First::Binary": {"binaryTarget": {"path": "Vendor/First.xcframework"}},
+  "Second::Binary": {"binaryTarget": {"path": "Vendor/Second.xcframework"}}
+}

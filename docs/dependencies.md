@@ -83,8 +83,12 @@ single dependency of a project-owned `INTERFACE` target that the static source
 library links `PRIVATE`. The wrapper may not add its own usage requirements.
 The converter validates the imported archive and its headers and emits only
 the source and binary targets, not a SwiftPM target for the wrapper. This
-case still requires a module map. Public wrappers and multiple forwarded
-libraries are not supported.
+case still requires a module map. On macOS, a flat wrapper may also forward
+multiple distinct named local static imports and ordinary local static source
+leaves, on the same conditions, using an explicit map. Each binary is validated
+independently. See the [mixed binary and source example](../examples/82-private-interface-mapped-binaries/README.md).
+Public wrappers, nested binary graphs, remote or raw archives in a mixed wrapper,
+and mixed iOS wrappers remain unsupported.
 
 #### Existing local iOS XCFrameworks
 
