@@ -102,6 +102,34 @@ Json read_plist_json(const fs::path &plist) {
     return read_reply(output);
 }
 
+// Trace bounded canonical project-local CMakeLists files, including direct
+// grandchildren. A later layout proof must account for evaluated directories;
+// collecting a trace is not evidence that a file was executed.
+std::vector<fs::path> local_configure_scripts(const fs::path &source) {
+    std::vector<fs::path> children, grandchildren;
+    const auto append_script = [](const fs::path &directory, auto &files) {
+        const auto file = directory / "CMakeLists.txt";
+        if (fs::is_regular_file(file) && file == fs::weakly_canonical(file) &&
+            fs::file_size(file) <= 2 * 1024 * 1024) files.push_back(file);
+    };
+    for (const auto &item : fs::directory_iterator(source)) {
+        if (item.symlink_status().type() != fs::file_type::directory) continue;
+        const auto before = children.size();
+        append_script(item.path(), children);
+        if (children.size() == before) continue;
+        for (const auto &nested : fs::directory_iterator(item.path())) {
+            if (nested.symlink_status().type() != fs::file_type::directory) continue;
+            append_script(nested.path(), grandchildren);
+            if (grandchildren.size() > 32) break;
+        }
+    }
+    if (children.size() > 32) return {};
+    if (children.size() + grandchildren.size() <= 32)
+        children.insert(children.end(), grandchildren.begin(), grandchildren.end());
+    std::sort(children.begin(), children.end());
+    return children;
+}
+
 void configure(const fs::path &source, const fs::path &build, const Strings &defines,
                bool diagnostics_to_stderr, const fs::path &trace, const fs::path &trace_source) {
     const auto query = build / ".cmake/api/v1/query/codemodel-v2";
@@ -120,17 +148,8 @@ void configure(const fs::path &source, const fs::path &build, const Strings &def
                 // Bounded local child CMakeLists evidence is used only when a later
                 // install/layout proof accounts for every evaluated child directory.
                 // Other trace consumers still inspect just the top-level records.
-                std::vector<fs::path> child_scripts;
-                for (const auto &item : fs::directory_iterator(source)) {
-                    if (item.symlink_status().type() != fs::file_type::directory) continue;
-                    const auto file = item.path() / "CMakeLists.txt";
-                    if (fs::is_regular_file(file) && file == fs::weakly_canonical(file) &&
-                        fs::file_size(file) <= 2 * 1024 * 1024) child_scripts.push_back(file);
-                }
-                if (child_scripts.size() <= 32) {
-                    std::sort(child_scripts.begin(), child_scripts.end());
-                    for (const auto &file : child_scripts) command.push_back("--trace-source=" + file.string());
-                }
+                for (const auto &file : local_configure_scripts(source))
+                    command.push_back("--trace-source=" + file.string());
                 // Collect bounded direct project-local .cmake include scripts
                 // only for the root configure trace. Full native import and
                 // archive provenance traces remain untouched.

@@ -11,6 +11,7 @@ namespace cmake2spm {
 
 using Json = nlohmann::json;
 
+std::vector<fs::path> local_configure_scripts(const fs::path &source);
 void configure(const fs::path &source, const fs::path &build, const Strings &defines,
                bool diagnostics_to_stderr = false, const fs::path &trace = {},
                const fs::path &trace_source = {});

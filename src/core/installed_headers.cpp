@@ -3,6 +3,7 @@
 #include "installed_header_layout.hpp"
 #include "installed_directory_layout.hpp"
 #include "installed_trace_layout.hpp"
+#include "installed_split_layout.hpp"
 #include "files.hpp"
 
 #include <algorithm>
@@ -58,6 +59,9 @@ std::optional<InstalledHeaderPlan> infer_installed_source_headers(
             if (!site.contains("command") || trace.at("commands").at(site.at("command").get<std::size_t>()) != "target_link_libraries")
                 return {};
         }
+        if (!has_link && cmake_root == root)
+            if (const auto split = infer_split_installed_headers(configuration, entry, target, reply, root, build_root, native_zlib_probe))
+                return split;
         if (!has_link && cmake_root == root)
             if (const auto directory = infer_installed_directory_layout(configuration, entry, target, reply, root, build_root))
                 return directory;

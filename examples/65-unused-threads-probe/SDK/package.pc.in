@@ -1,0 +1,4 @@
+Name: SplitDirectoryHeaders
+Description: Split C header example
+Version: 1.0.0
+Libs: -lSplitDirectoryHeaders

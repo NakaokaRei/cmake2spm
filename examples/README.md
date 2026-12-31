@@ -77,6 +77,10 @@ commands, generated manifest, and how to run the independent consumer.
 | [59-public-header-prelude](59-public-header-prelude/README.md) | Emit a C standard-header prelude for direct Swift import | [Package.swift](generated/libjpeg-turbo-public-prelude/Package.swift) | Linux |
 | [60-libdeflate-diagnostics](60-libdeflate-diagnostics/README.md) | Convert a pinned static C library with opt-in diagnostic flags | [Package.swift](generated/libdeflate-diagnostics/Package.swift) | Linux |
 | [61-cares-diagnostics](61-cares-diagnostics/README.md) | Explicit configured public/private headers and diagnostic flags | [Package.swift](generated/cares-diagnostics/Package.swift) | Linux |
+| [62-split-installed-directories](62-split-installed-directories/README.md) | Separate public header installation and nested C implementation | [Package.swift](generated/split-installed-directories/Package.swift) | macOS/Linux |
+| [63-split-installed-package-metadata](63-split-installed-package-metadata/README.md) | CMake export, package configuration and man pages | [Package.swift](generated/split-installed-package-metadata/Package.swift) | macOS/Linux |
+| [64-configured-source-list](64-configured-source-list/README.md) | Configure-written literal CMake source list | [Package.swift](generated/configured-source-list/Package.swift) | macOS/Linux |
+| [65-unused-threads-probe](65-unused-threads-probe/README.md) | Unused native FindThreads configuration probe | [Package.swift](generated/unused-threads-probe/Package.swift) | Linux |
 
 Generated files under `examples/generated/` are actual converter output,
 not complete buildable packages. Follow each README to regenerate the

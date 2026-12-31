@@ -5,6 +5,9 @@
 #include "installed_header_layout.hpp"
 #include "installed_trace_layout.hpp"
 #include "installed_header_graph.hpp"
+#include "installed_split_metadata.hpp"
+#include "installed_source_list.hpp"
+#include "installed_threads_probe.hpp"
 #include "files.hpp"
 #include "cmake.hpp"
 #include "target_selection.hpp"
@@ -158,6 +161,32 @@ void root_configure_trace_headers() {
     create_file(f.source / "configured/version.h", "#define SHADOW 0\n");
     rejects(infer, "overwrite or alias");
 }
+void bounded_configure_script_discovery() {
+    Fixture f;
+    create_file(f.source / "CMakeLists.txt", "add_subdirectory(src)\n");
+    fs::create_directories(f.source / "src/lib/deeper");
+    create_file(f.source / "include/CMakeLists.txt", "# include inputs\n");
+    create_file(f.source / "src/CMakeLists.txt", "add_subdirectory(lib)\n");
+    create_file(f.source / "src/lib/CMakeLists.txt", "configure_file(input.h.in config.h)\n");
+    create_file(f.source / "src/lib/deeper/CMakeLists.txt", "configure_file(other.h.in other.h)\n");
+    fs::create_directories(f.base / "outside");
+    create_file(f.base / "outside/CMakeLists.txt", "configure_file(outside.h.in out.h)\n");
+    fs::create_directory_symlink(f.base / "outside", f.source / "symlinked");
+    fs::create_directories(f.source / "linked_file");
+    fs::create_symlink(f.base / "outside/CMakeLists.txt", f.source / "linked_file/CMakeLists.txt");
+    const std::vector<fs::path> expected{
+        f.source / "include/CMakeLists.txt", f.source / "src/CMakeLists.txt", f.source / "src/lib/CMakeLists.txt"};
+    check(local_configure_scripts(f.source) == expected, "Configure script collection escaped bounded canonical child/grandchild paths");
+    check(may_trace_root_configured_headers(f.source), "Grandchild configure_file trace collection hint lost");
+    for (int i = 0; i < 33; ++i) {
+        const auto dir = f.source / ("child_" + std::to_string(i));
+        fs::create_directories(dir);
+        create_file(dir / "CMakeLists.txt", "# not an evaluated script\n");
+    }
+    check(local_configure_scripts(f.source).empty(), "Unbounded direct child trace collection accepted");
+    check(!may_trace_root_configured_headers(f.source), "Trace hint should not inspect unbounded child set");
+}
+
 void default_root_trace_requires_single_owner() {
     Fixture f;
     create_file(f.source / "CMakeLists.txt", "CONFIGURE_FILE(version.h.in configured/version.h)\n");
@@ -423,6 +452,115 @@ void private_root_install_trace_proof() {
     fs::remove(f.build / "unknown.h");
     target["interfaceIncludes"] = target["compileGroups"][0]["includes"];
     check(!infer(), "Interface-bearing target accepted by private-only proof");
+}
+
+void unused_threads_probe_proof() {
+    TempDirectory temporary;
+    const auto base = fs::canonical(temporary.path), root = base / "source", build = base / "build",
+               cmake = base / "cmake", reply = build / ".cmake/api/v1/reply";
+    fs::create_directories(root);
+    fs::create_directories(cmake / "Modules");
+    fs::create_directories(reply);
+    create_file(root / "CMakeLists.txt", "find_package(Threads REQUIRED)");
+    create_file(cmake / "Modules/FindThreads.cmake", "# fixture");
+    create_file(build / "CMakeCache.txt", "CMAKE_ROOT:INTERNAL=" + cmake.generic_string() + "\n");
+    const Json entry{{"id","Threads-id"},{"name","Threads::Threads"},{"directoryIndex",0},
+                     {"projectIndex",0},{"jsonFile","threads.json"}};
+    const Json owner{{"id","Owner-id"}};
+    auto configuration = Json{
+        {"targets",Json::array({{{"id","Owner-id"},{"projectIndex",0}}})},
+        {"directories",Json::array({{{"source","."},{"build","."},{"abstractTargetIndexes",Json::array({0})}}})},
+        {"abstractTargets",Json::array({entry})}};
+    auto imported = Json{
+        {"id","Threads-id"},{"name","Threads::Threads"},{"type","INTERFACE_LIBRARY"},{"abstract",true},
+        {"imported",true},{"local",true},{"paths",{{"source","."},{"build","."}}},{"sources",Json::array()},
+        {"backtrace",3},{"backtraceGraph",{{"commands",Json::array({"find_package","add_library"})},
+          {"files",Json::array({"CMakeLists.txt",(cmake / "Modules/FindThreads.cmake").generic_string()})},
+          {"nodes",Json::array({{{"file",0}},{{"file",0},{"command",0},{"line",1},{"parent",0}},
+                                 {{"file",1},{"parent",1}},{{"file",1},{"command",1},{"line",2},{"parent",2}}})}}}};
+    const auto prove = [&] {
+        fs::remove(reply / "threads.json");
+        create_file(reply / "threads.json", imported.dump());
+        return verify_unused_threads_probe(configuration, owner, reply, root, build);
+    };
+    check(prove(), "Native empty unused Threads probe rejected");
+    auto linked = owner;
+    linked["linkLibraries"] = Json::array({{{"id","Threads-id"}}});
+    check(!verify_unused_threads_probe(configuration, linked, reply, root, build), "Linked Threads target ignored");
+    imported["interfaceLinkLibraries"] = Json::array({{{"fragment","pthread"}}});
+    check(!prove(), "Imported Threads with a usage requirement ignored");
+    imported.erase("interfaceLinkLibraries");
+    imported["backtraceGraph"]["files"][1] = (root / "FindThreads.cmake").generic_string();
+    check(!prove(), "Project-local Threads substitute accepted");
+    imported["backtraceGraph"]["files"][1] = (cmake / "Modules/FindThreads.cmake").generic_string();
+    imported["backtraceGraph"]["commands"][0] = "include";
+    check(!prove(), "Unproven find_package ignored");
+}
+
+void generated_source_list_proof() {
+    TempDirectory temporary;
+    const auto base = fs::canonical(temporary.path), source = base / "source";
+    fs::create_directories(source / "nested");
+    create_file(source / "api.c", "int api(void) { return 42; }");
+    create_file(source / "nested/extra.c", "int extra(void) { return 1; }");
+    create_file(source / "private.h", "#define PRIVATE 1");
+    const std::set<fs::path> sources{source / "api.c", source / "nested/extra.c"};
+    const fs::path script = base / "sources.cmake";
+    const auto verify = [&](const std::string &text, const std::optional<std::string> &actual = {}) {
+        fs::remove(script);
+        create_file(script, actual.value_or(text));
+        return verify_generated_source_list(script, text, source, sources);
+    };
+    const std::string valid = "# generated\nSET(CSOURCES api.c\n nested/extra.c)\nset(HHEADERS private.h)\n";
+    check(verify(valid), "Literal source list matching File API rejected");
+    check(!verify(valid, valid + "# edited"), "Changed generated script accepted");
+    check(!verify("set(CSOURCES api.c)"), "Incomplete source list accepted");
+    check(!verify("set(CSOURCES api.c nested/extra.c api.c)"), "Duplicate source accepted");
+    check(!verify("set(CSOURCES api.c nested/../nested/extra.c)"), "Noncanonical source path accepted");
+    check(!verify("set(CSOURCES api.c ${EXTRA})"), "Unverified variable expansion accepted");
+    check(!verify(valid + "message(FATAL_ERROR bad)"), "Executable generated script accepted");
+    check(!verify("set(CMAKE_C_FLAGS api.c nested/extra.c)"), "Compiler control variable accepted");
+    check(!verify("set(CSOURCES api.c nested/extra.c private.h)"), "Mixed source/header list accepted");
+    check(!verify("set(CSOURCES api.c nested/extra.c)\nset(HEADERS ../outside.h)"), "External header accepted");
+}
+
+void split_install_metadata_proof() {
+    TempDirectory temporary;
+    const auto root = fs::canonical(temporary.path) / "src", build = fs::canonical(temporary.path) / "build";
+    fs::create_directories(root / "docs");
+    fs::create_directories(build);
+    create_file(root / "docs/api.3", "manual");
+    create_file(build / "TestConfig.cmake", "# config");
+    create_file(build / "test.pc", "Name: test");
+    create_file(build / "private.h", "#define PRIVATE 1");
+    const Json entry{{"id","Test-id"}};
+    SplitInstallMetadata evidence;
+    auto config = Json{{"type","file"},{"destination","lib/cmake/Test"},
+                       {"paths",Json::array({(build / "TestConfig.cmake").string()})}};
+    auto pc = Json{{"type","file"},{"destination","lib/pkgconfig"},
+                   {"paths",Json::array({(build / "test.pc").string()})}};
+    auto exported = Json{{"type","export"},{"destination","lib/cmake/Test"},
+                         {"paths",Json::array({"CMakeFiles/Export/abc/TestTargets.cmake"})},
+                         {"exportTargets",Json::array({{{"id","Test-id"},{"index",0}}})}};
+    auto docs = Json{{"type","file"},{"destination","share/man/man3"},{"paths",Json::array({"docs/api.3"})}};
+    const auto collect = [&](const Json &installer, const fs::path &directory = ".") {
+        return collect_split_install_metadata(evidence, installer, entry, directory, root, build);
+    };
+    check(collect(config) && collect(pc) && collect(exported) && collect(docs, "docs"),
+          "Exact package configuration and manpage metadata rejected");
+    check(evidence.configured_files == std::set<fs::path>{build / "TestConfig.cmake", build / "test.pc"} &&
+          evidence.export_seen, "Unexpected files added as build metadata");
+    check(!collect(config) && !collect(exported), "Duplicate package metadata accepted");
+    config["paths"] = Json::array({(build / "private.h").string()});
+    check(!collect(config), "Configured header accepted as package metadata");
+    pc["destination"] = "/absolute/pkgconfig";
+    check(!collect(pc), "Absolute metadata installation accepted");
+    exported["exportTargets"][0]["id"] = "Other-id";
+    evidence.export_seen = false;
+    check(!collect(exported), "Unrelated target export accepted");
+    check(!collect(docs, "other"), "Manual page from unrelated directory accepted");
+    docs["destination"] = "share/man/man1";
+    check(!collect(docs, "docs"), "Manual page with mismatched section accepted");
 }
 
 void installed_header_layout_proof() {
@@ -1043,10 +1181,14 @@ int main(int argc, char **argv) {
         else if (name == "inferred_configured_headers") inferred_configured_headers();
         else if (name == "rejects_inferred_configured_headers") rejects_inferred_configured_headers();
         else if (name == "root_configure_trace_headers") root_configure_trace_headers();
+        else if (name == "bounded_configure_script_discovery") bounded_configure_script_discovery();
         else if (name == "default_root_trace_requires_single_owner") default_root_trace_requires_single_owner();
         else if (name == "default_independent_products") default_independent_products();
         else if (name == "configured_input_planning") configured_input_planning();
         else if (name == "rejects_cross_product_configured_headers") rejects_cross_product_configured_headers();
+        else if (name == "unused_threads_probe_proof") unused_threads_probe_proof();
+        else if (name == "generated_source_list_proof") generated_source_list_proof();
+        else if (name == "split_install_metadata_proof") split_install_metadata_proof();
         else if (name == "installed_header_layout_proof") installed_header_layout_proof();
         else if (name == "subdirectory_configured_install_proof") subdirectory_configured_install_proof();
         else if (name == "auxiliary_install_trace_proof") auxiliary_install_trace_proof();
