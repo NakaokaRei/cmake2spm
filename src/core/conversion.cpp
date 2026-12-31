@@ -11,6 +11,7 @@
 #include "target_graph.hpp"
 #include "narrow_layout.hpp"
 #include "native_zlib.hpp"
+#include "installed_threads_probe.hpp"
 #include "header_output.hpp"
 #include "header_dependency_closure.hpp"
 #include "header_utility.hpp"
@@ -304,7 +305,13 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
     const auto read_local_target = [&](const std::string &id) -> std::optional<Json> {
         const auto entry = entries.find(id);
         if (entry == entries.end()) return std::nullopt;
-        return read_reply(reply_file(reply, entry->second));
+        const auto target = read_reply(reply_file(reply, entry->second));
+        if ((staged_output || o.print_manifest) && cmake_root == root &&
+            !has_fetch && !package_map && binaries.empty() && !o.auto_xcframework && !auto_artifact &&
+            !o.private_interfaces && !o.public_interface_headers && !o.forward_private_interfaces &&
+            o.extra_libraries.empty())
+            return native_threads_source_layout_view(configuration,target,reply,root,build_root);
+        return target;
     };
     // Infer the narrow layout only for a staged or preview graph proven by a
     // read-only preflight; the normal conversion validation still applies.
@@ -714,7 +721,7 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
         while (!pending.empty()) {
             const auto caller_id = std::move(pending.back());
             pending.pop_back();
-            const auto caller = read_reply(reply_file(reply, entries.at(caller_id)));
+            const auto caller = read_local_target(caller_id).value();
             for (const auto &link : caller.value("linkLibraries", Json::array())) {
                 if (!is_proven_public_source_link(caller, link)) continue;
                 const auto id = link.at("id").get<std::string>();

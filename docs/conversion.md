@@ -311,3 +311,44 @@ The generated linker settings are Linux-conditional; arbitrary system
 libraries, custom search paths, cross-compilation, and the compiler
 flag `-pthread` are not inferred from these link names. See the
 [libuv example](../examples/69-libuv-linux-links/README.md).
+
+## Native libc Threads dependency
+
+For staged or preview independent static C or C++ libraries on native
+Linux/glibc 2.34+, a direct PUBLIC or PRIVATE `Threads::Threads` dependency is
+supported when the actual built-in CMake FindThreads executable probe
+linked successfully without thread-specific flags or libraries and the
+evaluated imported target has no usage requirements. The converter
+validates native driver and probe provenance; a cached result alone is
+not enough. Forwarded, mapped, nonempty or cross-compiled thread
+dependencies are not covered. An independently selected static library may be in one
+immediate project-owned child CMake directory when the verified
+`Threads::Threads` import was created at the project root. See the
+[spdlog PUBLIC example](../examples/71-spdlog-native-threads/README.md)
+and [PRIVATE Threads example](../examples/72-native-private-threads/README.md).
+Multiple independent products can share the same empty root Threads import;
+each direct link is proved separately. See the
+[multiple-product example](../examples/74-multiple-native-threads/README.md).
+A native Threads link can also be verified on a leaf in an otherwise
+supported source dependency graph, without dropping the source edge.
+Automatic target-scoped source header analysis uses a read-only projection
+of the exact semantically empty native import; the converter independently
+checks the original graph. Source dependencies and private header boundaries
+are retained. A library may directly link both Threads and local static source
+dependencies when each direct link has distinct evaluated provenance, no
+unproven extra compile/build edges, and no inherited usage at the Threads
+link site. For transitive static build dependencies CMake reports at a direct source-link site,
+the full reachable source closure and the dependency backtraces must agree.
+A shared link command that cannot distinguish the native thread
+edge from a source dependency remains unsupported. See the
+[source dependency example](../examples/75-native-threads-source-graph/README.md).
+A separately proven direct native math link is preserved as a linker setting;
+see [threaded libxml2](../examples/73-libxml2-native-threads/README.md).
+Direct native realtime and pthread links can also be preserved on the same
+owner as the empty Threads import. For deeper source closure validation,
+only the previously supported math companion link is accepted on descendants.
+See [PRIVATE Threads with explicit native links](../examples/72-native-private-threads/README.md).
+For root C libraries with a verified namespaced install layout, the same
+Threads proof can be combined with exact configure-generated header
+inference. The trace must show the built-in package lookup and direct
+link, with no unrelated required-library or generated-file operations.

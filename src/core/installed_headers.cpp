@@ -5,6 +5,7 @@
 #include "installed_trace_layout.hpp"
 #include "installed_split_layout.hpp"
 #include "installed_namespaced_layout.hpp"
+#include "installed_threads_probe.hpp"
 #include "files.hpp"
 
 #include <algorithm>
@@ -42,8 +43,23 @@ std::optional<InstalledHeaderPlan> infer_installed_source_headers(
         if (target.value("type", "") != "STATIC_LIBRARY" || target.value("imported", false) ||
             target.at("id") != entry.at("id")) return {};
         for (const auto *key : {"link", "archive", "dependencies", "orderDependencies",
-                               "compileDependencies", "interfaceCompileDependencies", "fileDependencies", "objectDependencies"})
+                               "fileDependencies", "objectDependencies"})
             if (populated(target, key)) return {};
+        bool native_threads = false;
+        if (cmake_root == root) {
+            const auto abstract = configuration.value("abstractTargets", Json::array());
+            if (abstract.size() == 1 && abstract.at(0).value("name", "") == "Threads::Threads") {
+                const auto &dependency = abstract.at(0);
+                const auto imported = read_reply(reply_file(reply, dependency));
+                for (const auto &edge : target.value("linkLibraries", Json::array()))
+                    if (edge.value("id","") == dependency.at("id") &&
+                        verify_native_libc_threads_link(configuration, target, dependency, imported,
+                                                        edge, root, build_root))
+                        native_threads = true;
+            }
+        }
+        if (!native_threads && (populated(target, "compileDependencies") ||
+                                populated(target, "interfaceCompileDependencies"))) return {};
         const auto native_math_only = [&](const char *key) {
             const auto items = target.value(key, Json::array());
             return items.empty() || (items.size() == 1 && items.at(0).value("fragment", "") == "m" &&
@@ -51,7 +67,7 @@ std::optional<InstalledHeaderPlan> infer_installed_source_headers(
                 items.at(0).contains("backtrace"));
         };
         const bool has_link = populated(target, "linkLibraries") || populated(target, "interfaceLinkLibraries");
-        if (has_link) {
+        if (has_link && !native_threads) {
             if (!native_math_only("linkLibraries") || !native_math_only("interfaceLinkLibraries") ||
                 !populated(target, "linkLibraries") || !populated(target, "interfaceLinkLibraries") ||
                 target.at("linkLibraries") != target.at("interfaceLinkLibraries")) return {};
@@ -170,14 +186,19 @@ std::optional<InstalledHeaderPlan> infer_installed_source_headers(
         }
         const bool cxx = groups.at(0).value("language", "") == "CXX";
         if (cxx && has_link) return {};
-        const auto source_only = infer_source_only_install_headers(target, *headers,
-            groups.at(0), root, source_dir, build_root, header_destination);
-        if (source_only) return source_only;
+        // A native Threads link is admitted only for the namespaced
+        // configure-generated header proof below, not the other layouts.
+        if (!native_threads) {
+            const auto source_only = infer_source_only_install_headers(target, *headers,
+                groups.at(0), root, source_dir, build_root, header_destination);
+            if (source_only) return source_only;
+        }
         if (cxx) return {};
         if (source_dir == root && build_dir == build_root)
             if (const auto namespaced = infer_namespaced_installed_headers(configuration, entry, target, directory, *headers,
-                    header_destination, root, build_root, native_zlib_probe))
+                    header_destination, root, build_root, native_zlib_probe, native_threads))
                 return namespaced;
+        if (native_threads) return {};
         // Projects may additionally export a build-tree copy beside their
         // evaluated installed package configuration. Allow only the exact
         // export filename proven by CMake's installer for this library.

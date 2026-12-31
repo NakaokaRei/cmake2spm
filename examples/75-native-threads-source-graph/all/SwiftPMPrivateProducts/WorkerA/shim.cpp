@@ -1,0 +1,1 @@
+typedef int cmake2spm_private_product_translation_unit;

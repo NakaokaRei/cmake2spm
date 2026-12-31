@@ -87,6 +87,12 @@ commands, generated manifest, and how to run the independent consumer.
 | [69-libuv-linux-links](69-libuv-linux-links/README.md) | Native Linux pthread/rt links and preserved local compiler flags | [Package.swift](69-libuv-linux-links/Package.swift) | Linux |
 | [70-libuv-module-header](70-libuv-module-header/README.md) | Automatic single library and Clang module entry with complete public include directory | [Named](70-libuv-module-header/Package.swift), [Automatic](70-libuv-module-header/targetless/Package.swift) | Linux |
 
+| [71-spdlog-native-threads](71-spdlog-native-threads/README.md) | Verified native libc Threads dependency and compiled C++ logging | [Package.swift](71-spdlog-native-threads/Package.swift) | Linux |
+| [72-native-private-threads](72-native-private-threads/README.md) | Verified PRIVATE native libc Threads in root or child directory and explicit native links | [Root](72-native-private-threads/SDK/Package.swift), [subdir](72-native-private-threads/SDKSubdir/Package.swift), [native links](72-native-private-threads/SDKNativeLinks/Package.swift) | Linux |
+| [73-libxml2-native-threads](73-libxml2-native-threads/README.md) | Automatic installed headers with native PRIVATE Threads and math | [Explicit](73-libxml2-native-threads/Package.swift), [Automatic](73-libxml2-native-threads/automatic/Package.swift) | Linux |
+| [74-multiple-native-threads](74-multiple-native-threads/README.md) | Independent PUBLIC/PRIVATE native Threads products | [Package.swift](74-multiple-native-threads/SDK/Package.swift) | Linux |
+| [75-native-threads-source-graph](75-native-threads-source-graph/README.md) | Native Threads on a leaf or multi-level source graph | [Leaf](75-native-threads-source-graph/Package.swift), [non-leaf](75-native-threads-source-graph/variants/nonleaf/Package.swift), [deep](75-native-threads-source-graph/variants/deep/Package.swift) | Linux |
+
 Generated manifests live with their examples, not in a shared output directory.
 The self-contained examples marked as directly buildable in their READMEs
 include a `Package.swift` beside `CMakeLists.txt`. Other examples contain

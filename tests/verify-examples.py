@@ -84,8 +84,17 @@ CASES = {
     "cares-automatic-headers": ("66-cares-automatic-headers", "c-ares", None),
     "libxml2-namespaced-headers": ("67-libxml2-namespaced-headers", "LibXml2", None),
     "libxml2-automatic-headers": ("68-libxml2-automatic-headers", "LibXml2", None),
+    "libxml2-native-threads": ("73-libxml2-native-threads", "LibXml2", None),
     "libuv-linux-links": ("69-libuv-linux-links", "uv_a", None),
     "libuv-module-header": ("70-libuv-module-header", "uv_a", None),
+    "spdlog-native-threads": ("71-spdlog-native-threads", None, None),
+    "native-private-threads": ("72-native-private-threads/SDK", None, None),
+    "native-private-threads-subdir": ("72-native-private-threads/SDKSubdir", None, None),
+    "native-private-threads-links": ("72-native-private-threads/SDKNativeLinks", None, None),
+    "multiple-native-threads": ("74-multiple-native-threads/SDK", None, None),
+    "native-threads-source-graph": ("75-native-threads-source-graph/SDK", "WorkerB", None),
+    "native-threads-nonleaf": ("75-native-threads-source-graph/SDKNonleaf", "WorkerB", None),
+    "native-threads-deep": ("75-native-threads-source-graph/SDKDeep", "WorkerC", None),
     "split-installed-directories": ("62-split-installed-directories/SDK", None, None),
     "split-installed-package-metadata": ("63-split-installed-package-metadata/SDK", None, None),
     "configured-source-list": ("64-configured-source-list/SDK", None, None),
@@ -117,7 +126,7 @@ LINUX_MATH_CASES = {"multi-product-cpp-math17"}
 MULTI_ARCHIVE_CASES = {"multiple-inferred-linux-archives", "multiple-inferred-linux-generated-maps"}
 UNKNOWN_ARCHIVE_CASES = {"find-library-unknown-archive", "find-library-configured-archive"}
 FIND_ARCHIVE_CASES = {"find-library-native-archive"} | UNKNOWN_ARCHIVE_CASES
-LINUX_ONLY_CASES = LINUX_MATH_CASES | MULTI_ARCHIVE_CASES | FIND_ARCHIVE_CASES | {"independent-binary-products", "implicit-cxx-standard", "native-implicit-link-libraries", "libpng-configured-header-utility", "libpng-build-header-utility", "miniz-amalgamation", "miniz-installed-headers", "materialx-core-fileset", "expat-installed-local-flags", "libjpeg-turbo-configured-headers", "libjpeg-turbo-public-prelude", "libdeflate-diagnostics", "cares-diagnostics", "unused-threads-probe", "cares-automatic-headers", "libxml2-namespaced-headers", "libxml2-automatic-headers", "libuv-linux-links", "libuv-module-header"}
+LINUX_ONLY_CASES = LINUX_MATH_CASES | MULTI_ARCHIVE_CASES | FIND_ARCHIVE_CASES | {"independent-binary-products", "implicit-cxx-standard", "native-implicit-link-libraries", "libpng-configured-header-utility", "libpng-build-header-utility", "miniz-amalgamation", "miniz-installed-headers", "materialx-core-fileset", "expat-installed-local-flags", "libjpeg-turbo-configured-headers", "libjpeg-turbo-public-prelude", "libdeflate-diagnostics", "cares-diagnostics", "unused-threads-probe", "cares-automatic-headers", "libxml2-namespaced-headers", "libxml2-automatic-headers", "libxml2-native-threads", "libuv-linux-links", "libuv-module-header", "spdlog-native-threads", "native-private-threads", "native-private-threads-subdir", "native-private-threads-links", "multiple-native-threads", "native-threads-source-graph", "native-threads-nonleaf", "native-threads-deep"}
 NESTED_CPP_CASES = {"multi-product-cpp-nested20"}
 CPP_PRODUCT_CASES = {"multi-product-cpp17", "multi-product-cpp20"} | LINUX_MATH_CASES | NESTED_CPP_CASES
 MULTI_PRODUCT_CASES = {"multi-product-selected", "multi-product-automatic"} | CPP_PRODUCT_CASES
@@ -139,7 +148,17 @@ def dump_manifest(package):
 def verify(case, work, converter, manifest_only):
     example, target, assertion = CASES[case]
     source = work / "input"
-    if case in {"libuv-linux-links", "libuv-module-header"}:
+    if case == "spdlog-native-threads":
+        upstream = work / "upstream"
+        run("git", "clone", "--depth", "1", "--branch", "v1.15.3",
+            "https://github.com/gabime/spdlog.git", upstream)
+        if run("git", "-C", upstream, "rev-parse", "HEAD", stdout=subprocess.PIPE).stdout.strip() != "6fa36017cfd5731d617e1a934f0e5ea9c4445b13" or run(
+                "git", "-C", upstream, "status", "--porcelain", stdout=subprocess.PIPE).stdout:
+            raise RuntimeError("spdlog pinned checkout mismatch")
+        shutil.copytree(upstream, source, ignore=shutil.ignore_patterns(".git"))
+        original = {file.relative_to(source): hashlib.sha256(file.read_bytes()).hexdigest()
+                    for file in source.rglob("*") if file.is_file()}
+    elif case in {"libuv-linux-links", "libuv-module-header"}:
         upstream = work / "upstream"
         run("git", "clone", "--depth", "1", "--branch", "v1.51.0",
             "https://github.com/libuv/libuv.git", upstream)
@@ -149,7 +168,7 @@ def verify(case, work, converter, manifest_only):
         shutil.copytree(upstream, source, ignore=shutil.ignore_patterns(".git"))
         original = {file.relative_to(source): hashlib.sha256(file.read_bytes()).hexdigest()
                     for file in source.rglob("*") if file.is_file()}
-    elif case in {"libxml2-namespaced-headers", "libxml2-automatic-headers"}:
+    elif case in {"libxml2-namespaced-headers", "libxml2-automatic-headers", "libxml2-native-threads"}:
         upstream = work / "upstream"
         run("git", "clone", "--depth", "1", "--branch", "v2.14.6",
             "https://github.com/GNOME/libxml2.git", upstream)
@@ -411,6 +430,18 @@ def verify(case, work, converter, manifest_only):
                 "-DCMAKE_CXX_EXTENSIONS=OFF", "-DCMAKE_BUILD_TYPE=SwiftPM", "--omit-standard-flags",
                 "--omit-flag=-fvisibility=hidden", "--omit-flag=-fPIC",
                 "--omit-flag=-Wunused-parameter", "--omit-flag=-Wno-missing-braces"]
+    elif case in {"native-threads-source-graph", "native-threads-nonleaf", "native-threads-deep"}:
+        args = [converter, source, target, "--auto-headers", "-DCMAKE_BUILD_TYPE=SwiftPM", "--stage-dir", staged]
+    elif case == "multiple-native-threads":
+        args = [converter, source, "-DCMAKE_BUILD_TYPE=SwiftPM", "--stage-dir", staged]
+    elif case in {"native-private-threads", "native-private-threads-subdir", "native-private-threads-links"}:
+        args = [converter, source, "-DCMAKE_BUILD_TYPE=SwiftPM", "--stage-dir", staged]
+    elif case == "spdlog-native-threads":
+        spdlog_options = ["-DSPDLOG_BUILD_TESTS=OFF", "-DSPDLOG_BUILD_EXAMPLE=OFF",
+                          "-DSPDLOG_BUILD_BENCH=OFF", "-DSPDLOG_BUILD_SHARED=OFF",
+                          "-DSPDLOG_FMT_EXTERNAL=OFF", "-DCMAKE_CXX_STANDARD=17",
+                          "-DCMAKE_CXX_EXTENSIONS=OFF", "-DCMAKE_BUILD_TYPE=SwiftPM", "--omit-standard-flags"]
+        args = [converter, source, *spdlog_options, "--stage-dir", staged]
     elif case in {"libuv-linux-links", "libuv-module-header"}:
         uv_options = ["-DLIBUV_BUILD_SHARED=OFF", "-DLIBUV_BUILD_TESTS=OFF",
                       "-DLIBUV_BUILD_BENCH=OFF", "-DCMAKE_BUILD_TYPE=SwiftPM",
@@ -425,11 +456,11 @@ def verify(case, work, converter, manifest_only):
             for header in uv_headers:
                 uv_options += ["--export-header", f"include/{header}={header}"]
         args = [converter, source, target, *uv_options, "--omit-standard-flags", "--stage-dir", staged]
-    elif case in {"libxml2-namespaced-headers", "libxml2-automatic-headers"}:
+    elif case in {"libxml2-namespaced-headers", "libxml2-automatic-headers", "libxml2-native-threads"}:
         xml_options = ["-DBUILD_SHARED_LIBS=OFF", "-DLIBXML2_WITH_PROGRAMS=OFF",
                        "-DLIBXML2_WITH_TESTS=OFF", "-DLIBXML2_WITH_PYTHON=OFF",
                        "-DLIBXML2_WITH_ICONV=OFF", "-DLIBXML2_WITH_MODULES=OFF",
-                       "-DLIBXML2_WITH_THREADS=OFF", "-DCMAKE_BUILD_TYPE=SwiftPM",
+                       "-DLIBXML2_WITH_THREADS=" + ("ON" if case == "libxml2-native-threads" else "OFF"), "-DCMAKE_BUILD_TYPE=SwiftPM",
                        "--omit-flag=-fPIC",
                        "--generated-header", "config.h", "--generated-header", "libxml/xmlversion.h",
                        "--export-header", "libxml/xmlversion.h=libxml/xmlversion.h"]
@@ -681,6 +712,222 @@ def verify(case, work, converter, manifest_only):
                         for file in source.rglob("*") if file.is_file()}:
             raise RuntimeError("MaterialX conversion modified original input")
         print("PASS: MaterialXCore public file set has exact source and configure-generated headers", flush=True)
+    if case == "native-threads-deep":
+        manifest = (staged / "Package.swift").read_text()
+        for expected in ('.library(name: "WorkerC", targets: ["WorkerC"])',
+                         'dependencies: ["WorkerA"]', 'dependencies: ["WorkerB"]'):
+            if expected not in manifest:
+                raise RuntimeError(f"Selected deep native Threads graph missing {expected}")
+        if any(f'.library(name: "{name}"' in manifest for name in ("WorkerA", "WorkerB")) or manifest.count("linkerSettings: []") != 3:
+            raise RuntimeError("Deep private source dependency exposed or artificial link introduced")
+        if run(converter, source, target, "--auto-headers", "-DCMAKE_BUILD_TYPE=SwiftPM",
+               "--print-manifest", stdout=subprocess.PIPE).stdout != manifest:
+            raise RuntimeError("Deep native Threads selected preview differs")
+        all_stage = work / "all/staged"
+        all_stage.parent.mkdir()
+        run(converter, source, "-DCMAKE_BUILD_TYPE=SwiftPM", "--stage-dir", all_stage)
+        all_manifest = (all_stage / "Package.swift").read_text()
+        for name in ("WorkerA", "WorkerB", "WorkerC"):
+            if f'.library(name: "{name}", targets: ["{name}"])' not in all_manifest:
+                raise RuntimeError(f"Deep automatic graph missing product {name}")
+        for name in ("WorkerA", "WorkerB"):
+            if all_manifest.count(f'dependencies: ["{name}_cmake2spm_impl"]') != 2:
+                raise RuntimeError(f"Deep automatic graph missing scoped implementation edge {name}")
+        if all_manifest.count("linkerSettings: []") != 5:
+            raise RuntimeError("Deep automatic graph acquired unexpected link settings")
+        if run(converter, source, "-DCMAKE_BUILD_TYPE=SwiftPM", "--print-manifest",
+               stdout=subprocess.PIPE).stdout != all_manifest:
+            raise RuntimeError("Deep native Threads automatic preview differs")
+        bad = work / "bad-deep-site"
+        shutil.copytree(source, bad)
+        cmake = bad / "CMakeLists.txt"
+        cmake.write_text(cmake.read_text().replace("target_link_libraries(WorkerC PRIVATE WorkerB)\n"
+                                                    "target_link_libraries(WorkerC PRIVATE Threads::Threads)",
+                                                    "target_link_libraries(WorkerC PRIVATE WorkerB Threads::Threads)"))
+        output = work / "bad-deep-output"
+        refused = subprocess.run([converter, bad, target, "--auto-headers", "-DCMAKE_BUILD_TYPE=SwiftPM", "--stage-dir", output],
+                                 capture_output=True, text=True, timeout=180)
+        if not refused.returncode or output.exists() or "Unsupported imported CMake dependency: Threads::Threads" not in refused.stderr:
+            raise RuntimeError(f"Unproven deep native Threads source graph accepted: {refused.stderr}")
+        print("PASS: deep native Threads graph preserves evaluated transitive private source dependencies")
+    if case in {"native-threads-source-graph", "native-threads-nonleaf"}:
+        manifest = (staged / "Package.swift").read_text()
+        if ('.library(name: "WorkerA"' in manifest or '.library(name: "WorkerB", targets: ["WorkerB"])' not in manifest or
+                'dependencies: ["WorkerA"]' not in manifest or manifest.count("linkerSettings: []") != 2 or
+                (staged / "SwiftPMHeaders/WorkerA/module.modulemap").read_text() != "module WorkerA {}\n"):
+            raise RuntimeError("Native Threads leaf was exposed or lost in the source graph")
+        if run(converter, source, target, "--auto-headers", "-DCMAKE_BUILD_TYPE=SwiftPM",
+               "--print-manifest", stdout=subprocess.PIPE).stdout != manifest:
+            raise RuntimeError("Native Threads source-graph preview differs")
+        all_stage = work / "all/staged"
+        all_stage.parent.mkdir()
+        run(converter, source, "-DCMAKE_BUILD_TYPE=SwiftPM", "--stage-dir", all_stage)
+        all_manifest = (all_stage / "Package.swift").read_text()
+        if ('.library(name: "WorkerA", targets: ["WorkerA"])' not in all_manifest or
+                '.library(name: "WorkerB", targets: ["WorkerB"])' not in all_manifest or
+                all_manifest.count('dependencies: ["WorkerA_cmake2spm_impl"]') != 2 or
+                all_manifest.count("linkerSettings: []") != 3 or
+                'path: "A"' not in all_manifest or 'path: "B"' not in all_manifest or
+                'path: "SwiftPMPrivateProducts/WorkerA"' not in all_manifest or
+                '.headerSearchPath("A/include")' in all_manifest or
+                (all_stage / "A/SwiftPMHeaders/WorkerA/module.modulemap").read_text() != "module WorkerA_cmake2spm_impl {}\n"):
+            raise RuntimeError("Native Threads all-products scoped source graph differs")
+        for relative in ("A/SwiftPMPrivateHeaders/WorkerA/WorkerA.h", "B/SwiftPMPrivateHeaders/WorkerA/WorkerA.h",
+                         "SwiftPMPrivateProducts/WorkerA/include/WorkerA.h"):
+            if (all_stage / relative).read_bytes() != (source / "A/include/WorkerA.h").read_bytes():
+                raise RuntimeError("Scoped native Threads header bytes differ")
+        if run(converter, source, "-DCMAKE_BUILD_TYPE=SwiftPM", "--print-manifest",
+               stdout=subprocess.PIPE).stdout != all_manifest:
+            raise RuntimeError("Native Threads all-products preview differs")
+        for label, modification in (
+            ("inherited-usage", "target_compile_definitions(Threads::Threads INTERFACE THREADS_REQUIRED)"),
+            ("shared-link-site", ""),
+            ("unknown-leaf-link", "target_link_libraries(WorkerA PRIVATE dl)"),
+        ):
+            bad = work / label
+            shutil.copytree(source, bad)
+            cmake = bad / "CMakeLists.txt"
+            if label == "shared-link-site":
+                content = cmake.read_text().replace("target_link_libraries(WorkerB PRIVATE Threads::Threads)\n", "")
+                cmake.write_text(content.replace("target_link_libraries(WorkerB PRIVATE WorkerA)",
+                                                 "target_link_libraries(WorkerB PRIVATE WorkerA Threads::Threads)"))
+            else:
+                cmake.write_text(cmake.read_text() + "\n" + modification + "\n")
+            output = work / (label + "-rejected")
+            refused = subprocess.run([converter, bad, target, "--auto-headers", "-DCMAKE_BUILD_TYPE=SwiftPM", "--stage-dir", output],
+                                      capture_output=True, text=True, timeout=180)
+            if not refused.returncode or output.exists() or "Unsupported imported CMake dependency: Threads::Threads" not in refused.stderr:
+                raise RuntimeError(f"Unproven native Threads source graph accepted: {label}: {refused.stderr}")
+        print(f"PASS: {case} retained verified native Threads and private target-local header scopes")
+    if case == "multiple-native-threads":
+        manifest = (staged / "Package.swift").read_text()
+        for value in ('.library(name: "WorkerA", targets: ["WorkerA"])',
+                      '.library(name: "WorkerB", targets: ["WorkerB"])',
+                      'publicHeadersPath: "A/include"', 'publicHeadersPath: "B/include"'):
+            if value not in manifest:
+                raise RuntimeError(f"Multiple independent native Threads products missing: {value}")
+        if manifest.count("linkerSettings: []") != 2 or "Threads::Threads" in manifest:
+            raise RuntimeError("Native empty Threads acquired an artificial link")
+        if run(converter, source, "-DCMAKE_BUILD_TYPE=SwiftPM", "--print-manifest",
+               stdout=subprocess.PIPE).stdout != manifest:
+            raise RuntimeError("Multiple native Threads preview differs")
+        explicit = work / "explicit"
+        run(converter, source, "WorkerB", "WorkerA", "-DCMAKE_BUILD_TYPE=SwiftPM", "--stage-dir", explicit)
+        if (explicit / "Package.swift").read_bytes() != (staged / "Package.swift").read_bytes():
+            raise RuntimeError("Explicit independent Threads products differ from automatic discovery")
+        subset = work / "subset"
+        run(converter, source, "WorkerB", "--auto-headers", "-DCMAKE_BUILD_TYPE=SwiftPM", "--stage-dir", subset)
+        subset_manifest = (subset / "Package.swift").read_text()
+        if 'WorkerA' in subset_manifest or '.library(name: "WorkerB", targets: ["WorkerB"])' not in subset_manifest:
+            raise RuntimeError("Unexpected product in selected native Threads subset")
+        for label, modification, options in (
+            ("preseed", "", ["-DCMAKE_HAVE_LIBC_PTHREAD:INTERNAL=1"]),
+            ("inherited", 'target_compile_options(Threads::Threads INTERFACE -Wall)', []),
+            ("unproven-link", 'target_link_libraries(WorkerB PRIVATE dl)', []),
+            ("shared-link-site", '', []),
+        ):
+            bad = work / label
+            shutil.copytree(source, bad)
+            if label == "shared-link-site":
+                cmake = bad / "CMakeLists.txt"
+                cmake.write_text(cmake.read_text().replace("target_link_libraries(WorkerB PUBLIC Threads::Threads)",
+                                                           "target_link_libraries(WorkerB PUBLIC Threads::Threads WorkerA)"))
+            elif modification:
+                cmake = bad / "CMakeLists.txt"
+                cmake.write_text(cmake.read_text() + "\n" + modification + "\n")
+            output = work / (label + "-rejected")
+            refused = subprocess.run([converter, bad, "-DCMAKE_BUILD_TYPE=SwiftPM", *options, "--stage-dir", output],
+                                      capture_output=True, text=True, timeout=180)
+            if not refused.returncode or output.exists():
+                raise RuntimeError(f"Unproven multi-product native Threads accepted: {label}")
+        print("PASS: independent native PUBLIC and PRIVATE Threads products selected automatically, explicitly and by subset")
+    if case in {"native-private-threads", "native-private-threads-subdir", "native-private-threads-links"}:
+        manifest = (staged / "Package.swift").read_text()
+        expected = ('linkerSettings: [.linkedLibrary("rt", .when(platforms: [.linux])), '
+                    '.linkedLibrary("pthread", .when(platforms: [.linux]))]' if case == "native-private-threads-links"
+                    else 'linkerSettings: []')
+        if expected not in manifest or 'Threads::Threads' in manifest:
+            raise RuntimeError("Empty PRIVATE native Threads dependency or explicit companion native links incorrectly translated")
+        if case == "native-private-threads-subdir" and ('publicHeadersPath: "src/include"' not in manifest or
+                                                      '"src/worker.cpp"' not in manifest):
+            raise RuntimeError("Nested source directory for root-scoped Threads not preserved")
+        if run(converter, source, "-DCMAKE_BUILD_TYPE=SwiftPM", "--print-manifest",
+               stdout=subprocess.PIPE).stdout != manifest:
+            raise RuntimeError("PRIVATE native Threads preview differs")
+        for name, content in (("preseed", None), ("inherited", "\ntarget_compile_definitions(Threads::Threads INTERFACE SPECIAL_THREAD_DEFINE)\n")):
+            bad = work / name
+            shutil.copytree(source, bad)
+            options = ["-DCMAKE_BUILD_TYPE=SwiftPM"]
+            if content is None:
+                options += ["-DCMAKE_HAVE_LIBC_PTHREAD:INTERNAL=1"]
+            else:
+                cmake = bad / "CMakeLists.txt"
+                cmake.write_text(cmake.read_text() + content)
+            output = work / (name + "-rejected")
+            rejected = subprocess.run([converter, bad, *options, "--stage-dir", output],
+                                      capture_output=True, text=True, timeout=180)
+            if not rejected.returncode or output.exists() or "Unsupported imported CMake dependency: Threads::Threads" not in rejected.stderr:
+                raise RuntimeError(f"Invalid PRIVATE native Threads accepted: {name}: {rejected.stderr}")
+        if case == "native-private-threads-links":
+            explicit = work / "explicit"
+            run(converter, source, "ThreadedWorker", "--auto-headers", "-DCMAKE_BUILD_TYPE=SwiftPM", "--stage-dir", explicit)
+            if (explicit / "Package.swift").read_text() != manifest:
+                raise RuntimeError("Explicit and automatic native companion link conversion differ")
+            for name, addition in (("duplicate-rt", "target_link_libraries(ThreadedWorker PRIVATE -lrt)"),
+                                   ("unknown-link", "target_link_libraries(ThreadedWorker PRIVATE dl)")):
+                bad = work / name
+                shutil.copytree(source, bad)
+                cmake = bad / "CMakeLists.txt"
+                cmake.write_text(cmake.read_text() + "\n" + addition + "\n")
+                output = work / (name + "-rejected")
+                rejected = subprocess.run([converter, bad, "-DCMAKE_BUILD_TYPE=SwiftPM", "--stage-dir", output],
+                                          capture_output=True, text=True, timeout=180)
+                if not rejected.returncode or output.exists() or "Unsupported imported CMake dependency: Threads::Threads" not in rejected.stderr:
+                    raise RuntimeError(f"Unproven companion native link accepted: {name}: {rejected.stderr}")
+            print("PASS: verified explicit native realtime and pthread links remain alongside empty Threads import")
+        if case == "native-private-threads-subdir":
+            bad = work / "child-scope"
+            shutil.copytree(source, bad)
+            top, child = bad / "CMakeLists.txt", bad / "src/CMakeLists.txt"
+            top.write_text(top.read_text().replace("find_package(Threads REQUIRED)\n", "", 1))
+            child.write_text("find_package(Threads REQUIRED)\n" + child.read_text())
+            output = work / "child-scope-rejected"
+            rejected = subprocess.run([converter, bad, "-DCMAKE_BUILD_TYPE=SwiftPM", "--stage-dir", output],
+                                      capture_output=True, text=True, timeout=180)
+            if not rejected.returncode or output.exists() or "Unsupported imported CMake dependency: Threads::Threads" not in rejected.stderr:
+                raise RuntimeError("Unproven non-root Threads lookup accepted")
+        print("PASS: verified empty native PRIVATE Threads link and rejected nonempty or unproven usage", flush=True)
+    if case == "spdlog-native-threads":
+        manifest = (staged / "Package.swift").read_text()
+        for setting in ('publicHeadersPath: "include"', '.define("SPDLOG_COMPILED_LIB")',
+                        '.define("SPDLOG_FWRITE_UNLOCKED")', 'linkerSettings: []', 'cxxLanguageStandard: .cxx17'):
+            if setting not in manifest:
+                raise RuntimeError(f"Unexpected spdlog native Threads conversion: {setting}")
+        if '"Threads::Threads"' in manifest or '.linkedLibrary("pthread")' in manifest:
+            raise RuntimeError("Empty native Threads target acquired an artificial link input")
+        if run(converter, source, *spdlog_options, "--print-manifest", stdout=subprocess.PIPE).stdout != manifest:
+            raise RuntimeError("spdlog preview differs")
+        for label, input_source, options in (
+            ("preseed", source, spdlog_options + ["-DCMAKE_HAVE_LIBC_PTHREAD:INTERNAL=1"]),
+        ):
+            output = work / (label + "-rejected")
+            rejected = subprocess.run([converter, input_source, *options, "--stage-dir", output],
+                                      capture_output=True, text=True, timeout=180)
+            if not rejected.returncode or output.exists() or "Unsupported imported CMake dependency: Threads::Threads" not in rejected.stderr:
+                raise RuntimeError(f"Unverified Threads probe accepted: {label}: {rejected.stderr}")
+        modified = work / "modified"
+        shutil.copytree(source, modified)
+        cmake = modified / "CMakeLists.txt"
+        cmake.write_text(cmake.read_text() + "\ntarget_compile_definitions(Threads::Threads INTERFACE SPECIAL_THREAD_DEFINE)\n")
+        output = work / "extra-usage-rejected"
+        rejected = subprocess.run([converter, modified, *spdlog_options, "--stage-dir", output],
+                                  capture_output=True, text=True, timeout=180)
+        if not rejected.returncode or output.exists() or "Unsupported imported CMake dependency: Threads::Threads" not in rejected.stderr:
+            raise RuntimeError("Nonempty Threads usage requirements accepted")
+        if original != {file.relative_to(source): hashlib.sha256(file.read_bytes()).hexdigest()
+                        for file in source.rglob("*") if file.is_file()}:
+            raise RuntimeError("spdlog original source changed")
+        print("PASS: pinned spdlog verified empty native Threads link and rejected unproven usage", flush=True)
     if case in {"libuv-linux-links", "libuv-module-header"}:
         manifest = (staged / "Package.swift").read_text()
         for setting in ('.linkedLibrary("pthread", .when(platforms: [.linux]))',
@@ -782,7 +1029,7 @@ def verify(case, work, converter, manifest_only):
                         for file in source.rglob("*") if file.is_file()}:
             raise RuntimeError("libuv original source changed")
         print("PASS: pinned libuv native Linux direct pthread/rt and preserved compiler flags verified", flush=True)
-    if case in {"libxml2-namespaced-headers", "libxml2-automatic-headers"}:
+    if case in {"libxml2-namespaced-headers", "libxml2-automatic-headers", "libxml2-native-threads"}:
         public = staged / "SwiftPMHeaders/LibXml2/libxml"
         expected = {header.name for header in xml_headers} | {"xmlversion.h"}
         if {header.name for header in public.iterdir()} != expected:
@@ -793,6 +1040,58 @@ def verify(case, work, converter, manifest_only):
             if (public / header.name).read_bytes() != header.read_bytes():
                 raise RuntimeError("libxml2 installed header differs from upstream")
         manifest = (staged / "Package.swift").read_text()
+        if case == "libxml2-native-threads":
+            if 'linkerSettings: [.linkedLibrary("m")]' not in manifest or 'Threads::Threads' in manifest:
+                raise RuntimeError("libxml2 native math/Threads linkage not preserved")
+            if run(converter, source, target, *xml_options, "--omit-standard-flags", "--print-manifest",
+                   stdout=subprocess.PIPE).stdout != manifest:
+                raise RuntimeError("libxml2 threaded preview differs")
+            bad = work / "thread-compile-options"
+            shutil.copytree(source, bad)
+            script = bad / "CMakeLists.txt"
+            script.write_text(script.read_text() + "\ntarget_compile_options(Threads::Threads INTERFACE -Wall)\n")
+            output = work / "thread-compile-options-rejected"
+            rejected = subprocess.run([converter, bad, target, *xml_options, "--omit-standard-flags", "--stage-dir", output],
+                                      capture_output=True, text=True, timeout=180)
+            if not rejected.returncode or output.exists() or "Unsupported imported CMake dependency: Threads::Threads" not in rejected.stderr:
+                raise RuntimeError("Inherited thread compiler option was not rejected")
+            print("PASS: pinned libxml2 native Threads plus verified math link; inherited options rejected", flush=True)
+            auto_thread_options = xml_options[:9] + ["--omit-standard-flags"]
+            auto_stage = work / "automatic/staged"
+            auto_stage.parent.mkdir()
+            run(converter, source, *auto_thread_options, "--stage-dir", auto_stage)
+            auto_manifest = (auto_stage / "Package.swift").read_text()
+            if auto_manifest != manifest.replace('name: "LibXml2",\n    products:', 'name: "libxml2",\n    products:', 1):
+                raise RuntimeError("Native Threads automatic and explicit libxml2 manifest differ")
+            def tree_digest(directory):
+                return {file.relative_to(directory): hashlib.sha256(file.read_bytes()).hexdigest()
+                        for file in directory.rglob("*") if file.is_file()}
+            named_files, auto_files = tree_digest(staged), tree_digest(auto_stage)
+            named_files.pop(Path("Package.swift"))
+            auto_files.pop(Path("Package.swift"))
+            if named_files != auto_files:
+                raise RuntimeError("Native Threads automatic and explicit generated libxml2 files differ")
+            if run(converter, source, *auto_thread_options, "--print-manifest",
+                   stdout=subprocess.PIPE).stdout != auto_manifest:
+                raise RuntimeError("Native Threads automatic preview differs")
+            for label, command, options in (
+                ("extra-output", 'file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/unproven.h" "#define EXTRA 1")', []),
+                ("wrong-namespace", 'install(FILES include/libxml/tree.h DESTINATION include/other)', []),
+                ("duplicate-threads", 'find_package(Threads REQUIRED)', []),
+                ("thread-required-other", 'list(APPEND CMAKE_REQUIRED_LIBRARIES Other)', []),
+                ("preseed", "", ["-DCMAKE_HAVE_LIBC_PTHREAD:INTERNAL=1"]),
+            ):
+                modified = work / label
+                shutil.copytree(source, modified)
+                script = modified / "CMakeLists.txt"
+                if command:
+                    script.write_text(script.read_text() + "\n" + command + "\n")
+                output = work / (label + "-auto-rejected")
+                refused = subprocess.run([converter, modified, *auto_thread_options, *options, "--stage-dir", output],
+                                         text=True, capture_output=True, timeout=180)
+                if not refused.returncode or output.exists():
+                    raise RuntimeError(f"Unproven native Threads/configure namespace accepted: {label}")
+            print("PASS: native Threads libxml2 automatic installed namespace, generated headers and explicit output match", flush=True)
         if case == "libxml2-automatic-headers":
             if run(converter, source, *auto_xml_options, "--print-manifest", stdout=subprocess.PIPE).stdout != manifest:
                 raise RuntimeError("libxml2 automatic preview differs")
@@ -3419,6 +3718,52 @@ target_sources(PlainFileSet PUBLIC FILE_SET headers TYPE HEADERS BASE_DIRS inclu
             run("swift", "run", "--package-path", consumer, "-c", config, "CppConsumer", env=env)
         print("PASS: MaterialXCore builds and runs an independent C++ SwiftPM consumer in Debug and Release")
         return
+    if case == "native-threads-deep":
+        consumer = work / "Consumer"
+        shutil.copytree(EXAMPLES / "75-native-threads-source-graph/ConsumerDeep", consumer)
+        all_consumer = work / "all/Consumer"
+        shutil.copytree(EXAMPLES / "75-native-threads-source-graph/ConsumerAllDeep", all_consumer)
+        for config in ("debug", "release"):
+            for executable in ("CppConsumer", "SwiftConsumer"):
+                run("swift", "run", "--package-path", consumer, "-c", config, executable, env=env)
+                run("swift", "run", "--package-path", all_consumer, "-c", config, executable, env=env)
+        print("PASS: deep native Threads selected and automatic products execute independent C++ and Swift consumers without CMake")
+        return
+    if case in {"native-threads-source-graph", "native-threads-nonleaf"}:
+        consumer = work / "Consumer"
+        shutil.copytree(EXAMPLES / "75-native-threads-source-graph/Consumer", consumer)
+        all_consumer = work / "all/Consumer"
+        shutil.copytree(EXAMPLES / "75-native-threads-source-graph/ConsumerAll", all_consumer)
+        for config in ("debug", "release"):
+            for executable in ("CppConsumer", "SwiftConsumer"):
+                run("swift", "run", "--package-path", consumer, "-c", config, executable, env=env)
+                run("swift", "run", "--package-path", all_consumer, "-c", config, executable, env=env)
+        print(f"PASS: {case} executes independent C++ and Swift consumers without CMake")
+        return
+    if case == "multiple-native-threads":
+        consumer = work / "Consumer"
+        shutil.copytree(EXAMPLES / "74-multiple-native-threads/Consumer", consumer)
+        for config in ("debug", "release"):
+            for executable in ("CppConsumer", "SwiftConsumer"):
+                run("swift", "run", "--package-path", consumer, "-c", config, executable, env=env)
+        print("PASS: independent native Threads products run two C++ workers via C++ and Swift consumers without CMake")
+        return
+    if case in {"native-private-threads", "native-private-threads-subdir", "native-private-threads-links"}:
+        consumer = work / "Consumer"
+        shutil.copytree(EXAMPLES / "72-native-private-threads/Consumer", consumer)
+        for config in ("debug", "release"):
+            for executable in ("CppConsumer", "SwiftConsumer"):
+                run("swift", "run", "--package-path", consumer, "-c", config, executable, env=env)
+        print("PASS: native PRIVATE Threads C++ and Swift consumers execute the worker without CMake")
+        return
+    if case == "spdlog-native-threads":
+        consumer = work / "Consumer"
+        shutil.copytree(EXAMPLES / example / "Consumer", consumer)
+        for config in ("debug", "release"):
+            for executable in ("CppConsumer", "SwiftConsumer"):
+                run("swift", "run", "--package-path", consumer, "-c", config, executable, env=env)
+        print("PASS: spdlog compiled logging on a native thread via independent C++ and Swift consumers without CMake")
+        return
     if case in {"libuv-linux-links", "libuv-module-header"}:
         consumer = work / "Consumer"
         shutil.copytree(EXAMPLES / example / "Consumer", consumer)
@@ -3434,13 +3779,19 @@ target_sources(PlainFileSet PUBLIC FILE_SET headers TYPE HEADERS BASE_DIRS inclu
             print("PASS: targetless libuv Swift and C event loops run timers in Debug and Release without CMake")
         print("PASS: libuv direct Swift and C event loops run timers in Debug and Release without CMake")
         return
-    if case in {"libxml2-namespaced-headers", "libxml2-automatic-headers"}:
+    if case in {"libxml2-namespaced-headers", "libxml2-automatic-headers", "libxml2-native-threads"}:
         consumer = work / "Consumer"
-        shutil.copytree(EXAMPLES / ("68-libxml2-automatic-headers" if case == "libxml2-automatic-headers" else
-                                    "67-libxml2-namespaced-headers") / "Consumer", consumer)
+        shutil.copytree(EXAMPLES / example / "Consumer", consumer)
         for config in ("debug", "release"):
             for executable in ("SwiftConsumer", "CConsumer"):
                 run("swift", "run", "--package-path", consumer, "-c", config, executable, env=env)
+        if case == "libxml2-native-threads":
+            auto_consumer = work / "automatic/Consumer"
+            shutil.copytree(EXAMPLES / example / "Consumer", auto_consumer)
+            for config in ("debug", "release"):
+                for executable in ("SwiftConsumer", "CConsumer"):
+                    run("swift", "run", "--package-path", auto_consumer, "-c", config, executable, env=env)
+            print("PASS: automatic threaded libxml2 direct Swift and C XML parsing without CMake")
         print("PASS: libxml2 direct Swift and C XML parsing and XPath evaluation without CMake")
         return
     if case in {"cares-diagnostics", "cares-automatic-headers"}:
@@ -3968,6 +4319,27 @@ def snapshot_files(case, work):
     if case == "libjpeg-turbo-public-prelude":
         for relative in ("SwiftPMHeaders/jpeg_static/_cmake2spm_public.h", "SwiftPMHeaders/jpeg_static/module.modulemap"):
             files[relative] = staged / relative
+    if case == "native-threads-deep":
+        files["all/Package.swift"] = work / "all/staged/Package.swift"
+        for node, name in (("A", "WorkerA"), ("B", "WorkerB"), ("C", "WorkerC")):
+            relative = f"{node}/SwiftPMHeaders/{name}/module.modulemap"
+            files["all/" + relative] = work / "all/staged" / relative
+        for name in ("WorkerA", "WorkerB"):
+            for relative in (f"SwiftPMPrivateProducts/{name}/include/module.modulemap",
+                             f"SwiftPMPrivateProducts/{name}/include/_cmake2spm_umbrella.h",
+                             f"SwiftPMPrivateProducts/{name}/shim.cpp"):
+                files["all/" + relative] = work / "all/staged" / relative
+            relative = f"SwiftPMHeaders/{name}/module.modulemap"
+            files[relative] = staged / relative
+    if case in {"native-threads-source-graph", "native-threads-nonleaf"}:
+        files["all/Package.swift"] = work / "all/staged/Package.swift"
+        for relative in ("A/SwiftPMHeaders/WorkerA/module.modulemap", "B/SwiftPMHeaders/WorkerB/module.modulemap",
+                         "B/SwiftPMHeaders/WorkerB/_cmake2spm_umbrella.h", "SwiftPMPrivateProducts/WorkerA/include/module.modulemap",
+                         "SwiftPMPrivateProducts/WorkerA/include/_cmake2spm_umbrella.h", "SwiftPMPrivateProducts/WorkerA/shim.cpp"):
+            files["all/" + relative] = work / "all/staged" / relative
+        files["SwiftPMHeaders/WorkerA/module.modulemap"] = staged / "SwiftPMHeaders/WorkerA/module.modulemap"
+    if case == "libxml2-native-threads":
+        files["automatic/Package.swift"] = work / "automatic/staged/Package.swift"
     if case == "libuv-module-header":
         files["include/module.modulemap"] = staged / "include/module.modulemap"
         files["targetless/Package.swift"] = work / "targetless/staged/Package.swift"
