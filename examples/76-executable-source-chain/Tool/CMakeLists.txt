@@ -1,0 +1,12 @@
+cmake_minimum_required(VERSION 4.5)
+project(ExecutableChain LANGUAGES C)
+
+add_library(Four STATIC four/four.c)
+add_library(Three STATIC three/three.c)
+target_link_libraries(Three PRIVATE Four)
+add_library(Two STATIC two/two.c)
+target_link_libraries(Two PRIVATE Three)
+add_library(One STATIC one/one.c)
+target_link_libraries(One PRIVATE Two)
+add_executable(ChainTool cli/main.c)
+target_link_libraries(ChainTool PRIVATE One)

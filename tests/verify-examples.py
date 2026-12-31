@@ -16,6 +16,7 @@ import urllib.request
 from zipfile import ZipFile
 from example_snapshots import copy_example_source, read_snapshot_index, snapshot_directory, INDEX_PATH
 from example_workers import bounded_build_args, configure_build_jobs, positive_int, verify_selected
+from executable_examples import verify_executable_chain
 
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLES = ROOT / "examples"
@@ -117,6 +118,10 @@ CASES = {
     "independent-binary-products": ("29-independent-binary-products/SDK", None, None),
     "implicit-cxx-standard": ("30-implicit-cxx-standard/SDK", None, None),
     "native-implicit-link-libraries": ("31-native-implicit-link-libraries/SDK", None, None),
+    "executable-source-chain": ("76-executable-source-chain/Tool", None, None),
+    "executable-source-chain-all": ("76-executable-source-chain/Tool", None, None),
+    "executable-source-chain-cpp": ("76-executable-source-chain/ToolCpp", None, None),
+    "executable-xxhash-chain": ("77-executable-xxhash-chain/SDK", None, None),
 }
 
 PUBLIC_CPP_FETCH_CASES = {"public-fetchcontent-cpp17", "public-fetchcontent-cpp20", "mixed-public-fetchcontent-cpp20"}
@@ -390,6 +395,10 @@ def verify(case, work, converter, manifest_only):
         if case in {"build-header-utility", "unlisted-configured-header"}:
             original = {p.relative_to(source): p.read_bytes() for p in source.rglob("*") if p.is_file()}
     staged = work / ("CAdder" if case == "c-adder" else "staged")
+    if case == "executable-xxhash-chain":
+        run("python3", EXAMPLES / "77-executable-xxhash-chain/prepare.py", source)
+    if case in {"executable-source-chain", "executable-source-chain-all", "executable-source-chain-cpp", "executable-xxhash-chain"}:
+        return verify_executable_chain(case, work, converter, source, staged, manifest_only, run, dump_manifest)
     if case in MULTI_PRODUCT_CASES or case == "public-source-sdk":
         targets = ["RootA", "RootB", "Shared"] if case == "multi-product-selected" else []
         args = [converter, source, *targets, "--stage-dir", staged]
@@ -4283,6 +4292,14 @@ let package = Package(name: "ExampleConsumer",
 def snapshot_files(case, work):
     staged = work / ("CAdder" if case == "c-adder" else "staged")
     files = {"Package.swift": staged / "Package.swift"}
+    if case in {"executable-source-chain", "executable-source-chain-all", "executable-source-chain-cpp"}:
+        for module in ("One", "Two", "Three", "Four"):
+            relative = f"SwiftPMHeaders/{module}/module.modulemap"
+            files[relative] = staged / relative
+    if case == "executable-xxhash-chain":
+        for module in ("Lib1", "Lib2", "Lib3", "Lib4", "Lib5", "xxhash"):
+            relative = f"SwiftPMHeaders/{module}/module.modulemap"
+            files[relative] = staged / relative
     if case == "modular-cpp":
         relative = "SwiftPMHeaders/math_engine/module.modulemap"
         files[relative] = staged / relative

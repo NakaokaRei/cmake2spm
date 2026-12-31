@@ -85,8 +85,6 @@ const Target &TargetGraphAnalyzer::analyze(const std::string &id, bool object_ed
         fail("Cycle in linked CMake targets: " + cycle);
     }
     active_path.push_back(id);
-    if (o.executable && active.size() > 3)
-        fail("An executable may link at most two in-tree static dependencies in a chain.");
     const auto entry = entries.find(id);
     if (entry == entries.end()) fail("A linked target is not an in-tree build target: " + id);
     const auto target = read_reply(reply_file(reply, entry->second));
