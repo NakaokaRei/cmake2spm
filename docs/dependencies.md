@@ -66,7 +66,7 @@ triple and minimum-version flags are omitted from the manifest. Archives built
 for a newer macOS minimum or a conflicting `--macos-minimum` are rejected.
 Alternate sysroots, non-matching target triples, and compiler driver arguments
 are not supported.
-To inspect a generated manifest on Linux, use a JSON-capable `plutil` and specify
+To inspect a generated manifest on Linux, use Python 3 (standard-library plist parsing) and specify
 `-DCMAKE_OSX_ARCHITECTURES=arm64` or `x86_64`. The bundle name must match its SwiftPM module name.
 The imported include path must be the slice's `Headers` directory. A module map
 is required unless the XCFramework is local and linked directly and privately

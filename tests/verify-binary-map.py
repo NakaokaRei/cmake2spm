@@ -306,8 +306,19 @@ def verify_mixed_forwarding(work):
                "--forward-private-interfaces", "--package-map", str(source / "package-map.json"),
                "--macos-minimum", "13.0", "-DCMAKE_OSX_ARCHITECTURES=arm64"]
     stage = work / "staged"
-    preview = run(*command, "--print-manifest", capture_output=True).stdout
-    run(*command, "--stage-dir", str(stage))
+    env = os.environ.copy()
+    if platform.system() != "Darwin":
+        # Prove the Linux inspection path does not depend on a proprietary
+        # plutil or a particular Swift distribution providing it.
+        blocker = work / "no-plutil"
+        blocker.mkdir()
+        (blocker / "plutil").write_text("#!/bin/sh\nexit 99\n")
+        (blocker / "plutil").chmod(0o755)
+        env["PATH"] = str(blocker) + os.pathsep + env["PATH"]
+        plist = source / "Vendor" / "Second.xcframework" / "Info.plist"
+        plist.write_bytes(plistlib.dumps(plistlib.loads(plist.read_bytes()), fmt=plistlib.FMT_BINARY))
+    preview = run(*command, "--print-manifest", stdout=subprocess.PIPE, env=env).stdout
+    run(*command, "--stage-dir", str(stage), env=env)
     assert preview == (stage / "Package.swift").read_text()
     for relative in ("Package.swift", "SwiftPMHeaders/Offset/module.modulemap"):
         assert (stage / relative).read_bytes() == (example / "SDK" / relative).read_bytes(), relative
@@ -334,6 +345,18 @@ def verify_mixed_forwarding(work):
         diagnostic = "Duplicate mapped binary link" if label.startswith("direct") else "Unsupported PRIVATE INTERFACE static forwarding"
         assert rejected.returncode and not output.exists() and diagnostic in rejected.stderr, (label, rejected.stderr)
     cmake.write_text(recipe)
+    if platform.system() != "Darwin":
+        plist = source / "Vendor" / "Second.xcframework" / "Info.plist"
+        original_plist = plist.read_bytes()
+        for label, invalid in (
+            ("duplicate-plist", b'<?xml version="1.0"?><plist version="1.0"><dict><key>A</key><string>x</string><key>A</key><string>y</string></dict></plist>'),
+            ("unsupported-plist-value", plistlib.dumps({"Blob": b"x"})),
+        ):
+            plist.write_bytes(invalid)
+            output = work / label
+            rejected = subprocess.run([*command, "--stage-dir", str(output)], capture_output=True, text=True, env=env)
+            assert rejected.returncode and not output.exists() and "python3 failed" in rejected.stderr, rejected.stderr
+        plist.write_bytes(original_plist)
     for name in ("First", "Second"):
         original, = (source / "Vendor" / f"{name}.xcframework").rglob("*.a")
         staged_archive = stage / original.relative_to(source)

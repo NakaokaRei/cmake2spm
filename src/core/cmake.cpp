@@ -92,11 +92,31 @@ Json read_plist_json(const fs::path &plist) {
     const TempDirectory temp;
     const auto output = temp.path / "xcframework.json";
 #if defined(__APPLE__)
-    const std::string parser = "/usr/bin/plutil";
+    run({"/usr/bin/plutil", "-convert", "json", "-o", output.string(), "--", plist.string()}, true);
 #else
-    const std::string parser = "plutil";
+    // Linux can inspect Apple archive metadata without requiring Apple's
+    // plutil (some implementations lack JSON conversion). Keep the same
+    // bounded regular-file input/output and reject non-JSON plist values.
+    run({"python3", "-I", "-B", "-c", R"python(
+import json
+import plistlib
+import sys
+
+class UniqueDict(dict):
+    def __setitem__(self, key, value):
+        if key in self:
+            raise ValueError("Duplicate plist key")
+        super().__setitem__(key, value)
+
+with open(sys.argv[1], "rb") as source:
+    value = plistlib.load(source, dict_type=UniqueDict)
+data = json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8")
+if len(data) > 128 * 1024:
+    raise ValueError("XCFramework plist JSON exceeds size limit")
+with open(sys.argv[2], "xb") as output:
+    output.write(data)
+)python", plist.string(), output.string()}, true);
 #endif
-    run({parser, "-convert", "json", "-o", output.string(), "--", plist.string()}, true);
     if (!fs::is_regular_file(output) || fs::file_size(output) > 128 * 1024)
         fail("Invalid XCFramework Info.plist metadata.");
     return read_reply(output);
