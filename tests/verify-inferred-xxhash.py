@@ -127,6 +127,7 @@ target_link_libraries(Wrapper PRIVATE XXHash::Binary)
         verify_forwarded_xcframework(work / "forwarded", source, binary, artifact)
         verify_forwarded_xcframework(work / "forwarded-mixed", source, binary, artifact, mixed=True)
         verify_forwarded_xcframework(work / "forwarded-auto-mixed", source, binary, artifact, mixed=True, automatic=True)
+        verify_forwarded_xcframework(work / "forwarded-nested-mixed", source, binary, artifact, mixed=True, nested=True)
 
     shutil.rmtree(generated / "archive-headers")
     (generated / "libxxhash.a").unlink()
@@ -195,7 +196,7 @@ let package = Package(name: "Smoke", {platforms}dependencies: [.package(path: ".
             assert run("swift", "run", "--package-path", consumer, "-c", config, "Smoke", env=env).strip() == "xxHash OK"
 
 
-def verify_forwarded_xcframework(work, source, binary, artifact, *, mixed=False, automatic=False):
+def verify_forwarded_xcframework(work, source, binary, artifact, *, mixed=False, automatic=False, nested=False):
     project = work / "project"
     relative = Path("Vendor/XXHashBinary.xcframework")
     local = project / relative
@@ -243,6 +244,14 @@ target_link_libraries(Wrapper PRIVATE XXHashInterface)
         wrapper = project / "wrapper.cpp"
         wrapper.write_text(wrapper.read_text().replace('#include <xxhash.h>', '#include <xxhash.h>\nextern "C" {\n#include "Offset.h"\n}').replace(
             'return XXH32("", 0, 0);', 'return XXH32("", 0, 0) + offset();'))
+    if nested:
+        assert mixed and not automatic
+        cmake = project / "CMakeLists.txt"
+        cmake.write_text(cmake.read_text().replace(
+            "target_link_libraries(XXHashInterface INTERFACE XXHash::Binary Offset)",
+            "add_library(Inner INTERFACE)\n"
+            "target_link_libraries(Inner INTERFACE XXHash::Binary)\n"
+            "target_link_libraries(XXHashInterface INTERFACE Inner Offset)"))
     mapping = work / "mapping.json"
     if automatic:
         mode = ["--auto-xcframework"]
@@ -266,6 +275,8 @@ target_link_libraries(Wrapper PRIVATE XXHashInterface)
     exercise_consumer(work, "macosx", [])
     if automatic:
         print("PASS: automatically reused forwarded xxHash v0.8.3 XCFramework with local source in Debug and Release", flush=True)
+    elif nested:
+        print("PASS: nested forwarded xxHash v0.8.3 XCFramework and local source built and ran in Debug and Release", flush=True)
     elif mixed:
         print("PASS: mixed forwarded xxHash v0.8.3 XCFramework and local source built and ran in Debug and Release", flush=True)
     else:

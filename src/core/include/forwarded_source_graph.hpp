@@ -16,8 +16,10 @@ std::optional<std::set<std::string>> prove_forwarded_source_graph(
 
 // Flatten a local INTERFACE-only forwarding tree into its ordered, unique
 // concrete static target IDs. The loader must prove target ownership and
-// absence of unrepresented usage requirements.
+// absence of unrepresented usage requirements. Imported static leaves are
+// rejected unless the caller independently authorizes their exact mapping.
 std::optional<std::vector<std::string>> prove_forwarded_interface_tree(
-    const std::string &root, const std::function<std::optional<Json>(const std::string &)> &read_target);
+    const std::string &root, const std::function<std::optional<Json>(const std::string &)> &read_target,
+    const std::function<bool(const std::string &, const Json &)> &allow_imported_leaf = {});
 
 } // namespace cmake2spm

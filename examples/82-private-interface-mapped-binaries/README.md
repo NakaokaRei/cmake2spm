@@ -15,7 +15,7 @@ cp -R examples/82-private-interface-mapped-binaries/SDK "$work/input"
 rm "$work/input/Package.swift"
 rm -r "$work/input/SwiftPMHeaders"
 python3 examples/82-private-interface-mapped-binaries/prepare.py "$work/input"
-rm "$work/input/package-map.json"
+mv "$work/input/package-map.json" "$work/package-map.json"
 ./build/cmake2spm "$work/input" SampleSDK --headers include \
   --forward-private-interfaces --auto-xcframework \
   --macos-minimum 13.0 -DCMAKE_OSX_ARCHITECTURES=arm64 --stage-dir "$work/staged"
@@ -25,9 +25,26 @@ swift build --package-path "$work/staged"
 The converter follows the CMake wrapper to the named imports and uses the
 XCFramework directories containing their actual arm64 macOS slices. It checks
 each Mach-O member and the deployment minimum, so a bare archive or incorrect
-platform is rejected. No JSON mapping is required. Alternatively, retain
+platform is rejected. No JSON mapping is required. Alternatively, use the saved
 `package-map.json` and replace `--auto-xcframework` with
-`--package-map "$work/input/package-map.json"` to get the same manifest.
+`--package-map "$work/package-map.json"` to get the same manifest.
+
+For a nested wrapper tree, use the saved explicit mapping and configure
+the same example with
+`-DSAMPLE_NESTED_WRAPPERS=ON`:
+
+```sh
+./build/cmake2spm "$work/input" SampleSDK --headers include \
+  --forward-private-interfaces --package-map "$work/package-map.json" \
+  --macos-minimum 13.0 -DCMAKE_OSX_ARCHITECTURES=arm64 \
+  -DSAMPLE_NESTED_WRAPPERS=ON --stage-dir "$work/nested"
+swift build --package-path "$work/nested"
+```
+
+The nested variant forwards the first binary and local static source through
+`Inner` and the second binary through `Implementation`. Both configurations
+produce the same committed manifest. Nested wrappers cannot add usage
+requirements or repeat leaves, and explicit binary mappings are required.
 
 See the actual generated [Package.swift](SDK/Package.swift) and private header
 [module map](SDK/SwiftPMHeaders/Offset/module.modulemap). On Linux the preparation
