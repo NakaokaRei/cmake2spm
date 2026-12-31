@@ -1,3 +1,4 @@
+#include "native_linux_libraries.hpp"
 #include "configured_headers.hpp"
 #include "target_graph.hpp"
 #include "fetched_public_headers.hpp"
@@ -740,6 +741,15 @@ const Target &TargetGraphAnalyzer::analyze(const std::string &id, bool object_ed
                 continue;
             }
             // CMake preserves the -l spelling when given directly in target_link_libraries.
+            if (lib == "pthread" || lib == "-lpthread" || lib == "rt" || lib == "-lrt") {
+                if (!verified_linux_system_link(target, link, build_root))
+                    fail("Unsupported or unverified native Linux link relationship: " + link.dump());
+                const auto name = lib == "-lpthread" ? "pthread" : lib == "-lrt" ? "rt" : lib;
+                const auto setting = ".linkedLibrary(" + swift(name) + ", .when(platforms: [.linux]))";
+                if (std::find(libraries.begin(), libraries.end(), setting) == libraries.end())
+                    libraries.push_back(setting);
+                continue;
+            }
             const auto system_library = lib == "-lm" ? "m"
 #if defined(__linux__)
                 : lib == "-ldl" ? "dl"

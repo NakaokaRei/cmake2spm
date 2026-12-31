@@ -1,5 +1,6 @@
 #include "compiler_metadata.hpp"
 #include "compile_settings.hpp"
+#include "native_linux_libraries.hpp"
 #include "cmake.hpp"
 #include "files.hpp"
 
@@ -74,6 +75,68 @@ void implicit_cxx(std::string_view which) {
     if (which == "implicit_gnu") check(dialect && *dialect == "gnucxx17", "GNU default not preserved");
     else if (which == "implicit_iso") check(dialect && *dialect == "cxx17", "ISO default not preserved");
     else check(!dialect, "unsupported or ambiguous compiler evidence accepted");
+}
+
+void native_linux_links() {
+    const Json pthread{{"fragment","pthread"},{"backtrace",0}}, realtime{{"fragment","-lrt"},{"backtrace",0}};
+    Json target{{"type","STATIC_LIBRARY"},{"compileGroups",Json::array({{{"language","C"}}})},
+                {"linkLibraries",Json::array({pthread,realtime})},{"interfaceLinkLibraries",Json::array({pthread,realtime})},
+                {"backtraceGraph",{{"commands",Json::array({"target_link_libraries"})},
+                                   {"nodes",Json::array({{{"command",0}}})}}}};
+#if defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__))
+    TempDirectory temp;
+    const auto build = fs::canonical(temp.path), reply = build / ".cmake/api/v1/reply",
+               compiler = build / "compiler", report = build / "CMakeFiles/4.5.1/CMakeSystem.cmake";
+    const std::string arch =
+#if defined(__x86_64__)
+        "x86_64";
+#else
+        "aarch64";
+#endif
+    fs::create_directories(reply);
+    fs::create_directories(report.parent_path());
+    fs::create_directories(build / "custom");
+    create_file(compiler,"fixture");
+    const auto setting = [](const std::string &key,const std::string &value) {
+        return "set(" + key + " \"" + value + "\")\n";
+    };
+    const auto native = setting("CMAKE_HOST_SYSTEM_NAME","Linux") + setting("CMAKE_HOST_SYSTEM_PROCESSOR",arch) +
+        setting("CMAKE_SYSTEM_NAME","Linux") + setting("CMAKE_SYSTEM_PROCESSOR",arch);
+    create_file(report,native + setting("CMAKE_CROSSCOMPILING","FALSE"));
+    create_file(build / "CMakeCache.txt","# fixture");
+    create_file(reply / "index-fixture.json",Json{{"cmake",{{"version",{{"string","4.5.1"}}}}},
+                 {"reply",{{"toolchains-v1",{{"jsonFile","toolchains-fixture.json"}}}}}}.dump());
+    const auto lib = fs::canonical("/usr/lib"), multiarch = lib / (arch + "-linux-gnu");
+    Json paths = Json::array();
+    if (fs::is_directory(multiarch)) paths.push_back(multiarch.generic_string());
+    paths.push_back(lib.generic_string());
+    const auto write_driver = [&] {
+        const Json driver{{"language","C"},{"compiler",{{"path",compiler.generic_string()},{"id","GNU"},
+                          {"version","14.2.0"},{"implicit",{{"linkDirectories",paths}}}}}};
+        fs::remove(reply / "toolchains-fixture.json");
+        create_file(reply / "toolchains-fixture.json",Json{{"version",{{"major",1}}},{"toolchains",Json::array({driver})}}.dump());
+    };
+    write_driver();
+    check(verified_linux_system_link(target,pthread,build) && verified_linux_system_link(target,realtime,build),
+          "Verified native Linux pthread/rt links rejected");
+    target["interfaceLinkLibraries"].erase(0);
+    check(!verified_linux_system_link(target,pthread,build),"Unproven interface link accepted");
+    target["interfaceLinkLibraries"].insert(target["interfaceLinkLibraries"].begin(),pthread);
+    target["backtraceGraph"]["commands"][0] = "link_libraries";
+    check(!verified_linux_system_link(target,pthread,build),"Indirect link accepted");
+    target["backtraceGraph"]["commands"][0] = "target_link_libraries";
+    create_file(build / "custom/libpthread.a","!<arch>\n");
+    paths.insert(paths.begin(),(build / "custom").generic_string());
+    write_driver();
+    check(!verified_linux_system_link(target,pthread,build),"Custom pthread search result accepted");
+    paths.erase(0);
+    write_driver();
+    fs::remove(report);
+    create_file(report,native + setting("CMAKE_CROSSCOMPILING","TRUE"));
+    check(!verified_linux_system_link(target,realtime,build),"Cross-compiler accepted");
+#else
+    check(!verified_linux_system_link(target,pthread,{}),"Non-Linux pthread mapping accepted");
+#endif
 }
 
 void native_math(std::string_view which) {
@@ -156,7 +219,8 @@ void flag_filtering() {
                               "-Wnested-externs", "-Wno-coverage-mismatch", "-Wold-style-definition",
                               "-Wpacked", "-Wredundant-decls", "-Wstrict-overflow", "-Wtrampolines",
                               "-Wunreachable-code", "-Wunused", "-Wvariadic-macros", "-Wimplicit-fallthrough=3",
-                              "-Werror=implicit-int", "-Werror=implicit-function-declaration", "-fdiagnostics-color=always"};
+                              "-Werror=implicit-int", "-Werror=implicit-function-declaration", "-fdiagnostics-color=always",
+                              "-Wno-format-extra-args", "-Wno-array-bounds"};
     check(unmapped_compile_flags(diagnostics, {}, false) == diagnostics,
           "diagnostics were dropped without opt-in");
     check(unmapped_compile_flags(diagnostics, {}, true).empty(),
@@ -213,6 +277,7 @@ int main(int argc, char **argv) {
         if (name == "dialects") dialects();
         else if (name == "rejected_dialects") rejected_dialects();
         else if (name.rfind("implicit_", 0) == 0) implicit_cxx(name);
+        else if (name == "native_linux_links") native_linux_links();
         else if (name.rfind("native_math_", 0) == 0) native_math(name);
         else if (name == "flag_filtering") flag_filtering();
         else if (name == "preserved_flags") preserved_flags();

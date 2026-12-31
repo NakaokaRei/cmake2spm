@@ -131,7 +131,9 @@ flags used by [libdeflate](../examples/60-libdeflate-diagnostics/README.md) incl
 `-Wimplicit-fallthrough`, `-Wmissing-field-initializers`,
 `-Wmissing-prototypes`, `-Wundef`, and `-Wvla`. Other explicitly supported
 diagnostics include the GCC warning and diagnostic-display flags in the
-[c-ares example](../examples/61-cares-diagnostics/README.md), not arbitrary
+[c-ares example](../examples/61-cares-diagnostics/README.md), plus
+`-Wno-format-extra-args` and `-Wno-array-bounds` from
+[libxml2](../examples/67-libxml2-namespaced-headers/README.md), not arbitrary
 `-W*` options. Without the option,
 conversion still requires explicit handling of each unsupported flag.
 The multi-config tests use
@@ -293,3 +295,14 @@ If a reported directory is not intended for SwiftPM's resource bundle,
 pass its path to `--target-exclude` and choose a new staging destination.
 This keeps the directory in the staged checkout and excludes only its
 SwiftPM scan.
+
+### Direct native Linux pthread and rt links
+
+For an ordinary native Linux static C or C++ target, direct evaluated
+`pthread` and `rt` library links are accepted when both the direct and
+interface link evidence agree and the actual compiler's first matching
+system library is verified. This includes glibc compatibility archives.
+The generated linker settings are Linux-conditional; arbitrary system
+libraries, custom search paths, cross-compilation, and the compiler
+flag `-pthread` are not inferred from these link names. See the
+[libuv example](../examples/69-libuv-linux-links/README.md).

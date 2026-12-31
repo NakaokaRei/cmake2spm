@@ -8,6 +8,8 @@
 #include "installed_split_metadata.hpp"
 #include "installed_source_list.hpp"
 #include "installed_threads_probe.hpp"
+#include "installed_split_trace.hpp"
+#include "installed_namespaced_layout.hpp"
 #include "files.hpp"
 #include "cmake.hpp"
 #include "target_selection.hpp"
@@ -452,6 +454,110 @@ void private_root_install_trace_proof() {
     fs::remove(f.build / "unknown.h");
     target["interfaceIncludes"] = target["compileGroups"][0]["includes"];
     check(!infer(), "Interface-bearing target accepted by private-only proof");
+}
+
+void namespaced_install_headers_proof() {
+    TempDirectory temporary;
+    const auto base = fs::canonical(temporary.path), root = base / "source", build = base / "build";
+    fs::create_directories(root / "include/API");
+    fs::create_directories(build / "API");
+    create_file(root / "CMakeLists.txt", "# fixture");
+    create_file(root / "api.c", "int value(void) { return 42; }");
+    create_file(root / "include/API/api.h", "int value(void);");
+    create_file(root / "include/API/version.h.in", "#define VERSION 1");
+    create_file(root / "config.h.cmake.in", "#define PRIVATE 2");
+    create_file(build / "API/version.h", "#define VERSION 1");
+    create_file(build / "config.h", "#define PRIVATE 2");
+    create_file(build / "CMakeCache.txt", "# fixture");
+    const Json entry{{"id","API-id"}};
+    const Json configuration{{"targets",Json::array({entry})},{"directories",Json::array({{{"source","."},{"build","."}}})}};
+    const auto includes = Json::array({{{"path",(root / "include").generic_string()}},{{"path",build.generic_string()}}});
+    const Json target{{"name","API"},{"paths",{{"source","."},{"build","."}}},{"interfaceIncludes",includes},
+        {"compileGroups",Json::array({{{"language","C"},{"includes",includes}}})},
+        {"sources",Json::array({{{"path","api.c"},{"compileGroupIndex",0}},{{"path","include/API/api.h"}}})}};
+    const Json directory{
+        {"backtraceGraph",{{"commands",Json::array({"install"})},{"files",Json::array({"CMakeLists.txt"})},
+                           {"nodes",Json::array({{{"command",0},{"file",0},{"line",1}}})}}},
+        {"installers",Json::array({{{"type","target"},{"targetId","API-id"},{"targetIndex",0},{"destination","lib"},{"backtrace",0}},
+                                  {{"type","file"},{"destination","include/SDK/API"},{"backtrace",0}}})}};
+    auto headers = Json::array({"include/API/api.h",(build / "API/version.h").generic_string()});
+    auto record = [&](const char *input, const fs::path &output) {
+        return Json{{"file",(root / "CMakeLists.txt").generic_string()},{"frame",1},{"global_frame",1},
+                    {"cmd","configure_file"},{"args",Json::array({input,output.generic_string()})}};
+    };
+    create_file(build / "cmake2spm-configure-trace.jsonl", "{\"version\":{\"major\":1}}\n" +
+        record("include/API/version.h.in", "API/version.h").dump() + "\n" +
+        record("config.h.cmake.in", "config.h").dump() + "\n");
+    const auto plan = [&](const fs::path &destination = "include/SDK/API") {
+        return infer_namespaced_installed_headers(configuration,entry,target,directory,headers,destination,root,build,false);
+    };
+    const auto valid = plan();
+    check(valid && valid->generated == Strings{"API/version.h","config.h"} &&
+          valid->exported == Strings{"API/version.h=API/version.h","include/API/api.h=API/api.h"},
+          "Exact namespaced public and private generated inputs rejected");
+    check(!plan("include/SDK/Other"), "Mismatched installed namespace accepted");
+    headers.push_back((build / "config.h").generic_string());
+    check(!plan(), "Private root header exported");
+    headers.erase(2);
+    create_file(build / "unproven.h", "#define OTHER 1");
+    check(!plan(), "Unknown generated header accepted");
+    fs::remove(build / "unproven.h");
+    fs::create_directories(root / "API");
+    create_file(root / "API/version.h", "shadow");
+    check(!plan(), "Existing generated source path accepted");
+}
+
+void local_configure_module_proof() {
+    TempDirectory temporary;
+    const auto base = fs::canonical(temporary.path), root = base / "source", build = base / "build";
+    for (const auto &dir : {root / "include", root / "src/lib", root / "cmake", build})
+        fs::create_directories(dir);
+    const auto top = root / "CMakeLists.txt", header = root / "include/CMakeLists.txt",
+               subtree = root / "src/CMakeLists.txt", library = root / "src/lib/CMakeLists.txt",
+               module = root / "cmake/Warnings.cmake";
+    for (const auto &file : {top, header, subtree, library, module})
+        create_file(file, "# fixture");
+    create_file(root / "include/api.h.cmake", "#define PUBLIC_VALUE 1");
+    create_file(root / "src/lib/private.h.cmake", "#define PRIVATE_VALUE 2");
+    create_file(root / "src/lib/api.c", "int api(void) { return 3; }");
+    create_file(build / "api.h", "#define PUBLIC_VALUE 1");
+    create_file(build / "private.h", "#define PRIVATE_VALUE 2");
+    create_file(build / "CMakeCache.txt", "# fixture");
+    const auto trace = build / "cmake2spm-configure-trace.jsonl";
+    const auto record = [](const fs::path &file, int frame, int global, const char *cmd, Json args) {
+        return Json{{"file",file.generic_string()},{"frame",frame},{"global_frame",global},{"cmd",cmd},{"args",args}};
+    };
+    std::vector<Json> records{
+        record(top,1,1,"project",Json::array({"Fixture","LANGUAGES","C"})),
+        record(top,1,1,"list",Json::array({"APPEND","CMAKE_MODULE_PATH",(root / "cmake").generic_string()})),
+        record(top,1,1,"include",Json::array({"Warnings"})),
+        record(module,2,2,"set",Json::array({"CMAKE_C_FLAGS","-Wall"})),
+        record(top,1,1,"add_subdirectory",Json::array({"include"})),
+        record(header,1,2,"configure_file",Json::array({"api.h.cmake",(build / "api.h").generic_string()})),
+        record(top,1,1,"add_subdirectory",Json::array({"src"})),
+        record(subtree,1,2,"add_subdirectory",Json::array({"lib"})),
+        record(library,1,3,"configure_file",Json::array({"private.h.cmake",(build / "private.h").generic_string()}))
+    };
+    const auto prove = [&] {
+        std::string contents = "{\"version\":{\"major\":1}}\n";
+        for (const auto &entry : records) contents += entry.dump() + "\n";
+        fs::remove(trace);
+        create_file(trace, contents);
+        return verify_split_configure_outputs(root, build, {{".",0},{"include",1},{"src",1},{"src/lib",2}},
+            "include", "src/lib", {}, {}, {root / "src/lib/api.c"}, false, "Fixture");
+    };
+    const auto verified = prove();
+    check(verified && verified->headers.size() == 2, "Direct bounded compiler-check module rejected");
+    records[3] = record(module,2,2,"file",Json::array({"WRITE",(build / "api.h").generic_string(),"bad"}));
+    check(!prove(), "Module write accepted");
+    records[3] = record(module,2,2,"set",Json::array({"CMAKE_MODULE_PATH","/unknown"}));
+    check(!prove(), "Module path replacement accepted");
+    records[3] = record(module,2,2,"set",Json::array({"CMAKE_C_FLAGS","-Wall"}));
+    create_file(root / "cmake/FindThreads.cmake", "# shadow");
+    check(!prove(), "Shadowed built-in module accepted");
+    fs::remove(root / "cmake/FindThreads.cmake");
+    records[2] = record(top,1,1,"include",Json::array({"Untraced"}));
+    check(!prove(), "Unproven local module accepted");
 }
 
 void unused_threads_probe_proof() {
@@ -1186,6 +1292,8 @@ int main(int argc, char **argv) {
         else if (name == "default_independent_products") default_independent_products();
         else if (name == "configured_input_planning") configured_input_planning();
         else if (name == "rejects_cross_product_configured_headers") rejects_cross_product_configured_headers();
+        else if (name == "namespaced_install_headers_proof") namespaced_install_headers_proof();
+        else if (name == "local_configure_module_proof") local_configure_module_proof();
         else if (name == "unused_threads_probe_proof") unused_threads_probe_proof();
         else if (name == "generated_source_list_proof") generated_source_list_proof();
         else if (name == "split_install_metadata_proof") split_install_metadata_proof();

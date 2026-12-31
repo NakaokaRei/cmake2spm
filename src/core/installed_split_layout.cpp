@@ -1,14 +1,13 @@
 #include "installed_split_layout.hpp"
 #include "installed_header_layout.hpp"
 #include "installed_split_metadata.hpp"
-#include "installed_source_list.hpp"
+#include "installed_split_trace.hpp"
 #include "installed_threads_probe.hpp"
 #include "native_zlib.hpp"
 #include "files.hpp"
 
 #include <algorithm>
 #include <cctype>
-#include <fstream>
 #include <map>
 #include <regex>
 
@@ -29,29 +28,6 @@ bool portable(const fs::path &path) {
     return std::regex_match(path.filename().generic_string(), std::regex("[A-Za-z0-9_.+-]+"));
 }
 
-bool custom_configuration(const std::string &key) {
-    static const std::set<std::string> keys{
-        "CMAKE_MODULE_PATH", "CMAKE_PREFIX_PATH", "CMAKE_TOOLCHAIN_FILE",
-        "CMAKE_USER_MAKE_RULES_OVERRIDE", "CMAKE_USER_MAKE_RULES_OVERRIDE_C"};
-    return keys.count(key) || (key.rfind("CMAKE_PROJECT_", 0) == 0 && key.find("_INCLUDE") != std::string::npos);
-}
-
-bool cache_is_local(const fs::path &build, const std::optional<fs::path> &hook) {
-    const auto cache = build / "CMakeCache.txt";
-    if (!regular(cache) || fs::file_size(cache) > 2 * 1024 * 1024) return false;
-    std::ifstream stream(cache);
-    std::string line;
-    while (std::getline(stream, line)) {
-        const auto colon = line.find(':'), equals = line.find('=');
-        if (colon == std::string::npos || equals == std::string::npos || colon > equals) continue;
-        const auto key = line.substr(0, colon);
-        if (custom_configuration(key) && equals + 1 != line.size() &&
-            !(hook && key == "CMAKE_PROJECT_TOP_LEVEL_INCLUDES" && line.substr(equals + 1) == hook->string()))
-            return false;
-    }
-    return stream.eof();
-}
-
 bool direct_install(const Json &directory, const Json &entry, const fs::path &script) {
     const auto &trace = directory.at("backtraceGraph");
     const auto &node = trace.at("nodes").at(entry.at("backtrace").get<std::size_t>());
@@ -59,119 +35,6 @@ bool direct_install(const Json &directory, const Json &entry, const fs::path &sc
         lower(trace.at("commands").at(node.at("command").get<std::size_t>()).get<std::string>()) == "install" &&
         fs::path(trace.at("files").at(node.at("file").get<std::size_t>()).get<std::string>()) == script &&
         node.contains("line");
-}
-
-struct ConfiguredSplitInputs {
-    std::map<fs::path, fs::path> headers;
-    std::set<fs::path> metadata;
-};
-
-std::optional<ConfiguredSplitInputs> configured_headers(
-    const fs::path &root, const fs::path &build,
-    const std::map<fs::path, std::size_t> &directories, const fs::path &public_dir,
-    const fs::path &target_dir, const std::optional<fs::path> &hook,
-    const SplitInstallMetadata &metadata, const std::set<fs::path> &sources, bool unused_threads) {
-    const auto trace = build / "cmake2spm-configure-trace.jsonl";
-    if (!regular(trace) || fs::file_size(trace) > 16 * 1024 * 1024 || !cache_is_local(build, hook)) return {};
-    std::ifstream stream(trace);
-    std::string line;
-    if (!std::getline(stream, line) || Json::parse(line).at("version").at("major") != 1) return {};
-    std::set<fs::path> seen, children;
-    ConfiguredSplitInputs outputs;
-    bool package_helpers = false, cpack = false, threads_seen = false;
-    std::optional<fs::path> source_list;
-    bool source_list_included = false;
-    // No external modules, generators or writes in this bounded layout.
-    static const std::set<std::string> commands{
-        "cmake_minimum_required","project","add_subdirectory","add_library",
-        "set","option","if","else","elseif","endif","target_include_directories",
-        "target_compile_definitions","target_compile_options","set_target_properties",
-        "install","configure_file","include","configure_package_config_file","write_basic_package_version_file","file","find_package"};
-    while (std::getline(stream, line)) {
-        const auto entry = Json::parse(line);
-        const fs::path file(entry.value("file", ""));
-        if (!within(root, file) || file.filename() != "CMakeLists.txt" || !regular(file)) return {};
-        const auto relative = file.parent_path().lexically_relative(root);
-        const auto known = directories.find(relative);
-        if (known == directories.end() || entry.value("frame", 0) != 1 ||
-            entry.value("global_frame", 0) != known->second + 1) return {};
-        seen.insert(relative);
-        const auto command = lower(entry.at("cmd").get<std::string>());
-        const auto &args = entry.at("args");
-        if (!commands.count(command)) return {};
-        if (command == "set" && !args.empty() && custom_configuration(args.at(0).get<std::string>())) return {};
-        if (command == "add_subdirectory") {
-            if (args.size() != 1) return {};
-            const fs::path name(args.at(0).get<std::string>());
-            if (name != name.filename() || name == "." || name == ".." || name.empty()) return {};
-            const auto child = (relative / name).lexically_normal();
-            if (!directories.count(child) || !children.insert(child).second) return {};
-        } else if (command == "find_package") {
-            if (!unused_threads || threads_seen || relative != "." ||
-                (args != Json::array({"Threads"}) && args != Json::array({"Threads","REQUIRED"}))) return {};
-            threads_seen = true;
-        } else if (command == "file") {
-            if (relative != target_dir || args.size() != 3 || args.at(0) != "WRITE" || source_list) return {};
-            const fs::path output(args.at(1).get<std::string>());
-            if (output.parent_path() != build / target_dir ||
-                !verify_generated_source_list(output, args.at(2).get<std::string>(), root / target_dir, sources)) return {};
-            source_list = output;
-        } else if (command == "include") {
-            if (args.size() != 1) return {};
-            if (relative == target_dir) {
-                if (!source_list || source_list_included || args.at(0) != source_list->generic_string()) return {};
-                source_list_included = true;
-                continue;
-            }
-            if (relative != ".") return {};
-            if (args.at(0) == "CMakePackageConfigHelpers") {
-                if (package_helpers) return {};
-                package_helpers = true;
-            } else if (args.at(0) == "CPack") {
-                if (cpack) return {};
-                cpack = true;
-            } else return {};
-        } else if (command == "configure_package_config_file" || command == "write_basic_package_version_file") {
-            if (relative != "." || !package_helpers || args.empty()) return {};
-            const std::size_t index = command == "configure_package_config_file" ? 1 : 0;
-            if (args.size() <= index) return {};
-            if (index == 1) {
-                const auto input = root / args.at(0).get<std::string>();
-                if (!regular(input) || !within(root, input)) return {};
-            }
-            const auto output = build / args.at(index).get<std::string>();
-            if (!metadata.configured_files.count(output) || output.extension() != ".cmake" ||
-                !regular(output) || !outputs.metadata.insert(output).second) return {};
-        } else if (command == "configure_file") {
-            if (relative == ".") {
-                if (args.size() != 2 && !(args.size() == 3 && args.at(2) == "@ONLY")) return {};
-                const auto input = root / args.at(0).get<std::string>();
-                const auto output = build / args.at(1).get<std::string>();
-                if (!regular(input) || input.parent_path() != root || !regular(output) ||
-                    !metadata.configured_files.count(output) || !outputs.metadata.insert(output).second) return {};
-                continue;
-            }
-            if (relative != public_dir && relative != target_dir) return {};
-            if (args.size() != 2 && !(args.size() == 3 && args.at(2) == "@ONLY")) return {};
-            const auto input = file.parent_path() / args.at(0).get<std::string>();
-            const fs::path output(args.at(1).get<std::string>());
-            if (!regular(input) || !regular(output) || input.parent_path() != file.parent_path() ||
-                !portable(input) || input.extension() != ".in" || input.stem() != output.filename() ||
-                output.parent_path() != build || output.extension() != ".h" ||
-                !outputs.headers.emplace(output, relative).second) return {};
-        }
-    }
-    if (!stream.eof() || seen.size() != directories.size() || children.size() + 1 != directories.size() ||
-        outputs.headers.size() < 2 || outputs.metadata != metadata.configured_files || threads_seen != unused_threads) return {};
-    if (source_list) {
-        if (!source_list_included || !outputs.metadata.insert(*source_list).second) return {};
-    }
-    if (cpack)
-        for (const auto *name : {"CPackConfig.cmake", "CPackSourceConfig.cmake"}) {
-            const auto path = build / name;
-            if (!regular(path) || !outputs.metadata.insert(path).second) return {};
-        }
-    return outputs;
 }
 
 bool exact_build_tree(const fs::path &build, const std::map<fs::path, std::size_t> &directories,
@@ -297,7 +160,7 @@ std::optional<InstalledHeaderPlan> infer_split_installed_headers(
         }
         if (sources.empty()) return {};
         const auto hook = native_zlib_probe ? inert_native_zlib_probe_metadata(build) : std::optional<fs::path>{};
-        const auto configured = configured_headers(root, build, directories, *public_dir, target_dir, hook, metadata, sources, unused_threads);
+        const auto configured = verify_split_configure_outputs(root, build, directories, *public_dir, target_dir, hook, metadata, sources, unused_threads, target.at("name").get<std::string>());
         if (!configured) return {};
         auto generated_files = configured->metadata;
         for (const auto &[path, directory] : configured->headers) generated_files.insert(path);

@@ -319,3 +319,22 @@ An unused empty imported `Threads::Threads` target may be present when
 a direct built-in FindThreads configuration probe succeeds. The converter
 verifies the imported target and its provenance and rejects linked or
 nonempty interfaces. See [the Linux probe example](../examples/65-unused-threads-probe/README.md).
+A bounded configuration may also use a single traced project-local
+configure module for compiler checks and flags, with no arbitrary
+file writes, and a root helper writing the exact literal source list.
+Built-in CMake modules must not be shadowed. The actual
+[c-ares automatic example](../examples/66-cares-automatic-headers/README.md)
+combines these proofs; unsupported module code or unaccounted outputs
+still fail closed.
+
+### Namespaced installed headers with configure outputs
+
+A sole root static C library can expose a source include directory and
+a build include directory with a common public namespace. The converter
+uses an exact installed header list and direct bounded configure trace
+to preserve the namespace, including generated public headers below it.
+Private root configuration headers remain compile inputs. Source-only
+documentation and proven generated package configuration or installed
+helper scripts are not treated as library code. The selected native
+math link can be retained. See the verified
+[libxml2 example](../examples/68-libxml2-automatic-headers/README.md).

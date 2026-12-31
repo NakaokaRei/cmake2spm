@@ -29,7 +29,7 @@ bool standard_compile_flag(std::string_view flag) {
         "-Wno-coverage-mismatch", "-Wold-style-definition", "-Wpacked", "-Wredundant-decls",
         "-Wstrict-overflow", "-Wtrampolines", "-Wunreachable-code", "-Wunused", "-Wvariadic-macros",
         "-Wimplicit-fallthrough=3", "-Werror=implicit-int", "-Werror=implicit-function-declaration",
-        "-fdiagnostics-color=always",
+        "-fdiagnostics-color=always", "-Wno-format-extra-args", "-Wno-array-bounds",
         "-Wdeclaration-after-statement", "-Wno-long-long", "-Wno-overlength-strings", "-Wno-unused-parameter",
     };
     return flags.count(flag) != 0;
