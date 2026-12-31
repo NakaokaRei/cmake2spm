@@ -115,6 +115,9 @@ a forwarded root also reachable through another branch, arbitrary external
 links and PUBLIC forwarding remain rejected. Proven shared transitive static
 dependencies are converted once across branches (see the
 [shared xxHash example](../examples/80-private-interface-shared-source/README.md)).
+Nested project-owned INTERFACE forwarding trees with no additional usage
+requirements can also be flattened in source-only mode (see
+[nested wrapper example](../examples/81-nested-private-interface-source/README.md)).
 The private headers stay private. See the
 [three-leaf C++20 example](../examples/78-private-interface-source-leaves/README.md)
 and [recursive xxHash/cJSON example](../examples/79-private-interface-source-graph/README.md).

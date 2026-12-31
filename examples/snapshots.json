@@ -567,6 +567,17 @@
       "SwiftPMHeaders/TinyValue/module.modulemap"
     ]
   },
+  "nested-private-interface-source": {
+    "directory": "81-nested-private-interface-source/SDK",
+    "files": [
+      "Package.swift",
+      "SwiftPMHeaders/HashFacade/module.modulemap",
+      "SwiftPMHeaders/JsonFacade/module.modulemap",
+      "SwiftPMHeaders/JsonParser/module.modulemap",
+      "SwiftPMHeaders/cjson/module.modulemap",
+      "SwiftPMHeaders/xxhash/module.modulemap"
+    ]
+  },
   "normal-pinned-git": {
     "directory": "23-normal-pinned-git",
     "files": [
