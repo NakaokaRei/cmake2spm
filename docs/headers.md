@@ -111,8 +111,11 @@ does not become a SwiftPM target. A wrapper can also forward multiple distinct
 project-owned static branches without additional usage requirements. In a
 source-only package, the converter can prove nested PRIVATE source links and
 direct native math links recursively. Repeated links, direct-link overlap,
-overlap between forwarded branches, arbitrary external links and PUBLIC
-forwarding remain rejected. The private headers stay private. See the
+a forwarded root also reachable through another branch, arbitrary external
+links and PUBLIC forwarding remain rejected. Proven shared transitive static
+dependencies are converted once across branches (see the
+[shared xxHash example](../examples/80-private-interface-shared-source/README.md)).
+The private headers stay private. See the
 [three-leaf C++20 example](../examples/78-private-interface-source-leaves/README.md)
 and [recursive xxHash/cJSON example](../examples/79-private-interface-source-graph/README.md).
 Binary/archive and fetched compositions retain the single-leaf/non-recursive restrictions. Add `--private-interfaces` separately

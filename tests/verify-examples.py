@@ -121,6 +121,7 @@ CASES = {
     "native-implicit-link-libraries": ("31-native-implicit-link-libraries/SDK", None, None),
     "private-interface-xxhash-leaves": ("78-private-interface-source-leaves/OSS", "SDK", None),
     "private-interface-source-graph": ("79-private-interface-source-graph/SDK", "SDK", None),
+    "private-interface-shared-source": ("80-private-interface-shared-source/SDK", "SDK", None),
     "private-interface-source-leaves": ("78-private-interface-source-leaves/SDK", "SDK", None),
     "executable-source-chain": ("76-executable-source-chain/Tool", None, None),
     "executable-source-chain-all": ("76-executable-source-chain/Tool", None, None),
@@ -401,9 +402,9 @@ def verify(case, work, converter, manifest_only):
     staged = work / ("CAdder" if case == "c-adder" else "staged")
     if case == "private-interface-xxhash-leaves":
         run("python3", EXAMPLES / "77-executable-xxhash-chain/prepare.py", source)
-    if case == "private-interface-source-graph":
+    if case in {"private-interface-source-graph", "private-interface-shared-source"}:
         run("python3", EXAMPLES / "79-private-interface-source-graph/prepare.py", source)
-    if case in {"private-interface-source-leaves", "private-interface-xxhash-leaves", "private-interface-source-graph"}:
+    if case in {"private-interface-source-leaves", "private-interface-xxhash-leaves", "private-interface-source-graph", "private-interface-shared-source"}:
         return verify_private_interface_leaves(case, work, converter, source, staged, manifest_only, run, dump_manifest)
     if case == "executable-xxhash-chain":
         run("python3", EXAMPLES / "77-executable-xxhash-chain/prepare.py", source)
@@ -4302,8 +4303,9 @@ let package = Package(name: "ExampleConsumer",
 def snapshot_files(case, work):
     staged = work / ("CAdder" if case == "c-adder" else "staged")
     files = {"Package.swift": staged / "Package.swift"}
-    if case in {"private-interface-source-leaves", "private-interface-xxhash-leaves", "private-interface-source-graph"}:
-        modules = {"private-interface-source-graph": ("HashFacade", "JsonFacade", "JsonParser", "cjson", "xxhash"),
+    if case in {"private-interface-source-leaves", "private-interface-xxhash-leaves", "private-interface-source-graph", "private-interface-shared-source"}:
+        modules = {"private-interface-shared-source": ("HashFacade", "JsonFacade", "JsonParser", "cjson", "xxhash"),
+                   "private-interface-source-graph": ("HashFacade", "JsonFacade", "JsonParser", "cjson", "xxhash"),
                    "private-interface-xxhash-leaves": ("xxhash", "Offset"),
                    "private-interface-source-leaves": ("First", "Second", "Third")}[case]
         for module in modules:

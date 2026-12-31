@@ -96,6 +96,7 @@ commands, generated manifest, and how to run the independent consumer.
 | [77-executable-xxhash-chain](77-executable-xxhash-chain/README.md) | Six static libraries including pinned xxHash in an executable | [Package.swift](77-executable-xxhash-chain/Output/Package.swift) | Linux / macOS |
 | [78-private-interface-source-leaves](78-private-interface-source-leaves/README.md) | Static C++20 leaves and a real xxHash C library forwarded privately | [C++20](78-private-interface-source-leaves/SDK/Package.swift), [xxHash](78-private-interface-source-leaves/OSS/Package.swift) | Linux / macOS |
 | [79-private-interface-source-graph](79-private-interface-source-graph/README.md) | Recursive PRIVATE source branches with real xxHash and cJSON | [Package.swift](79-private-interface-source-graph/SDK/Package.swift) | Linux / macOS |
+| [80-private-interface-shared-source](80-private-interface-shared-source/README.md) | Shared transitive static dependency across PRIVATE source branches | [Package.swift](80-private-interface-shared-source/SDK/Package.swift) | Linux / macOS |
 
 Generated manifests live with their examples, not in a shared output directory.
 The self-contained examples marked as directly buildable in their READMEs

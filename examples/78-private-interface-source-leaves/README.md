@@ -23,7 +23,7 @@ compares the original CMake executable and independent C++ and Swift clients in
 Debug and Release after removing CMake from the generated package. All must
 return 42; the C++ client also checks that the private leaf headers do not leak.
 The wrapper cannot add compile requirements, be public, repeat a dependency,
-or forward overlapping source branches. Nested PRIVATE source branches are
+or explicitly forward a root also reached through another branch. Nested PRIVATE source branches are
 covered in the [recursive example](../79-private-interface-source-graph/README.md).
 
 ## Real OSS variant: xxHash v0.8.3
