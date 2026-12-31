@@ -129,6 +129,7 @@ target_link_libraries(Wrapper PRIVATE XXHash::Binary)
         verify_forwarded_xcframework(work / "forwarded-auto-mixed", source, binary, artifact, mixed=True, automatic=True)
         verify_forwarded_xcframework(work / "forwarded-nested-mixed", source, binary, artifact, mixed=True, nested=True)
         verify_forwarded_xcframework(work / "forwarded-nested-auto-mixed", source, binary, artifact, mixed=True, nested=True, automatic=True)
+        verify_public_xcframework_graph(work / "public-graph", source, binary, artifact)
 
     shutil.rmtree(generated / "archive-headers")
     (generated / "libxxhash.a").unlink()
@@ -284,6 +285,54 @@ target_link_libraries(Wrapper PRIVATE XXHashInterface)
         print("PASS: mixed forwarded xxHash v0.8.3 XCFramework and local source built and ran in Debug and Release", flush=True)
     else:
         print("PASS: forwarded xxHash v0.8.3 XCFramework built and ran in Debug and Release", flush=True)
+
+
+def verify_public_xcframework_graph(work, source, binary, artifact):
+    # Reuse the public example with the real pinned xxHash binary and API.
+    example = Path(__file__).resolve().parents[1] / "examples/83-public-binary-source-graph"
+    project = work / "project"
+    shutil.copytree(example / "SDK", project)
+    (project / "Package.swift").unlink()
+    shutil.rmtree(project / "SwiftPMHeaders")
+    bundle = project / "Vendor/XXHashBinary.xcframework"
+    shutil.copytree(artifact, bundle)
+    metadata, = plistlib.loads((bundle / "Info.plist").read_bytes())["AvailableLibraries"]
+    archive = bundle / metadata["LibraryIdentifier"] / metadata["LibraryPath"]
+    cmake = project / "CMakeLists.txt"
+    cmake.write_text(cmake.read_text().replace("Number.xcframework", "XXHashBinary.xcframework")
+                     .replace("libNumber.a", archive.name).replace("Number::Binary", "XXHash::Binary"))
+    for path in [*project.rglob("*.hpp"), *project.rglob("*.cpp")]:
+        path.write_text(path.read_text().replace("Number.h", "xxhash.h")
+                        .replace("NumberValue", "XXH32_hash_t")
+                        .replace("number_value()", 'XXH32("", 0, 0)'))
+    shutil.copyfile(source / "LICENSE", project / "LICENSE.xxHash")
+    staged = work / "staged"
+    command = [binary, project, "Top", "--headers", "top/include",
+               "--export-dependency-headers", "--auto-xcframework",
+               "--macos-minimum", "13.0", "-DCMAKE_OSX_ARCHITECTURES=arm64"]
+    env = {**os.environ, "CMAKE_GENERATOR": "Ninja"}
+    run(*command, "--stage-dir", staged, env=env)
+    assert run(*command, "--print-manifest", env=env) == (staged / "Package.swift").read_text()
+    package = json.loads(run("swift", "package", "--package-path", staged, "dump-package"))
+    graph = {t["name"]: (t["type"], [d["byName"][0] for d in t["dependencies"]])
+             for t in package["targets"]}
+    assert graph == {"Core": ("regular", ["XXHashBinary"]), "Middle": ("regular", ["Core"]),
+                     "Top": ("regular", ["Middle"]), "XXHashBinary": ("binary", [])}, graph
+    assert (staged / archive.relative_to(project)).read_bytes() == archive.read_bytes()
+    assert (staged / "LICENSE.xxHash").read_bytes() == (source / "LICENSE").read_bytes()
+    (staged / "CMakeLists.txt").unlink()
+    client = work / "Consumer"
+    shutil.copytree(example / "Consumer", client)
+    main = client / "Sources/Smoke/main.swift"
+    main.write_text(main.read_text().replace("== 42", "== 0x02CC5D07"))
+    blocker = work / "no-cmake" / "cmake"
+    blocker.parent.mkdir()
+    blocker.write_text("#!/bin/sh\nexit 97\n")
+    blocker.chmod(0o755)
+    env = {**env, "PATH": str(blocker.parent) + os.pathsep + env["PATH"]}
+    for config in ("debug", "release"):
+        assert run("swift", "run", "--package-path", client, "-c", config, "Smoke", env=env).strip() == "ok"
+    print("PASS: automatic existing macOS xxHash v0.8.3 XCFramework through PUBLIC C++ headers in Debug and Release", flush=True)
 
 
 def probe_xcframework_location(work, bundle, slices, env):

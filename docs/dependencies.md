@@ -279,8 +279,12 @@ dependency or replace INTERFACE forwarding.
 
 For one explicitly selected static library, add `--export-dependency-headers`
 when its public headers include headers from a `PUBLIC` source dependency.
-With `--auto-xcframework`, this requires an existing local iOS XCFramework
-and preserves the CMake `PUBLIC` chain to the binary's Clang module. It does
+With `--auto-xcframework`, this supports an existing local iOS XCFramework or
+an existing local arm64 macOS static XCFramework with an explicit deployment
+minimum, and preserves the CMake `PUBLIC` chain to the binary's Clang module.
+For macOS, the import must resolve to the selected static archive inside the
+bundle and ship a module map. The local static C++ source chain can expose
+the binary's C API through public C++ headers; see [example 83](../examples/83-public-binary-source-graph/README.md). It does
 not package bare archives or infer public headers without the explicit option.
 
 For a single selected static library that links an in-tree `INTERFACE`

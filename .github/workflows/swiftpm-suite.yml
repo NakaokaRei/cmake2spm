@@ -151,6 +151,9 @@ jobs:
       - name: Verify mixed INTERFACE binary manifest on Linux
         if: ${{ inputs.suite == 'sdk' && (runner.os == 'Linux') }}
         run: python3 tests/verify-binary-map.py --mixed-only
+      - name: Verify automatic PUBLIC source and XCFramework graph
+        if: ${{ inputs.suite == 'sdk' }}
+        run: python3 tests/verify-public-binary-graph.py
       - name: Verify inferred static archive packaging
         if: ${{ inputs.suite == 'sdk' }}
         run: python3 tests/verify-inferred-archive.py

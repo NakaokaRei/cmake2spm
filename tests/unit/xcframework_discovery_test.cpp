@@ -44,7 +44,7 @@ struct Fixture {
     }
 
     auto discover(bool forward = false) const {
-        return infer_existing_ios_bundles(root, owner, root, entries, forward);
+        return infer_existing_apple_bundles(root, owner, root, entries, forward);
     }
 };
 
