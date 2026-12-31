@@ -292,4 +292,62 @@ std::vector<std::pair<std::string, BinaryMapping>> infer_existing_ios_bundles(
         fail("--auto-xcframework cannot mix existing iOS XCFrameworks with unresolved imported static libraries.");
     return result;
 }
+
+std::vector<std::pair<std::string, BinaryMapping>> infer_existing_macos_forwarded_bundles(
+    const fs::path &root, const Json &owner, const fs::path &reply,
+    const std::map<std::string, Json> &abstract_entries, const std::string &minimum) {
+    std::vector<std::pair<std::string, BinaryMapping>> result;
+    std::set<std::string> observed;
+    for (const auto &edge : owner.value("linkLibraries", Json::array())) {
+        const auto wrapper_entry = abstract_entries.find(edge.value("id", ""));
+        if (wrapper_entry == abstract_entries.end() || edge.contains("fragment") ||
+            !is_direct_link(owner, edge)) continue;
+        const auto wrapper = read_reply(reply_file(reply, wrapper_entry->second));
+        if (wrapper.value("type", "") != "INTERFACE_LIBRARY" || wrapper.value("imported", false))
+            continue;
+        for (const auto &link : wrapper.value("interfaceLinkLibraries", Json::array())) {
+            const auto found = abstract_entries.find(link.value("id", ""));
+            if (found == abstract_entries.end()) continue; // ordinary source leaf
+            const auto imported = read_reply(reply_file(reply, found->second));
+            if (!imported.value("imported", false)) continue; // graph validation rejects nested binary wrappers
+            const auto name = imported.at("name").get<std::string>();
+            const auto reject = [&] {
+                fail("Automatic macOS INTERFACE forwarding requires a local named static XCFramework import: " + name);
+            };
+            const auto artifacts = imported.value("artifacts", Json::array());
+            if (imported.value("type", "") != "STATIC_LIBRARY" || artifacts.size() != 1 ||
+                link.contains("fragment") || !is_direct_link(wrapper, link) ||
+                !std::regex_match(name, std::regex("[A-Za-z0-9_.+-]+(::[A-Za-z0-9_.+-]+)*"))) reject();
+            const fs::path archive = artifacts.front().at("path").get<std::string>();
+            if (!archive.is_absolute() || archive.extension() != ".a" || !within(root, archive) ||
+                archive != fs::weakly_canonical(archive) || !fs::is_regular_file(archive)) reject();
+            fs::path bundle;
+            for (auto dir = archive.parent_path(); dir != root && within(root, dir); dir = dir.parent_path()) {
+                if (dir.extension() != ".xcframework") continue;
+                if (!bundle.empty()) reject();
+                bundle = dir;
+            }
+            if (bundle.empty()) reject();
+            const auto module = bundle.stem().string();
+            const auto relative = bundle.lexically_relative(root);
+            if (!std::regex_match(module, std::regex("[A-Za-z][A-Za-z0-9_]*")) ||
+                !observed.insert(name).second) reject();
+            for (const auto &part : relative)
+                if (part == "." || part == ".." || !std::regex_match(part.string(), std::regex("[A-Za-z0-9_. -]+")))
+                    reject();
+            const auto selected = read_macos_binary_slice(bundle, "arm64");
+            if (selected.archive != archive || selected.headers.empty() ||
+                selected.headers != fs::weakly_canonical(selected.headers) ||
+                !fs::is_directory(selected.headers) ||
+                !fs::is_regular_file(selected.headers / "module.modulemap") ||
+                selected.headers / "module.modulemap" != fs::weakly_canonical(selected.headers / "module.modulemap"))
+                reject();
+            verify_thin_apple_archive(archive, AppleBinaryPlatform::macos, minimum);
+            BinaryMapping mapping{module, relative, {}, {}, {}, {}};
+            result.emplace_back(name, std::move(mapping));
+        }
+    }
+    return result;
+}
+
 } // namespace cmake2spm

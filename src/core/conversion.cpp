@@ -439,10 +439,29 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
             }
         }
     }
+    bool reused_macos_forwarded_bundles = false;
+    if (allow_existing_ios_bundle && !ios && o.auto_xcframework && o.forward_private_interfaces &&
+        !uses_dynamic_macos_bundle) {
+        if (o.multiple_products || cmake_root != root || binary_arch != "arm64" || macos_minimum.empty())
+            fail("Automatic macOS INTERFACE forwarding requires a single selected static library, arm64 and an explicit macOS minimum.");
+        const auto owner = read_reply(reply_file(reply, entries.at(selected_id)));
+        if (owner.value("type", "") != "STATIC_LIBRARY")
+            fail("Automatic macOS INTERFACE forwarding requires a static source library.");
+        std::set<fs::path> paths, modules;
+        for (const auto &[name, binary] : infer_existing_macos_forwarded_bundles(
+                 root, owner, reply, abstract_entries, macos_minimum)) {
+            reject_exclusion(root / binary.path, "inferred existing macOS XCFramework");
+            if (!paths.insert(portable_key(binary.path)).second ||
+                !modules.insert(portable_key(fs::path(binary.name))).second ||
+                !binaries.emplace(name, binary).second)
+                fail("Conflicting automatic macOS XCFramework imports: " + name);
+            reused_macos_forwarded_bundles = true;
+        }
+    }
     if (o.auto_xcframework && o.export_dependency_headers && !reused_ios_bundle)
         fail("--auto-xcframework with --export-dependency-headers requires an existing local iOS XCFramework.");
-    if (o.auto_xcframework && o.forward_private_interfaces && !reused_ios_bundle)
-        fail("--auto-xcframework with --forward-private-interfaces requires an existing local iOS XCFramework.");
+    if (o.auto_xcframework && o.forward_private_interfaces && !reused_ios_bundle && !reused_macos_forwarded_bundles)
+        fail("--auto-xcframework with --forward-private-interfaces requires an existing local iOS or macOS XCFramework.");
     if (o.auto_xcframework && resource_plan && !reused_ios_bundle)
         fail("--auto-xcframework with runtime resources requires an existing local iOS XCFramework.");
     if (o.auto_xcframework && !o.prebuilt_headers.empty() && !reused_ios_bundle)
@@ -464,7 +483,7 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
                 fail("iOS binaryTarget mappings require a named CMake import and an existing local XCFramework.");
     }
     InferredArchives inferred_archives;
-    if ((o.auto_xcframework && !reused_ios_bundle && !uses_dynamic_macos_bundle) || auto_artifact) {
+    if ((o.auto_xcframework && !reused_ios_bundle && !uses_dynamic_macos_bundle && !reused_macos_forwarded_bundles) || auto_artifact) {
         const std::string opt = auto_artifact ? "--auto-artifactbundle" : "--auto-xcframework";
         if (cmake_root != root) fail(opt + " requires a top-level CMake project.");
         if (auto_artifact) require_native_linux_destination(build_root, o.artifact_triple);

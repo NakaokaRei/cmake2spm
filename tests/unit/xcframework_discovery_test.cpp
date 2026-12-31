@@ -81,6 +81,27 @@ void forwarded() {
           result.front().second.path == fixture.bundle, "discovery must resolve the named binary leaf");
 }
 
+void macos_forwarded_bare() {
+    Fixture fixture;
+    fixture.write_import(fixture.root / "libBare.a");
+    check(infer_existing_macos_forwarded_bundles(fixture.root, fixture.owner, fixture.root,
+          fixture.entries, "13.0").empty(), "direct imports must not enable automatic forwarding");
+    fixture.entries.emplace("wrapper", Json{{"jsonFile", "wrapper.json"}});
+    fixture.owner["linkLibraries"][0]["id"] = "wrapper";
+    create_file(fixture.root / "wrapper.json", Json{
+        {"type", "INTERFACE_LIBRARY"}, {"backtraceGraph", fixture.backtrace},
+        {"interfaceLinkLibraries", Json::array({Json{{"id", "binary"}, {"backtrace", 0}}})}
+    }.dump());
+    bool rejected = false;
+    try {
+        (void)infer_existing_macos_forwarded_bundles(fixture.root, fixture.owner, fixture.root,
+            fixture.entries, "13.0");
+    } catch (const std::exception &error) {
+        rejected = std::string_view(error.what()).find("requires a local named static XCFramework import") != std::string_view::npos;
+    }
+    check(rejected, "an archive outside a verified XCFramework must not be inferred");
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -90,6 +111,7 @@ int main(int argc, char **argv) {
         if (name == "direct") direct();
         else if (name == "not_an_existing_bundle") not_an_existing_bundle();
         else if (name == "forwarded") forwarded();
+        else if (name == "macos_forwarded_bare") macos_forwarded_bare();
         else throw std::runtime_error("unknown test");
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';

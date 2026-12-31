@@ -363,6 +363,59 @@ def verify_mixed_forwarding(work):
         assert staged_archive.read_bytes() == original.read_bytes()
     print("PASS: mixed PRIVATE INTERFACE named static XCFrameworks and source leaf match snapshots; unsafe wrappers rejected", flush=True)
 
+    # Prove automatic reuse of the same actual archive inputs, with no JSON.
+    (source / "package-map.json").unlink()
+    automatic = [converter, str(source), "SampleSDK", "--headers", "include",
+                 "--forward-private-interfaces", "--auto-xcframework",
+                 "--macos-minimum", "13.0", "-DCMAKE_OSX_ARCHITECTURES=arm64"]
+    auto_stage = work / "automatic"
+    auto_preview = run(*automatic, "--print-manifest", stdout=subprocess.PIPE, env=env).stdout
+    run(*automatic, "--stage-dir", str(auto_stage), env=env)
+    assert auto_preview == (auto_stage / "Package.swift").read_text() == preview
+    assert not (auto_stage / "package-map.json").exists()
+    assert not (auto_stage / "SwiftPMBinaryArtifacts").exists()
+    assert (auto_stage / "SwiftPMHeaders/Offset/module.modulemap").read_bytes() == (stage / "SwiftPMHeaders/Offset/module.modulemap").read_bytes()
+    for name in ("First", "Second"):
+        original, = (source / "Vendor" / f"{name}.xcframework").rglob("*.a")
+        assert (auto_stage / original.relative_to(source)).read_bytes() == original.read_bytes()
+    if platform.system() == "Darwin":
+        run_swift_consumer(auto_stage, work / "automatic-consumer")
+
+    def reject_auto(label, diagnostic, args=automatic):
+        output = work / label
+        r = subprocess.run([*args, "--stage-dir", str(output)], capture_output=True, text=True, env=env)
+        assert r.returncode and not output.exists() and diagnostic in r.stderr, (label, r.stderr)
+
+    cmake.write_text(recipe.replace("PRIVATE Implementation", "PUBLIC Implementation"))
+    reject_auto("auto-public", "Unsupported PRIVATE INTERFACE static forwarding")
+    cmake.write_text(recipe.replace("First::Binary Offset Second::Binary", "First::Binary Offset Second::Binary First::Binary"))
+    reject_auto("auto-duplicate", "Automatic macOS INTERFACE forwarding requires")
+    cmake.write_text(recipe)
+    reject_auto("auto-minimum", "Mach-O deployment target exceeds",
+                [arg if arg != "13.0" else "12.0" for arg in automatic])
+    archive, = (source / "Vendor" / "Second.xcframework").rglob("*.a")
+    saved_bytes = archive.read_bytes()
+    bare = source / "libSecond.a"
+    shutil.copyfile(archive, bare)
+    cmake.write_text(recipe.replace(
+        "endforeach()", '  if(name STREQUAL "Second")\n'
+        '    set_target_properties(Second::Binary PROPERTIES IMPORTED_LOCATION "${CMAKE_CURRENT_SOURCE_DIR}/libSecond.a")\n'
+        '  endif()\nendforeach()'))
+    reject_auto("auto-bare", "Automatic macOS INTERFACE forwarding requires")
+    cmake.write_text(recipe)
+    stub = work / "wrong-platform.c"
+    stub.write_text("int second_value(void) { return 20; }\n")
+    obj = work / "wrong-platform.o"
+    wrong = work / "wrong-platform.a"
+    clang = ["xcrun", "--sdk", "iphoneos", "clang"] if platform.system() == "Darwin" else ["clang"]
+    ar = ["xcrun", "ar"] if platform.system() == "Darwin" else ["llvm-ar"]
+    run(*clang, "-target", "arm64-apple-ios16.0", "-c", str(stub), "-o", str(obj))
+    run(*ar, "rcs", str(wrong), str(obj))
+    archive.write_bytes(wrong.read_bytes())
+    reject_auto("auto-wrong-platform", "Mach-O platform")
+    archive.write_bytes(saved_bytes)
+    print("PASS: automatic mixed macOS INTERFACE XCFramework reuse matches explicit mapping; wrong archive and wrapper rejected", flush=True)
+
 
 def verify_private_cxx_mapped_headers(work, *, forward=False):
     source = work / "source"
