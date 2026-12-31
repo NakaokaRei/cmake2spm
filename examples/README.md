@@ -98,7 +98,7 @@ commands, generated manifest, and how to run the independent consumer.
 | [79-private-interface-source-graph](79-private-interface-source-graph/README.md) | Recursive PRIVATE source branches with real xxHash and cJSON | [Package.swift](79-private-interface-source-graph/SDK/Package.swift) | Linux / macOS |
 | [80-private-interface-shared-source](80-private-interface-shared-source/README.md) | Shared transitive static dependency across PRIVATE source branches | [Package.swift](80-private-interface-shared-source/SDK/Package.swift) | Linux / macOS |
 | [81-nested-private-interface-source](81-nested-private-interface-source/README.md) | Nested PRIVATE INTERFACE wrappers forwarding shared static source dependencies | [Package.swift](81-nested-private-interface-source/SDK/Package.swift) | Linux / macOS |
-| [82-private-interface-mapped-binaries](82-private-interface-mapped-binaries/README.md) | Auto or explicit PRIVATE INTERFACE reuse of two static XCFrameworks and a source leaf | [Package.swift](82-private-interface-mapped-binaries/SDK/Package.swift) | macOS; Linux manifest |
+| [82-private-interface-mapped-binaries](82-private-interface-mapped-binaries/README.md) | Auto or explicit flat/nested PRIVATE INTERFACE reuse of two static XCFrameworks and a source leaf | [Package.swift](82-private-interface-mapped-binaries/SDK/Package.swift) | macOS; Linux manifest |
 
 Generated manifests live with their examples, not in a shared output directory.
 The self-contained examples marked as directly buildable in their READMEs

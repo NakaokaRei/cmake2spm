@@ -7,6 +7,7 @@
 #include <cerrno>
 #include <cstdlib>
 #include <filesystem>
+#include <functional>
 #include <iostream>
 #include <regex>
 #include <set>
@@ -297,19 +298,25 @@ std::vector<std::pair<std::string, BinaryMapping>> infer_existing_macos_forwarde
     const fs::path &root, const Json &owner, const fs::path &reply,
     const std::map<std::string, Json> &abstract_entries, const std::string &minimum) {
     std::vector<std::pair<std::string, BinaryMapping>> result;
-    std::set<std::string> observed;
-    for (const auto &edge : owner.value("linkLibraries", Json::array())) {
-        const auto wrapper_entry = abstract_entries.find(edge.value("id", ""));
-        if (wrapper_entry == abstract_entries.end() || edge.contains("fragment") ||
-            !is_direct_link(owner, edge)) continue;
-        const auto wrapper = read_reply(reply_file(reply, wrapper_entry->second));
-        if (wrapper.value("type", "") != "INTERFACE_LIBRARY" || wrapper.value("imported", false))
-            continue;
+    std::set<std::string> observed, visited_wrappers;
+    // Only discover candidates. The ordinary target graph proves ownership,
+    // PRIVATE scope, compile edges, usage requirements and the flattened tree.
+    std::function<void(const std::string &, const Json &)> visit_wrapper =
+        [&](const std::string &id, const Json &wrapper) {
+        if (!visited_wrappers.insert(id).second)
+            fail("Repeated or cyclic macOS INTERFACE forwarding wrapper: " + id);
         for (const auto &link : wrapper.value("interfaceLinkLibraries", Json::array())) {
-            const auto found = abstract_entries.find(link.value("id", ""));
+            const auto child = link.value("id", "");
+            const auto found = abstract_entries.find(child);
             if (found == abstract_entries.end()) continue; // ordinary source leaf
             const auto imported = read_reply(reply_file(reply, found->second));
-            if (!imported.value("imported", false)) continue; // graph validation rejects nested binary wrappers
+            if (!imported.value("imported", false)) {
+                if (imported.value("type", "") != "INTERFACE_LIBRARY") continue;
+                if (link.contains("fragment") || !is_direct_link(wrapper, link))
+                    fail("Automatic macOS INTERFACE forwarding requires a direct named wrapper link: " + child);
+                visit_wrapper(child, imported);
+                continue;
+            }
             const auto name = imported.at("name").get<std::string>();
             const auto reject = [&] {
                 fail("Automatic macOS INTERFACE forwarding requires a local named static XCFramework import: " + name);
@@ -346,6 +353,15 @@ std::vector<std::pair<std::string, BinaryMapping>> infer_existing_macos_forwarde
             BinaryMapping mapping{module, relative, {}, {}, {}, {}};
             result.emplace_back(name, std::move(mapping));
         }
+    };
+    for (const auto &edge : owner.value("linkLibraries", Json::array())) {
+        const auto id = edge.value("id", "");
+        const auto wrapper_entry = abstract_entries.find(id);
+        if (wrapper_entry == abstract_entries.end() || edge.contains("fragment") ||
+            !is_direct_link(owner, edge)) continue;
+        const auto wrapper = read_reply(reply_file(reply, wrapper_entry->second));
+        if (wrapper.value("type", "") == "INTERFACE_LIBRARY" && !wrapper.value("imported", false))
+            visit_wrapper(id, wrapper);
     }
     return result;
 }

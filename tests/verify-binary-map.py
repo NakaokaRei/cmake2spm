@@ -400,11 +400,36 @@ def verify_mixed_forwarding(work):
     if platform.system() == "Darwin":
         run_swift_consumer(auto_stage, work / "automatic-consumer")
 
+    nested_auto = [*automatic, "-DSAMPLE_NESTED_WRAPPERS=ON"]
+    nested_auto_stage = work / "automatic-nested"
+    nested_auto_preview = run(*nested_auto, "--print-manifest", stdout=subprocess.PIPE, env=env).stdout
+    run(*nested_auto, "--stage-dir", str(nested_auto_stage), env=env)
+    assert nested_auto_preview == (nested_auto_stage / "Package.swift").read_text() == preview
+    assert not (nested_auto_stage / "package-map.json").exists()
+    assert not (nested_auto_stage / "SwiftPMBinaryArtifacts").exists()
+    assert (nested_auto_stage / "SwiftPMHeaders/Offset/module.modulemap").read_bytes() == (stage / "SwiftPMHeaders/Offset/module.modulemap").read_bytes()
+    for name in ("First", "Second"):
+        original, = (source / "Vendor" / f"{name}.xcframework").rglob("*.a")
+        assert (nested_auto_stage / original.relative_to(source)).read_bytes() == original.read_bytes()
+    if platform.system() == "Darwin":
+        run_swift_consumer(nested_auto_stage, work / "automatic-nested-consumer")
+
     def reject_auto(label, diagnostic, args=automatic):
         output = work / label
         r = subprocess.run([*args, "--stage-dir", str(output)], capture_output=True, text=True, env=env)
         assert r.returncode and not output.exists() and diagnostic in r.stderr, (label, r.stderr)
 
+    for label, edited, diagnostic in (
+        ("nested-auto-duplicate", recipe.replace("Inner Second::Binary", "Inner Second::Binary First::Binary"),
+         "Automatic macOS INTERFACE forwarding requires"),
+        ("nested-auto-usage", recipe + "\ntarget_include_directories(Inner INTERFACE include)\n",
+         "Unsupported PRIVATE INTERFACE static forwarding"),
+        ("nested-auto-public", recipe.replace("PRIVATE Implementation", "PUBLIC Implementation"),
+         "Unsupported PRIVATE INTERFACE static forwarding"),
+    ):
+        cmake.write_text(edited)
+        reject_auto(label, diagnostic, nested_auto)
+    cmake.write_text(recipe)
     cmake.write_text(recipe.replace("PRIVATE Implementation", "PUBLIC Implementation"))
     reject_auto("auto-public", "Unsupported PRIVATE INTERFACE static forwarding")
     cmake.write_text(recipe.replace("First::Binary Offset Second::Binary", "First::Binary Offset Second::Binary First::Binary"))
@@ -433,6 +458,12 @@ def verify_mixed_forwarding(work):
     archive.write_bytes(wrong.read_bytes())
     reject_auto("auto-wrong-platform", "Mach-O platform")
     archive.write_bytes(saved_bytes)
+    inner_archive, = (source / "Vendor" / "First.xcframework").rglob("*.a")
+    inner_saved = inner_archive.read_bytes()
+    inner_archive.write_bytes(wrong.read_bytes())
+    reject_auto("nested-auto-wrong-platform", "Mach-O platform", nested_auto)
+    inner_archive.write_bytes(inner_saved)
+    print("PASS: automatic nested macOS INTERFACE XCFramework reuse matches explicit mapping; unsafe trees rejected", flush=True)
     print("PASS: automatic mixed macOS INTERFACE XCFramework reuse matches explicit mapping; wrong archive and wrapper rejected", flush=True)
 
 
