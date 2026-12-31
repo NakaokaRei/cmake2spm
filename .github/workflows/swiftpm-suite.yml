@@ -46,9 +46,19 @@ jobs:
           ninja --version
           python --version
       - name: Build the C++ converter
+        env:
+          SUITE: ${{ inputs.suite }}
         run: |
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-          cmake --build build --parallel
+          # The core suite builds/runs every C++ test. OSS and SDK use
+          # the converter; only the native macOS SDK suite needs the
+          # additional Apple slice probe executable.
+          case "$SUITE:$RUNNER_OS" in
+            core:*) cmake --build build --parallel ;;
+            sdk:macOS) cmake --build build --parallel --target cmake2spm cmake2spm_apple_slice_probe ;;
+            oss:*|sdk:Linux) cmake --build build --parallel --target cmake2spm ;;
+            *) exit 1 ;;
+          esac
       - name: Run C++ unit tests
         if: ${{ inputs.suite == 'core' }}
         run: ctest --test-dir build --output-on-failure
