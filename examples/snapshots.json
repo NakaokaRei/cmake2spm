@@ -246,6 +246,15 @@
       "Package.swift"
     ]
   },
+  "libuv-module-header": {
+    "directory": "70-libuv-module-header",
+    "files": [
+      "Package.swift",
+      "include/module.modulemap",
+      "targetless/Package.swift",
+      "targetless/include/module.modulemap"
+    ]
+  },
   "libxml2-automatic-headers": {
     "directory": "68-libxml2-automatic-headers",
     "files": [

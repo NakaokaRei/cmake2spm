@@ -85,6 +85,7 @@ commands, generated manifest, and how to run the independent consumer.
 | [67-libxml2-namespaced-headers](67-libxml2-namespaced-headers/README.md) | Explicit libxml2 namespaced configured headers | [Package.swift](67-libxml2-namespaced-headers/Package.swift) | Linux |
 | [68-libxml2-automatic-headers](68-libxml2-automatic-headers/README.md) | Automatic libxml2 installed namespace and configured headers | [Package.swift](68-libxml2-automatic-headers/Package.swift) | Linux |
 | [69-libuv-linux-links](69-libuv-linux-links/README.md) | Native Linux pthread/rt links and preserved local compiler flags | [Package.swift](69-libuv-linux-links/Package.swift) | Linux |
+| [70-libuv-module-header](70-libuv-module-header/README.md) | Automatic single library and Clang module entry with complete public include directory | [Named](70-libuv-module-header/Package.swift), [Automatic](70-libuv-module-header/targetless/Package.swift) | Linux |
 
 Generated manifests live with their examples, not in a shared output directory.
 The self-contained examples marked as directly buildable in their READMEs

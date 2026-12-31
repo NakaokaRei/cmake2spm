@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cctype>
 #include <system_error>
+#include <regex>
 
 namespace cmake2spm {
 namespace {
@@ -86,6 +87,43 @@ void validate_prelude_exports(const std::map<fs::path, fs::path> &headers) {
             path.extension() != ".h")
             fail("Public header prelude requires unambiguous C header exports: " + path.generic_string());
     }
+}
+
+std::string explicit_module_header_map(const fs::path &root, const Target &target,
+                                       const std::string &entry) {
+    const auto &directory = target.headers;
+    const fs::path relative(entry);
+    if (target.cxx || target.dynamic || target.executable ||
+        !std::regex_match(target.name, std::regex("[A-Za-z_][A-Za-z0-9_]*")) ||
+        directory == root || !within(root, directory) || directory != fs::weakly_canonical(directory) ||
+        !fs::is_directory(directory) || !std::regex_match(entry, std::regex("[A-Za-z0-9_./+-]+")) ||
+        relative.is_absolute() || relative != relative.lexically_normal() ||
+        std::find(relative.begin(), relative.end(), "..") != relative.end() ||
+        relative.extension() != ".h")
+        fail("--module-header requires a portable relative C header in the public header directory.");
+    auto path = directory;
+    for (const auto &part : relative) {
+        if (part == ".") fail("--module-header must not contain dot components.");
+        if (!fs::is_directory(path)) fail("--module-header parent is not a directory.");
+        const auto entries = fs::directory_iterator(path);
+        if (std::none_of(entries, fs::directory_iterator(), [&](const auto &file) {
+                return file.path().filename() == part;
+            }))
+            fail("--module-header requires exact filename spelling: " + entry);
+        path /= part;
+        if (fs::is_symlink(fs::symlink_status(path)))
+            fail("--module-header must not traverse symlinks.");
+    }
+    if (!fs::is_regular_file(path))
+        fail("--module-header does not exist in the public header directory: " + entry);
+    for (const auto &file : fs::directory_iterator(directory)) {
+        auto name = file.path().filename().string();
+        std::transform(name.begin(), name.end(), name.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if (name == "module.modulemap" || name == "module.map")
+            fail("--module-header refuses to replace an existing Clang module map.");
+    }
+    return "module " + target.name + " {\n  header " + swift(entry) + "\n  export *\n}\n";
 }
 
 void write_source_package_files(const SourcePackageFiles &files, const std::string &output) {

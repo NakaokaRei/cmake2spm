@@ -219,6 +219,34 @@ void public_header_prelude_output() {
     reject([] { validate_prelude_exports({{"api.hpp","unused"}}); });
 }
 
+void explicit_header_map_output() {
+    Fixture f;
+    Target owner; owner.name = "Public"; owner.headers = f.root / "include";
+    fs::create_directories(owner.headers / "api");
+    create_file(owner.headers / "api/main.h", "#include \"helper.h\"\n");
+    create_file(owner.headers / "api/helper.h", "int value(void);\n");
+    create_file(owner.headers / "other.h", "#error unsupported destination\n");
+    const auto map = explicit_module_header_map(f.root, owner, "api/main.h");
+    check(map == "module Public {\n  header \"api/main.h\"\n  export *\n}\n",
+          "Explicit entry header map changed");
+    check(!exists_any(owner.headers / "module.modulemap"), "Validation unexpectedly wrote files");
+    const auto reject = [&](const std::string &name) {
+        bool rejected = false;
+        try { explicit_module_header_map(f.root, owner, name); }
+        catch (const std::exception &) { rejected = true; }
+        check(rejected, "Invalid explicit entry header accepted");
+    };
+    for (const auto *name : {"../api.h", "api/../other.h", "api/./main.h",
+                            "/api/main.h", "api/MAIN.h", "api/missing.h", "api/main.hpp"})
+        reject(name);
+    fs::create_symlink(owner.headers / "api/main.h", owner.headers / "alias.h");
+    reject("alias.h");
+    owner.cxx = true; reject("api/main.h"); owner.cxx = false;
+    create_file(owner.headers / "Module.modulemap", "module Existing {}\n");
+    reject("api/main.h");
+    check(read(owner.headers / "Module.modulemap") == "module Existing {}\n", "Existing map changed");
+}
+
 void auxiliary_rollback() {
     Fixture f;
     f.exports.emplace("missing.h", f.root / "absent.h");
@@ -259,6 +287,7 @@ int main(int argc, char **argv) {
         else if (name == "plain_installed_output") plain_installed_output();
         else if (name == "explicit_umbrella_layout") explicit_umbrella_layout();
         else if (name == "incomplete_flat_umbrella_output") incomplete_flat_umbrella_output();
+        else if (name == "explicit_header_map_output") explicit_header_map_output();
         else if (name == "public_header_prelude_output") public_header_prelude_output();
         else return 2;
         return 0;

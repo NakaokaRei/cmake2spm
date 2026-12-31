@@ -85,6 +85,7 @@ CASES = {
     "libxml2-namespaced-headers": ("67-libxml2-namespaced-headers", "LibXml2", None),
     "libxml2-automatic-headers": ("68-libxml2-automatic-headers", "LibXml2", None),
     "libuv-linux-links": ("69-libuv-linux-links", "uv_a", None),
+    "libuv-module-header": ("70-libuv-module-header", "uv_a", None),
     "split-installed-directories": ("62-split-installed-directories/SDK", None, None),
     "split-installed-package-metadata": ("63-split-installed-package-metadata/SDK", None, None),
     "configured-source-list": ("64-configured-source-list/SDK", None, None),
@@ -116,7 +117,7 @@ LINUX_MATH_CASES = {"multi-product-cpp-math17"}
 MULTI_ARCHIVE_CASES = {"multiple-inferred-linux-archives", "multiple-inferred-linux-generated-maps"}
 UNKNOWN_ARCHIVE_CASES = {"find-library-unknown-archive", "find-library-configured-archive"}
 FIND_ARCHIVE_CASES = {"find-library-native-archive"} | UNKNOWN_ARCHIVE_CASES
-LINUX_ONLY_CASES = LINUX_MATH_CASES | MULTI_ARCHIVE_CASES | FIND_ARCHIVE_CASES | {"independent-binary-products", "implicit-cxx-standard", "native-implicit-link-libraries", "libpng-configured-header-utility", "libpng-build-header-utility", "miniz-amalgamation", "miniz-installed-headers", "materialx-core-fileset", "expat-installed-local-flags", "libjpeg-turbo-configured-headers", "libjpeg-turbo-public-prelude", "libdeflate-diagnostics", "cares-diagnostics", "unused-threads-probe", "cares-automatic-headers", "libxml2-namespaced-headers", "libxml2-automatic-headers", "libuv-linux-links"}
+LINUX_ONLY_CASES = LINUX_MATH_CASES | MULTI_ARCHIVE_CASES | FIND_ARCHIVE_CASES | {"independent-binary-products", "implicit-cxx-standard", "native-implicit-link-libraries", "libpng-configured-header-utility", "libpng-build-header-utility", "miniz-amalgamation", "miniz-installed-headers", "materialx-core-fileset", "expat-installed-local-flags", "libjpeg-turbo-configured-headers", "libjpeg-turbo-public-prelude", "libdeflate-diagnostics", "cares-diagnostics", "unused-threads-probe", "cares-automatic-headers", "libxml2-namespaced-headers", "libxml2-automatic-headers", "libuv-linux-links", "libuv-module-header"}
 NESTED_CPP_CASES = {"multi-product-cpp-nested20"}
 CPP_PRODUCT_CASES = {"multi-product-cpp17", "multi-product-cpp20"} | LINUX_MATH_CASES | NESTED_CPP_CASES
 MULTI_PRODUCT_CASES = {"multi-product-selected", "multi-product-automatic"} | CPP_PRODUCT_CASES
@@ -138,7 +139,7 @@ def dump_manifest(package):
 def verify(case, work, converter, manifest_only):
     example, target, assertion = CASES[case]
     source = work / "input"
-    if case == "libuv-linux-links":
+    if case in {"libuv-linux-links", "libuv-module-header"}:
         upstream = work / "upstream"
         run("git", "clone", "--depth", "1", "--branch", "v1.51.0",
             "https://github.com/libuv/libuv.git", upstream)
@@ -410,13 +411,19 @@ def verify(case, work, converter, manifest_only):
                 "-DCMAKE_CXX_EXTENSIONS=OFF", "-DCMAKE_BUILD_TYPE=SwiftPM", "--omit-standard-flags",
                 "--omit-flag=-fvisibility=hidden", "--omit-flag=-fPIC",
                 "--omit-flag=-Wunused-parameter", "--omit-flag=-Wno-missing-braces"]
-    elif case == "libuv-linux-links":
+    elif case in {"libuv-linux-links", "libuv-module-header"}:
         uv_options = ["-DLIBUV_BUILD_SHARED=OFF", "-DLIBUV_BUILD_TESTS=OFF",
                       "-DLIBUV_BUILD_BENCH=OFF", "-DCMAKE_BUILD_TYPE=SwiftPM",
                       "--preserve-compiler-flag=-fno-strict-aliasing", "--preserve-compiler-flag=-fvisibility=hidden"]
         uv_headers = ("uv.h", "uv/errno.h", "uv/version.h", "uv/unix.h", "uv/linux.h", "uv/threadpool.h")
-        for header in uv_headers:
-            uv_options += ["--export-header", f"include/{header}={header}"]
+        if case == "libuv-module-header":
+            uv_headers = tuple(sorted(file.relative_to(source / "include").as_posix()
+                                      for file in (source / "include").rglob("*.h")))
+            explicit_uv_options = uv_options + ["--auto-headers", "--module-header", "uv.h"]
+            uv_options += ["--auto-module-header"]
+        else:
+            for header in uv_headers:
+                uv_options += ["--export-header", f"include/{header}={header}"]
         args = [converter, source, target, *uv_options, "--omit-standard-flags", "--stage-dir", staged]
     elif case in {"libxml2-namespaced-headers", "libxml2-automatic-headers"}:
         xml_options = ["-DBUILD_SHARED_LIBS=OFF", "-DLIBXML2_WITH_PROGRAMS=OFF",
@@ -674,7 +681,7 @@ def verify(case, work, converter, manifest_only):
                         for file in source.rglob("*") if file.is_file()}:
             raise RuntimeError("MaterialX conversion modified original input")
         print("PASS: MaterialXCore public file set has exact source and configure-generated headers", flush=True)
-    if case == "libuv-linux-links":
+    if case in {"libuv-linux-links", "libuv-module-header"}:
         manifest = (staged / "Package.swift").read_text()
         for setting in ('.linkedLibrary("pthread", .when(platforms: [.linux]))',
                         '.linkedLibrary("rt", .when(platforms: [.linux]))',
@@ -682,9 +689,89 @@ def verify(case, work, converter, manifest_only):
                         '.unsafeFlags(["-fvisibility=hidden", "-fno-strict-aliasing"])'):
             if setting not in manifest:
                 raise RuntimeError(f"libuv evaluated link or compile setting absent: {setting}")
-        public = staged / "SwiftPMHeaders/uv_a"
-        if {file.relative_to(public).as_posix() for file in public.rglob("*") if file.is_file()} != set(uv_headers):
+        full_tree = case == "libuv-module-header"
+        public = staged / ("include" if full_tree else "SwiftPMHeaders/uv_a")
+        expected = set(uv_headers) | ({"module.modulemap"} if full_tree else set())
+        if {file.relative_to(public).as_posix() for file in public.rglob("*") if file.is_file()} != expected:
             raise RuntimeError("libuv Linux public header set differs")
+        if full_tree:
+            modulemap = 'module uv_a {\n  header "uv.h"\n  export *\n}\n'
+            if (public / "module.modulemap").read_text() != modulemap or 'publicHeadersPath: "include"' not in manifest:
+                raise RuntimeError("libuv explicit module did not preserve original public header directory")
+            explicit = work / "explicit-entry"
+            run(converter, source, target, *explicit_uv_options, "--omit-standard-flags", "--stage-dir", explicit)
+            def digest_tree(root):
+                return {file.relative_to(root): hashlib.sha256(file.read_bytes()).hexdigest()
+                        for file in root.rglob("*") if file.is_file()}
+            if digest_tree(explicit) != digest_tree(staged):
+                raise RuntimeError("Explicit and automatic libuv module entry differ")
+            targetless = work / "targetless/staged"
+            targetless.parent.mkdir()
+            run(converter, source, *uv_options, "--omit-standard-flags", "--stage-dir", targetless)
+            automatic_manifest = (targetless / "Package.swift").read_text()
+            named_files, discovered_files = digest_tree(staged), digest_tree(targetless)
+            named_files.pop(Path("Package.swift"))
+            discovered_files.pop(Path("Package.swift"))
+            if (named_files != discovered_files or
+                    automatic_manifest != manifest.replace('name: "uv_a",\n    products:', 'name: "libuv",\n    products:', 1)):
+                raise RuntimeError("Targetless libuv conversion differs beyond the package name")
+            if run(converter, source, *uv_options, "--omit-standard-flags", "--print-manifest",
+                   stdout=subprocess.PIPE).stdout != automatic_manifest:
+                raise RuntimeError("Targetless libuv module entry preview differs")
+            for label, options, expected_error in (
+                    ("multiple-products", ["-DLIBUV_BUILD_SHARED=ON" if option == "-DLIBUV_BUILD_SHARED=OFF" else option
+                                           for option in uv_options], "exactly one project-owned static library"),
+                    ("without-module-mode", uv_options[:-1], "--preserve-compiler-flag requires"),
+                    ("manual-directory", uv_options + ["--headers", "include"], "Module entry header options require"),
+            ):
+                output = work / (label + "-targetless-rejected")
+                rejected = subprocess.run([converter, source, *options, "--omit-standard-flags", "--stage-dir", output],
+                                          capture_output=True, text=True, timeout=180)
+                if not rejected.returncode or output.exists() or expected_error not in rejected.stderr:
+                    raise RuntimeError(f"Invalid targetless module selection: {label}: {rejected.stderr}")
+            print("PASS: targetless libuv selected exactly one static product and matched named conversion", flush=True)
+            if run(converter, source, target, *explicit_uv_options, "--omit-standard-flags", "--print-manifest",
+                   stdout=subprocess.PIPE).stdout != manifest:
+                raise RuntimeError("Explicit libuv module entry preview differs")
+            for label, options in (
+                ("missing", explicit_uv_options[:-1] + ["missing.h"]),
+                ("traversal", explicit_uv_options[:-1] + ["../uv.h"]),
+                ("wrong-case", explicit_uv_options[:-1] + ["UV.H"]),
+                ("duplicate", explicit_uv_options + ["--module-header", "uv.h"]),
+                ("export-conflict", explicit_uv_options + ["--export-header", "include/uv.h"]),
+                ("conflicting-modes", uv_options + ["--module-header", "uv.h"]),
+                ("auto-export-conflict", uv_options + ["--export-header", "include/uv.h"]),
+            ):
+                output = work / (label + "-rejected")
+                rejected = subprocess.run([converter, source, target, *options, "--omit-standard-flags", "--stage-dir", output],
+                                          capture_output=True, text=True, timeout=180)
+                if not rejected.returncode or output.exists():
+                    raise RuntimeError(f"Invalid module header accepted or partial output: {label}")
+            bad = work / "existing-map"
+            shutil.copytree(source, bad)
+            existing = bad / "include/module.modulemap"
+            existing.write_text("module Existing {}\n")
+            output = work / "existing-map-rejected"
+            for label, options in (("explicit", explicit_uv_options), ("auto", uv_options)):
+                output = work / ("existing-map-rejected-" + label)
+                rejected = subprocess.run([converter, bad, target, *options, "--omit-standard-flags", "--stage-dir", output],
+                                          capture_output=True, text=True, timeout=180)
+                if not rejected.returncode or output.exists() or existing.read_text() != "module Existing {}\n":
+                    raise RuntimeError("Existing module map was replaced")
+            for label, path in (("extra-root", "include/extra.h"), ("unreachable", "include/uv/extra.h")):
+                bad = work / label
+                shutil.copytree(source, bad)
+                (bad / path).write_text("int separate_api(void);\n")
+                output = work / (label + "-rejected")
+                rejected = subprocess.run([converter, bad, target, *uv_options, "--omit-standard-flags", "--stage-dir", output],
+                                          capture_output=True, text=True, timeout=180)
+                if not rejected.returncode or output.exists() or "--auto-module-header could not prove" not in rejected.stderr:
+                    raise RuntimeError(f"Unproven automatic module entry accepted: {label}: {rejected.stderr}")
+            plain = work / "plain-directory"
+            run(converter, source, target, *uv_options[:-1], "--auto-headers", "--omit-standard-flags", "--stage-dir", plain)
+            if (plain / "include/module.modulemap").exists() or (plain / "Package.swift").read_text() != manifest:
+                raise RuntimeError("Explicit option unexpectedly changed default conversion")
+            print("PASS: inferred and explicit libuv Clang module entry match; all original headers preserved; invalid inputs rejected", flush=True)
         for name in uv_headers:
             if (public / name).read_bytes() != (source / "include" / name).read_bytes():
                 raise RuntimeError("libuv public header bytes differ")
@@ -3332,12 +3419,19 @@ target_sources(PlainFileSet PUBLIC FILE_SET headers TYPE HEADERS BASE_DIRS inclu
             run("swift", "run", "--package-path", consumer, "-c", config, "CppConsumer", env=env)
         print("PASS: MaterialXCore builds and runs an independent C++ SwiftPM consumer in Debug and Release")
         return
-    if case == "libuv-linux-links":
+    if case in {"libuv-linux-links", "libuv-module-header"}:
         consumer = work / "Consumer"
-        shutil.copytree(EXAMPLES / "69-libuv-linux-links/Consumer", consumer)
+        shutil.copytree(EXAMPLES / example / "Consumer", consumer)
         for config in ("debug", "release"):
             for executable in ("SwiftConsumer", "CConsumer"):
                 run("swift", "run", "--package-path", consumer, "-c", config, executable, env=env)
+        if case == "libuv-module-header":
+            targetless_consumer = work / "targetless/Consumer"
+            shutil.copytree(EXAMPLES / example / "Consumer", targetless_consumer)
+            for config in ("debug", "release"):
+                for executable in ("SwiftConsumer", "CConsumer"):
+                    run("swift", "run", "--package-path", targetless_consumer, "-c", config, executable, env=env)
+            print("PASS: targetless libuv Swift and C event loops run timers in Debug and Release without CMake")
         print("PASS: libuv direct Swift and C event loops run timers in Debug and Release without CMake")
         return
     if case in {"libxml2-namespaced-headers", "libxml2-automatic-headers"}:
@@ -3874,6 +3968,10 @@ def snapshot_files(case, work):
     if case == "libjpeg-turbo-public-prelude":
         for relative in ("SwiftPMHeaders/jpeg_static/_cmake2spm_public.h", "SwiftPMHeaders/jpeg_static/module.modulemap"):
             files[relative] = staged / relative
+    if case == "libuv-module-header":
+        files["include/module.modulemap"] = staged / "include/module.modulemap"
+        files["targetless/Package.swift"] = work / "targetless/staged/Package.swift"
+        files["targetless/include/module.modulemap"] = work / "targetless/staged/include/module.modulemap"
     if case == "expat-installed-local-flags":
         relative = "SwiftPMHeaders/expat/module.modulemap"
         files[relative] = staged / relative

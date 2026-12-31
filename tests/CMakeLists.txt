@@ -122,7 +122,7 @@ set_target_properties(cmake2spm_header_output_tests PROPERTIES
     CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
 target_include_directories(cmake2spm_header_output_tests PRIVATE ../src/core/include)
 target_link_libraries(cmake2spm_header_output_tests PRIVATE cmake2spm_core nlohmann_json::nlohmann_json)
-foreach(case IN ITEMS narrow_output auxiliary_rollback existing_auxiliary plain_installed_output explicit_umbrella_layout incomplete_flat_umbrella_output public_header_prelude_output)
+foreach(case IN ITEMS narrow_output auxiliary_rollback existing_auxiliary plain_installed_output explicit_umbrella_layout incomplete_flat_umbrella_output public_header_prelude_output explicit_header_map_output)
     add_test(NAME header_output.${case} COMMAND cmake2spm_header_output_tests ${case})
 endforeach()
 
@@ -226,6 +226,6 @@ set_target_properties(cmake2spm_header_dependency_closure_tests PROPERTIES
     CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
 target_include_directories(cmake2spm_header_dependency_closure_tests PRIVATE ../src/core/include)
 target_link_libraries(cmake2spm_header_dependency_closure_tests PRIVATE cmake2spm_core)
-foreach(case IN ITEMS transitive_support rejects_unproven rejects_unbounded)
+foreach(case IN ITEMS transitive_support rejects_unproven rejects_unbounded nested_entry_proof)
     add_test(NAME header_dependency_closure.${case} COMMAND cmake2spm_header_dependency_closure_tests ${case})
 endforeach()

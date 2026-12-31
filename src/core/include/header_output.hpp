@@ -23,6 +23,9 @@ struct SourcePackageFiles {
 
 // Only explicitly requested ordinary C standard headers may be emitted.
 void validate_public_header_preludes(const Strings &preludes);
+// Generate an explicit Clang module containing a single existing entry header.
+std::string explicit_module_header_map(const fs::path &root, const Target &target,
+                                       const std::string &entry);
 void validate_prelude_exports(const std::map<fs::path, fs::path> &headers);
 
 // Materialize the verified header plan and commit the manifest last.
