@@ -126,6 +126,7 @@ target_link_libraries(Wrapper PRIVATE XXHash::Binary)
     if sdk == "macosx" and not unknown:
         verify_forwarded_xcframework(work / "forwarded", source, binary, artifact)
         verify_forwarded_xcframework(work / "forwarded-mixed", source, binary, artifact, mixed=True)
+        verify_forwarded_xcframework(work / "forwarded-auto-mixed", source, binary, artifact, mixed=True, automatic=True)
 
     shutil.rmtree(generated / "archive-headers")
     (generated / "libxxhash.a").unlink()
@@ -194,7 +195,7 @@ let package = Package(name: "Smoke", {platforms}dependencies: [.package(path: ".
             assert run("swift", "run", "--package-path", consumer, "-c", config, "Smoke", env=env).strip() == "xxHash OK"
 
 
-def verify_forwarded_xcframework(work, source, binary, artifact, *, mixed=False):
+def verify_forwarded_xcframework(work, source, binary, artifact, *, mixed=False, automatic=False):
     project = work / "project"
     relative = Path("Vendor/XXHashBinary.xcframework")
     local = project / relative
@@ -243,10 +244,14 @@ target_link_libraries(Wrapper PRIVATE XXHashInterface)
         wrapper.write_text(wrapper.read_text().replace('#include <xxhash.h>', '#include <xxhash.h>\nextern "C" {\n#include "Offset.h"\n}').replace(
             'return XXH32("", 0, 0);', 'return XXH32("", 0, 0) + offset();'))
     mapping = work / "mapping.json"
-    mapping.write_text(json.dumps({"XXHash::Binary": {"binaryTarget": {"path": relative.as_posix()}}}))
+    if automatic:
+        mode = ["--auto-xcframework"]
+    else:
+        mapping.write_text(json.dumps({"XXHash::Binary": {"binaryTarget": {"path": relative.as_posix()}}}))
+        mode = ["--package-map", mapping]
     generated = work / "generated"
     run(binary, project, "Wrapper", "--headers", "include", "--stage-dir", generated,
-        "--forward-private-interfaces", "--package-map", mapping, "--macos-minimum", "13.0",
+        "--forward-private-interfaces", *mode, "--macos-minimum", "13.0",
         "-DCMAKE_OSX_ARCHITECTURES=arm64", env={**os.environ, "CMAKE_GENERATOR": "Ninja"})
     manifest = json.loads(run("swift", "package", "--package-path", generated, "dump-package"))
     graph = {t["name"]: (t["type"], [d["byName"][0] for d in t["dependencies"]]) for t in manifest["targets"]}
@@ -259,7 +264,9 @@ target_link_libraries(Wrapper PRIVATE XXHashInterface)
     assert (generated / "LICENSE.xxHash").read_bytes() == (source / "LICENSE").read_bytes()
     (generated / "CMakeLists.txt").unlink()
     exercise_consumer(work, "macosx", [])
-    if mixed:
+    if automatic:
+        print("PASS: automatically reused forwarded xxHash v0.8.3 XCFramework with local source in Debug and Release", flush=True)
+    elif mixed:
         print("PASS: mixed forwarded xxHash v0.8.3 XCFramework and local source built and ran in Debug and Release", flush=True)
     else:
         print("PASS: forwarded xxHash v0.8.3 XCFramework built and ran in Debug and Release", flush=True)

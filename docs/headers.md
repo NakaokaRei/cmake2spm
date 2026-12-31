@@ -121,7 +121,7 @@ requirements can also be flattened in source-only mode (see
 The private headers stay private. See the
 [three-leaf C++20 example](../examples/78-private-interface-source-leaves/README.md)
 and [recursive xxHash/cJSON example](../examples/79-private-interface-source-graph/README.md).
-With an explicit macOS binary map, a flat wrapper may also forward named local static imports and ordinary static source leaves (see the [mixed example](../examples/82-private-interface-mapped-binaries/README.md)). Recursive binary/archive and fetched compositions retain the existing restrictions. Add `--private-interfaces` separately
+With automatic reuse of existing macOS XCFrameworks or an explicit macOS binary map, a flat wrapper may also forward named local static imports and ordinary static source leaves (see the [mixed example](../examples/82-private-interface-mapped-binaries/README.md)). Recursive binary/archive and fetched compositions retain the existing restrictions. Add `--private-interfaces` separately
 for implementation-only header-only dependencies. These options can
 work together with local static XCFramework mappings:
 
