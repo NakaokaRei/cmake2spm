@@ -69,14 +69,18 @@ std::optional<std::set<std::string>> prove_forwarded_source_graph(
 }
 
 std::optional<std::vector<std::string>> prove_forwarded_interface_tree(
-    const std::string &root, const std::function<std::optional<Json>(const std::string &)> &read_target) {
+    const std::string &root, const std::function<std::optional<Json>(const std::string &)> &read_target,
+    const std::function<bool(const std::string &, const Json &)> &allow_imported_leaf) {
     std::set<std::string> visited;
     std::vector<std::string> leaves;
     std::function<bool(const std::string &)> visit = [&](const std::string &id) {
         if (!visited.insert(id).second) return false; // cycles or repeated explicit links
         const auto candidate = read_target(id);
-        if (!candidate || candidate->value("imported", false)) return false;
+        if (!candidate) return false;
         const auto &node = *candidate;
+        if (node.value("imported", false) &&
+            (node.value("type", "") != "STATIC_LIBRARY" || !allow_imported_leaf ||
+             !allow_imported_leaf(id, node))) return false;
         if (node.value("type", "") == "STATIC_LIBRARY") {
             leaves.push_back(id);
             return true;

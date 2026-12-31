@@ -79,11 +79,11 @@ void interface_tree() {
     forward("Top", "C");
     forward("Inner", "B");
     forward("Inner", "A");
-    const auto prove = [&] {
+    const auto prove = [&](bool mapped = false) {
         return prove_forwarded_interface_tree("Top", [&](const std::string &id) -> std::optional<Json> {
             if (!nodes.count(id)) return {};
             return nodes.at(id);
-        });
+        }, [mapped](const std::string &id, const Json &) { return mapped && id == "A"; });
     };
     check(prove() == std::optional<std::vector<std::string>>({"B", "A", "C"}), "Lost direct traversal order");
     auto original = nodes;
@@ -101,6 +101,15 @@ void interface_tree() {
     nodes = original;
     nodes["A"]["imported"] = true;
     check(!prove(), "Accepted imported target");
+    check(prove(true) == std::optional<std::vector<std::string>>({"B", "A", "C"}),
+          "Rejected an independently authorized imported static leaf");
+    nodes["A"]["type"] = "SHARED_LIBRARY";
+    check(!prove(true), "Accepted imported shared library as static leaf");
+    nodes["A"]["type"] = "INTERFACE_LIBRARY";
+    check(!prove(true), "Accepted imported INTERFACE wrapper");
+    nodes = original;
+    nodes["B"]["imported"] = true;
+    check(!prove(true), "Accepted unauthorized imported static leaf");
     nodes = original;
     nodes.erase("B");
     check(!prove(), "Accepted unknown target");

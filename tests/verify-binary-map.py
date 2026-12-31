@@ -331,6 +331,25 @@ def verify_mixed_forwarding(work):
         run_swift_consumer(stage, work / "consumer")
     cmake = source / "CMakeLists.txt"
     recipe = cmake.read_text()
+    nested_command = [*command, "-DSAMPLE_NESTED_WRAPPERS=ON"]
+    nested = work / "nested"
+    nested_preview = run(*nested_command, "--print-manifest", stdout=subprocess.PIPE, env=env).stdout
+    run(*nested_command, "--stage-dir", str(nested), env=env)
+    assert nested_preview == (nested / "Package.swift").read_text() == preview
+    if platform.system() == "Darwin":
+        run_swift_consumer(nested, work / "nested-consumer")
+    for label, edited in (
+        ("nested-duplicate", recipe.replace("Inner Second::Binary", "Inner Second::Binary Offset")),
+        ("nested-usage", recipe + "\ntarget_include_directories(Inner INTERFACE include)\n"),
+        ("nested-raw", recipe.replace("First::Binary Offset)", "First::Binary m Offset)")),
+        ("nested-public", recipe.replace("PRIVATE Implementation", "PUBLIC Implementation")),
+    ):
+        cmake.write_text(edited)
+        output = work / label
+        rejected = subprocess.run([*nested_command, "--stage-dir", str(output)], capture_output=True, text=True, env=env)
+        assert rejected.returncode and not output.exists() and "Unsupported PRIVATE INTERFACE static forwarding" in rejected.stderr, (label, rejected.stderr)
+    print("PASS: nested PRIVATE INTERFACE named static XCFrameworks and source leaf match flat snapshot; unsafe trees rejected", flush=True)
+    cmake.write_text(recipe)
     for label, edited in (
         ("public", recipe.replace("PRIVATE Implementation", "PUBLIC Implementation")),
         ("duplicate", recipe.replace("First::Binary Offset Second::Binary", "First::Binary Offset Second::Binary First::Binary")),
