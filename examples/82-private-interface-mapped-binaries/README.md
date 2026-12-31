@@ -29,13 +29,13 @@ platform is rejected. No JSON mapping is required. Alternatively, use the saved
 `package-map.json` and replace `--auto-xcframework` with
 `--package-map "$work/package-map.json"` to get the same manifest.
 
-For a nested wrapper tree, use the saved explicit mapping and configure
-the same example with
+For a nested wrapper tree, reuse the same local XCFrameworks automatically and
+configure the same example with
 `-DSAMPLE_NESTED_WRAPPERS=ON`:
 
 ```sh
 ./build/cmake2spm "$work/input" SampleSDK --headers include \
-  --forward-private-interfaces --package-map "$work/package-map.json" \
+  --forward-private-interfaces --auto-xcframework \
   --macos-minimum 13.0 -DCMAKE_OSX_ARCHITECTURES=arm64 \
   -DSAMPLE_NESTED_WRAPPERS=ON --stage-dir "$work/nested"
 swift build --package-path "$work/nested"
@@ -44,7 +44,8 @@ swift build --package-path "$work/nested"
 The nested variant forwards the first binary and local static source through
 `Inner` and the second binary through `Implementation`. Both configurations
 produce the same committed manifest. Nested wrappers cannot add usage
-requirements or repeat leaves, and explicit binary mappings are required.
+requirements or repeat leaves. The saved explicit mapping may also be used
+instead of `--auto-xcframework`, with the same output.
 
 See the actual generated [Package.swift](SDK/Package.swift) and private header
 [module map](SDK/SwiftPMHeaders/Offset/module.modulemap). On Linux the preparation

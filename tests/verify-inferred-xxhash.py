@@ -128,6 +128,7 @@ target_link_libraries(Wrapper PRIVATE XXHash::Binary)
         verify_forwarded_xcframework(work / "forwarded-mixed", source, binary, artifact, mixed=True)
         verify_forwarded_xcframework(work / "forwarded-auto-mixed", source, binary, artifact, mixed=True, automatic=True)
         verify_forwarded_xcframework(work / "forwarded-nested-mixed", source, binary, artifact, mixed=True, nested=True)
+        verify_forwarded_xcframework(work / "forwarded-nested-auto-mixed", source, binary, artifact, mixed=True, nested=True, automatic=True)
 
     shutil.rmtree(generated / "archive-headers")
     (generated / "libxxhash.a").unlink()
@@ -245,7 +246,7 @@ target_link_libraries(Wrapper PRIVATE XXHashInterface)
         wrapper.write_text(wrapper.read_text().replace('#include <xxhash.h>', '#include <xxhash.h>\nextern "C" {\n#include "Offset.h"\n}').replace(
             'return XXH32("", 0, 0);', 'return XXH32("", 0, 0) + offset();'))
     if nested:
-        assert mixed and not automatic
+        assert mixed
         cmake = project / "CMakeLists.txt"
         cmake.write_text(cmake.read_text().replace(
             "target_link_libraries(XXHashInterface INTERFACE XXHash::Binary Offset)",
@@ -273,7 +274,9 @@ target_link_libraries(Wrapper PRIVATE XXHashInterface)
     assert (generated / "LICENSE.xxHash").read_bytes() == (source / "LICENSE").read_bytes()
     (generated / "CMakeLists.txt").unlink()
     exercise_consumer(work, "macosx", [])
-    if automatic:
+    if nested and automatic:
+        print("PASS: automatically reused nested forwarded xxHash v0.8.3 XCFramework with local source in Debug and Release", flush=True)
+    elif automatic:
         print("PASS: automatically reused forwarded xxHash v0.8.3 XCFramework with local source in Debug and Release", flush=True)
     elif nested:
         print("PASS: nested forwarded xxHash v0.8.3 XCFramework and local source built and ran in Debug and Release", flush=True)

@@ -89,8 +89,8 @@ imports and ordinary local static source leaves using an explicit map. Each bina
 is validated independently; wrappers must not add usage requirements or repeat
 leaves. See the [mixed binary and source example](../examples/82-private-interface-mapped-binaries/README.md).
 Public wrappers, remote or raw archives in a mixed wrapper, and mixed iOS
-wrappers remain unsupported. Automatic mapping of nested binary wrappers is
-not supported.
+wrappers remain unsupported. Existing local macOS XCFrameworks can also be
+detected automatically through the same proven wrapper tree.
 
 #### Existing local iOS XCFrameworks
 
@@ -291,7 +291,7 @@ static library can be replaced by the corresponding local iOS
 `Headers` directory explicitly. Public wrappers, bare archives, and
 additional usage requirements remain unsupported in this mode.
 
-For an explicitly selected static source library on macOS, a flat
+For an explicitly selected static source library on macOS, a flat or nested
 `PRIVATE INTERFACE` forwarding wrapper can also reuse named existing local
 arm64 static XCFramework imports without a JSON map. Combine
 `--auto-xcframework --forward-private-interfaces` with an explicit macOS
@@ -300,8 +300,9 @@ link the archive inside the bundle and have a matching slice with a module
 map. The converter validates the Mach-O platform, arm64 and minimum version,
 and preserves the existing binary bytes. Ordinary static source leaves can
 be forwarded alongside the imports (see [example 82](../examples/82-private-interface-mapped-binaries/README.md)).
-No bare archives, remote mappings, nested binary wrappers or mixed iOS
-wrappers are inferred by this mode.
+Nested project-owned wrappers must have direct named links, no additional
+usage requirements and no repeated or cyclic forwarding. No bare archives,
+remote mappings or mixed iOS wrappers are inferred by this mode.
 
 For one explicitly selected static library, an existing local **versioned macOS** dynamic
 XCFramework can also be reused. Use `--stage-dir` (not `--print-manifest`),

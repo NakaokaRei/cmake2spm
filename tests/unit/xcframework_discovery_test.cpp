@@ -92,14 +92,36 @@ void macos_forwarded_bare() {
         {"type", "INTERFACE_LIBRARY"}, {"backtraceGraph", fixture.backtrace},
         {"interfaceLinkLibraries", Json::array({Json{{"id", "binary"}, {"backtrace", 0}}})}
     }.dump());
-    bool rejected = false;
-    try {
-        (void)infer_existing_macos_forwarded_bundles(fixture.root, fixture.owner, fixture.root,
-            fixture.entries, "13.0");
-    } catch (const std::exception &error) {
-        rejected = std::string_view(error.what()).find("requires a local named static XCFramework import") != std::string_view::npos;
-    }
-    check(rejected, "an archive outside a verified XCFramework must not be inferred");
+    const auto rejects = [&](std::string_view diagnostic) {
+        try {
+            (void)infer_existing_macos_forwarded_bundles(fixture.root, fixture.owner, fixture.root,
+                fixture.entries, "13.0");
+        } catch (const std::exception &error) {
+            return std::string_view(error.what()).find(diagnostic) != std::string_view::npos;
+        }
+        return false;
+    };
+    check(rejects("requires a local named static XCFramework import"),
+          "an archive outside a verified XCFramework must not be inferred");
+    fixture.entries.emplace("inner", Json{{"jsonFile", "inner.json"}});
+    fs::remove(fixture.root / "wrapper.json");
+    create_file(fixture.root / "wrapper.json", Json{
+        {"type", "INTERFACE_LIBRARY"}, {"backtraceGraph", fixture.backtrace},
+        {"interfaceLinkLibraries", Json::array({Json{{"id", "inner"}, {"backtrace", 0}}})}
+    }.dump());
+    const auto write_inner = [&](const char *child) {
+        fs::remove(fixture.root / "inner.json");
+        create_file(fixture.root / "inner.json", Json{
+            {"type", "INTERFACE_LIBRARY"}, {"backtraceGraph", fixture.backtrace},
+            {"interfaceLinkLibraries", Json::array({Json{{"id", child}, {"backtrace", 0}}})}
+        }.dump());
+    };
+    write_inner("binary");
+    check(rejects("requires a local named static XCFramework import"),
+          "nested discovery must reach the same invalid binary leaf");
+    write_inner("wrapper");
+    check(rejects("Repeated or cyclic macOS INTERFACE forwarding wrapper"),
+          "discovery must reject a wrapper cycle");
 }
 
 } // namespace
