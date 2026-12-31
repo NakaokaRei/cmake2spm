@@ -412,6 +412,42 @@ const Target &TargetGraphAnalyzer::analyze(const std::string &id, bool object_ed
                                 reject();
                             const auto links = imported.value("interfaceLinkLibraries", Json::array());
                             const auto compile = imported.value("interfaceCompileDependencies", Json::array());
+                            const auto add_local_leaf = [&](const std::string &leaf) {
+                                if (mapped_ios || !entries.count(leaf)) reject();
+                                const auto actual = read_reply(reply_file(reply, entries.at(leaf)));
+                                const auto &paths = actual.at("paths");
+                                const auto owner = fs::weakly_canonical(cmake_root / paths.at("source").get<std::string>());
+                                const auto output = fs::weakly_canonical(build_root / paths.at("build").get<std::string>());
+                                if (actual.at("type") != "STATIC_LIBRARY" || !within(cmake_root, owner) ||
+                                    !within(build_root, output) || within(build_root / "_deps", output))
+                                    reject();
+                                for (const auto *field : {"dependencies", "orderDependencies", "objectDependencies",
+                                                          "linkLibraries", "interfaceLinkLibraries", "compileDependencies",
+                                                          "interfaceCompileDependencies", "archive"})
+                                    if (populated(actual, field)) reject();
+                                add_dependency(leaf, analyze(leaf, false));
+                            };
+                            // Multiple forwarded libraries are supported only for distinct, ordinary
+                            // project-owned static leaves. Binary/raw mappings retain the single-leaf
+                            // mode because their link and include provenance is different.
+                            if (links.size() > 1) {
+                                if (mapped_ios || populated(imported, "interfaceIncludes") ||
+                                    compile.size() != links.size())
+                                    reject();
+                                for (const auto &edge : links) {
+                                    if (!edge.contains("id") || edge.contains("fragment") ||
+                                        !is_direct_link(imported, edge) || !same_edge(compile, edge))
+                                        reject();
+                                    const auto leaf = edge.at("id").get<std::string>();
+                                    if (direct.count(leaf) || !forwarded_leaves.insert(leaf).second ||
+                                        abstract_entries.count(leaf))
+                                        reject();
+                                    add_local_leaf(leaf);
+                                }
+                                private_interface_links.insert(dependency_id);
+                                processed_forwarder = true;
+                                continue;
+                            }
                             if (links.size() != 1 || !is_direct_link(imported, links.front()))
                                 reject();
                             if (links.front().contains("fragment") && !links.front().contains("id")) {
@@ -453,19 +489,7 @@ const Target &TargetGraphAnalyzer::analyze(const std::string &id, bool object_ed
                                 processed_forwarder = true;
                                 continue;
                             }
-                            if (mapped_ios || !entries.count(leaf)) reject();
-                            const auto actual = read_reply(reply_file(reply, entries.at(leaf)));
-                            const auto &paths = actual.at("paths");
-                            const auto owner = fs::weakly_canonical(cmake_root / paths.at("source").get<std::string>());
-                            const auto output = fs::weakly_canonical(build_root / paths.at("build").get<std::string>());
-                            if (actual.at("type") != "STATIC_LIBRARY" || !within(cmake_root, owner) ||
-                                !within(build_root, output) || within(build_root / "_deps", output))
-                                reject();
-                            for (const auto *field : {"dependencies", "orderDependencies", "objectDependencies",
-                                                      "linkLibraries", "interfaceLinkLibraries", "compileDependencies",
-                                                      "interfaceCompileDependencies", "archive"})
-                                if (populated(actual, field)) reject();
-                            add_dependency(leaf, analyze(leaf, false));
+                            add_local_leaf(leaf);
                             private_interface_links.insert(dependency_id);
                             processed_forwarder = true;
                         } else if (!forwarded_interfaces.count(dependency_id)) {

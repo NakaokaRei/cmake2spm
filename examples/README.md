@@ -94,6 +94,7 @@ commands, generated manifest, and how to run the independent consumer.
 | [75-native-threads-source-graph](75-native-threads-source-graph/README.md) | Native Threads on a leaf or multi-level source graph | [Leaf](75-native-threads-source-graph/Package.swift), [non-leaf](75-native-threads-source-graph/variants/nonleaf/Package.swift), [deep](75-native-threads-source-graph/variants/deep/Package.swift) | Linux |
 | [76-executable-source-chain](76-executable-source-chain/README.md) | C or C++17 executable linking a four-library source chain | [C](76-executable-source-chain/Tool/Package.swift), [C++17](76-executable-source-chain/ToolCpp/Package.swift), [All products](76-executable-source-chain/variants/all/Package.swift) | Linux / macOS |
 | [77-executable-xxhash-chain](77-executable-xxhash-chain/README.md) | Six static libraries including pinned xxHash in an executable | [Package.swift](77-executable-xxhash-chain/Output/Package.swift) | Linux / macOS |
+| [78-private-interface-source-leaves](78-private-interface-source-leaves/README.md) | Static C++20 leaves and a real xxHash C library forwarded privately | [C++20](78-private-interface-source-leaves/SDK/Package.swift), [xxHash](78-private-interface-source-leaves/OSS/Package.swift) | Linux / macOS |
 
 Generated manifests live with their examples, not in a shared output directory.
 The self-contained examples marked as directly buildable in their READMEs
