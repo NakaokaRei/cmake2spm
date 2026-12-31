@@ -66,6 +66,45 @@ void rejects() {
     fixture.nodes["C"]["interfaceLinkDirectories"] = Json::array({Json{{"path", "/unexpected"}}});
     check(!fixture.prove(), "Accepted extra link directory");
 }
+void interface_tree() {
+    std::map<std::string, Json> nodes{{"Top", node()}, {"Inner", node()}, {"A", node()}, {"B", node()}, {"C", node()}};
+    nodes["Top"]["type"] = "INTERFACE_LIBRARY";
+    nodes["Inner"]["type"] = "INTERFACE_LIBRARY";
+    const auto forward = [&](const std::string &owner, const std::string &child) {
+        const Json link = {{"id", child}, {"backtrace", 0}};
+        nodes[owner]["interfaceLinkLibraries"].push_back(link);
+        nodes[owner]["interfaceCompileDependencies"].push_back(link);
+    };
+    forward("Top", "Inner");
+    forward("Top", "C");
+    forward("Inner", "B");
+    forward("Inner", "A");
+    const auto prove = [&] {
+        return prove_forwarded_interface_tree("Top", [&](const std::string &id) -> std::optional<Json> {
+            if (!nodes.count(id)) return {};
+            return nodes.at(id);
+        });
+    };
+    check(prove() == std::optional<std::vector<std::string>>({"B", "A", "C"}), "Lost direct traversal order");
+    auto original = nodes;
+    forward("Inner", "Top");
+    check(!prove(), "Accepted wrapper cycle");
+    nodes = original;
+    forward("Inner", "C");
+    check(!prove(), "Accepted repeated explicit static link");
+    nodes = original;
+    nodes["Inner"]["interfaceIncludes"] = Json::array({Json{{"path", "/extra"}}});
+    check(!prove(), "Accepted additional usage requirements");
+    nodes = original;
+    nodes["Inner"]["interfaceCompileDependencies"].erase(0);
+    check(!prove(), "Accepted incomplete compile evidence");
+    nodes = original;
+    nodes["A"]["imported"] = true;
+    check(!prove(), "Accepted imported target");
+    nodes = original;
+    nodes.erase("B");
+    check(!prove(), "Accepted unknown target");
+}
 void math() {
     Fixture fixture;
     const Json link = {{"fragment", "m"}, {"backtrace", 1}};
@@ -91,6 +130,7 @@ int main(int argc, char **argv) {
         if (name == "deep") deep();
         else if (name == "rejects") rejects();
         else if (name == "math") math();
+        else if (name == "interface_tree") interface_tree();
         else return 2;
         return 0;
     } catch (const std::exception &error) {

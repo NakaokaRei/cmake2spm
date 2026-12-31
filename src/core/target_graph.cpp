@@ -373,11 +373,20 @@ const Target &TargetGraphAnalyzer::analyze(const std::string &id, bool object_ed
                         continue;
                     }
                     const auto imported = read_reply(reply_file(reply, abstract->second));
-                    const auto interface_links = imported.value("interfaceLinkLibraries", Json::array());
-                    const bool forwards_compiled_link = std::any_of(interface_links.begin(), interface_links.end(),
-                        [&](const Json &edge) {
-                            return edge.contains("fragment") || entries.count(edge.value("id", "")) != 0;
-                        });
+                    std::set<std::string> checked_forwarders;
+                    std::function<bool(const Json &)> forwards_compiled = [&](const Json &node) {
+                        for (const auto &edge : node.value("interfaceLinkLibraries", Json::array())) {
+                            const auto child = edge.value("id", "");
+                            if (edge.contains("fragment") || entries.count(child)) return true;
+                            if (!o.forward_private_interfaces || !abstract_entries.count(child) ||
+                                !checked_forwarders.insert(child).second) continue;
+                            const auto nested = read_reply(reply_file(reply, abstract_entries.at(child)));
+                            if (nested.value("type", "") == "INTERFACE_LIBRARY" &&
+                                !nested.value("imported", false) && forwards_compiled(nested)) return true;
+                        }
+                        return false;
+                    };
+                    const bool forwards_compiled_link = forwards_compiled(imported);
                     if (o.forward_private_interfaces && imported.at("type") == "INTERFACE_LIBRARY" &&
                         !imported.value("imported", false) &&
                         (!o.private_interfaces || forwards_compiled_link)) {
@@ -456,6 +465,41 @@ const Target &TargetGraphAnalyzer::analyze(const std::string &id, bool object_ed
                                 }
                                 add_dependency(leaf, analyze(leaf, false));
                             };
+                            // Nested project-owned forwarding wrappers can be flattened
+                            // when the entire source graph is proven and no binary or
+                            // FetchContent mapping participates.
+                            const bool nested_wrapper = std::any_of(links.begin(), links.end(), [&](const Json &edge) {
+                                const auto child = edge.value("id", "");
+                                if (!abstract_entries.count(child)) return false;
+                                const auto node = read_reply(reply_file(reply, abstract_entries.at(child)));
+                                return node.value("type", "") == "INTERFACE_LIBRARY" && !node.value("imported", false);
+                            });
+                            if (nested_wrapper) {
+                                if (mapped_ios || has_fetch || !binaries.empty() || package_map) reject();
+                                const auto leaves = prove_forwarded_interface_tree(dependency_id,
+                                    [&](const std::string &child) -> std::optional<Json> {
+                                        const auto &nodes = abstract_entries.count(child) ? abstract_entries : entries;
+                                        if (!nodes.count(child)) return {};
+                                        const auto node = read_reply(reply_file(reply, nodes.at(child)));
+                                        if (!has_interface_proof(node.at("name").get<std::string>())) return {};
+                                        const auto &paths = node.at("paths");
+                                        const auto src = fs::weakly_canonical(cmake_root / paths.at("source").get<std::string>());
+                                        const auto out = fs::weakly_canonical(build_root / paths.at("build").get<std::string>());
+                                        if (!within(cmake_root, src) || !within(build_root, out) ||
+                                            within(build_root / "_deps", out)) return {};
+                                        return node;
+                                    });
+                                if (!leaves) reject();
+                                for (const auto &leaf : *leaves) {
+                                    if (direct.count(leaf) || !forwarded_leaves.insert(leaf).second ||
+                                        abstract_entries.count(leaf)) reject();
+                                    forwarded_roots.insert(leaf);
+                                    add_local_leaf(leaf);
+                                }
+                                private_interface_links.insert(dependency_id);
+                                processed_forwarder = true;
+                                continue;
+                            }
                             // Multiple forwarded libraries are supported only for distinct, ordinary
                             // project-owned static source branches. Binary/raw mappings retain the single-leaf
                             // mode because their link and include provenance is different.

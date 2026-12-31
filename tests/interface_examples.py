@@ -5,15 +5,22 @@ from shutil import copytree
 
 
 def verify_private_interface_leaves(case, work, converter, source, staged, manifest_only, run, dump_manifest):
-    shared = case == 'private-interface-shared-source'
+    nested = case == 'nested-private-interface-source'
+    shared = nested or case == 'private-interface-shared-source'
     recursive = shared or case == 'private-interface-source-graph'
     real_oss = recursive or case == 'private-interface-xxhash-leaves'
     options = ['SDK', '--headers', 'include' if real_oss else 'top/include', '--forward-private-interfaces']
     if real_oss:
         options.append('-DCMAKE_BUILD_TYPE=SwiftPM')
+    if nested:
+        options.append('--private-interfaces')
     if recursive:
         options.extend(['-DCMAKE_POLICY_VERSION_MINIMUM=3.5', '--omit-flag=-fvisibility=hidden'])
     preview = run(converter, source, *options, '--print-manifest', stdout=subprocess.PIPE).stdout
+    if nested:
+        forwarding_only = [option for option in options if option != '--private-interfaces']
+        if run(converter, source, *forwarding_only, '--print-manifest', stdout=subprocess.PIPE).stdout != preview:
+            raise RuntimeError('Nested forwarding depends on unrelated header-only option')
     run(converter, source, *options, '--stage-dir', staged)
     if (staged / 'Package.swift').read_text() != preview:
         raise RuntimeError('Forwarded source preview differs from the staged manifest')
@@ -72,7 +79,7 @@ def verify_private_interface_leaves(case, work, converter, source, staged, manif
             if rejected.returncode == 0 or output.exists() or 'PRIVATE INTERFACE' not in rejected.stderr:
                 raise RuntimeError(f'{label} was not rejected as expected: {rejected.stderr}')
         print(f'PASS: {case} rejects PUBLIC nested links, cycles, unknown inputs and linker options')
-    if shared:
+    if shared and not nested:
         cmake = (source / 'CMakeLists.txt').read_text()
         for label, changed in (
             ('shared-explicit-first', cmake.replace('Implementation INTERFACE HashFacade JsonFacade',
@@ -92,6 +99,23 @@ def verify_private_interface_leaves(case, work, converter, source, staged, manif
                     reason in rejected.stderr for reason in ('PRIVATE INTERFACE', 'also linked directly')):
                 raise RuntimeError(f'{label} was not rejected as expected: {rejected.stderr}')
         print(f'PASS: {case} rejects shared descendants explicitly forwarded or directly linked in either order')
+    if nested:
+        cmake = (source / 'CMakeLists.txt').read_text()
+        for label, changed in (
+            ('nested-wrapper-cycle', cmake + '\ntarget_link_libraries(HashWrapper INTERFACE Implementation)\n'),
+            ('nested-wrapper-repeat', cmake + '\ntarget_link_libraries(JsonWrapper INTERFACE HashFacade)\n'),
+            ('nested-wrapper-include', cmake + '\ntarget_include_directories(HashWrapper INTERFACE include)\n'),
+            ('nested-wrapper-define', cmake + '\ntarget_compile_definitions(HashWrapper INTERFACE EXTRA=1)\n'),
+        ):
+            variant = work / label
+            copytree(source, variant)
+            (variant / 'CMakeLists.txt').write_text(changed)
+            output = work / (label + '-out')
+            rejected = subprocess.run([converter, variant, *options, '--stage-dir', output],
+                                      capture_output=True, text=True, timeout=180)
+            if rejected.returncode == 0 or output.exists() or 'PRIVATE INTERFACE' not in rejected.stderr:
+                raise RuntimeError(f'{label} was not rejected as expected: {rejected.stderr}')
+        print(f'PASS: {case} rejects nested wrapper cycles, duplicate roots and extra usage requirements')
     if manifest_only:
         print(f'PASS: {case} generated a readable SwiftPM manifest')
         return

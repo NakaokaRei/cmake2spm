@@ -68,4 +68,38 @@ std::optional<std::set<std::string>> prove_forwarded_source_graph(
     return complete.at(root);
 }
 
+std::optional<std::vector<std::string>> prove_forwarded_interface_tree(
+    const std::string &root, const std::function<std::optional<Json>(const std::string &)> &read_target) {
+    std::set<std::string> visited;
+    std::vector<std::string> leaves;
+    std::function<bool(const std::string &)> visit = [&](const std::string &id) {
+        if (!visited.insert(id).second) return false; // cycles or repeated explicit links
+        const auto candidate = read_target(id);
+        if (!candidate || candidate->value("imported", false)) return false;
+        const auto &node = *candidate;
+        if (node.value("type", "") == "STATIC_LIBRARY") {
+            leaves.push_back(id);
+            return true;
+        }
+        if (node.value("type", "") != "INTERFACE_LIBRARY") return false;
+        for (const auto *field : {"artifacts", "archive", "link", "dependencies", "orderDependencies",
+                                  "fileDependencies", "objectDependencies", "sources", "interfaceSources",
+                                  "interfaceSourceIndexes", "compileGroups", "linkLibraries", "compileDependencies",
+                                  "interfaceDefines", "interfaceIncludes", "interfaceCompileOptions",
+                                  "interfaceLinkOptions", "interfaceLinkDirectories"})
+            if (populated(node, field)) return false;
+        const auto links = node.value("interfaceLinkLibraries", Json::array());
+        const auto compile = node.value("interfaceCompileDependencies", Json::array());
+        if (links.empty() || links.size() != compile.size()) return false;
+        for (const auto &edge : links) {
+            if (!edge.contains("id") || edge.contains("fragment") || !is_direct_link(node, edge) ||
+                std::count(compile.begin(), compile.end(), edge) != 1 ||
+                !visit(edge.at("id").get<std::string>())) return false;
+        }
+        return true;
+    };
+    if (!visit(root) || leaves.empty()) return {};
+    return leaves;
+}
+
 } // namespace cmake2spm
