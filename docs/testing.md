@@ -33,6 +33,14 @@ separate consumers.
 
 ## Compatibility tests
 
+The Core CI suite runs repository examples in two independent worker processes
+(`tests/verify-examples.py --workers 2 --build-jobs 2 --check-snapshots`). Each
+case keeps its own build directory and log; logs are replayed in case selection
+order. The compiler job limit applies to CMake and SwiftPM. The default local
+invocation remains serial. Snapshot comparison, checked-in package builds, and
+artifact aggregation still run only after successful case verification. A failed
+worker fails the suite and cannot produce a verified manifest artifact.
+
 `sh verify.sh` exercises the bundled example. `python3 tests/verify-oss.py`
 requires Python 3.12+ and tests pinned, SHA-256-checked upstream archives.
 It creates a local Swift or C++ consumer, removes the entry-point CMakeLists.txt,

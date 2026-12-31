@@ -109,7 +109,10 @@ python3 tests/verify-examples.py --check-snapshots --output "$(mktemp -d)/exampl
 ```
 
 Use `--case` to select specific examples (see their READMEs) or omit
-`--output` for a temporary directory. To refresh snapshots after a converter
+`--output` for a temporary directory. Use `--workers 2 --build-jobs 2` to verify
+independent examples concurrently while bounding each case's CMake and SwiftPM
+build jobs. The default is serial; snapshot checks and artifact aggregation are
+performed after successful case verification. To refresh snapshots after a converter
 change, run `python3 tests/verify-examples.py --update-snapshots`. Review the
 changes before committing. Mixed SDK runtime requires macOS.
 
