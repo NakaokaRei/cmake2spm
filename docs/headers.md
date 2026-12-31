@@ -338,3 +338,30 @@ documentation and proven generated package configuration or installed
 helper scripts are not treated as library code. The selected native
 math link can be retained. See the verified
 [libxml2 example](../examples/68-libxml2-automatic-headers/README.md).
+
+## Explicit module entry header
+
+A public include directory can contain headers for incompatible operating
+systems. SwiftPM's umbrella-directory module map may import those headers
+even when the library's own entry header conditionally includes only the
+right ones. With an explicitly selected standalone static C target,
+`--auto-headers --module-header uv.h` (or `--headers include --module-header
+uv.h`) generates a Clang module map naming only the entry header. The file
+is relative to the public header directory, not the project root. All
+existing public header files remain present; their bytes are unchanged.
+Alternatively, use `--auto-module-header`. If no target is supplied, the
+evaluated CMake project must contain exactly one project-owned static
+library, with no other library or executable products. When using this
+opt-in, explicitly preserved compiler flags are also accepted for that
+single inferred library; their local-package restriction is unchanged.
+This opts in
+to a narrower proof: exactly one top-level C header, nested headers all
+reachable through literal includes, no unknown public payloads, symbolic
+links, ambiguous paths or existing module maps. It leaves conditional
+includes to Clang; it does not determine which operating-system headers
+are active or rewrite any source. If the proof fails, explicitly select
+the entry with `--module-header FILE`. Without either option, conversion
+behavior is unchanged.
+It requires staging or preview and rejects an existing module map, a
+missing header, symlinks, and combinations requiring alternate header layouts.
+See [libuv](../examples/70-libuv-module-header/README.md).

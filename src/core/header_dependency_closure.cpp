@@ -146,4 +146,117 @@ std::optional<std::set<fs::path>> flat_c_header_closure(
     }
 }
 
+std::optional<fs::path> infer_single_c_entry_header(const fs::path &directory) {
+    try {
+        if (directory != fs::canonical(directory) || !fs::is_directory(directory)) return {};
+        const auto portable = [](const fs::path &path) {
+            if (path.empty() || path.is_absolute() || path != path.lexically_normal()) return false;
+            for (const auto &part : path) {
+                if (part == "." || part == ".." ||
+                    !std::regex_match(part.string(), std::regex("[A-Za-z0-9_][A-Za-z0-9_.+-]*")))
+                    return false;
+            }
+            return true;
+        };
+        std::set<fs::path> files;
+        std::set<std::string> names;
+        fs::path root_header;
+        std::uintmax_t total = 0;
+        const std::uintmax_t maximum_bytes = 8 * 1024 * 1024;
+        std::size_t entries = 0;
+        for (auto iter = fs::recursive_directory_iterator(directory);
+             iter != fs::recursive_directory_iterator(); ++iter) {
+            const auto relative = iter->path().lexically_relative(directory);
+            auto folded = relative.generic_string();
+            std::transform(folded.begin(), folded.end(), folded.begin(),
+                           [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+            if (++entries > 512 || iter.depth() > 15 || !portable(relative) ||
+                !names.insert(folded).second || fs::is_symlink(iter->symlink_status())) return {};
+            if (fs::is_directory(iter->symlink_status())) continue;
+            if (!fs::is_regular_file(iter->symlink_status()) || relative.extension() != ".h") return {};
+            const auto size = fs::file_size(iter->path());
+            if (size > maximum_bytes - total) return {};
+            total += size;
+            files.insert(relative);
+            if (relative.parent_path().empty()) {
+                if (!root_header.empty()) return {};
+                root_header = relative;
+            }
+        }
+        if (root_header.empty() || files.size() < 2) return {};
+        // Identify include-like directives without running a regex on enormous
+        // unrelated macro definitions (for example libuv's tree macros).
+        const auto include_like = [](std::string_view line) {
+            std::size_t i = 0;
+            const auto whitespace = [&] {
+                while (i < line.size() && std::isspace(static_cast<unsigned char>(line[i]))) ++i;
+            };
+            whitespace();
+            if (i < line.size() && line[i] == '#') ++i;
+            else if (line.substr(i, 2) == "%:") i += 2;
+            else return false;
+            whitespace();
+            const auto start = i;
+            while (i < line.size() && (std::isalnum(static_cast<unsigned char>(line[i])) || line[i] == '_')) ++i;
+            const auto word = line.substr(start, i - start);
+            return word == "include" || word == "include_next" || word == "import";
+        };
+        const std::regex directive("^[[:space:]]*(#|%:)[[:space:]]*(include_next|include|import)\\b(.*)$");
+        const std::regex quoted(R"rx(^[[:space:]]*"([^"\\]+)"[[:space:]]*$)rx");
+        const std::regex angled(R"rx(^[[:space:]]*<([^<>]+)>[[:space:]]*$)rx");
+        std::set<fs::path> visited;
+        std::vector<fs::path> pending{root_header};
+        while (!pending.empty()) {
+            const auto file = pending.back();
+            pending.pop_back();
+            if (!visited.insert(file).second) continue;
+            std::ifstream stream(directory / file, std::ios::binary);
+            if (!stream) return {};
+            const std::string bytes{std::istreambuf_iterator<char>(stream), {}};
+            // Do not silently overlook alternative preprocessing tokens.
+            if (bytes.find("?" "?=") != std::string::npos ||
+                bytes.find("?" "?/") != std::string::npos) return {};
+            const auto text = preprocessing_text(bytes);
+            if (!text) return {};
+            std::istringstream lines(*text);
+            std::string line;
+            while (std::getline(lines, line)) {
+                if (!include_like(line)) continue;
+                // Bound regex recursion for include-like preprocessing directives.
+                if (line.size() > 8192) return {};
+                std::smatch match, operand;
+                if (!std::regex_match(line, match, directive)) return {};
+                if (match[2] != "include") return {};
+                const auto argument = match[3].str();
+                const bool is_quoted = std::regex_match(argument, operand, quoted);
+                if (!is_quoted && !std::regex_match(argument, operand, angled)) return {};
+                const fs::path name(operand[1].str());
+                if (!portable(name)) return {};
+                const auto sibling = file.parent_path() / name;
+                const auto case_alias = [&](const fs::path &candidate) {
+                    auto folded = candidate.generic_string();
+                    std::transform(folded.begin(), folded.end(), folded.begin(),
+                                   [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+                    return names.count(folded) && !files.count(candidate);
+                };
+                if (case_alias(name) || (is_quoted && case_alias(sibling))) return {};
+                if (is_quoted && files.count(sibling)) {
+                    if (sibling != name && files.count(name)) return {};
+                    pending.push_back(sibling);
+                } else if (files.count(name)) {
+                    pending.push_back(name);
+                } else if (is_quoted || exists_any(directory / name)) {
+                    return {};
+                }
+                // An angle-bracket include outside the public directory is
+                // resolved by the real compiler, not by this lexical graph.
+            }
+        }
+        if (visited != files) return {};
+        return root_header;
+    } catch (const std::exception &) {
+        return {};
+    }
+}
+
 } // namespace cmake2spm

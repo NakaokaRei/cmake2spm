@@ -41,6 +41,8 @@ struct Options {
     CompileDefinitionEdits compile_definition_edits;
     Strings header, defines, omit, preserve_compiler_flags, extra_libraries, generated_headers, generated_sources, exported_headers, stage_excludes, target_excludes;
     Strings public_header_preludes;
+    std::string module_header;
+    bool auto_module_header = false;
     Strings fetchcontent_sources, fetch_generated_headers, prebuilt_headers, build_headers, build_header_utilities, resources, resource_dirs, configured_resources, resource_extensions;
 };
 

@@ -17,7 +17,7 @@ const char *usage =
     "Usage: cmake2spm PROJECT TARGET (--auto-headers | --headers DIR | --header FILE... | --export-header FILE[=DEST]... | --executable) "
     "[--system-zlib | --system-sqlite3 | --package-map FILE | --auto-xcframework [--ios-device-and-simulator] | --auto-artifactbundle TRIPLE --artifact-version VERSION] [--auto-fetchcontent | --fetchcontent-source NAME=DIR ...] [--treat-fetched-system-includes-as-normal] [--cmake-source DIR] [--configuration NAME] [--module-name NAME] [--macos-minimum VERSION] [--link-library NAME[@linux|@macos] ...] [--preserve-native-link-libraries] "
     "[--stage-dir NEW_DIR --stage-exclude PATH ... --target-exclude DIR ... --narrow-target-path --generated-header BUILD_HEADER[=STAGED_ALIAS] ... | --auto-configured-headers --generated-source BUILD_SOURCE_FILE ...] "
-    "[--private-interfaces | --public-interface-headers] [--forward-private-interfaces] [--export-dependency-headers] [--fetch-generated-header NAME ...] [--prebuilt-header UTILITY=HEADER ...] [--build-header UTILITY=BUILD_HEADER ... | --build-header-utility UTILITY ...] [--resource FILE ...] [--resource-dir DIR ...] [--resource-extension EXT ...] [--configured-resource BUILD_FILE ...] [-DNAME=VALUE ...] [--public-header-prelude HEADER ...] [--omit-flag=FLAG ...] [--preserve-compiler-flag=FLAG ...] [--omit-standard-flags] [--omit-define NAME ...] [--define NAME=VALUE ...] [--print-manifest]\n"
+    "[--private-interfaces | --public-interface-headers] [--forward-private-interfaces] [--export-dependency-headers] [--fetch-generated-header NAME ...] [--prebuilt-header UTILITY=HEADER ...] [--build-header UTILITY=BUILD_HEADER ... | --build-header-utility UTILITY ...] [--resource FILE ...] [--resource-dir DIR ...] [--resource-extension EXT ...] [--configured-resource BUILD_FILE ...] [-DNAME=VALUE ...] [--public-header-prelude HEADER ...] [--module-header FILE | --auto-module-header] [--omit-flag=FLAG ...] [--preserve-compiler-flag=FLAG ...] [--omit-standard-flags] [--omit-define NAME ...] [--define NAME=VALUE ...] [--print-manifest]\n"
     "       cmake2spm PROJECT [TARGET ...] [--stage-dir NEW_DIR | --print-manifest] [CMake options]\n"
     "       cmake2spm PROJECT --list-targets [--cmake-source DIR] [--configuration NAME] [--stage-exclude PATH ...] [-DNAME=VALUE ...]\n"
     "       cmake2spm xcframework --check|--create OUTPUT.xcframework SDK ARCHIVE.a HEADERS [...]\n"
@@ -64,6 +64,12 @@ Options parse(int argc, char **argv) {
         else if (option == "--headers") o.headers = value();
         else if (option == "--header") o.header.push_back(value());
         else if (option == "--export-header") o.exported_headers.push_back(value());
+        else if (arg == "--auto-module-header") o.auto_module_header = true;
+        else if (option == "--module-header") {
+            if (!o.module_header.empty()) fail("Specify --module-header only once.");
+            o.module_header = value();
+            if (o.module_header.empty()) fail("Expected --module-header FILE.");
+        }
         else if (option == "--public-header-prelude") o.public_header_preludes.push_back(value());
         else if (option == "--resource") o.resources.push_back(value());
         else if (option == "--resource-dir") o.resource_dirs.push_back(value());
@@ -128,6 +134,25 @@ Options parse(int argc, char **argv) {
         else if (!arg.empty() && arg[0] == '-') fail("Unknown option: " + arg);
         else positional.push_back(arg);
     }
+    if (o.auto_module_header && !o.module_header.empty())
+        fail("--auto-module-header and --module-header are mutually exclusive.");
+    if (o.auto_module_header && o.headers.empty() && o.header.empty() && o.exported_headers.empty())
+        o.auto_headers = true;
+    const bool infer_module_product = o.auto_module_header && positional.size() == 1;
+    if ((o.auto_module_header || !o.module_header.empty()) &&
+        (o.list_targets || o.executable || (!infer_module_product && positional.size() != 2) ||
+         (infer_module_product && !o.headers.empty()) ||
+         (o.stage_dir.empty() && !o.print_manifest) ||
+         (o.headers.empty() && !o.auto_headers) || !o.header.empty() ||
+         !o.exported_headers.empty() || !o.public_header_preludes.empty() ||
+         o.narrow_target_path || o.export_dependency_headers || o.private_interfaces ||
+         o.public_interface_headers || o.forward_private_interfaces || !o.package_map.empty() ||
+         o.auto_fetchcontent || !o.fetchcontent_sources.empty() || o.auto_xcframework ||
+         !o.artifact_triple.empty() || o.auto_configured_headers || !o.generated_headers.empty() ||
+         !o.generated_sources.empty() || !o.prebuilt_headers.empty() || !o.build_headers.empty() ||
+         !o.build_header_utilities.empty() || !o.resources.empty() || !o.resource_dirs.empty() ||
+         !o.configured_resources.empty()))
+        fail("Module entry header options require one staged or preview standalone static C library with a public header directory.");
     if (!o.public_header_preludes.empty() &&
         (o.list_targets || o.executable || (o.stage_dir.empty() && !o.print_manifest) ||
          !o.headers.empty() || !o.header.empty() || o.narrow_target_path || o.export_dependency_headers ||
@@ -187,14 +212,14 @@ Options parse(int argc, char **argv) {
         cmake2spm::consume_preserved_compiler_flags(flags, o.preserve_compiler_flags, o.omit);
     }
     if (!o.preserve_compiler_flags.empty() &&
-        (o.list_targets || o.executable || positional.size() != 2 ||
+        (o.list_targets || o.executable || (!infer_module_product && positional.size() != 2) ||
          (o.headers.empty() && o.exported_headers.empty() && !o.auto_headers) ||
          (o.stage_dir.empty() && !o.print_manifest) ||
          !o.package_map.empty() || o.auto_fetchcontent || !o.fetchcontent_sources.empty() ||
          o.auto_xcframework || !o.artifact_triple.empty() || o.private_interfaces ||
          o.public_interface_headers || o.export_dependency_headers || o.forward_private_interfaces ||
          o.narrow_target_path || !o.build_headers.empty() || !o.build_header_utilities.empty()))
-        fail("--preserve-compiler-flag requires one explicitly selected staged or preview static source library.");
+        fail("--preserve-compiler-flag requires one staged or preview static source library, selected explicitly or inferred with --auto-module-header.");
     const int header_modes = o.auto_headers + !o.headers.empty() + !o.header.empty() + !o.exported_headers.empty();
     for (const auto &d : o.defines)
         if (d.empty() || d.find('=') == std::string::npos) fail("Expected -DNAME=VALUE");

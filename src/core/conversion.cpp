@@ -12,6 +12,7 @@
 #include "narrow_layout.hpp"
 #include "native_zlib.hpp"
 #include "header_output.hpp"
+#include "header_dependency_closure.hpp"
 #include "header_utility.hpp"
 #include "artifactbundle.hpp"
 #include "binary_links.hpp"
@@ -293,6 +294,11 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
     const auto &selected_id = selection.selected_id;
     const auto &available_products = selection.available_products;
     const auto &selected_products = selection.selected_products;
+    const bool inferred_module_product = o.auto_module_header && o.multiple_products && o.product_targets.empty();
+    if (inferred_module_product &&
+        (selected_products.size() != 1 ||
+         read_reply(reply_file(reply, entries.at(selected_id))).at("type") != "STATIC_LIBRARY"))
+        fail("--auto-module-header without a target requires exactly one project-owned static library; specify its target name.");
     const auto &package_name = inferred_configured_package_name.empty() ? selection.package_name : inferred_configured_package_name;
     const auto &abstract_entries = selection.abstract_entries;
     const auto read_local_target = [&](const std::string &id) -> std::optional<Json> {
@@ -665,7 +671,7 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
     }
 
     if (!o.preserve_compiler_flags.empty() &&
-        (o.multiple_products || converted.size() != 1 || primary.dynamic || primary.executable ||
+        ((o.multiple_products && !inferred_module_product) || converted.size() != 1 || primary.dynamic || primary.executable ||
          (!staged_output && !o.print_manifest)))
         fail("--preserve-compiler-flag requires one staged or preview static source library without source dependencies.");
 
@@ -962,6 +968,27 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
                           << "--target-exclude " << swift(name) << " to keep the files without scanning them.\n";
         }
     }
+    std::string explicit_header_map;
+    if (o.auto_module_header || !o.module_header.empty()) {
+        if (o.auto_module_header && !o.module_header.empty())
+            fail("--auto-module-header and --module-header are mutually exclusive.");
+        if ((o.multiple_products && !inferred_module_product) || converted.size() != 1 || primary.cxx || primary.dynamic ||
+            primary.executable || has_fetch || !binaries.empty() || package_map || needs_auxiliary ||
+            resource_plan || o.narrow_target_path || o.export_dependency_headers ||
+            (!staged_output && !o.print_manifest) || !o.generated_headers.empty() ||
+            !o.generated_sources.empty() || !o.prebuilt_headers.empty())
+            fail("Module entry header options require a standalone static C library with an existing public header directory.");
+        if (o.auto_module_header) {
+            const auto entry = infer_single_c_entry_header(primary.headers);
+            if (!entry)
+                fail("--auto-module-header could not prove one C entry header covering the public include directory; use --module-header with a known entry header.");
+            o.module_header = entry->generic_string();
+        }
+        const auto map_path = primary.headers / "module.modulemap";
+        reject_exclusion(primary.headers / o.module_header, "explicit module header");
+        reject_exclusion(map_path, "explicit module map");
+        explicit_header_map = explicit_module_header_map(root, primary, o.module_header);
+    }
     const auto output = render_manifest(root, package_name, converted, primary, c_dialect, cxx_standard,
                                         mappings, o.resources, macos_minimum, !o.configured_resources.empty(),
                                         product_ids, exclusions.entries(), ios ? ios->minimum : std::string{});
@@ -993,6 +1020,8 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
         std::cout << output;
         return;
     }
+    if (!explicit_header_map.empty())
+        create_file(primary.headers / "module.modulemap", explicit_header_map);
     if (resource_plan) resource_plan->write_target(root);
     write_source_package_files({
         root, manifest, auxiliary, header_root, private_product_directory,

@@ -76,6 +76,40 @@ void rejects_unbounded() {
     f.write("api.h", "#" + std::string(8192, ' ') + "include \"real.h\"\n");
     check(!f.plan(), "Unbounded preprocessing directive accepted");
 }
+void nested_entry_proof() {
+    Fixture f;
+    fs::create_directories(f.directory / "platform");
+    f.write("api.h", "#if defined(_WIN32)\n#include \"platform/win.h\"\n"
+                      "#else\n#include \"platform/unix.h\"\n#endif\n");
+    f.write("platform/win.h", "#include <windows.h>\n#include \"common.h\"\n");
+    f.write("platform/unix.h", "#include <unistd.h>\n#include <platform/common.h>\n");
+    f.write("platform/common.h", "int api(void);\n");
+    const auto plan = [&] { return infer_single_c_entry_header(f.directory); };
+    check(plan() == fs::path("api.h"), "Unique nested root not found");
+    f.write("platform/other.h", "int separate_api(void);\n");
+    check(!plan(), "Unreachable API accepted");
+    fs::remove(f.directory / "platform/other.h");
+    f.write("other.h", "int separate_api(void);\n");
+    check(!plan(), "Multiple top-level headers accepted");
+    fs::remove(f.directory / "other.h");
+    f.write("platform/unix.h", "#include HEADER_MACRO\n");
+    check(!plan(), "Unproven macro include accepted");
+    f.write("platform/unix.h", "#include \"../api.h\"\n");
+    check(!plan(), "Traversal accepted");
+    f.write("platform/unix.h", "#include <platform/common.h>\n");
+    f.write("platform/unix.h", "#include <platform/Common.h>\n");
+    check(!plan(), "Case mismatch accepted");
+    f.write("platform/unix.h", "#include <platform/common.h>\n");
+    fs::create_symlink(f.directory / "platform/common.h", f.directory / "platform/link.h");
+    check(!plan(), "Symlink accepted");
+    fs::remove(f.directory / "platform/link.h");
+    f.write("platform/unix.h", "#" + std::string(8192, ' ') + "include <platform/common.h>\n");
+    check(!plan(), "Unbounded preprocessing directive accepted");
+    f.write("platform/unix.h", "#define HUGE " + std::string(16384, 'x') + "\n#include <platform/common.h>\n");
+    check(plan() == fs::path("api.h"), "Long unrelated macro rejected");
+    f.write("platform/metadata.txt", "not a header");
+    check(!plan(), "Unknown public payload accepted");
+}
 } // namespace
 
 int main(int argc, char **argv) {
@@ -83,6 +117,7 @@ int main(int argc, char **argv) {
     try {
         const std::string_view name(argv[1]);
         if (name == "transitive_support") transitive_support();
+        else if (name == "nested_entry_proof") nested_entry_proof();
         else if (name == "rejects_unproven") rejects_unproven();
         else if (name == "rejects_unbounded") rejects_unbounded();
         else return 2;

@@ -243,6 +243,11 @@ printf '' | swift run --package-path xxhash-swiftpm -c release xxhsum -H0 -
 # 02cc5d05  stdin
 ```
 
+The custom CMake configuration selects a custom build type, not
+CMake's Debug configuration: [xxHash v0.8.3 sets `XXH_DEBUGLEVEL=1` only for
+explicit Debug](https://github.com/Cyan4973/xxHash/blob/v0.8.3/cmake_unofficial/CMakeLists.txt#L29-L44),
+and `swift build -c debug` does not recreate that project-specific definition.
+
 `--executable` replaces the public header options. It supports a selected
 standalone C/C++ executable or a linear chain of up to two in-tree static
 libraries. The ordered archive paths must match the configured link command.

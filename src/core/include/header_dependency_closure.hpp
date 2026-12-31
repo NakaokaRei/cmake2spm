@@ -12,4 +12,9 @@ namespace cmake2spm {
 std::optional<std::set<fs::path>> flat_c_header_closure(
     const fs::path &directory, const std::set<fs::path> &public_headers);
 
+// Opt-in inference proof: one root C header, at least one nested header,
+// and every header in the directory is reachable through literal includes.
+// Conditional branches remain unresolved; the consuming Clang evaluates them.
+std::optional<fs::path> infer_single_c_entry_header(const fs::path &directory);
+
 } // namespace cmake2spm
