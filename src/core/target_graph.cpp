@@ -169,6 +169,17 @@ const Target &TargetGraphAnalyzer::analyze(const std::string &id, bool object_ed
         fail("Invalid or duplicate SwiftPM target name: " + result.name);
     const auto header_proof = context.configured_header_proofs.find(id);
     const auto *proven_build_headers = header_proof == context.configured_header_proofs.end() ? nullptr : &header_proof->second;
+    if (o.auto_xcframework && !context.configured_header_proofs.empty()) {
+        bool has_build_include = false;
+        for (const auto &group : target.at("compileGroups"))
+            for (const auto &include : group.value("includes", Json::array()))
+                if (within(build_root, fs::weakly_canonical(include.at("path").get<std::string>())))
+                    has_build_include = true;
+        if (has_build_include && !proven_build_headers)
+            fail("Automatic configured XCFramework headers must belong to their direct source owner.");
+        if (proven_build_headers)
+            read_private_configured_includes(target, root, build_root, *proven_build_headers);
+    }
     if (context.installed_header_groups.count(id)) {
         result.headers = auxiliary / result.name;
     } else if (o.multiple_products) {

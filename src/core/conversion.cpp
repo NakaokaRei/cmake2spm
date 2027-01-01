@@ -270,8 +270,13 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
         o.prebuilt_headers = built_header_utilities.inferred_prebuilt;
         prebuilt_headers = plan_prebuilt_headers(root, o.prebuilt_headers, o.generated_headers);
     }
+    const bool eligible_apple_graph_headers = !ios && o.auto_xcframework && o.export_dependency_headers &&
+        !o.multiple_products && cmake_root == root && binary_arch == "arm64" && !macos_minimum.empty() &&
+        o.generated_headers.empty() && o.generated_sources.empty() && o.prebuilt_headers.empty() &&
+        o.build_headers.empty() && o.build_header_utilities.empty();
     const auto configured_inputs = plan_configured_inputs(o, root, cmake_root, build_root, auxiliary,
-                                                          eligible_default_configured_headers(), trace_default_headers && !o.probe_native_zlib);
+        eligible_default_configured_headers(), trace_default_headers && !o.probe_native_zlib,
+        eligible_apple_graph_headers);
     const auto &configured_header_proofs = configured_inputs.by_target;
     const bool inferred_public_configured_graph = configured_inputs.public_graph;
     const auto &inferred_configured_package_name = configured_inputs.package_name;

@@ -170,7 +170,7 @@ def verify_mixed(work):
         print("PASS: independent Swift C++ consumer of combined automatic PUBLIC and PRIVATE binary graph in Debug and Release", flush=True)
 
 
-def verify_resources(work, *, prebuilt=False, configured=False):
+def verify_resources(work, *, prebuilt=False, configured=False, automatic=False):
     source, stage = work / "input", work / "staged"
     shutil.copytree(EXAMPLE / "SDK", source)
     (source / "Package.swift").unlink()
@@ -189,9 +189,13 @@ def verify_resources(work, *, prebuilt=False, configured=False):
         assert not prebuilt
         command += ["-DSAMPLE_CONFIGURED_HEADER=ON", "--generated-header", "generated/version.h",
                     "--prebuilt-header", "core-definitions=generated/version.h"]
+    if automatic:
+        assert not prebuilt and not configured
+        command += ["-DSAMPLE_AUTO_CONFIGURED_HEADER=ON"]
     preview = run(*command, "--print-manifest", stdout=subprocess.PIPE).stdout
     run(*command, "--stage-dir", stage)
-    snapshot = EXAMPLE / ("variants/mixed-configured-header-resources" if configured else
+    snapshot = EXAMPLE / ("variants/mixed-auto-configured-header-resources" if automatic else
+                          "variants/mixed-configured-header-resources" if configured else
                           "variants/mixed-prebuilt-resources" if prebuilt else "variants/mixed-resources")
     assert preview == (stage / "Package.swift").read_text()
     for path in sorted(snapshot.rglob("*")):
@@ -216,14 +220,19 @@ def verify_resources(work, *, prebuilt=False, configured=False):
     assert (public_stage / "SwiftPMResources/Data/configured/settings.txt").read_text() == "64\n"
     public_manifest = (public_stage / "Package.swift").read_text()
     assert 'name: "TopResources"' in public_manifest and 'name: "Side"' not in public_manifest
-    if configured:
+    if configured or automatic:
         core = next(t for t in model["targets"] if t["name"] == "Core")
         assert "generated" in str(core["settings"]) and "core/definitions" not in str(core["settings"])
         assert "core-definitions" not in preview
         assert not (source / "generated").exists()
         assert (stage / "generated/version.h").read_text() == "#define CORE_VERSION 7\n"
         assert (public_stage / "generated/version.h").read_text() == "#define CORE_VERSION 7\n"
-        print("PASS: automatic mixed and PUBLIC macOS binary graph stages a configured utility header and resources with exact snapshots", flush=True)
+        if automatic:
+            assert run(*command, "--generated-header", "generated/version.h", "--print-manifest",
+                       stdout=subprocess.PIPE).stdout == preview
+            print("PASS: automatic macOS binary graph stages the listed private configured header without generated-header options and preserves snapshots", flush=True)
+        else:
+            print("PASS: automatic mixed and PUBLIC macOS binary graph stages a configured utility header and resources with exact snapshots", flush=True)
     elif prebuilt:
         core = next(t for t in model["targets"] if t["name"] == "Core")
         assert "core/definitions" in str(core["settings"])
@@ -249,7 +258,26 @@ def verify_resources(work, *, prebuilt=False, configured=False):
            "Runtime resource overlaps a compiled source")
     reject(["configured/missing.txt" if arg == "configured/settings.txt" else arg for arg in command],
            "Configured resource was not produced as a regular file by CMake configure")
-    if configured:
+    if automatic:
+        cmake = source / "CMakeLists.txt"
+        original = cmake.read_text()
+        declaration = 'target_sources(Core PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated/version.h")'
+        for modified in (
+            original.replace(declaration, ""),
+            original.replace(declaration, declaration + '\nadd_custom_target(auto-definitions COMMAND false)\nadd_dependencies(Core auto-definitions)'),
+            original.replace(declaration, declaration + '\ntarget_sources(Middle PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated/version.h")'),
+            original.replace(declaration, declaration + '\nfile(WRITE "${CMAKE_CURRENT_BINARY_DIR}/generated/unlisted.h" "/* unlisted */")'),
+            original.replace(declaration, declaration + '\ntarget_include_directories(Offset PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")'),
+            original.replace('target_include_directories(Core PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")',
+                             'target_include_directories(Core PUBLIC "${CMAKE_CURRENT_BINARY_DIR}/generated")'),
+        ):
+            cmake.write_text(modified)
+            output = work / "rejected"
+            result = subprocess.run([*command, "--stage-dir", output], capture_output=True, text=True)
+            assert result.returncode and not output.exists(), result.stderr
+        cmake.write_text(original)
+        print("PASS: automatic macOS configured headers reject unlisted, utility-owned, shared, extra, foreign-owner and public build headers", flush=True)
+    elif configured:
         index = command.index("--generated-header")
         reject(command[:index] + command[index + 2:],
                "Prebuilt header must already exist")
@@ -290,9 +318,9 @@ def verify_resources(work, *, prebuilt=False, configured=False):
         (stage / "CMakeLists.txt").unlink()
         client = work / "Consumer"
         shutil.copytree(EXAMPLE / "ResourceConsumer", client)
-        if prebuilt or configured:
+        if prebuilt or configured or automatic:
             main = client / "Sources/Smoke/main.swift"
-            main.write_text(main.read_text().replace("value == 64", "value == 71" if configured else "value == 69"))
+            main.write_text(main.read_text().replace("value == 64", "value == 71" if configured or automatic else "value == 69"))
         denied = work / "denied"
         denied.mkdir()
         blocked = denied / "cmake"
@@ -302,7 +330,9 @@ def verify_resources(work, *, prebuilt=False, configured=False):
         for mode in ("debug", "release"):
             assert run("swift", "run", "--package-path", client, "-c", mode, "Smoke",
                        stdout=subprocess.PIPE, env=env, timeout=180).stdout.strip() == "ok"
-        if configured:
+        if automatic:
+            print("PASS: independent Swift C++ macOS mixed binary consumer uses automatically inferred configured header and resources in Debug and Release", flush=True)
+        elif configured:
             print("PASS: independent Swift C++ macOS mixed binary consumer uses configured utility header and runtime resources in Debug and Release", flush=True)
         elif prebuilt:
             print("PASS: independent Swift C++ macOS mixed binary consumer uses prebuilt utility header and runtime resources in Debug and Release", flush=True)
@@ -317,3 +347,4 @@ if __name__ == "__main__":
         verify_resources(Path(scratch).resolve() / "resources")
         verify_resources(Path(scratch).resolve() / "prebuilt-resources", prebuilt=True)
         verify_resources(Path(scratch).resolve() / "configured-header-resources", configured=True)
+        verify_resources(Path(scratch).resolve() / "auto-configured-header-resources", automatic=True)

@@ -15,7 +15,7 @@ namespace cmake2spm {
 
 ConfiguredInputPlan plan_configured_inputs(Options &o, const fs::path &root,
     const fs::path &cmake_root, const fs::path &build_root, const fs::path &auxiliary,
-    bool eligible_default, bool trace_default_headers) {
+    bool eligible_default, bool trace_default_headers, bool eligible_apple_graph) {
     ConfiguredInputPlan result;
     if (o.auto_configured_headers) {
         const auto reply = build_root / ".cmake/api/v1/reply";
@@ -25,6 +25,13 @@ ConfiguredInputPlan plan_configured_inputs(Options &o, const fs::path &root,
         o.generated_headers = infer_configured_headers(target, root, cmake_root, build_root, false, true);
         for (const auto &path : o.generated_headers)
             result.by_target[selected.selected_id].insert(build_root / path);
+    } else if (eligible_apple_graph) {
+        const auto reply = build_root / ".cmake/api/v1/reply";
+        const auto configured = read_configuration(reply, o.configuration, nullptr, "--auto-xcframework");
+        if (auto plan = infer_apple_graph_configured_headers(o, configured, reply, root, cmake_root, build_root)) {
+            o.generated_headers = std::move(plan->generated);
+            result.by_target = std::move(plan->by_target);
+        }
     } else if (eligible_default) {
         // Ordinary discovery is allowed to infer already-configured headers of
         // independent or proven PRIVATE static roots, but never executes a header utility.

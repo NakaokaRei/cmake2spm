@@ -18,6 +18,6 @@ struct ConfiguredInputPlan {
 
 ConfiguredInputPlan plan_configured_inputs(Options &options, const fs::path &root,
     const fs::path &cmake_root, const fs::path &build_root, const fs::path &auxiliary,
-    bool eligible_default, bool trace_default_headers);
+    bool eligible_default, bool trace_default_headers, bool eligible_apple_graph = false);
 
 } // namespace cmake2spm

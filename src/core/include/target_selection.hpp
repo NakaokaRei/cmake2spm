@@ -27,6 +27,13 @@ std::optional<ConfiguredHeaderPlan> infer_default_configured_headers(const Optio
     const Json &configuration, const fs::path &reply, const fs::path &root,
     const fs::path &cmake_root, const fs::path &build_root, bool use_root_configure_trace = false);
 
+// Infer only listed, private configure-time headers of ordinary source targets
+// reached through proven PUBLIC links. Binary and forwarding validation remains
+// with the existing automatic XCFramework conversion path.
+std::optional<ConfiguredHeaderPlan> infer_apple_graph_configured_headers(const Options &options,
+    const Json &configuration, const fs::path &reply, const fs::path &root,
+    const fs::path &cmake_root, const fs::path &build_root);
+
 // Select the requested project-owned roots from one evaluated CMake configuration.
 TargetSelection select_targets(const Options &options, const Json &configuration,
                                const fs::path &reply, const fs::path &cmake_root,
