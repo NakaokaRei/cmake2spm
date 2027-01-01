@@ -32,6 +32,10 @@ creates both slices. For Simulator, set `sdk=iphonesimulator` and
 `slice=ios-arm64-simulator`, use a fresh staging directory, and use the
 exact slice identifiers printed by the preparation command.
 
+See the [generated Package.swift](SDK/Package.swift) and committed generated
+headers and resource files, captured from identical native iOS device and
+Simulator conversions. The native test checks their file sets and bytes.
+
 The converter infers the existing private configured header. Adding
 `--generated-header generated/model_version.h` must produce the same
 manifest, not bypass the ownership proof. Utilities, public generated

@@ -2,7 +2,6 @@
 """Build an independent C++ SwiftPM client of a converted iOS XCFramework graph."""
 
 import argparse
-import base64
 import hashlib
 import io
 import json
@@ -296,19 +295,20 @@ def verify_configured_graph(work, project, binary, sdk, archive, headers):
                  if "headerSearchPath" in setting["kind"]}
         assert ("generated" in paths) == (name == "Lower"), name
 
-    # The first native CI run supplies the actual generated snapshot, not a
-    # hand-authored approximation. Subsequent runs compare all generated files.
+    # Compare the actual converter output with the committed native snapshots.
     snapshot = CONFIGURED_EXAMPLE / "SDK"
-    files = [generated / "Package.swift", generated / "generated/model_version.h"]
-    for path in ("SwiftPMHeaders", "SwiftPMResources"):
-        files.extend(file for file in sorted((generated / path).rglob("*")) if file.is_file())
-    if (snapshot / "Package.swift").is_file():
-        for file in files:
-            relative = file.relative_to(generated)
-            assert file.read_bytes() == (snapshot / relative).read_bytes(), relative
-    else:
-        payload = {str(file.relative_to(generated)): base64.b64encode(file.read_bytes()).decode("ascii") for file in files}
-        print("IOS_CONFIGURED_SNAPSHOT: " + json.dumps(payload, sort_keys=True), flush=True)
+
+    def generated_files(root):
+        paths = {Path("Package.swift")}
+        for directory in ("SwiftPMHeaders", "SwiftPMResources", "generated"):
+            paths.update(file.relative_to(root) for file in (root / directory).rglob("*") if file.is_file())
+        return paths
+
+    actual = generated_files(generated)
+    expected = generated_files(snapshot)
+    assert actual == expected, (actual - expected, expected - actual)
+    for relative in sorted(actual):
+        assert (generated / relative).read_bytes() == (snapshot / relative).read_bytes(), relative
 
     cmake = project / "CMakeLists.txt"
     original = cmake.read_text()
