@@ -450,6 +450,7 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
         cmake_root == root && binary_arch == "arm64" && !macos_minimum.empty();
     if (allow_existing_ios_bundle && (ios || discover_macos_public_bundles) && o.auto_xcframework) {
         std::map<fs::path, std::string> import_by_bundle, import_by_module;
+        std::set<std::string> ordinary_imports, forwarded_imports;
         Strings owners{selected_id};
         if (o.multiple_products) owners.assign(selected_products.begin(), selected_products.end());
         auto bind_import = [&](auto &identities, const fs::path &key, const std::string &name) {
@@ -484,11 +485,21 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
                 ios.has_value() && o.forward_private_interfaces,
                 id == selected_id && !o.multiple_products && !o.export_dependency_headers &&
                 !resource_plan && o.prebuilt_headers.empty(), ios ? std::string{} : macos_minimum);
+            for (const auto &[name, binary] : discovered) {
+                if (forwarded_imports.count(name))
+                    fail("Conflicting automatic iOS XCFramework imports across direct and forwarded links: " + name);
+                ordinary_imports.insert(name);
+            }
             if (ios && o.forward_private_interfaces && !o.multiple_products && id == selected_id &&
                 cmake_root == root && o.generated_headers.empty() && o.prebuilt_headers.empty() &&
-                !resource_plan && !o.export_dependency_headers) {
+                !resource_plan) {
                 auto flattened = infer_existing_ios_forwarded_bundles(root, owner, reply, abstract_entries,
                                                                             apple_platform, ios->minimum);
+                for (const auto &[name, binary] : flattened) {
+                    if (ordinary_imports.count(name))
+                        fail("Conflicting automatic iOS XCFramework imports across direct and forwarded links: " + name);
+                    forwarded_imports.insert(name);
+                }
                 discovered.insert(discovered.end(), flattened.begin(), flattened.end());
             }
             for (const auto &[name, binary] : discovered) {

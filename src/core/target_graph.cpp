@@ -441,7 +441,7 @@ const Target &TargetGraphAnalyzer::analyze(const std::string &id, bool object_ed
                             });
                             const bool ios_tree_forwarding = mapped_ios && reused_ios_bundle && o.auto_xcframework &&
                                 id == selected_id && !o.multiple_products && (links.size() > 1 || nested_wrapper) &&
-                                cmake_root == root && !package_map && !has_fetch && !o.export_dependency_headers &&
+                                cmake_root == root && !package_map && !has_fetch &&
                                 o.generated_headers.empty() && o.generated_sources.empty() && o.prebuilt_headers.empty() &&
                                 o.resources.empty() && o.resource_dirs.empty() && o.configured_resources.empty();
                             const auto add_local_leaf = [&](const std::string &leaf) {

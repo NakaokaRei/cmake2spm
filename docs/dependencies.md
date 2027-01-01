@@ -406,6 +406,9 @@ slice and its evaluated header directory. The source leaves remain separate
 SwiftPM targets; the wrappers are not emitted. Repeated or cyclic wrappers,
 transitive source leaves, PUBLIC forwarding, raw/remote mappings, and generated inputs
 or resources are outside this mode. See [example 85](../examples/85-ios-private-interface-forwarding/README.md).
+With `--export-dependency-headers`, a separate proven PUBLIC source chain
+can coexist with the selected library's PRIVATE wrapper tree, each static
+XCFramework import independently validated. See [example 86](../examples/86-ios-public-private-source-graph/README.md).
 
 For example, when `Wrapper` already links a local iOS XCFramework:
 
