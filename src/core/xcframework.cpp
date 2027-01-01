@@ -309,7 +309,7 @@ namespace {
 std::vector<std::pair<std::string, BinaryMapping>> infer_existing_forwarded_bundles(
     const fs::path &root, const Json &owner, const fs::path &reply,
     const std::map<std::string, Json> &abstract_entries, const std::string &minimum,
-    AppleBinaryPlatform platform, bool flat_multiple_only) {
+    AppleBinaryPlatform platform, bool skip_simple_wrapper) {
     std::vector<std::pair<std::string, BinaryMapping>> result;
     std::set<std::string> observed, visited_wrappers;
     const std::string platform_name = platform == AppleBinaryPlatform::macos ? "macOS" : "iOS";
@@ -326,7 +326,7 @@ std::vector<std::pair<std::string, BinaryMapping>> infer_existing_forwarded_bund
             const auto imported = read_reply(reply_file(reply, found->second));
             if (!imported.value("imported", false)) {
                 if (imported.value("type", "") != "INTERFACE_LIBRARY") continue;
-                if (flat_multiple_only || link.contains("fragment") || !is_direct_link(wrapper, link))
+                if (link.contains("fragment") || !is_direct_link(wrapper, link))
                     fail("Automatic " + platform_name + " INTERFACE forwarding requires a direct named wrapper link: " + child);
                 visit_wrapper(child, imported);
                 continue;
@@ -374,9 +374,17 @@ std::vector<std::pair<std::string, BinaryMapping>> infer_existing_forwarded_bund
         if (wrapper_entry == abstract_entries.end() || edge.contains("fragment") ||
             !is_direct_link(owner, edge)) continue;
         const auto wrapper = read_reply(reply_file(reply, wrapper_entry->second));
-        if (wrapper.value("type", "") == "INTERFACE_LIBRARY" && !wrapper.value("imported", false) &&
-            (!flat_multiple_only || wrapper.value("interfaceLinkLibraries", Json::array()).size() > 1))
-            visit_wrapper(id, wrapper);
+        if (wrapper.value("type", "") != "INTERFACE_LIBRARY" || wrapper.value("imported", false)) continue;
+        const auto links = wrapper.value("interfaceLinkLibraries", Json::array());
+        // Keep a simple single imported leaf on its established iOS discovery
+        // route. A singleton child wrapper still needs recursive discovery.
+        if (skip_simple_wrapper && links.size() == 1) {
+            const auto child = abstract_entries.find(links.front().value("id", ""));
+            if (child == abstract_entries.end()) continue;
+            const auto node = read_reply(reply_file(reply, child->second));
+            if (node.value("type", "") != "INTERFACE_LIBRARY" || node.value("imported", false)) continue;
+        }
+        visit_wrapper(id, wrapper);
     }
     return result;
 }
@@ -390,7 +398,7 @@ std::vector<std::pair<std::string, BinaryMapping>> infer_existing_macos_forwarde
                                             AppleBinaryPlatform::macos, false);
 }
 
-std::vector<std::pair<std::string, BinaryMapping>> infer_existing_ios_flat_forwarded_bundles(
+std::vector<std::pair<std::string, BinaryMapping>> infer_existing_ios_forwarded_bundles(
     const fs::path &root, const Json &owner, const fs::path &reply,
     const std::map<std::string, Json> &abstract_entries, AppleBinaryPlatform platform,
     const std::string &minimum) {

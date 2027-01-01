@@ -376,8 +376,8 @@ def copy_flat_example(project):
                     ignore=shutil.ignore_patterns("Package.swift", "SwiftPMHeaders", "Vendor", "LICENSE.pugixml"))
 
 
-def verify_flat_forwarding(work, project, binary, sdk, archive, headers, other_archive):
-    dest = work / f"flat-forwarding-{sdk}"
+def verify_flat_forwarding(work, project, binary, sdk, archive, headers, other_archive, nested=False):
+    dest = work / f"{'nested' if nested else 'flat'}-forwarding-{sdk}"
     dest.mkdir()
     generated = dest / "generated"
     env = {**os.environ, "CMAKE_GENERATOR": "Ninja"}
@@ -385,10 +385,13 @@ def verify_flat_forwarding(work, project, binary, sdk, archive, headers, other_a
                "--forward-private-interfaces", "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_CXX_FLAGS_RELEASE=",
                "-DCMAKE_SYSTEM_NAME=iOS", f"-DCMAKE_OSX_SYSROOT={sdk}", "-DCMAKE_OSX_ARCHITECTURES=arm64",
                "-DCMAKE_OSX_DEPLOYMENT_TARGET=16.0", f"-DPUGI_ARCHIVE={archive}", f"-DPUGI_HEADERS={headers}"]
+    if nested:
+        command.append("-DPUGI_NESTED_FORWARDING=ON")
     preview = subprocess.check_output([*command, "--print-manifest"], text=True, env=env)
     run(*command, "--stage-dir", generated, env=env)
     assert preview == (generated / "Package.swift").read_text()
-    assert 'PrivateDependencies' not in preview and '.iOS("16.0")' in preview
+    assert not any(name in preview for name in ("PrivateDependencies", "MixedDependencies", "BinaryDependencies"))
+    assert '.iOS("16.0")' in preview
     assert '.binaryTarget(name: "PugiBinary", path: "Vendor/PugiBinary.xcframework")' in preview
     model = json.loads(run("swift", "package", "--package-path", generated, "dump-package", env=env))
     graph = {target["name"]: {item["byName"][0] for item in target["dependencies"]}
@@ -413,14 +416,20 @@ def verify_flat_forwarding(work, project, binary, sdk, archive, headers, other_a
         result = subprocess.run([*options, "--stage-dir", rejected], text=True,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
         assert result.returncode and not rejected.exists(), result.stdout
-    for change in (
+    changes = [
         original.replace("Wrapper PRIVATE PrivateDependencies", "Wrapper PUBLIC PrivateDependencies"),
-        original.replace("Pugi::Binary Offset)", "Pugi::Binary Offset Pugi::Binary)"),
-        original.replace("add_library(PrivateDependencies INTERFACE)",
-                         "add_library(Nested INTERFACE)\ntarget_link_libraries(Nested INTERFACE Offset)\nadd_library(PrivateDependencies INTERFACE)")
-                .replace("Pugi::Binary Offset)", "Pugi::Binary Nested)"),
         original + "\ntarget_link_libraries(Offset PRIVATE Pugi::Binary)\n",
-    ):
+    ]
+    if nested:
+        changes.extend((
+            original.replace("BinaryDependencies Offset)", "BinaryDependencies Offset BinaryDependencies)"),
+            original.replace("BinaryDependencies Offset)", "BinaryDependencies Offset Pugi::Binary)"),
+            original.replace("BinaryDependencies INTERFACE Pugi::Binary)", "BinaryDependencies INTERFACE PrivateDependencies)"),
+            original + "\ntarget_compile_definitions(MixedDependencies INTERFACE EXTRA=1)\n",
+        ))
+    else:
+        changes.append(original.replace("Pugi::Binary Offset)", "Pugi::Binary Offset Pugi::Binary)"))
+    for change in changes:
         cmake.write_text(change)
         reject(command)
     cmake.write_text(original)
@@ -430,7 +439,8 @@ def verify_flat_forwarding(work, project, binary, sdk, archive, headers, other_a
     shutil.copytree(FLAT_EXAMPLE / "Consumer", consumer)
     for _ in build_sdk_executable(dest, consumer, sdk):
         pass
-    print(f"PASS: automatic flat iOS PRIVATE INTERFACE source and binary forwarding links pinned pugixml for {sdk} in Debug and Release", flush=True)
+    kind = "nested" if nested else "flat"
+    print(f"PASS: automatic {kind} iOS PRIVATE INTERFACE source and binary forwarding links pinned pugixml for {sdk} in Debug and Release", flush=True)
 
 
 def main():
@@ -479,6 +489,7 @@ def main():
         for sdk, (archive, headers) in slices.items():
             other = "iphonesimulator" if sdk == "iphoneos" else "iphoneos"
             verify_flat_forwarding(work, flat_project, args.bin.resolve(strict=True), sdk, archive, headers, slices[other][0])
+            verify_flat_forwarding(work, flat_project, args.bin.resolve(strict=True), sdk, archive, headers, slices[other][0], nested=True)
 
 
 if __name__ == "__main__":

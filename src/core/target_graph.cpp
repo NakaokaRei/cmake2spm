@@ -433,13 +433,19 @@ const Target &TargetGraphAnalyzer::analyze(const std::string &id, bool object_ed
                                 reject();
                             const auto links = imported.value("interfaceLinkLibraries", Json::array());
                             const auto compile = imported.value("interfaceCompileDependencies", Json::array());
-                            const bool ios_flat_mixed = mapped_ios && reused_ios_bundle && o.auto_xcframework &&
-                                id == selected_id && !o.multiple_products && links.size() > 1 &&
+                            const bool nested_wrapper = std::any_of(links.begin(), links.end(), [&](const Json &edge) {
+                                const auto child = edge.value("id", "");
+                                if (!abstract_entries.count(child)) return false;
+                                const auto node = read_reply(reply_file(reply, abstract_entries.at(child)));
+                                return node.value("type", "") == "INTERFACE_LIBRARY" && !node.value("imported", false);
+                            });
+                            const bool ios_tree_forwarding = mapped_ios && reused_ios_bundle && o.auto_xcframework &&
+                                id == selected_id && !o.multiple_products && (links.size() > 1 || nested_wrapper) &&
                                 cmake_root == root && !package_map && !has_fetch && !o.export_dependency_headers &&
                                 o.generated_headers.empty() && o.generated_sources.empty() && o.prebuilt_headers.empty() &&
                                 o.resources.empty() && o.resource_dirs.empty() && o.configured_resources.empty();
                             const auto add_local_leaf = [&](const std::string &leaf) {
-                                if ((mapped_ios && !ios_flat_mixed) || !entries.count(leaf)) reject();
+                                if ((mapped_ios && !ios_tree_forwarding) || !entries.count(leaf)) reject();
                                 const auto actual = read_reply(reply_file(reply, entries.at(leaf)));
                                 const auto &paths = actual.at("paths");
                                 const auto owner = fs::weakly_canonical(cmake_root / paths.at("source").get<std::string>());
@@ -504,15 +510,9 @@ const Target &TargetGraphAnalyzer::analyze(const std::string &id, bool object_ed
                                 }
                             };
                             // Flatten an exact project-owned wrapper tree, with source
-                            // leaves and independently proven local macOS static binary leaves.
-                            const bool nested_wrapper = std::any_of(links.begin(), links.end(), [&](const Json &edge) {
-                                const auto child = edge.value("id", "");
-                                if (!abstract_entries.count(child)) return false;
-                                const auto node = read_reply(reply_file(reply, abstract_entries.at(child)));
-                                return node.value("type", "") == "INTERFACE_LIBRARY" && !node.value("imported", false);
-                            });
+                            // leaves and independently proven local Apple static binary leaves.
                             if (nested_wrapper) {
-                                if (mapped_ios || has_fetch || package_map) reject();
+                                if ((mapped_ios && !ios_tree_forwarding) || has_fetch || package_map) reject();
                                 const auto leaves = prove_forwarded_interface_tree(dependency_id,
                                     [&](const std::string &child) -> std::optional<Json> {
                                         const auto &nodes = abstract_entries.count(child) ? abstract_entries : entries;
@@ -542,10 +542,10 @@ const Target &TargetGraphAnalyzer::analyze(const std::string &id, bool object_ed
                             // A flat wrapper may forward distinct local static source
                             // leaves and named local static binary mappings.
                             // Each imported archive is independently verified against
-                            // its slice; iOS reuse is limited to a flat selected source/binary
+                            // its slice; iOS reuse is limited to a selected source/binary
                             // graph. Raw and remote mixtures remain unsupported.
                             if (links.size() > 1) {
-                                if ((mapped_ios && !ios_flat_mixed) || populated(imported, "interfaceIncludes") ||
+                                if ((mapped_ios && !ios_tree_forwarding) || populated(imported, "interfaceIncludes") ||
                                     compile.size() != links.size())
                                     reject();
                                 for (const auto &edge : links) {

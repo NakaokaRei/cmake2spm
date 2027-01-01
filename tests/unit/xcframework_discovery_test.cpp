@@ -137,7 +137,7 @@ void ios_flat_forwarded() {
     fixture.owner["linkLibraries"][0]["id"] = "wrapper";
     const Json binary{{"id", "binary"}, {"backtrace", 0}}, source{{"id", "local"}, {"backtrace", 0}};
     const auto discover = [&](AppleBinaryPlatform platform) {
-        return infer_existing_ios_flat_forwarded_bundles(fixture.root, fixture.owner, fixture.root,
+        return infer_existing_ios_forwarded_bundles(fixture.root, fixture.owner, fixture.root,
             fixture.entries, platform, "16.0");
     };
     write_wrapper(Json::array({binary}));
@@ -191,7 +191,20 @@ void ios_flat_forwarded() {
     create_file(fixture.root / "inner.json", Json{{"type", "INTERFACE_LIBRARY"}, {"backtraceGraph", fixture.backtrace},
         {"interfaceLinkLibraries", Json::array({source})}}.dump());
     write_wrapper(Json::array({binary, Json{{"id", "inner"}, {"backtrace", 0}}}));
-    check(rejects(AppleBinaryPlatform::ios_simulator, "requires a direct named wrapper link"), "nested iOS wrapper rejected");
+    check(discover(AppleBinaryPlatform::ios_simulator).size() == 1, "nested source wrapper discovered");
+    const Json inner{{"id", "inner"}, {"backtrace", 0}};
+    const auto write_inner = [&](const Json &links) {
+        fs::remove(fixture.root / "inner.json");
+        create_file(fixture.root / "inner.json", Json{{"type", "INTERFACE_LIBRARY"},
+            {"backtraceGraph", fixture.backtrace}, {"interfaceLinkLibraries", links}}.dump());
+    };
+    write_wrapper(Json::array({inner}));
+    write_inner(Json::array({binary, source}));
+    check(discover(AppleBinaryPlatform::ios_simulator).size() == 1, "singleton wrapper with nested binary and source leaves");
+    write_inner(Json::array({binary, binary}));
+    check(rejects(AppleBinaryPlatform::ios_simulator, "requires a local named static XCFramework import"), "nested duplicate import rejected");
+    write_inner(Json::array({Json{{"id", "wrapper"}, {"backtrace", 0}}}));
+    check(rejects(AppleBinaryPlatform::ios_simulator, "Repeated or cyclic iOS INTERFACE forwarding wrapper"), "nested cycle rejected");
 }
 
 } // namespace

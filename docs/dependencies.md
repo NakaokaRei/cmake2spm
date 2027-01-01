@@ -398,13 +398,13 @@ this iOS mode.
 See [example 84](../examples/84-ios-configured-header-graph/README.md).
 Automatic repackaging of bare archives is not supported in these modes.
 
-A selected iOS source library can also flatten a flat PRIVATE INTERFACE
-wrapper with distinct local static source leaves and named local static
+A selected iOS source library can also flatten a flat or nested PRIVATE INTERFACE
+wrapper tree with distinct local static source leaves and named local static
 XCFramework leaves using `--auto-xcframework --forward-private-interfaces`.
 Each imported archive must match the configured arm64 iOS device or Simulator
 slice and its evaluated header directory. The source leaves remain separate
-SwiftPM targets; the wrapper is not emitted. Nested wrappers, transitive
-source leaves, PUBLIC forwarding, raw/remote mappings, and generated inputs
+SwiftPM targets; the wrappers are not emitted. Repeated or cyclic wrappers,
+transitive source leaves, PUBLIC forwarding, raw/remote mappings, and generated inputs
 or resources are outside this mode. See [example 85](../examples/85-ios-private-interface-forwarding/README.md).
 
 For example, when `Wrapper` already links a local iOS XCFramework:

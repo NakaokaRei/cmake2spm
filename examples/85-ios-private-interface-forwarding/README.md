@@ -26,10 +26,14 @@ cmake2spm "$work/input" Wrapper --headers include \
 For the Simulator, set `sdk=iphonesimulator` and
 `slice=ios-arm64-simulator`; use the identifiers printed during preparation.
 No package-map JSON is needed. This mode is limited to a single selected
-static library, a flat PRIVATE wrapper with distinct local static leaves
-and named existing static XCFramework imports. Nested wrappers, raw/remote
+static library, a flat or nested PRIVATE wrapper tree with distinct local static leaves
+and named existing static XCFramework imports. Repeated or cyclic wrappers, raw/remote
 archives, dynamic frameworks, transitive source leaves, public wrappers,
 resources and generated inputs remain outside this forwarding mode.
+
+To use the nested wrapper tree variant, repeat the conversion into a fresh
+staging directory with `-DPUGI_NESTED_FORWARDING=ON`. The generated manifest
+and header tree must be byte-identical to the flat variant.
 
 Run the native test with `python3 tests/verify-ios-pugixml.py --bin ./build/cmake2spm`.
 The independent C++ client is built and linked for device and Simulator in

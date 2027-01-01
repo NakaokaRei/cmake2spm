@@ -22,9 +22,9 @@ std::vector<std::pair<std::string, BinaryMapping>> infer_existing_macos_forwarde
     const fs::path &root, const Json &owner, const fs::path &reply,
     const std::map<std::string, Json> &abstract_entries, const std::string &minimum);
 
-// Discover only flat multi-leaf wrapper imports for a selected iOS graph. Existing
-// single imported leaves use infer_existing_apple_bundles as before.
-std::vector<std::pair<std::string, BinaryMapping>> infer_existing_ios_flat_forwarded_bundles(
+// Discover multi-leaf or nested wrapper imports for a selected iOS graph. Existing
+// single direct imported leaves use infer_existing_apple_bundles as before.
+std::vector<std::pair<std::string, BinaryMapping>> infer_existing_ios_forwarded_bundles(
     const fs::path &root, const Json &owner, const fs::path &reply,
     const std::map<std::string, Json> &abstract_entries, AppleBinaryPlatform platform,
     const std::string &minimum);
