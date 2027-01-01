@@ -394,7 +394,7 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
     const bool discover_macos_public_bundles = !ios && !uses_dynamic_macos_bundle &&
         o.export_dependency_headers && !o.multiple_products &&
         cmake_root == root && binary_arch == "arm64" && !macos_minimum.empty() &&
-        !resource_plan && o.prebuilt_headers.empty();
+        o.prebuilt_headers.empty();
     if (allow_existing_ios_bundle && (ios || discover_macos_public_bundles) && o.auto_xcframework) {
         std::map<fs::path, std::string> import_by_bundle, import_by_module;
         Strings owners{selected_id};
@@ -464,6 +464,7 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
         for (const auto &[name, binary] : infer_existing_macos_forwarded_bundles(
                  root, owner, reply, abstract_entries, macos_minimum)) {
             reject_exclusion(root / binary.path, "inferred existing macOS XCFramework");
+            resource_compatibility.reject_bundle(binary.path);
             if (!paths.insert(portable_key(binary.path)).second ||
                 !modules.insert(portable_key(fs::path(binary.name))).second ||
                 !binaries.emplace(name, binary).second)
@@ -476,8 +477,10 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
              (ios ? "iOS" : "macOS") + " XCFramework.");
     if (o.auto_xcframework && o.forward_private_interfaces && !reused_ios_bundle && !reused_macos_forwarded_bundles)
         fail("--auto-xcframework with --forward-private-interfaces requires an existing local iOS or macOS XCFramework.");
-    if (o.auto_xcframework && resource_plan && !reused_ios_bundle)
-        fail("--auto-xcframework with runtime resources requires an existing local iOS XCFramework.");
+    if (o.auto_xcframework && resource_plan && !reused_ios_bundle &&
+        !reused_macos_public_bundle && !reused_macos_forwarded_bundles)
+        fail(std::string("--auto-xcframework with runtime resources requires an existing local ") +
+             (ios ? "iOS" : "macOS") + " XCFramework.");
     if (o.auto_xcframework && !o.prebuilt_headers.empty() && !reused_ios_bundle)
         fail("--auto-xcframework with --prebuilt-header requires an existing local iOS XCFramework.");
     const bool uses_dynamic_ios_bundle = std::any_of(binaries.begin(), binaries.end(),

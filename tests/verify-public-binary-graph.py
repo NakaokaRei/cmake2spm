@@ -170,7 +170,81 @@ def verify_mixed(work):
         print("PASS: independent Swift C++ consumer of combined automatic PUBLIC and PRIVATE binary graph in Debug and Release", flush=True)
 
 
+def verify_resources(work):
+    source, stage = work / "input", work / "staged"
+    shutil.copytree(EXAMPLE / "SDK", source)
+    (source / "Package.swift").unlink()
+    shutil.rmtree(source / "SwiftPMHeaders")
+    run("python3", EXAMPLE / "prepare.py", source, "--mixed-private")
+    converter = os.environ.get("CMAKE2SPM_BIN", str(ROOT / "build/cmake2spm"))
+    command = [converter, source, "Top", "--headers", "top/include",
+               "--export-dependency-headers", "--forward-private-interfaces", "--auto-xcframework",
+               "--macos-minimum", "13.0", "-DCMAKE_OSX_ARCHITECTURES=arm64",
+               "-DSAMPLE_MIXED_PRIVATE=ON", "-DSAMPLE_RESOURCES=ON",
+               "--resource-dir", "assets", "--configured-resource", "configured/settings.txt"]
+    preview = run(*command, "--print-manifest", stdout=subprocess.PIPE).stdout
+    run(*command, "--stage-dir", stage)
+    snapshot = EXAMPLE / "variants/mixed-resources"
+    assert preview == (stage / "Package.swift").read_text()
+    for path in sorted(snapshot.rglob("*")):
+        if path.is_file():
+            assert path.read_bytes() == (stage / path.relative_to(snapshot)).read_bytes(), path
+    assert not (source / "SwiftPMResources").exists()
+    model = json.loads(run("swift", "package", "--package-path", stage, "dump-package",
+                           stdout=subprocess.PIPE).stdout)
+    assert {p["name"] for p in model["products"]} == {"Top", "TopResources"}
+    resource = next(t for t in model["targets"] if t["name"] == "TopResources")
+    assert resource["dependencies"] == []
+    assert resource["resources"] == [{"path": "Data", "rule": {"copy": {}}}], resource
+    for path in (source / "Vendor").rglob("*"):
+        if path.is_file():
+            assert path.read_bytes() == (stage / path.relative_to(source)).read_bytes(), path
+    # The PUBLIC-only path also composes with resources, independently of
+    # PRIVATE wrapper discovery.
+    public_command = [arg for arg in command if arg not in
+                      ("--forward-private-interfaces", "-DSAMPLE_MIXED_PRIVATE=ON")]
+    public_stage = work / "public-resources"
+    run(*public_command, "--stage-dir", public_stage)
+    assert (public_stage / "SwiftPMResources/Data/configured/settings.txt").read_text() == "64\n"
+    public_manifest = (public_stage / "Package.swift").read_text()
+    assert 'name: "TopResources"' in public_manifest and 'name: "Side"' not in public_manifest
+    print("PASS: automatic PUBLIC and PRIVATE macOS binary graph bundles checked-in and configured resources with exact snapshots", flush=True)
+
+    def reject(options, diagnostic):
+        output = work / "rejected"
+        result = subprocess.run([*options, "--stage-dir", output], capture_output=True, text=True)
+        assert result.returncode and not output.exists() and diagnostic in result.stderr, result.stderr
+
+    for binary in ("Number", "Side"):
+        marker = source / "Vendor" / (binary + ".xcframework") / "invalid.txt"
+        marker.write_text("binary metadata is not a resource\n")
+        reject([*command, "--resource", marker.relative_to(source)],
+               "Runtime resource overlaps an XCFramework mapping")
+        marker.unlink()
+    reject([*command, "--resource-extension", ".cpp", "--resource", "core/core.cpp"],
+           "Runtime resource overlaps a compiled source")
+    reject(["configured/missing.txt" if arg == "configured/settings.txt" else arg for arg in command],
+           "Configured resource was not produced as a regular file by CMake configure")
+    print("PASS: automatic mixed macOS resources reject both binary bundle overlaps, compile sources and missing configured data", flush=True)
+
+    if platform.system() == "Darwin":
+        (stage / "CMakeLists.txt").unlink()
+        client = work / "Consumer"
+        shutil.copytree(EXAMPLE / "ResourceConsumer", client)
+        denied = work / "denied"
+        denied.mkdir()
+        blocked = denied / "cmake"
+        blocked.write_text("#!/bin/sh\nexit 121\n")
+        blocked.chmod(0o755)
+        env = {**os.environ, "PATH": str(denied) + os.pathsep + os.environ["PATH"]}
+        for mode in ("debug", "release"):
+            assert run("swift", "run", "--package-path", client, "-c", mode, "Smoke",
+                       stdout=subprocess.PIPE, env=env, timeout=180).stdout.strip() == "ok"
+        print("PASS: independent Swift C++ macOS mixed binary consumer reads both runtime resources in Debug and Release", flush=True)
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="cmake2spm-auto-public-binary-") as scratch:
         verify(Path(scratch).resolve() / "public")
         verify_mixed(Path(scratch).resolve() / "mixed")
+        verify_resources(Path(scratch).resolve() / "resources")
