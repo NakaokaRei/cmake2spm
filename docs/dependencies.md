@@ -362,7 +362,9 @@ staging, or embedding a framework into an app. The existing bundle is copied
 unchanged and SwiftPM receives a local `.binaryTarget`.
 
 A selected static library can also use `--prebuilt-header UTILITY=HEADER`
-when reusing an existing local iOS XCFramework. The header must already
+when reusing an existing local iOS XCFramework, or a verified static arm64
+macOS XCFramework through a PUBLIC C++ source graph or PRIVATE
+INTERFACE forwarding (see [example 83](../examples/83-public-binary-source-graph/README.md#add-a-prebuilt-utility-header)). The header must already
 be in the source tree and in the utility's direct consumer's include
 paths. cmake2spm verifies the order-only dependency and does not run the
 utility. The same selected library may use `--resource` or `--resource-dir`
