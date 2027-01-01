@@ -2,7 +2,6 @@
 """Build an independent C++ SwiftPM client of a converted iOS XCFramework graph."""
 
 import argparse
-import base64
 import hashlib
 import io
 import json
@@ -508,10 +507,13 @@ def verify_mixed_graph(work, project, binary, sdk, pugi, side, other_side):
             if file.is_file():
                 assert file.read_bytes() == (generated / file.relative_to(project)).read_bytes()
     assert (generated / "LICENSE.pugixml").read_bytes() == (project / "LICENSE.pugixml").read_bytes()
-    files = [generated / "Package.swift", *sorted(file for file in (generated / "SwiftPMHeaders").rglob("*") if file.is_file())]
-    payload = {str(file.relative_to(generated)): base64.b64encode(file.read_bytes()).decode("ascii") for file in files}
-    # Native device and simulator output must be identical before the snapshot is committed.
-    print("IOS_MIXED_GRAPH_SNAPSHOT: " + json.dumps(payload, sort_keys=True), flush=True)
+    snapshot = MIXED_EXAMPLE / "SDK"
+    expected = {Path("Package.swift"), *(file.relative_to(snapshot) for file in (snapshot / "SwiftPMHeaders").rglob("*") if file.is_file())}
+    payload = {file.relative_to(generated): file.read_bytes() for file in
+               [generated / "Package.swift", *sorted(file for file in (generated / "SwiftPMHeaders").rglob("*") if file.is_file())]}
+    assert set(payload) == expected, (set(payload), expected)
+    for relative, content in payload.items():
+        assert content == (snapshot / relative).read_bytes(), relative
     cmake = project / "CMakeLists.txt"
     original = cmake.read_text()
     rejected = dest / "rejected"

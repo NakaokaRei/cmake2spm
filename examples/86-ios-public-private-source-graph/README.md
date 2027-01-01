@@ -7,6 +7,10 @@ The generated Swift package preserves the PUBLIC header closure, both
 binary targets and the distinct source targets, but omits the INTERFACE
 wrappers.
 
+See the generated [Package.swift](SDK/Package.swift) and
+[public headers and module maps](SDK/SwiftPMHeaders), captured from native
+iOS device and Simulator builds with identical output.
+
 On Apple Silicon with Xcode, CMake 4.5+, Ninja and Swift 6.2+:
 
 ```sh
