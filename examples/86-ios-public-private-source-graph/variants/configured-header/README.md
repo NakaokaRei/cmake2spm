@@ -37,6 +37,8 @@ The configured header must belong to its sole private source owner. An explicit
 `--generated-header generated/offset_value.h` is accepted only when it matches
 the inferred file; public or unproven generated headers are rejected.
 
+The [generated Package.swift](Package.swift), module maps, private header and resource files beside this README are the exact native converter output for both iOS destinations.
+
 The native test `python3 tests/verify-ios-pugixml.py --bin ./build/cmake2spm`
 builds and links independent C++ and Swift resource-only executables for
 device and Simulator in Debug and Release without invoking CMake. It
