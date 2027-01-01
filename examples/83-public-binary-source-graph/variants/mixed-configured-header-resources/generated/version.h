@@ -1,0 +1,1 @@
+#define CORE_VERSION 7

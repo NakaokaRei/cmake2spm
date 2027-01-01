@@ -147,3 +147,39 @@ prepared header affects the compiled library. Both data files still contain
 64. The regression checks the exact generated files, rejects undeclared
 utilities, unrelated headers and selecting the prebuilt header as a resource,
 and verifies the pinned xxHash graph in native macOS Debug and Release.
+
+## Stage the header from CMake configure
+
+The version header may instead be produced in CMake's build tree during
+configure, while the order-only utility is still declared. The matching
+`--generated-header` and `--prebuilt-header` options stage that file and
+prove it is in the direct consumer's evaluated build include directory.
+The utility is not executed. Headers cannot overwrite any XCFramework.
+
+```sh
+work="$(mktemp -d)"
+cp -R examples/83-public-binary-source-graph/SDK "$work/input"
+rm "$work/input/Package.swift"
+rm -r "$work/input/SwiftPMHeaders"
+python3 examples/83-public-binary-source-graph/prepare.py "$work/input" --mixed-private
+./build/cmake2spm "$work/input" Top --headers top/include \
+  --export-dependency-headers --auto-xcframework --forward-private-interfaces \
+  --macos-minimum 13.0 -DCMAKE_OSX_ARCHITECTURES=arm64 \
+  -DSAMPLE_MIXED_PRIVATE=ON -DSAMPLE_RESOURCES=ON -DSAMPLE_CONFIGURED_HEADER=ON \
+  --resource-dir assets --configured-resource configured/settings.txt \
+  --generated-header generated/version.h \
+  --prebuilt-header core-definitions=generated/version.h \
+  --stage-dir "$work/staged"
+cp -R examples/83-public-binary-source-graph/ResourceConsumer "$work/Consumer"
+sed 's/value == 64/value == 71/' "$work/Consumer/Sources/Smoke/main.swift" > "$work/main.swift"
+mv "$work/main.swift" "$work/Consumer/Sources/Smoke/main.swift"
+swift run --package-path "$work/Consumer" -c debug Smoke
+swift run --package-path "$work/Consumer" -c release Smoke
+```
+
+See [Package.swift](variants/mixed-configured-header-resources/Package.swift)
+and [the generated version header](variants/mixed-configured-header-resources/generated/version.h).
+The private search path is relative to the staged package, so the CMake build
+directory is not required. Both resources still contain 64. Missing headers,
+undeclared utilities, aliases outside the original include and replacing
+headers inside either binary bundle are rejected.
