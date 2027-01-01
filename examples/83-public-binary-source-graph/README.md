@@ -216,8 +216,8 @@ swift run --package-path "$work/Consumer" -c release Smoke
 See [the generated manifest](variants/mixed-auto-configured-header-resources/Package.swift)
 and [inferred header](variants/mixed-auto-configured-header-resources/generated/version.h).
 The generated output matches the explicit configure-header variant; the
-CMake utility is absent in this variant. Unlisted, utility-owned, shared,
-foreign-owner and public build headers remain unsupported.
+CMake utility is absent in this variant. Unproven unlisted, utility-owned,
+shared, foreign-owner and public build headers remain unsupported.
 
 ## Infer headers for multiple source owners
 
@@ -254,5 +254,42 @@ Inspect [Package.swift](variants/mixed-auto-configured-header-owners/Package.swi
 and [Offset's configured value](variants/mixed-auto-configured-header-owners/offset-generated/offset_config.h).
 The Swift C++ consumer checks that both configured values affect the compiled
 library. Runtime resources are unchanged. The regression also checks a direct
-PRIVATE source link and rejects unlisted, shared, foreign, public, build-generated
-and extra files in a forwarded private build include.
+PRIVATE source link and rejects unproven unlisted, shared, foreign, public,
+build-generated and extra files in a forwarded private build include.
+
+## Infer unlisted root configured headers
+
+CMake projects often use `configure_file` followed by
+`target_include_directories(... PRIVATE ...)` without listing the
+header in `target_sources`. In this variant, both Core and Offset
+omit those source declarations. The converter uses the evaluated
+root-level configure trace and exact include contents to prove each
+file's single owner. It rejects multiple writes to the same output,
+opaque file mutations, custom build rules, included project code,
+or another target (including an unselected target) exposing that include.
+A listed generated header remains supported in more complex layouts.
+
+```sh
+work="$(mktemp -d)"
+cp -R examples/83-public-binary-source-graph/SDK "$work/input"
+rm "$work/input/Package.swift"
+rm -r "$work/input/SwiftPMHeaders"
+python3 examples/83-public-binary-source-graph/prepare.py "$work/input" --mixed-private
+./build/cmake2spm "$work/input" Top --headers top/include \
+  --export-dependency-headers --auto-xcframework --forward-private-interfaces \
+  --macos-minimum 13.0 -DCMAKE_OSX_ARCHITECTURES=arm64 \
+  -DSAMPLE_MIXED_PRIVATE=ON -DSAMPLE_RESOURCES=ON -DSAMPLE_AUTO_CONFIGURED_HEADER=ON \
+  -DSAMPLE_FORWARDED_CONFIGURED_HEADER=ON -DSAMPLE_UNLISTED_CONFIGURED_HEADERS=ON \
+  --resource-dir assets --configured-resource configured/settings.txt \
+  --stage-dir "$work/staged"
+cp -R examples/83-public-binary-source-graph/ResourceConsumer "$work/Consumer"
+sed 's/value == 64/value == 74/' "$work/Consumer/Sources/Smoke/main.swift" > "$work/main.swift"
+mv "$work/main.swift" "$work/Consumer/Sources/Smoke/main.swift"
+swift run --package-path "$work/Consumer" -c debug Smoke
+swift run --package-path "$work/Consumer" -c release Smoke
+```
+
+The [generated Package.swift](variants/mixed-traced-configured-header-owners/Package.swift)
+and both header snapshots are identical to the listed-header variant.
+The CMake build directory and root configure trace are not needed to build
+this staged Swift package.

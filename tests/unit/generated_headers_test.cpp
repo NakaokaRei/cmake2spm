@@ -1274,6 +1274,46 @@ void default_public_configured_graph() {
     auto private_plan = apple_plan();
     check(private_plan && private_plan->by_target.at("Left-id") == std::set<fs::path>{file},
           "Automatic Apple graph lost the direct PRIVATE source owner's header");
+    // The full configure trace can prove unlisted root configure_file output
+    // only when there is exactly one private include owner in the whole model.
+    const auto saved_leaf = leaf;
+    leaf["paths"] = {{"source", "."}, {"build", "."}};
+    leaf["sources"].erase(1);
+    create_file(f.source / "CMakeLists.txt", "# fixture\n");
+    create_file(f.source / "left/configured.h.in", "#define VALUE @VALUE@\n");
+    const auto trace_path = f.build / "cmake2spm-unknown-archives.jsonl";
+    const Json trace_record = {{"file", (f.source / "CMakeLists.txt").string()}, {"cmd", "configure_file"},
+                               {"frame", 1}, {"global_frame", 1},
+                               {"args", Json::array({"left/configured.h.in", file.string(), "@ONLY"})}};
+    const auto write_trace = [&](const std::vector<Json> &records) {
+        fs::remove(trace_path);
+        std::string data = "{\"version\":{\"major\":1}}\n";
+        for (const auto &record : records) data += record.dump() + "\n";
+        create_file(trace_path, data);
+    };
+    write_trace({trace_record});
+    auto trace_plan = apple_plan();
+    check(trace_plan && trace_plan->generated == Strings{"left/private/configured.h"} &&
+          trace_plan->by_target.at("Left-id") == std::set<fs::path>{file},
+          "Exactly traced root configure_file output was not inferred for a unique PRIVATE owner");
+    write_trace({trace_record, trace_record});
+    check(!apple_plan(), "Duplicate configure producers were inferred");
+    auto foreign = trace_record;
+    foreign["file"] = (f.build / "external-helper.cmake").string();
+    write_trace({trace_record, foreign});
+    check(!apple_plan(), "External configure producer of the same output was ignored");
+    auto custom = trace_record; custom["cmd"] = "add_custom_command";
+    custom["file"] = (f.build / "external-helper.cmake").string();
+    write_trace({trace_record, custom});
+    check(!apple_plan(), "Build-rule producer in full configure trace was ignored");
+    write_trace({trace_record});
+    auto &unselected = f.targets.at("Right");
+    unselected["compileGroups"][0]["includes"].push_back({{"path", file.parent_path().string()}});
+    check(!apple_plan(), "Unlisted output claimed by an unselected target was inferred");
+    unselected["compileGroups"][0]["includes"].erase(2);
+    fs::remove(trace_path);
+    check(!apple_plan(), "Unlisted header inferred without configure evidence");
+    leaf = saved_leaf;
     const Json wrapper_edge = {{"id", "Wrapper-id"}, {"backtrace", 0}};
     for (const auto *key : {"linkLibraries", "compileDependencies", "interfaceLinkLibraries", "dependencies"})
         root[key] = Json::array({wrapper_edge});

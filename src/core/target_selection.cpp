@@ -208,7 +208,8 @@ std::optional<ConfiguredHeaderPlan> infer_apple_graph_configured_headers(const O
     try {
         const auto selected = select_targets(options, configuration, reply, cmake_root, build_root);
         ConfiguredHeaderPlan result;
-        std::map<fs::path, std::string> owners;
+        std::map<fs::path, std::string> owners, traced_owners;
+        const auto trace = build_root / "cmake2spm-unknown-archives.jsonl";
         std::set<std::string> active, complete;
         std::function<bool(const std::string &)> visit = [&](const std::string &id) {
             if (active.count(id)) return false;
@@ -285,9 +286,14 @@ std::optional<ConfiguredHeaderPlan> infer_apple_graph_configured_headers(const O
                     if (within(build_root, fs::weakly_canonical(include.at("path").get<std::string>())))
                         has_build_input = true;
             if (has_build_input) {
-                for (const auto &path : infer_configured_headers(target, root, cmake_root, build_root, true, false)) {
+                for (const auto &path : infer_configured_headers(target, root, cmake_root, build_root,
+                                                                 true, false, trace)) {
                     const auto file = build_root / path;
                     if (!owners.emplace(file, id).second) return false;
+                    const auto &sources = target.at("sources");
+                    if (std::none_of(sources.begin(), sources.end(), [&](const Json &source) {
+                            return fs::weakly_canonical(cmake_root / source.at("path").get<std::string>()) == file;
+                        })) traced_owners.emplace(file, id);
                     for (const auto &include : target.value("interfaceIncludes", Json::array())) {
                         const auto directory = fs::weakly_canonical(include.at("path").get<std::string>());
                         if (within(build_root, directory) || within(directory, root / path)) return false;
@@ -308,6 +314,29 @@ std::optional<ConfiguredHeaderPlan> infer_apple_graph_configured_headers(const O
                 const auto file = fs::weakly_canonical(cmake_root / source.at("path").get<std::string>());
                 const auto owner = owners.find(file);
                 if (owner != owners.end() && owner->second != id) return std::nullopt;
+            }
+            // An unlisted file has no declaring target. Prove that no other
+            // concrete target, even an unselected one, has its include path.
+            for (const auto &group : target.value("compileGroups", Json::array()))
+                for (const auto &include : group.value("includes", Json::array())) {
+                    const auto dir = fs::weakly_canonical(include.at("path").get<std::string>());
+                    for (const auto &[file, owner] : traced_owners)
+                        if (owner != id && within(dir, file)) return std::nullopt;
+                }
+            for (const auto &include : target.value("interfaceIncludes", Json::array())) {
+                const auto dir = fs::weakly_canonical(include.at("path").get<std::string>());
+                for (const auto &[file, owner] : traced_owners)
+                    if (within(dir, file)) return std::nullopt;
+            }
+        }
+        if (!traced_owners.empty()) {
+            for (const auto &[id, entry] : selected.abstract_entries) {
+                const auto target = read_reply(reply_file(reply, entry));
+                for (const auto &include : target.value("interfaceIncludes", Json::array())) {
+                    const auto dir = fs::weakly_canonical(include.at("path").get<std::string>());
+                    for (const auto &[file, owner] : traced_owners)
+                        if (within(dir, file)) return std::nullopt;
+                }
             }
         }
         for (const auto &[path, id] : owners)

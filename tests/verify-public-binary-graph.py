@@ -263,7 +263,7 @@ def verify_resources(work, *, prebuilt=False, configured=False, automatic=False)
         original = cmake.read_text()
         declaration = 'target_sources(Core PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated/version.h")'
         for modified in (
-            original.replace(declaration, ""),
+            original.replace(declaration, 'file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/generated/version.h" "#define CORE_VERSION 7")'),
             original.replace(declaration, declaration + '\nadd_custom_target(auto-definitions COMMAND false)\nadd_dependencies(Core auto-definitions)'),
             original.replace(declaration, declaration + '\ntarget_sources(Middle PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated/version.h")'),
             original.replace(declaration, declaration + '\nfile(WRITE "${CMAKE_CURRENT_BINARY_DIR}/generated/unlisted.h" "/* unlisted */")'),
@@ -276,7 +276,7 @@ def verify_resources(work, *, prebuilt=False, configured=False, automatic=False)
             result = subprocess.run([*command, "--stage-dir", output], capture_output=True, text=True)
             assert result.returncode and not output.exists(), result.stderr
         cmake.write_text(original)
-        print("PASS: automatic macOS configured headers reject unlisted, utility-owned, shared, extra, foreign-owner and public build headers", flush=True)
+        print("PASS: automatic macOS configured headers reject unproven unlisted, utility-owned, shared, extra, foreign-owner and public build headers", flush=True)
     elif configured:
         index = command.index("--generated-header")
         reject(command[:index] + command[index + 2:],
@@ -341,7 +341,7 @@ def verify_resources(work, *, prebuilt=False, configured=False, automatic=False)
 
 
 
-def verify_forwarded_configured_headers(work):
+def verify_forwarded_configured_headers(work, *, unlisted=False):
     source, stage = work / "input", work / "staged"
     shutil.copytree(EXAMPLE / "SDK", source)
     (source / "Package.swift").unlink()
@@ -354,10 +354,13 @@ def verify_forwarded_configured_headers(work):
                "-DSAMPLE_MIXED_PRIVATE=ON", "-DSAMPLE_RESOURCES=ON",
                "-DSAMPLE_AUTO_CONFIGURED_HEADER=ON", "-DSAMPLE_FORWARDED_CONFIGURED_HEADER=ON",
                "--resource-dir", "assets", "--configured-resource", "configured/settings.txt"]
+    if unlisted:
+        command += ["-DSAMPLE_UNLISTED_CONFIGURED_HEADERS=ON"]
     preview = run(*command, "--print-manifest", stdout=subprocess.PIPE).stdout
     run(*command, "--stage-dir", stage)
     assert preview == (stage / "Package.swift").read_text()
-    snapshot = EXAMPLE / "variants/mixed-auto-configured-header-owners"
+    snapshot = EXAMPLE / ("variants/mixed-traced-configured-header-owners" if unlisted else
+                          "variants/mixed-auto-configured-header-owners")
     for path in sorted(snapshot.rglob("*")):
         if path.is_file():
             assert path.read_bytes() == (stage / path.relative_to(snapshot)).read_bytes(), path
@@ -379,7 +382,10 @@ def verify_forwarded_configured_headers(work):
     for path in (source / "Vendor").rglob("*"):
         if path.is_file():
             assert path.read_bytes() == (stage / path.relative_to(source)).read_bytes(), path
-    print("PASS: automatic macOS binary graph infers distinct private configured headers on PUBLIC and forwarded PRIVATE source owners", flush=True)
+    if unlisted:
+        print("PASS: automatic macOS binary graph infers unlisted root configure_file outputs for both private source owners", flush=True)
+    else:
+        print("PASS: automatic macOS binary graph infers distinct private configured headers on PUBLIC and forwarded PRIVATE source owners", flush=True)
 
     cmake = source / "CMakeLists.txt"
     original = cmake.read_text()
@@ -392,21 +398,33 @@ def verify_forwarded_configured_headers(work):
     direct = run(*command, "--print-manifest", stdout=subprocess.PIPE).stdout
     assert 'headerSearchPath("offset-generated")' in direct
     cmake.write_text(original)
-    for modified in (
-        original.replace('target_sources(Offset PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/offset-generated/offset_config.h")', ""),
+    mutations = [
+        original.replace('target_sources(Offset PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/offset-generated/offset_config.h")',
+                         'file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/offset-generated/offset_config.h" "#define OFFSET_VALUE 5")')
+        if not unlisted else original + '\nfile(WRITE "${CMAKE_CURRENT_BINARY_DIR}/offset-generated/offset_config.h" "#define OFFSET_VALUE 5")\n',
         original + '\ntarget_sources(Core PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/offset-generated/offset_config.h")\n',
         original + '\ntarget_include_directories(Core PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/offset-generated")\n',
         original.replace('target_include_directories(Offset PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/offset-generated")',
                          'target_include_directories(Offset PUBLIC "${CMAKE_CURRENT_BINARY_DIR}/offset-generated")'),
         original + '\nadd_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/offset-generated/offset_config.h" COMMAND "${CMAKE_COMMAND}" -E echo build-generated)\n',
         original + '\nfile(WRITE "${CMAKE_CURRENT_BINARY_DIR}/offset-generated/extra.h" "unlisted")\n',
-    ):
+    ]
+    if unlisted:
+        mutations += [
+            original + '\nadd_library(Unselected STATIC offset/offset.cpp)\ntarget_include_directories(Unselected PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/offset-generated")\n',
+            original + '\nadd_library(Unselected INTERFACE)\ntarget_include_directories(Unselected INTERFACE "${CMAKE_CURRENT_BINARY_DIR}/offset-generated")\n',
+            original + '\nconfigure_file(offset/offset_config.h.in "${CMAKE_CURRENT_BINARY_DIR}/offset-generated/offset_config.h" @ONLY)\n',
+        ]
+    for modified in mutations:
         cmake.write_text(modified)
         output = work / "rejected"
         result = subprocess.run([*command, "--stage-dir", output], capture_output=True, text=True)
         assert result.returncode and not output.exists(), result.stderr
     cmake.write_text(original)
-    print("PASS: automatic macOS configured source owners reject unlisted, shared, foreign, public, build-generated and extra forwarded headers", flush=True)
+    if unlisted:
+        print("PASS: automatic macOS traced headers reject unproven writes, duplicate producers, foreign owners and build rules", flush=True)
+    else:
+        print("PASS: automatic macOS configured source owners reject unproven unlisted, shared, foreign, public, build-generated and extra forwarded headers", flush=True)
 
     if platform.system() == "Darwin":
         (stage / "CMakeLists.txt").unlink()
@@ -423,7 +441,10 @@ def verify_forwarded_configured_headers(work):
         for mode in ("debug", "release"):
             assert run("swift", "run", "--package-path", client, "-c", mode, "Smoke",
                        stdout=subprocess.PIPE, env=env, timeout=180).stdout.strip() == "ok"
-        print("PASS: independent Swift C++ macOS consumer uses both inferred private configured headers and resources in Debug and Release", flush=True)
+        if unlisted:
+            print("PASS: independent Swift C++ macOS consumer uses both traced unlisted configured headers and resources in Debug and Release", flush=True)
+        else:
+            print("PASS: independent Swift C++ macOS consumer uses both inferred private configured headers and resources in Debug and Release", flush=True)
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="cmake2spm-auto-public-binary-") as scratch:
@@ -434,3 +455,4 @@ if __name__ == "__main__":
         verify_resources(Path(scratch).resolve() / "configured-header-resources", configured=True)
         verify_resources(Path(scratch).resolve() / "auto-configured-header-resources", automatic=True)
         verify_forwarded_configured_headers(Path(scratch).resolve() / "forwarded-configured-headers")
+        verify_forwarded_configured_headers(Path(scratch).resolve() / "traced-configured-headers", unlisted=True)

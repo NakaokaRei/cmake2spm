@@ -30,30 +30,62 @@ namespace {
 // requested standalone root, recognize the actual top-level configure_file
 // call as additional evidence, not a guessed extension or a source-text scan.
 std::set<fs::path> root_configured_header_outputs(const Json &target, const fs::path &cmake_root,
-                                                 const fs::path &build_root) {
+                                                 const fs::path &build_root,
+                                                 const fs::path &apple_graph_trace = {}) {
     if (!target.contains("paths") ||
         target.at("paths").value("source", "") != "." || target.at("paths").value("build", "") != ".")
         return {};
-    const auto trace = build_root / "cmake2spm-configure-trace.jsonl";
+    const auto trace = apple_graph_trace.empty() ? build_root / "cmake2spm-configure-trace.jsonl" : apple_graph_trace;
     if (trace != fs::weakly_canonical(trace) || !fs::is_regular_file(trace) || fs::file_size(trace) > 16 * 1024 * 1024)
         fail("Expected a bounded canonical CMake configure trace.");
     std::ifstream input(trace);
     std::string line;
     if (!std::getline(input, line) || Json::parse(line).at("version").at("major") != 1)
         fail("Unsupported CMake configure trace format.");
-    std::set<fs::path> outputs, duplicates;
+    std::set<fs::path> outputs, duplicates, foreign_configures;
     const auto cmake_file = cmake_root / "CMakeLists.txt";
     if (cmake_file != fs::canonical(cmake_file)) return {};
     while (std::getline(input, line)) {
         const auto record = Json::parse(line);
-        if (record.value("file", "") != cmake_file.string()) continue;
         const auto command = record.value("cmd", "");
+        // Full configure traces expose build-rule declarations even when
+        // they originate in a helper or toolchain instead of the root.
+        if (!apple_graph_trace.empty() &&
+            (command == "add_custom_command" || command == "add_custom_target")) return {};
+        if (record.value("file", "") != cmake_file.string()) {
+            // The additional graph proof is deliberately root-only. Do not
+            // attribute an output to a root command if local included code
+            // could generate or replace it in another evaluation context.
+            if (!apple_graph_trace.empty()) {
+                if (within(cmake_root, fs::path(record.value("file", "")))) return {};
+                // A toolchain or externally included configure script can
+                // name the same absolute output. Treat its root-relative
+                // spelling conservatively too; only the root call can prove
+                // an unlisted output.
+                if (command == "configure_file") {
+                    const auto &args = record.at("args");
+                    if (args.size() < 2) return {};
+                    auto output = build_root / fs::path(args.at(1).get<std::string>());
+                    if (fs::is_directory(output)) output /= fs::path(args.at(0).get<std::string>()).filename();
+                    foreign_configures.insert(fs::weakly_canonical(output));
+                }
+            }
+            continue;
+        }
         const auto &args = record.at("args");
         // Keep the additional trace evidence narrow. Opaque root operations
         // and file mutations can overwrite a configure_file result without
         // a second configure_file call; use only listed-source proof then.
         if (command == "execute_process" || command == "add_subdirectory" || command == "cmake_language")
             return {};
+        if (!apple_graph_trace.empty()) {
+            // A configure-time placeholder must not be inferred if the
+            // project also declares opaque or build-time producers. Keep
+            // explicit staging available for such projects.
+            if (command == "include" || command == "find_package" || command == "fetchcontent_makeavailable" ||
+                command == "fetchcontent_populate")
+                return {};
+        }
         if (command == "file") {
             static const std::set<std::string> read_only{"READ", "STRINGS", "GLOB", "GLOB_RECURSE", "SIZE", "TIMESTAMP",
                 "MD5", "SHA1", "SHA224", "SHA256", "SHA384", "SHA512", "SHA3_224", "SHA3_256", "SHA3_384", "SHA3_512"};
@@ -81,6 +113,7 @@ std::set<fs::path> root_configured_header_outputs(const Json &target, const fs::
     }
     if (!input.eof()) fail("Could not read the CMake configure trace.");
     for (const auto &invalid : duplicates) outputs.erase(invalid);
+    for (const auto &invalid : foreign_configures) outputs.erase(invalid);
     return outputs;
 }
 
@@ -104,7 +137,8 @@ std::set<fs::path> configured_include_files(const fs::path &directory, const fs:
 
 Strings infer_configured_headers(const Json &target, const fs::path &root,
                                  const fs::path &cmake_root, const fs::path &build_root,
-                                 bool proven_source_graph, bool use_root_configure_trace) {
+                                 bool proven_source_graph, bool use_root_configure_trace,
+                                 const fs::path &apple_graph_trace) {
     if (target.at("type") != "STATIC_LIBRARY" || populated(target, "orderDependencies") ||
         populated(target, "objectDependencies") ||
         (!proven_source_graph && (populated(target, "dependencies") || populated(target, "linkLibraries") ||
@@ -123,8 +157,17 @@ Strings infer_configured_headers(const Json &target, const fs::path &root,
         if (exists_any(destination) || destination != fs::weakly_canonical(destination) || !approved.insert(file).second)
             fail("Configured header inference would overwrite or alias a staged input: " + destination.string());
     }
-    if (use_root_configure_trace && !proven_source_graph) {
-        const auto outputs = root_configured_header_outputs(target, cmake_root, build_root);
+    if ((use_root_configure_trace && !proven_source_graph) || !apple_graph_trace.empty()) {
+        std::set<fs::path> outputs;
+        if (apple_graph_trace.empty()) {
+            outputs = root_configured_header_outputs(target, cmake_root, build_root);
+        } else {
+            // A missing or unsupported optional trace must not turn proven
+            // listed-source inference into a regression.
+            try {
+                outputs = root_configured_header_outputs(target, cmake_root, build_root, apple_graph_trace);
+            } catch (const std::exception &) {}
+        }
         for (const auto &group : target.at("compileGroups")) {
             for (const auto &include : group.value("includes", Json::array())) {
                 const fs::path dir(include.at("path").get<std::string>());
