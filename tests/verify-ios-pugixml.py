@@ -19,6 +19,8 @@ SHA256 = "b39647064d9e28297a34278bfb897092bf33b7c487906ddfc094c9e8868bddcb"
 BUNDLE = Path("Vendor/PugiBinary.xcframework")
 CONFIGURED_EXAMPLE = Path(__file__).resolve().parents[1] / "examples/84-ios-configured-header-graph"
 FLAT_EXAMPLE = Path(__file__).resolve().parents[1] / "examples/85-ios-private-interface-forwarding"
+MIXED_EXAMPLE = Path(__file__).resolve().parents[1] / "examples/86-ios-public-private-source-graph"
+SIDE_BUNDLE = Path("Vendor/Side.xcframework")
 
 
 def run(*args, env=None):
@@ -443,12 +445,122 @@ def verify_flat_forwarding(work, project, binary, sdk, archive, headers, other_a
     print(f"PASS: automatic {kind} iOS PRIVATE INTERFACE source and binary forwarding links pinned pugixml for {sdk} in Debug and Release", flush=True)
 
 
+def copy_mixed_example(project):
+    shutil.copytree(MIXED_EXAMPLE / "SDK", project,
+                    ignore=shutil.ignore_patterns("Package.swift", "SwiftPMHeaders", "Vendor", "LICENSE.pugixml"))
+
+
+def prepare_side_binary(work, project):
+    work.mkdir()
+    headers = work / "Headers"
+    headers.mkdir()
+    (headers / "Side.h").write_text(
+        '#pragma once\n#ifdef __cplusplus\nextern "C" {\n#endif\n'
+        'int side_value(void);\n#ifdef __cplusplus\n}\n#endif\n')
+    (headers / "module.modulemap").write_text('module Side { header "Side.h" export * }\n')
+    source = work / "side.c"
+    source.write_text("int side_value(void) { return 40; }\n")
+    inputs = []
+    for sdk in ("iphoneos", "iphonesimulator"):
+        destination = work / sdk
+        destination.mkdir()
+        obj, lib = destination / "side.o", destination / "libSide.a"
+        run("xcrun", "--sdk", sdk, "clang", "-target", triple(sdk), "-c", source, "-o", obj)
+        run("xcrun", "--sdk", sdk, "ar", "rcs", lib, obj)
+        inputs.extend(("-library", lib, "-headers", headers))
+    run("xcodebuild", "-create-xcframework", *inputs, "-output", project / SIDE_BUNDLE)
+    specs = plistlib.loads((project / SIDE_BUNDLE / "Info.plist").read_bytes())["AvailableLibraries"]
+    slices = {}
+    for spec in specs:
+        assert spec["SupportedPlatform"] == "ios"
+        assert spec["SupportedArchitectures"] == ["arm64"]
+        sdk = "iphonesimulator" if spec.get("SupportedPlatformVariant") == "simulator" else "iphoneos"
+        root = SIDE_BUNDLE / spec["LibraryIdentifier"]
+        slices[sdk] = root / spec["LibraryPath"], root / spec["HeadersPath"]
+    assert len(specs) == 2 and set(slices) == {"iphoneos", "iphonesimulator"}
+    return slices
+
+
+def verify_mixed_graph(work, project, binary, sdk, pugi, side, other_side):
+    dest = work / f"mixed-public-private-{sdk}"
+    dest.mkdir()
+    generated = dest / "generated"
+    env = {**os.environ, "CMAKE_GENERATOR": "Ninja"}
+    command = [binary, project, "Wrapper", "--headers", "include", "--auto-xcframework",
+               "--export-dependency-headers", "--forward-private-interfaces",
+               "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_CXX_FLAGS_RELEASE=",
+               "-DCMAKE_SYSTEM_NAME=iOS", f"-DCMAKE_OSX_SYSROOT={sdk}", "-DCMAKE_OSX_ARCHITECTURES=arm64",
+               "-DCMAKE_OSX_DEPLOYMENT_TARGET=16.0", f"-DPUGI_ARCHIVE={pugi[0]}", f"-DPUGI_HEADERS={pugi[1]}",
+               f"-DSIDE_ARCHIVE={side[0]}", f"-DSIDE_HEADERS={side[1]}"]
+    preview = subprocess.check_output([*command, "--print-manifest"], text=True, env=env)
+    run(*command, "--stage-dir", generated, env=env)
+    assert preview == (generated / "Package.swift").read_text()
+    assert '.iOS("16.0")' in preview
+    assert not any(name in preview for name in ("PrivateLeaf", "PrivateDependencies", str(work)))
+    model = json.loads(run("swift", "package", "--package-path", generated, "dump-package", env=env))
+    graph = {target["name"]: {item["byName"][0] for item in target["dependencies"]}
+             for target in model["targets"]}
+    assert graph == {"Lower": {"PugiBinary"}, "Offset": set(), "PugiBinary": set(),
+                     "Side": set(), "Wrapper": {"Lower", "Side", "Offset"}}, graph
+    for bundle in (BUNDLE, SIDE_BUNDLE):
+        for file in sorted((project / bundle).rglob("*")):
+            if file.is_file():
+                assert file.read_bytes() == (generated / file.relative_to(project)).read_bytes()
+    assert (generated / "LICENSE.pugixml").read_bytes() == (project / "LICENSE.pugixml").read_bytes()
+    snapshot = MIXED_EXAMPLE / "SDK"
+    expected = {Path("Package.swift"), *(file.relative_to(snapshot) for file in (snapshot / "SwiftPMHeaders").rglob("*") if file.is_file())}
+    payload = {file.relative_to(generated): file.read_bytes() for file in
+               [generated / "Package.swift", *sorted(file for file in (generated / "SwiftPMHeaders").rglob("*") if file.is_file())]}
+    assert set(payload) == expected, (set(payload), expected)
+    for relative, content in payload.items():
+        assert content == (snapshot / relative).read_bytes(), relative
+    cmake = project / "CMakeLists.txt"
+    original = cmake.read_text()
+    rejected = dest / "rejected"
+
+    def reject(options):
+        result = subprocess.run([*options, "--stage-dir", rejected], text=True,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
+        assert result.returncode and not rejected.exists(), result.stdout
+
+    try:
+        for change in (
+            original.replace("PUBLIC Lower PRIVATE PrivateDependencies", "PUBLIC Lower PrivateDependencies"),
+            original.replace("Side::Binary Offset)", "Side::Binary Offset Side::Binary)"),
+            original.replace("Side::Binary Offset)", "Pugi::Binary Offset)"),
+            original.replace("PrivateLeaf INTERFACE Side::Binary Offset)", "PrivateLeaf INTERFACE PrivateDependencies Offset)"),
+            original + "\ntarget_compile_definitions(PrivateLeaf INTERFACE EXTRA=1)\n",
+        ):
+            cmake.write_text(change)
+            reject(command)
+    finally:
+        cmake.write_text(original)
+    reject([f"-DSIDE_ARCHIVE={other_side[0]}" if str(arg).startswith("-DSIDE_ARCHIVE=") else arg for arg in command])
+    (generated / "CMakeLists.txt").unlink()
+    consumer = dest / "consumer"
+    shutil.copytree(MIXED_EXAMPLE / "Consumer", consumer)
+    for _ in build_sdk_executable(dest, consumer, sdk):
+        pass
+    print(f"PASS: automatic mixed PUBLIC source and nested PRIVATE iOS INTERFACE binary graph links for {sdk} in Debug and Release", flush=True)
+    return payload
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bin", type=Path)
     parser.add_argument("--prepare-configured-graph", type=Path, metavar="NEW_DIRECTORY")
     parser.add_argument("--prepare-flat-forwarding", type=Path, metavar="NEW_DIRECTORY")
+    parser.add_argument("--prepare-mixed-graph", type=Path, metavar="NEW_DIRECTORY")
     args = parser.parse_args()
+    if args.prepare_mixed_graph:
+        project = args.prepare_mixed_graph.resolve()
+        copy_mixed_example(project)
+        with tempfile.TemporaryDirectory(prefix="cmake2spm-prepare-mixed-") as folder:
+            work = Path(folder).resolve()
+            slices = prepare_binary(work, project)
+            side = prepare_side_binary(work / "side", project)
+        for sdk, (archive, headers) in slices.items():
+            print(f"{sdk}: -DPUGI_ARCHIVE={archive} -DPUGI_HEADERS={headers} -DSIDE_ARCHIVE={side[sdk][0]} -DSIDE_HEADERS={side[sdk][1]}")
+        return
     if args.prepare_configured_graph or args.prepare_flat_forwarding:
         assert not (args.prepare_configured_graph and args.prepare_flat_forwarding)
         project = (args.prepare_configured_graph or args.prepare_flat_forwarding).resolve()
@@ -490,6 +602,17 @@ def main():
             other = "iphonesimulator" if sdk == "iphoneos" else "iphoneos"
             verify_flat_forwarding(work, flat_project, args.bin.resolve(strict=True), sdk, archive, headers, slices[other][0])
             verify_flat_forwarding(work, flat_project, args.bin.resolve(strict=True), sdk, archive, headers, slices[other][0], nested=True)
+        mixed_project = work / "mixed-project"
+        copy_mixed_example(mixed_project)
+        shutil.copytree(project / BUNDLE.parent, mixed_project / BUNDLE.parent)
+        shutil.copyfile(project / "LICENSE.pugixml", mixed_project / "LICENSE.pugixml")
+        sides = prepare_side_binary(work / "side", mixed_project)
+        snapshots = []
+        for sdk, pugi in slices.items():
+            other = "iphonesimulator" if sdk == "iphoneos" else "iphoneos"
+            snapshots.append(verify_mixed_graph(work, mixed_project, args.bin.resolve(strict=True),
+                                               sdk, pugi, sides[sdk], sides[other]))
+        assert snapshots[0] == snapshots[1]
 
 
 if __name__ == "__main__":
