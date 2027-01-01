@@ -103,6 +103,7 @@ commands, generated manifest, and how to run the independent consumer.
 | [84-ios-configured-header-graph](84-ios-configured-header-graph/README.md) | Existing static iOS XCFramework, PUBLIC C++ dependency, private configure-generated header, and runtime resources | [Package.swift](84-ios-configured-header-graph/SDK/Package.swift) | iOS device and Simulator link |
 | [85-ios-private-interface-forwarding](85-ios-private-interface-forwarding/README.md) | Flat or nested PRIVATE INTERFACE wrapper tree forwarding a local source library and an existing static iOS XCFramework | [Package.swift](85-ios-private-interface-forwarding/SDK/Package.swift) | iOS device and Simulator link |
 | [86-ios-public-private-source-graph](86-ios-public-private-source-graph/README.md) | PUBLIC C++ header closure together with nested PRIVATE INTERFACE static source and binary leaves | [Package.swift](86-ios-public-private-source-graph/SDK/Package.swift) | iOS device and Simulator link |
+| [86 resource variant](86-ios-public-private-source-graph/variants/resources/README.md) | Mixed static iOS graph with local and configured runtime data | [Package.swift](86-ios-public-private-source-graph/variants/resources/Package.swift) | iOS device and Simulator link |
 
 Generated manifests live with their examples, not in a shared output directory.
 The self-contained examples marked as directly buildable in their READMEs

@@ -21,6 +21,7 @@ CONFIGURED_EXAMPLE = Path(__file__).resolve().parents[1] / "examples/84-ios-conf
 FLAT_EXAMPLE = Path(__file__).resolve().parents[1] / "examples/85-ios-private-interface-forwarding"
 MIXED_EXAMPLE = Path(__file__).resolve().parents[1] / "examples/86-ios-public-private-source-graph"
 SIDE_BUNDLE = Path("Vendor/Side.xcframework")
+MIXED_RESOURCES = MIXED_EXAMPLE / "variants/resources"
 
 
 def run(*args, env=None):
@@ -544,16 +545,102 @@ def verify_mixed_graph(work, project, binary, sdk, pugi, side, other_side):
     print(f"PASS: automatic mixed PUBLIC source and nested PRIVATE iOS INTERFACE binary graph links for {sdk} in Debug and Release", flush=True)
     return payload
 
+def add_mixed_resource_inputs(project):
+    shutil.copytree(MIXED_RESOURCES / "assets", project / "assets")
+    shutil.copyfile(MIXED_RESOURCES / "settings.txt.in", project / "settings.txt.in")
+
+
+def verify_mixed_resources(work, project, binary, sdk, pugi, side):
+    dest = work / f"mixed-resources-{sdk}"
+    dest.mkdir()
+    generated = dest / "generated"
+    env = {**os.environ, "CMAKE_GENERATOR": "Ninja"}
+    command = [binary, project, "Wrapper", "--headers", "include", "--auto-xcframework",
+               "--export-dependency-headers", "--forward-private-interfaces",
+               "--resource-dir", "assets", "--configured-resource", "configured/settings.txt",
+               "-DPUGI_RESOURCES=ON", "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_CXX_FLAGS_RELEASE=",
+               "-DCMAKE_SYSTEM_NAME=iOS", f"-DCMAKE_OSX_SYSROOT={sdk}", "-DCMAKE_OSX_ARCHITECTURES=arm64",
+               "-DCMAKE_OSX_DEPLOYMENT_TARGET=16.0", f"-DPUGI_ARCHIVE={pugi[0]}", f"-DPUGI_HEADERS={pugi[1]}",
+               f"-DSIDE_ARCHIVE={side[0]}", f"-DSIDE_HEADERS={side[1]}"]
+    preview = subprocess.check_output([*command, "--print-manifest"], text=True, env=env)
+    run(*command, "--stage-dir", generated, env=env)
+    assert preview == (generated / "Package.swift").read_text()
+    assert '.iOS("16.0")' in preview
+    assert '.library(name: "WrapperResources", targets: ["WrapperResources"])' in preview
+    assert not any(name in preview for name in ("PrivateLeaf", "PrivateDependencies", str(work)))
+    model = json.loads(run("swift", "package", "--package-path", generated, "dump-package", env=env))
+    graph = {target["name"]: {item["byName"][0] for item in target["dependencies"]}
+             for target in model["targets"]}
+    assert graph == {"Lower": {"PugiBinary"}, "Offset": set(), "PugiBinary": set(), "Side": set(),
+                     "Wrapper": {"Lower", "Side", "Offset"}, "WrapperResources": set()}, graph
+    for bundle in (BUNDLE, SIDE_BUNDLE):
+        for file in sorted((project / bundle).rglob("*")):
+            if file.is_file():
+                assert file.read_bytes() == (generated / file.relative_to(project)).read_bytes()
+    assert (generated / "LICENSE.pugixml").read_bytes() == (project / "LICENSE.pugixml").read_bytes()
+    resource_root = generated / "SwiftPMResources/Data"
+    assert (resource_root / "assets/models/model.xml").read_bytes() == (project / "assets/models/model.xml").read_bytes()
+    assert (resource_root / "configured/settings.txt").read_text() == "42\n"
+    assert not (project / "configured").exists()
+    files = [generated / "Package.swift"]
+    files += sorted(file for folder in ("SwiftPMHeaders", "SwiftPMResources")
+                    for file in (generated / folder).rglob("*") if file.is_file())
+    expected = {Path("Package.swift"), *(file.relative_to(MIXED_RESOURCES)
+                for folder in ("SwiftPMHeaders", "SwiftPMResources")
+                for file in (MIXED_RESOURCES / folder).rglob("*") if file.is_file())}
+    payload = {file.relative_to(generated): file.read_bytes() for file in files}
+    assert set(payload) == expected, (set(payload), expected)
+    for relative, content in payload.items():
+        assert content == (MIXED_RESOURCES / relative).read_bytes(), relative
+    rejected = dest / "rejected"
+
+    def reject(extra, diagnostic):
+        result = subprocess.run([*command, *extra, "--stage-dir", rejected], text=True,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
+        assert result.returncode and diagnostic in result.stdout and not rejected.exists(), result.stdout
+
+    for binary_headers in (pugi[1], side[1]):
+        marker = project / binary_headers / "runtime.txt"
+        marker.write_text("not a resource\n")
+        try:
+            reject(["--resource", str(marker.relative_to(project))], "Runtime resource overlaps an XCFramework mapping")
+        finally:
+            marker.unlink()
+    reject(["--resource", "wrapper.cpp", "--resource-extension", ".cpp"], "Runtime resource overlaps a compiled source")
+    reject(["--configured-resource", "not-produced.txt"], "Configured resource was not produced")
+    (generated / "CMakeLists.txt").unlink()
+    consumer = dest / "consumer"
+    shutil.copytree(MIXED_EXAMPLE / "Consumer", consumer)
+    for _ in build_sdk_executable(dest, consumer, sdk):
+        pass
+    resource_consumer = dest / "resources-consumer"
+    shutil.copytree(MIXED_RESOURCES / "ResourceConsumer", resource_consumer)
+    resource_env = dest / "resource-env"
+    resource_env.mkdir()
+    for output in build_sdk_executable(resource_env, resource_consumer, sdk):
+        bundle, = output.glob("*_WrapperResources.bundle")
+        data, = bundle.rglob("Data/configured/settings.txt")
+        resource, = bundle.rglob("Data/assets/models/model.xml")
+        assert data.read_text() == "42\n"
+        assert resource.read_bytes() == (project / "assets/models/model.xml").read_bytes()
+    print(f"PASS: iOS mixed PUBLIC PRIVATE graph stages local and configured resources and links independent C++ and Swift consumers for {sdk} in Debug and Release", flush=True)
+    return payload
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bin", type=Path)
     parser.add_argument("--prepare-configured-graph", type=Path, metavar="NEW_DIRECTORY")
     parser.add_argument("--prepare-flat-forwarding", type=Path, metavar="NEW_DIRECTORY")
     parser.add_argument("--prepare-mixed-graph", type=Path, metavar="NEW_DIRECTORY")
+    parser.add_argument("--prepare-mixed-resource-graph", type=Path, metavar="NEW_DIRECTORY")
     args = parser.parse_args()
-    if args.prepare_mixed_graph:
-        project = args.prepare_mixed_graph.resolve()
+    if args.prepare_mixed_graph or args.prepare_mixed_resource_graph:
+        assert not (args.prepare_mixed_graph and args.prepare_mixed_resource_graph)
+        project = (args.prepare_mixed_graph or args.prepare_mixed_resource_graph).resolve()
         copy_mixed_example(project)
+        if args.prepare_mixed_resource_graph:
+            add_mixed_resource_inputs(project)
         with tempfile.TemporaryDirectory(prefix="cmake2spm-prepare-mixed-") as folder:
             work = Path(folder).resolve()
             slices = prepare_binary(work, project)
@@ -613,6 +700,11 @@ def main():
             snapshots.append(verify_mixed_graph(work, mixed_project, args.bin.resolve(strict=True),
                                                sdk, pugi, sides[sdk], sides[other]))
         assert snapshots[0] == snapshots[1]
+        add_mixed_resource_inputs(mixed_project)
+        resource_snapshots = [verify_mixed_resources(work, mixed_project, args.bin.resolve(strict=True),
+                                                     sdk, pugi, sides[sdk])
+                              for sdk, pugi in slices.items()]
+        assert resource_snapshots[0] == resource_snapshots[1]
 
 
 if __name__ == "__main__":

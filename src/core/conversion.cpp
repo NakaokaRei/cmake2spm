@@ -491,8 +491,7 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
                 ordinary_imports.insert(name);
             }
             if (ios && o.forward_private_interfaces && !o.multiple_products && id == selected_id &&
-                cmake_root == root && o.generated_headers.empty() && o.prebuilt_headers.empty() &&
-                !resource_plan) {
+                cmake_root == root && o.generated_headers.empty() && o.prebuilt_headers.empty()) {
                 auto flattened = infer_existing_ios_forwarded_bundles(root, owner, reply, abstract_entries,
                                                                             apple_platform, ios->minimum);
                 for (const auto &[name, binary] : flattened) {
