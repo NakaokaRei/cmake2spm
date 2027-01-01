@@ -252,17 +252,23 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
     const auto ios = (o.auto_xcframework || !binaries.empty())
         ? read_inferred_ios_destination(build_root) : std::nullopt;
     // Reuse only an existing local static iOS bundle in an explicitly selected
-    // ordinary source graph. Synthesizing or combining slices, utility-owned
-    // headers and forwarding interfaces remain separate conversion modes.
+    // ordinary source graph. Synthesizing or combining slices and forwarding
+    // interfaces remain separate conversion modes. Utility-owned headers need
+    // their own explicit mapping and exact configure-trace proof.
     const bool ios_configured_header_graph = ios && allow_existing_ios_bundle &&
         o.auto_xcframework && o.export_dependency_headers && !o.multiple_products &&
         !o.forward_private_interfaces && cmake_root == root && o.prebuilt_headers.empty() &&
         o.generated_sources.empty() && o.build_headers.empty() && o.build_header_utilities.empty();
+    const bool ios_declared_utility_graph = ios && allow_existing_ios_bundle &&
+        infer_configured_utility_headers && !o.forward_private_interfaces &&
+        !prebuilt_headers.inferred_configured_headers.empty() &&
+        prebuilt_headers.inferred_configured_headers.size() == o.prebuilt_headers.size();
     const auto requested_ios_headers = ios ? o.generated_headers : Strings{};
     if (o.auto_xcframework && ios && !o.generated_headers.empty() && !ios_configured_header_graph)
         fail("iOS configure-generated headers require a selected local static XCFramework source graph with --export-dependency-headers.");
-    if (ios && !o.prebuilt_headers.empty() && (o.export_dependency_headers || o.forward_private_interfaces))
-        fail("Automatic XCFramework graph conversion with prebuilt utility headers currently requires macOS.");
+    if (ios && !o.prebuilt_headers.empty() && (o.export_dependency_headers || o.forward_private_interfaces) &&
+        !ios_declared_utility_graph)
+        fail("iOS XCFramework source graphs require explicitly mapped, inferred private configure-generated utility headers.");
     VerifiedMacosToolchain toolchain;
     const auto binary_arch = ios ? std::string("arm64") :
         (binaries.empty() && !o.auto_xcframework ? std::string{} : macos_binary_architecture(build_root, &toolchain, !staged_macos_bundle.empty()));
@@ -291,8 +297,8 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
         eligible_default_configured_headers(), trace_default_headers && !o.probe_native_zlib,
         eligible_apple_graph_headers);
     if (!prebuilt_headers.inferred_configured_headers.empty()) {
-        if (ios || binary_arch != "arm64" || macos_minimum.empty())
-            fail("Inferred prebuilt configured headers require a static arm64 macOS XCFramework source graph.");
+        if (!ios_declared_utility_graph && (ios || binary_arch != "arm64" || macos_minimum.empty()))
+            fail("Inferred prebuilt configured headers require a static arm64 macOS or iOS XCFramework source graph.");
         const auto reply = build_root / ".cmake/api/v1/reply";
         const auto configuration = read_configuration(reply, o.configuration, nullptr, "--auto-xcframework");
         auto plan = infer_declared_configured_utility_headers(o, configuration, reply, root,
@@ -534,7 +540,7 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
              (ios ? "iOS" : "macOS") + " XCFramework.");
     const bool uses_dynamic_ios_bundle = std::any_of(binaries.begin(), binaries.end(),
         [](const auto &entry) { return entry.second.ios_dynamic_framework; });
-    const bool proven_ios_configured_headers = ios_configured_header_graph && reused_ios_bundle &&
+    const bool proven_ios_configured_headers = (ios_configured_header_graph || ios_declared_utility_graph) && reused_ios_bundle &&
         !uses_dynamic_ios_bundle && !configured_header_proofs.empty();
     if (o.auto_xcframework && !o.generated_headers.empty() &&
         !reused_macos_public_bundle && !reused_macos_forwarded_bundles && !proven_ios_configured_headers)

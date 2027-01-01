@@ -38,9 +38,25 @@ Simulator conversions. The native test checks their file sets and bytes.
 
 The converter infers the existing private configured header. Adding
 `--generated-header generated/model_version.h` must produce the same
-manifest, not bypass the ownership proof. Utilities, public generated
-headers, borrowed build include directories and unrelated build files
-remain unsupported.
+manifest, not bypass the ownership proof. Public generated headers,
+borrowed build include directories and unrelated build files remain unsupported.
+
+## Declare a utility dependency for a configured header
+
+Repeat the conversion command above with a fresh staging directory and add:
+
+```sh
+-DPUGI_CONFIGURED_UTILITY=ON \
+--prebuilt-header model-definitions=generated/model_version.h
+```
+
+This variant replaces `target_sources` for the configured header with a
+utility dependency from `Lower`. The utility mapping supplies the exact
+build-relative header; no redundant `--generated-header` is needed. The
+converter proves the root configure output and its unique private consumer
+without executing the utility. Both the device and Simulator must generate
+the same committed files as the ordinary variant. The fixture deliberately
+uses a failing command to catch accidental utility execution.
 
 To verify the independent C++ and resource-only Swift consumers for the
 device and Simulator (Debug and Release, with CMake disabled):

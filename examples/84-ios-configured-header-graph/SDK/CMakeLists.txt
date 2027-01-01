@@ -15,7 +15,15 @@ configure_file(settings.txt.in "${CMAKE_CURRENT_BINARY_DIR}/configured/settings.
 
 add_library(Lower STATIC lower/lower.cpp)
 target_include_directories(Lower PUBLIC lower/include PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
-target_sources(Lower PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated/model_version.h")
+option(PUGI_CONFIGURED_UTILITY "Model an explicitly mapped utility dependency" OFF)
+if(PUGI_CONFIGURED_UTILITY)
+    # The configure_file above produces the header; the converter must not run
+    # this command. A real project may instead refresh its prepared header.
+    add_custom_target(model-definitions COMMAND ${CMAKE_COMMAND} -E false)
+    add_dependencies(Lower model-definitions)
+else()
+    target_sources(Lower PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated/model_version.h")
+endif()
 target_link_libraries(Lower PUBLIC Pugi::Binary)
 
 add_library(Wrapper STATIC wrapper.cpp)
