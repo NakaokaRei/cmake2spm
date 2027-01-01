@@ -373,7 +373,13 @@ must be distinct from headers and binary artifacts. In a proven static macOS
 PUBLIC/PRIVATE graph, explicitly selected configure-generated headers can
 also satisfy a named utility dependency via `--generated-header` together
 with `--prebuilt-header`; the matching build-relative header must be staged
-outside all XCFrameworks. An ordinary private configure-generated header
+outside all XCFrameworks. In a selected macOS static graph with
+`--export-dependency-headers`, a missing source header named by
+`--prebuilt-header UTILITY=HEADER` can instead be staged directly when the
+root configure trace proves that exact private build output and its sole
+owner. No duplicate `--generated-header` is needed, and the utility is
+not executed. See [example 83](../examples/83-public-binary-source-graph/README.md#infer-a-configured-header-for-an-explicitly-mapped-utility).
+An ordinary private configure-generated header
 explicitly listed in the owning CMake target's sources, with no utility
 edge, can instead be inferred along a proven PUBLIC or PRIVATE static
 source chain, including a local source leaf forwarded by a proven

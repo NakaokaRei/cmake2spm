@@ -184,6 +184,32 @@ directory is not required. Both resources still contain 64. Missing headers,
 undeclared utilities, aliases outside the original include and replacing
 headers inside either binary bundle are rejected.
 
+## Infer a configured header for an explicitly mapped utility
+
+In the same `SAMPLE_CONFIGURED_HEADER=ON` variant, omit the redundant
+`--generated-header generated/version.h` argument from the preceding command:
+
+```sh
+./build/cmake2spm "$work/input" Top --headers top/include \
+  --export-dependency-headers --auto-xcframework --forward-private-interfaces \
+  --macos-minimum 13.0 -DCMAKE_OSX_ARCHITECTURES=arm64 \
+  -DSAMPLE_MIXED_PRIVATE=ON -DSAMPLE_RESOURCES=ON -DSAMPLE_CONFIGURED_HEADER=ON \
+  --resource-dir assets --configured-resource configured/settings.txt \
+  --prebuilt-header core-definitions=generated/version.h \
+  --stage-dir "$work/inferred"
+```
+
+The explicitly declared mapping identifies the utility and expected header.
+If that header is absent from the source tree, cmake2spm verifies the unique
+root `configure_file` output and its direct private include owner, then stages
+it at the same relative path. The utility is not executed. The resulting
+[Package.swift](variants/mixed-configured-header-resources/Package.swift),
+generated header and all resource snapshots match the explicit variant
+byte for byte. Opaque or duplicate writes, custom commands or declared
+byproducts, extra files, borrowed/public build includes and unproven utility
+edges are rejected. The independent consumer can use the inferred staged
+package in place of the original explicit one.
+
 ## Infer the configured header automatically
 
 If the library lists the configure-generated header with

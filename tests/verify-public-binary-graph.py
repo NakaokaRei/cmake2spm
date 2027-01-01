@@ -279,8 +279,41 @@ def verify_resources(work, *, prebuilt=False, configured=False, automatic=False)
         print("PASS: automatic macOS configured headers reject unproven unlisted, utility-owned, shared, extra, foreign-owner and public build headers", flush=True)
     elif configured:
         index = command.index("--generated-header")
-        reject(command[:index] + command[index + 2:],
-               "Prebuilt header must already exist")
+        inferred_command = command[:index] + command[index + 2:]
+        inferred_stage = work / "inferred-configured"
+        assert run(*inferred_command, "--print-manifest", stdout=subprocess.PIPE).stdout == preview
+        run(*inferred_command, "--stage-dir", inferred_stage)
+        for path in sorted(snapshot.rglob("*")):
+            if path.is_file():
+                assert path.read_bytes() == (inferred_stage / path.relative_to(snapshot)).read_bytes(), path
+        inferred_public = [arg for arg in inferred_command if arg not in
+                           ("--forward-private-interfaces", "-DSAMPLE_MIXED_PRIVATE=ON")]
+        assert run(*inferred_public, "--print-manifest", stdout=subprocess.PIPE).stdout == public_manifest
+        print("PASS: declared macOS utility header infers configure output without a duplicate generated-header argument", flush=True)
+        cmake = source / "CMakeLists.txt"
+        original = cmake.read_text()
+        declaration = 'configure_file(core/version.h.in "${CMAKE_CURRENT_BINARY_DIR}/generated/version.h" @ONLY)'
+        assert declaration in original
+        for modified in (
+            original.replace(declaration, 'file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/generated/version.h" "#define CORE_VERSION 7")'),
+            original.replace(declaration, declaration + '\n    ' + declaration),
+            original.replace("add_custom_target(core-definitions COMMAND false)",
+                             'add_custom_target(core-definitions COMMAND false BYPRODUCTS "${CMAKE_CURRENT_BINARY_DIR}/generated/version.h")'),
+            original + '\ntarget_include_directories(Middle PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")\n',
+            original + '\nfile(WRITE "${CMAKE_CURRENT_BINARY_DIR}/generated/extra.h" "unproven")\n',
+            original.replace('target_include_directories(Core PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")',
+                             'target_include_directories(Core PUBLIC "${CMAKE_CURRENT_BINARY_DIR}/generated")'),
+            original.replace("add_dependencies(Core core-definitions)", ""),
+        ):
+            cmake.write_text(modified)
+            rejected = work / "rejected"
+            result = subprocess.run([*inferred_command, "--stage-dir", rejected], capture_output=True, text=True)
+            assert result.returncode and not rejected.exists(), result.stderr
+        cmake.write_text(original)
+        print("PASS: inferred macOS utility header rejects opaque or duplicate outputs, build byproducts, unowned, shared, public and extra inputs", flush=True)
+        # Link the automatically staged variant in the independent client.
+        shutil.rmtree(stage)
+        inferred_stage.rename(stage)
         index = command.index("--prebuilt-header")
         reject(command[:index] + command[index + 2:], "Unsupported non-link build dependency:")
         reject(["missing/version.h" if arg == "generated/version.h" else

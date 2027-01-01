@@ -35,6 +35,13 @@ std::optional<ConfiguredHeaderPlan> infer_apple_graph_configured_headers(const O
     const Json &configuration, const fs::path &reply, const fs::path &root,
     const fs::path &cmake_root, const fs::path &build_root);
 
+// Resolve missing explicitly mapped prebuilt utility headers from proven root
+// configure_file outputs. Final conversion still validates the utility edge.
+struct PrebuiltHeaderPlan;
+ConfiguredHeaderPlan infer_declared_configured_utility_headers(const Options &options,
+    const Json &configuration, const fs::path &reply, const fs::path &root,
+    const fs::path &cmake_root, const fs::path &build_root, const PrebuiltHeaderPlan &prebuilt);
+
 // Select the requested project-owned roots from one evaluated CMake configuration.
 TargetSelection select_targets(const Options &options, const Json &configuration,
                                const fs::path &reply, const fs::path &cmake_root,

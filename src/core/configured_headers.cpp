@@ -31,7 +31,8 @@ namespace {
 // call as additional evidence, not a guessed extension or a source-text scan.
 std::set<fs::path> root_configured_header_outputs(const Json &target, const fs::path &cmake_root,
                                                  const fs::path &build_root,
-                                                 const fs::path &apple_graph_trace = {}) {
+                                                 const fs::path &apple_graph_trace = {},
+                                                 const std::set<std::string> &declared_utilities = {}) {
     if (!target.contains("paths") ||
         target.at("paths").value("source", "") != "." || target.at("paths").value("build", "") != ".")
         return {};
@@ -50,8 +51,16 @@ std::set<fs::path> root_configured_header_outputs(const Json &target, const fs::
         const auto command = record.value("cmd", "");
         // Full configure traces expose build-rule declarations even when
         // they originate in a helper or toolchain instead of the root.
-        if (!apple_graph_trace.empty() &&
-            (command == "add_custom_command" || command == "add_custom_target")) return {};
+        if (!apple_graph_trace.empty() && command == "add_custom_command") return {};
+        if (!apple_graph_trace.empty() && command == "add_custom_target") {
+            const auto &args = record.at("args");
+            // Only explicitly named root utility declarations without
+            // BYPRODUCTS can coexist with this additional configure proof.
+            // Never run the custom target or infer it from a name alone.
+            if (record.value("file", "") != cmake_file.string() || !args.is_array() || args.empty() ||
+                !declared_utilities.count(args.at(0).get<std::string>()) ||
+                std::find(args.begin(), args.end(), "BYPRODUCTS") != args.end()) return {};
+        }
         if (record.value("file", "") != cmake_file.string()) {
             // The additional graph proof is deliberately root-only. Do not
             // attribute an output to a root command if local included code
@@ -134,6 +143,14 @@ std::set<fs::path> configured_include_files(const fs::path &directory, const fs:
     return files;
 }
 } // namespace
+
+std::set<fs::path> configured_utility_trace_outputs(const Json &target,
+    const fs::path &cmake_root, const fs::path &build_root,
+    const std::set<std::string> &declared_utilities) {
+    if (declared_utilities.empty()) return {};
+    return root_configured_header_outputs(target, cmake_root, build_root,
+        build_root / "cmake2spm-unknown-archives.jsonl", declared_utilities);
+}
 
 Strings infer_configured_headers(const Json &target, const fs::path &root,
                                  const fs::path &cmake_root, const fs::path &build_root,

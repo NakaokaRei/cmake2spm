@@ -305,6 +305,22 @@ headers exactly; they cannot bypass the proof. Configure separately for
 forwarding, dynamic frameworks and inferred archive packaging are not
 included in this iOS mode. See [example 84](../examples/84-ios-configured-header-graph/README.md).
 
+### Infer a header named by a utility mapping
+
+For a selected existing static arm64 macOS XCFramework graph using
+`--auto-xcframework --export-dependency-headers`, an explicitly mapped
+`--prebuilt-header UTILITY=BUILD_RELATIVE_HEADER` may name a file absent
+from the source tree. If the expanded root trace proves its unique
+`configure_file` output and the File API proves one direct static source
+owner with an order-only utility edge and an exact private include, the
+converter stages the header without a duplicate `--generated-header`.
+The mapped utility is not run; custom commands, declared byproducts,
+opaque writes, overlapping/public/borrowed includes and ambiguous
+ownership remain unsupported. Existing source-tree prebuilt headers
+retain their previous behavior. This is not implicit utility execution
+or automatic inference of an undeclared utility.
+See [example 83](../examples/83-public-binary-source-graph/README.md#infer-a-configured-header-for-an-explicitly-mapped-utility).
+
 ### Use a previously generated header from the source tree
 
 If a library declares `add_dependencies(MyLibrary generate-definitions)` only

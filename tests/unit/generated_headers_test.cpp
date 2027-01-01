@@ -64,6 +64,11 @@ void missing_and_unproven() {
     Fixture f;
     rejects([&] { plan_prebuilt_headers(f.source, {"generate=include/missing.h"},
                                        {"configured/version.h=include/version.h"}); }, "must already exist");
+    auto inferred = plan_prebuilt_headers(f.source, {"generate=configured/version.h"}, {}, true);
+    check(inferred.inferred_configured_headers == std::set<fs::path>{f.source / "configured/version.h"} &&
+          inferred.pending_configured_headers == inferred.inferred_configured_headers,
+          "Explicit prebuilt mapping did not defer the missing configure input");
+    rejects([&] { plan_prebuilt_headers(f.source, {"generate=../version.h"}, {}, true); }, "must already exist");
     auto plan = plan_prebuilt_headers(f.source, {"generate=include/version.h"},
                                      {"configured/version.h=include/version.h"});
     // A file produced incidentally by configure is not enough; the staged
@@ -1313,6 +1318,39 @@ void default_public_configured_graph() {
     unselected["compileGroups"][0]["includes"].erase(2);
     fs::remove(trace_path);
     check(!apple_plan(), "Unlisted header inferred without configure evidence");
+    // An explicit utility mapping is different from automatically inferring
+    // an ignored order dependency: only the declared root utility may coexist
+    // with a separately proven configure_file output.
+    leaf["backtraceGraph"] = {{"commands", Json::array({"add_dependencies"})},
+                               {"nodes", Json::array({{{"command", 0}}})}};
+    leaf["orderDependencies"] = Json::array({{{"id", "Utility-id"}, {"backtrace", 0}}});
+    f.targets["Utility"] = {{"name", "Utility"}, {"id", "Utility-id"}, {"type", "UTILITY"},
+                             {"paths", {{"source", "."}, {"build", "."}}}};
+    f.configuration["targets"].push_back({{"name", "Utility"}, {"id", "Utility-id"}, {"jsonFile", "Utility.json"}});
+    auto utility_trace = trace_record;
+    utility_trace["cmd"] = "add_custom_target";
+    utility_trace["args"] = Json::array({"Utility", "COMMAND", "false"});
+    write_trace({utility_trace, trace_record});
+    const auto prebuilt = plan_prebuilt_headers(f.source, {"Utility=left/private/configured.h"}, {}, true);
+    const auto infer_utility = [&] {
+        f.plan();
+        return infer_declared_configured_utility_headers(f.options, f.configuration, f.reply,
+            f.source, f.source, f.build, prebuilt);
+    };
+    const auto utility_plan = infer_utility();
+    check(utility_plan.generated == Strings{"left/private/configured.h"} &&
+          utility_plan.by_target.at("Left-id") == std::set<fs::path>{file},
+          "Explicit utility mapping did not infer its separately traced configure header");
+    utility_trace["args"].push_back("BYPRODUCTS");
+    utility_trace["args"].push_back(file.string());
+    write_trace({utility_trace, trace_record});
+    rejects(infer_utility, "proven private configure_file");
+    utility_trace["args"] = Json::array({"Other", "COMMAND", "false"});
+    write_trace({utility_trace, trace_record});
+    rejects(infer_utility, "proven private configure_file");
+    fs::remove(trace_path);
+    f.targets.erase("Utility");
+    f.configuration["targets"].erase(f.configuration["targets"].size() - 1);
     leaf = saved_leaf;
     const Json wrapper_edge = {{"id", "Wrapper-id"}, {"backtrace", 0}};
     for (const auto *key : {"linkLibraries", "compileDependencies", "interfaceLinkLibraries", "dependencies"})

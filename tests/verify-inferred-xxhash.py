@@ -361,8 +361,8 @@ def verify_public_xcframework_graph(work, source, binary, artifact, *, mixed=Fal
                     "core-definitions=core/definitions/version.h"]
     if configured:
         assert resources and not prebuilt
-        command += ["-DSAMPLE_CONFIGURED_HEADER=ON", "--generated-header", "generated/version.h",
-                    "--prebuilt-header", "core-definitions=generated/version.h"]
+        command += ["-DSAMPLE_CONFIGURED_HEADER=ON", "--prebuilt-header",
+                    "core-definitions=generated/version.h"]
     if automatic:
         assert resources and not prebuilt and not configured
         command += ["-DSAMPLE_AUTO_CONFIGURED_HEADER=ON"]
