@@ -42,3 +42,36 @@ copy of the upstream header. xxHash 0.8.3 includes C standard headers inside
 prepares the input XCFramework by moving only those public API includes outside
 the language-linkage block in C++ mode. cmake2spm preserves the prepared bundle
 byte for byte and does not rewrite third-party headers.
+
+## Combine the PUBLIC graph and PRIVATE forwarding
+
+The optional variant adds a nested private INTERFACE wrapper to `Top`
+with a separate existing `Side::Binary` XCFramework and ordinary `Offset`
+static source library. The wrapper is flattened; the PUBLIC chain remains
+unchanged and its headers remain visible to consumers. Both XCFrameworks are
+verified independently and no JSON is needed.
+
+```sh
+work="$(mktemp -d)"
+cp -R examples/83-public-binary-source-graph/SDK "$work/input"
+rm "$work/input/Package.swift"
+rm -r "$work/input/SwiftPMHeaders"
+python3 examples/83-public-binary-source-graph/prepare.py "$work/input" --mixed-private
+./build/cmake2spm "$work/input" Top --headers top/include \
+  --export-dependency-headers --auto-xcframework --forward-private-interfaces \
+  --macos-minimum 13.0 -DCMAKE_OSX_ARCHITECTURES=arm64 \
+  -DSAMPLE_MIXED_PRIVATE=ON --stage-dir "$work/staged"
+cp -R examples/83-public-binary-source-graph/Consumer "$work/Consumer"
+# The extra private libraries add 22 to the expected result.
+sed 's/== 42/== 64/' "$work/Consumer/Sources/Smoke/main.swift" > "$work/main.swift"
+mv "$work/main.swift" "$work/Consumer/Sources/Smoke/main.swift"
+swift run --package-path "$work/Consumer" -c debug Smoke
+swift run --package-path "$work/Consumer" -c release Smoke
+```
+
+See the separately generated [Package.swift](variants/mixed-private/Package.swift)
+and [header snapshots](variants/mixed-private/SwiftPMHeaders/). The same
+regression runner verifies the variant against an explicit binary map and rejects
+conflicting imports and wrappers with unsupported usage. The separate
+`verify-inferred-xxhash.py` regression checks the real pinned xxHash composition
+on macOS.

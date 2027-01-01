@@ -107,7 +107,8 @@ link, the converter requires matching evaluated CMake compile and link
 dependencies before it propagates the selected slice's header path.
 With `--export-dependency-headers`, an upper source target can also
 expose a lower source target's supported C headers, including headers
-that use the binary's C API over a proven `PUBLIC` dependency path.
+that use the binary's C or C++ API over a proven `PUBLIC` dependency path.
+The native iOS C++ consumer regression uses pinned pugixml.
 Set the imported target's `IMPORTED_LOCATION` to the actual static archive,
 or to the XCFramework directory when CMake resolves it to a concrete static
 archive for the selected configuration. For example, a Release configuration
@@ -308,6 +309,13 @@ link the archive inside the bundle and have a matching slice with a module
 map. The converter validates the Mach-O platform, arm64 and minimum version,
 and preserves the existing binary bytes. Ordinary static source leaves can
 be forwarded alongside the imports (see [example 82](../examples/82-private-interface-mapped-binaries/README.md)).
+For one explicitly selected macOS static source product, combine
+`--export-dependency-headers` with `--forward-private-interfaces` when a PUBLIC
+source chain also uses a distinct local XCFramework and the selected target
+privately links a proven forwarding wrapper. Both binary discovery routes are
+checked independently; collisions across them are rejected. See the combined
+[example 83 variant](../examples/83-public-binary-source-graph/README.md#combine-the-public-graph-and-private-forwarding).
+
 Nested project-owned wrappers must have direct named links, no additional
 usage requirements and no repeated or cyclic forwarding. No bare archives,
 remote mappings or mixed iOS wrappers are inferred by this mode.

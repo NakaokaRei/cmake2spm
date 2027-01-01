@@ -392,7 +392,7 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
     }
     bool reused_ios_bundle = false, reused_macos_public_bundle = false;
     const bool discover_macos_public_bundles = !ios && !uses_dynamic_macos_bundle &&
-        o.export_dependency_headers && !o.forward_private_interfaces && !o.multiple_products &&
+        o.export_dependency_headers && !o.multiple_products &&
         cmake_root == root && binary_arch == "arm64" && !macos_minimum.empty() &&
         !resource_plan && o.prebuilt_headers.empty();
     if (allow_existing_ios_bundle && (ios || discover_macos_public_bundles) && o.auto_xcframework) {
@@ -428,7 +428,7 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
                 }
             }
             for (const auto &[name, binary] : infer_existing_apple_bundles(root, owner, reply, abstract_entries,
-                                                                          o.forward_private_interfaces,
+                                                                          ios.has_value() && o.forward_private_interfaces,
                                                                           id == selected_id && !o.multiple_products &&
                                                                           !o.export_dependency_headers && !resource_plan &&
                                                                           o.prebuilt_headers.empty(),
@@ -455,6 +455,12 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
         if (owner.value("type", "") != "STATIC_LIBRARY")
             fail("Automatic macOS INTERFACE forwarding requires a static source library.");
         std::set<fs::path> paths, modules;
+        // A PUBLIC source chain and a PRIVATE wrapper can contribute separate
+        // binary imports. Reject collisions across both discovery routes.
+        for (const auto &[name, binary] : binaries) {
+            paths.insert(portable_key(binary.path));
+            modules.insert(portable_key(fs::path(binary.name)));
+        }
         for (const auto &[name, binary] : infer_existing_macos_forwarded_bundles(
                  root, owner, reply, abstract_entries, macos_minimum)) {
             reject_exclusion(root / binary.path, "inferred existing macOS XCFramework");
