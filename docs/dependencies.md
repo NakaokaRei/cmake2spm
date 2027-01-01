@@ -375,8 +375,9 @@ also satisfy a named utility dependency via `--generated-header` together
 with `--prebuilt-header`; the matching build-relative header must be staged
 outside all XCFrameworks. An ordinary private configure-generated header
 explicitly listed in the owning CMake target's sources, with no utility
-edge, can instead be inferred along a proven PUBLIC static source chain
-without either generated-header option. Automatic repackaging
+edge, can instead be inferred along a proven PUBLIC or PRIVATE static
+source chain, including a local source leaf forwarded by a proven
+PRIVATE INTERFACE wrapper tree, without either generated-header option. Automatic repackaging
 of bare archives is not supported in this mode.
 
 For example, when `Wrapper` already links a local iOS XCFramework:

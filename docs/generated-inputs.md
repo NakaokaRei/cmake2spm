@@ -276,8 +276,9 @@ header export and dependency links retain their existing strict proof. See
 the [C and C++20 examples](../examples/38-public-configured-graph/README.md).
 For a selected existing static arm64 macOS XCFramework graph using
 `--auto-xcframework --export-dependency-headers`, an ordinary local static
-library reached through PUBLIC source links can likewise infer a private
-configure-generated header. It must be listed by exactly one target in
+library reached through PUBLIC or PRIVATE source links can likewise infer a private
+configure-generated header, including a source leaf of a proven PRIVATE
+INTERFACE forwarding tree. It must be listed by exactly one target in
 the File API sources, already exist in the build directory, and account for
 every file in an ordinary private build include. The converter validates
 ownership again for each target (including private forwarding targets).
