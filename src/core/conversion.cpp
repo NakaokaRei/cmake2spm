@@ -247,8 +247,16 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
     const bool auto_artifact = !o.artifact_triple.empty();
     const auto ios = (o.auto_xcframework || !binaries.empty())
         ? read_inferred_ios_destination(build_root) : std::nullopt;
-    if (o.auto_xcframework && ios && !o.generated_headers.empty())
-        fail("Automatic XCFramework conversion with configure-generated headers currently requires macOS.");
+    // Reuse only an existing local static iOS bundle in an explicitly selected
+    // ordinary source graph. Synthesizing or combining slices, utility-owned
+    // headers and forwarding interfaces remain separate conversion modes.
+    const bool ios_configured_header_graph = ios && allow_existing_ios_bundle &&
+        o.auto_xcframework && o.export_dependency_headers && !o.multiple_products &&
+        !o.forward_private_interfaces && cmake_root == root && o.prebuilt_headers.empty() &&
+        o.generated_sources.empty() && o.build_headers.empty() && o.build_header_utilities.empty();
+    const auto requested_ios_headers = ios ? o.generated_headers : Strings{};
+    if (o.auto_xcframework && ios && !o.generated_headers.empty() && !ios_configured_header_graph)
+        fail("iOS configure-generated headers require a selected local static XCFramework source graph with --export-dependency-headers.");
     if (ios && !o.prebuilt_headers.empty() && (o.export_dependency_headers || o.forward_private_interfaces))
         fail("Automatic XCFramework graph conversion with prebuilt utility headers currently requires macOS.");
     VerifiedMacosToolchain toolchain;
@@ -270,14 +278,23 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
         o.prebuilt_headers = built_header_utilities.inferred_prebuilt;
         prebuilt_headers = plan_prebuilt_headers(root, o.prebuilt_headers, o.generated_headers);
     }
-    const bool eligible_apple_graph_headers = !ios && o.auto_xcframework && o.export_dependency_headers &&
-        !o.multiple_products && cmake_root == root && binary_arch == "arm64" && !macos_minimum.empty() &&
-        o.generated_headers.empty() && o.generated_sources.empty() && o.prebuilt_headers.empty() &&
-        o.build_headers.empty() && o.build_header_utilities.empty();
+    const bool eligible_apple_graph_headers = ios_configured_header_graph ||
+        (!ios && o.auto_xcframework && o.export_dependency_headers &&
+         !o.multiple_products && cmake_root == root && binary_arch == "arm64" && !macos_minimum.empty() &&
+         o.generated_headers.empty() && o.generated_sources.empty() && o.prebuilt_headers.empty() &&
+         o.build_headers.empty() && o.build_header_utilities.empty());
     const auto configured_inputs = plan_configured_inputs(o, root, cmake_root, build_root, auxiliary,
         eligible_default_configured_headers(), trace_default_headers && !o.probe_native_zlib,
         eligible_apple_graph_headers);
     const auto &configured_header_proofs = configured_inputs.by_target;
+    if (ios_configured_header_graph && !requested_ios_headers.empty()) {
+        auto requested = requested_ios_headers;
+        auto proven = o.generated_headers;
+        std::sort(requested.begin(), requested.end());
+        std::sort(proven.begin(), proven.end());
+        if (configured_header_proofs.empty() || requested != proven)
+            fail("Explicit iOS generated headers must match the proven private configure-generated headers.");
+    }
     const bool inferred_public_configured_graph = configured_inputs.public_graph;
     const auto &inferred_configured_package_name = configured_inputs.package_name;
     if (!configured_inputs.export_directory.empty()) {
@@ -501,11 +518,13 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
         !reused_macos_public_bundle && !reused_macos_forwarded_bundles)
         fail(std::string("--auto-xcframework with --prebuilt-header requires an existing local ") +
              (ios ? "iOS" : "macOS") + " XCFramework.");
-    if (o.auto_xcframework && !o.generated_headers.empty() &&
-        !reused_macos_public_bundle && !reused_macos_forwarded_bundles)
-        fail("--auto-xcframework with --generated-header requires an existing local static macOS XCFramework graph.");
     const bool uses_dynamic_ios_bundle = std::any_of(binaries.begin(), binaries.end(),
         [](const auto &entry) { return entry.second.ios_dynamic_framework; });
+    const bool proven_ios_configured_headers = ios_configured_header_graph && reused_ios_bundle &&
+        !uses_dynamic_ios_bundle && !configured_header_proofs.empty();
+    if (o.auto_xcframework && !o.generated_headers.empty() &&
+        !reused_macos_public_bundle && !reused_macos_forwarded_bundles && !proven_ios_configured_headers)
+        fail("--auto-xcframework with generated headers requires an existing local static XCFramework graph.");
     if (uses_dynamic_ios_bundle && binaries.size() != 1)
         fail("Automatic dynamic iOS XCFramework reuse requires exactly one private framework dependency.");
     const bool mapped_ios = ios.has_value() && !binaries.empty() && (!o.auto_xcframework || reused_ios_bundle);
@@ -513,8 +532,8 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
         if ((!reused_ios_bundle && binaries.size() != 1) || package_map || has_fetch ||
             o.private_interfaces || o.public_interface_headers ||
             ((!o.prebuilt_headers.empty() || resource_plan) && !reused_ios_bundle) ||
-            !o.generated_headers.empty() || !o.generated_sources.empty() || o.executable ||
-            (o.multiple_products && !reused_ios_bundle))
+            (!o.generated_headers.empty() && !proven_ios_configured_headers) ||
+            !o.generated_sources.empty() || o.executable || (o.multiple_products && !reused_ios_bundle))
             fail("iOS binaryTarget mappings require one direct local imported archive in an ordinary static source graph.");
         for (const auto &[key, binary] : binaries)
             if (key.rfind("file:", 0) == 0 || !binary.url.empty() || !binary.archive_headers.empty())
