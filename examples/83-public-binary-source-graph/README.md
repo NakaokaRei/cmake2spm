@@ -36,4 +36,9 @@ CI checks the generated files, the dependency graph, and rejection of invalid
 binary inputs on macOS and Linux (Linux only inspects genuine Mach-O archives
 and loads the manifest). On macOS it also builds and runs the independent Swift
 consumer with CMake unavailable. The separate pinned xxHash v0.8.3 regression
-uses this same C++ graph with the actual upstream binary and headers.
+uses this same C++ graph with the actual upstream binary and a C++-module-compatible
+copy of the upstream header. xxHash 0.8.3 includes C standard headers inside
+`extern "C"`, which Clang rejects when those headers are C++ modules; the test
+prepares the input XCFramework by moving only those public API includes outside
+the language-linkage block in C++ mode. cmake2spm preserves the prepared bundle
+byte for byte and does not rewrite third-party headers.
