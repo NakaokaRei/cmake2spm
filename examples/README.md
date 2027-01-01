@@ -101,6 +101,7 @@ commands, generated manifest, and how to run the independent consumer.
 | [82-private-interface-mapped-binaries](82-private-interface-mapped-binaries/README.md) | Auto or explicit flat/nested PRIVATE INTERFACE reuse of two static XCFrameworks and a source leaf | [Package.swift](82-private-interface-mapped-binaries/SDK/Package.swift) | macOS; Linux manifest |
 | [83-public-binary-source-graph](83-public-binary-source-graph/README.md) | Automatic macOS XCFramework reuse through PUBLIC C++ and optional nested PRIVATE forwarding, prebuilt/configured and inferred private headers (including root trace), plus runtime resources | [Package.swift](83-public-binary-source-graph/SDK/Package.swift) | macOS; Linux manifest |
 | [84-ios-configured-header-graph](84-ios-configured-header-graph/README.md) | Existing static iOS XCFramework, PUBLIC C++ dependency, private configure-generated header, and runtime resources | [Package.swift](84-ios-configured-header-graph/SDK/Package.swift) | iOS device and Simulator link |
+| [85-ios-private-interface-forwarding](85-ios-private-interface-forwarding/README.md) | Flat PRIVATE INTERFACE wrapper forwarding a local source library and an existing static iOS XCFramework | Native CI snapshot pending | iOS device and Simulator link |
 
 Generated manifests live with their examples, not in a shared output directory.
 The self-contained examples marked as directly buildable in their READMEs
