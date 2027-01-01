@@ -287,6 +287,10 @@ For macOS, the import must resolve to the selected static archive inside the
 bundle and ship a module map. The local static C++ source chain can expose
 the binary's C API through public C++ headers; see [example 83](../examples/83-public-binary-source-graph/README.md). It does
 not package bare archives or infer public headers without the explicit option.
+The input XCFramework must expose a Clang module that is valid in the consumer’s
+C++ language mode. The converter does not rewrite an incompatible vendor header
+or change its language linkage. For example, C++ standard-header module imports
+inside `extern "C"` may require an upstream header fix before packaging.
 
 For a single selected static library that links an in-tree `INTERFACE`
 wrapper privately, combine `--auto-xcframework` with
