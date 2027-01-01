@@ -18,6 +18,7 @@ URL = "https://codeload.github.com/zeux/pugixml/tar.gz/refs/tags/v1.15"
 SHA256 = "b39647064d9e28297a34278bfb897092bf33b7c487906ddfc094c9e8868bddcb"
 BUNDLE = Path("Vendor/PugiBinary.xcframework")
 CONFIGURED_EXAMPLE = Path(__file__).resolve().parents[1] / "examples/84-ios-configured-header-graph"
+FLAT_EXAMPLE = Path(__file__).resolve().parents[1] / "examples/85-ios-private-interface-forwarding"
 
 
 def run(*args, env=None):
@@ -292,6 +293,7 @@ def verify_configured_graph(work, project, binary, sdk, archive, headers, utilit
     for file in sorted((project / BUNDLE).rglob("*")):
         if file.is_file():
             assert file.read_bytes() == (generated / file.relative_to(project)).read_bytes()
+    assert (generated / "LICENSE.pugixml").read_bytes() == (project / "LICENSE.pugixml").read_bytes()
     model = json.loads(subprocess.check_output(["swift", "package", "--package-path", generated, "dump-package"],
                                                text=True, env=env))
     targets = {target["name"]: target for target in model["targets"]}
@@ -369,14 +371,78 @@ def verify_configured_graph(work, project, binary, sdk, archive, headers, utilit
               flush=True)
 
 
+def copy_flat_example(project):
+    shutil.copytree(FLAT_EXAMPLE / "SDK", project,
+                    ignore=shutil.ignore_patterns("Package.swift", "SwiftPMHeaders", "Vendor", "LICENSE.pugixml"))
+
+
+def verify_flat_forwarding(work, project, binary, sdk, archive, headers, other_archive):
+    dest = work / f"flat-forwarding-{sdk}"
+    dest.mkdir()
+    generated = dest / "generated"
+    env = {**os.environ, "CMAKE_GENERATOR": "Ninja"}
+    command = [binary, project, "Wrapper", "--headers", "include", "--auto-xcframework",
+               "--forward-private-interfaces", "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_CXX_FLAGS_RELEASE=",
+               "-DCMAKE_SYSTEM_NAME=iOS", f"-DCMAKE_OSX_SYSROOT={sdk}", "-DCMAKE_OSX_ARCHITECTURES=arm64",
+               "-DCMAKE_OSX_DEPLOYMENT_TARGET=16.0", f"-DPUGI_ARCHIVE={archive}", f"-DPUGI_HEADERS={headers}"]
+    preview = subprocess.check_output([*command, "--print-manifest"], text=True, env=env)
+    run(*command, "--stage-dir", generated, env=env)
+    assert preview == (generated / "Package.swift").read_text()
+    assert 'PrivateDependencies' not in preview and '.iOS("16.0")' in preview
+    assert '.binaryTarget(name: "PugiBinary", path: "Vendor/PugiBinary.xcframework")' in preview
+    model = json.loads(run("swift", "package", "--package-path", generated, "dump-package", env=env))
+    graph = {target["name"]: {item["byName"][0] for item in target["dependencies"]}
+             for target in model["targets"]}
+    assert graph == {"Offset": set(), "PugiBinary": set(), "Wrapper": {"PugiBinary", "Offset"}}, graph
+    for file in sorted((project / BUNDLE).rglob("*")):
+        if file.is_file():
+            assert file.read_bytes() == (generated / file.relative_to(project)).read_bytes()
+    assert (generated / "LICENSE.pugixml").read_bytes() == (project / "LICENSE.pugixml").read_bytes()
+    snapshot = FLAT_EXAMPLE / "SDK"
+    files = [generated / "Package.swift", *sorted(file for file in (generated / "SwiftPMHeaders").rglob("*") if file.is_file())]
+    expected = {Path("Package.swift"), *(file.relative_to(snapshot) for file in (snapshot / "SwiftPMHeaders").rglob("*") if file.is_file())}
+    assert {file.relative_to(generated) for file in files} == expected
+    for file in files:
+        relative = file.relative_to(generated)
+        assert file.read_bytes() == (snapshot / relative).read_bytes(), relative
+
+    cmake = project / "CMakeLists.txt"
+    original = cmake.read_text()
+    rejected = dest / "rejected"
+    def reject(options):
+        result = subprocess.run([*options, "--stage-dir", rejected], text=True,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
+        assert result.returncode and not rejected.exists(), result.stdout
+    for change in (
+        original.replace("Wrapper PRIVATE PrivateDependencies", "Wrapper PUBLIC PrivateDependencies"),
+        original.replace("Pugi::Binary Offset)", "Pugi::Binary Offset Pugi::Binary)"),
+        original.replace("add_library(PrivateDependencies INTERFACE)",
+                         "add_library(Nested INTERFACE)\ntarget_link_libraries(Nested INTERFACE Offset)\nadd_library(PrivateDependencies INTERFACE)")
+                .replace("Pugi::Binary Offset)", "Pugi::Binary Nested)"),
+        original + "\ntarget_link_libraries(Offset PRIVATE Pugi::Binary)\n",
+    ):
+        cmake.write_text(change)
+        reject(command)
+    cmake.write_text(original)
+    reject([f"-DPUGI_ARCHIVE={other_archive}" if str(arg).startswith("-DPUGI_ARCHIVE=") else arg for arg in command])
+    (generated / "CMakeLists.txt").unlink()
+    consumer = dest / "consumer"
+    shutil.copytree(FLAT_EXAMPLE / "Consumer", consumer)
+    for _ in build_sdk_executable(dest, consumer, sdk):
+        pass
+    print(f"PASS: automatic flat iOS PRIVATE INTERFACE source and binary forwarding links pinned pugixml for {sdk} in Debug and Release", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bin", type=Path)
     parser.add_argument("--prepare-configured-graph", type=Path, metavar="NEW_DIRECTORY")
+    parser.add_argument("--prepare-flat-forwarding", type=Path, metavar="NEW_DIRECTORY")
     args = parser.parse_args()
-    if args.prepare_configured_graph:
-        project = args.prepare_configured_graph.resolve()
-        copy_configured_example(project)
+    if args.prepare_configured_graph or args.prepare_flat_forwarding:
+        assert not (args.prepare_configured_graph and args.prepare_flat_forwarding)
+        project = (args.prepare_configured_graph or args.prepare_flat_forwarding).resolve()
+        (copy_configured_example if args.prepare_configured_graph else copy_flat_example)(project)
         with tempfile.TemporaryDirectory(prefix="cmake2spm-prepare-pugi-") as folder:
             slices = prepare_binary(Path(folder).resolve(), project)
         for sdk, (archive, headers) in slices.items():
@@ -406,6 +472,13 @@ def main():
         for sdk, (archive, headers) in slices.items():
             verify_configured_graph(work, configured_project, args.bin.resolve(strict=True), sdk, archive, headers)
             verify_configured_graph(work, configured_project, args.bin.resolve(strict=True), sdk, archive, headers, utility=True)
+        flat_project = work / "flat-project"
+        copy_flat_example(flat_project)
+        shutil.copytree(project / BUNDLE.parent, flat_project / BUNDLE.parent)
+        shutil.copyfile(project / "LICENSE.pugixml", flat_project / "LICENSE.pugixml")
+        for sdk, (archive, headers) in slices.items():
+            other = "iphonesimulator" if sdk == "iphoneos" else "iphoneos"
+            verify_flat_forwarding(work, flat_project, args.bin.resolve(strict=True), sdk, archive, headers, slices[other][0])
 
 
 if __name__ == "__main__":

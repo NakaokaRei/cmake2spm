@@ -124,6 +124,76 @@ void macos_forwarded_bare() {
           "discovery must reject a wrapper cycle");
 }
 
+void ios_flat_forwarded() {
+    Fixture fixture;
+    const auto write_wrapper = [&](const Json &links) {
+        fs::remove(fixture.root / "wrapper.json");
+        create_file(fixture.root / "wrapper.json", Json{
+            {"type", "INTERFACE_LIBRARY"}, {"backtraceGraph", fixture.backtrace},
+            {"interfaceLinkLibraries", links}
+        }.dump());
+    };
+    fixture.entries.emplace("wrapper", Json{{"jsonFile", "wrapper.json"}});
+    fixture.owner["linkLibraries"][0]["id"] = "wrapper";
+    const Json binary{{"id", "binary"}, {"backtrace", 0}}, source{{"id", "local"}, {"backtrace", 0}};
+    const auto discover = [&](AppleBinaryPlatform platform) {
+        return infer_existing_ios_flat_forwarded_bundles(fixture.root, fixture.owner, fixture.root,
+            fixture.entries, platform, "16.0");
+    };
+    write_wrapper(Json::array({binary}));
+    check(discover(AppleBinaryPlatform::ios_device).empty(), "single-leaf discovery stays separate");
+    write_wrapper(Json::array({binary, source}));
+    // Minimal synthetic Mach-O metadata in a regular ar member, not a linkable binary.
+    const auto write_slice = [&](const fs::path &archive, unsigned platform) {
+        std::string object;
+        for (const auto word : {0xfeedfacfu, 0x0100000cu, 0u, 1u, 1u, 24u, 0u, 0u,
+                                0x32u, 24u, platform, 0x00100000u, 0x00100000u, 0u})
+            for (unsigned i = 0; i < 4; ++i) object.push_back(static_cast<char>((word >> (i * 8)) & 255));
+        fs::create_directories(archive.parent_path() / "Headers");
+        fs::remove(archive);
+        std::string entry = "fixture.o/      ";
+        entry += "0           0     0     100644  56        `\n";
+        check(entry.size() == 60 && object.size() == 56, "synthetic archive metadata");
+        create_file(archive, "!<arch>\n" + entry + object);
+        fs::remove(archive.parent_path() / "Headers/module.modulemap");
+        create_file(archive.parent_path() / "Headers/module.modulemap", "module Example {}\n");
+    };
+    const auto simulator = fixture.root / fixture.bundle / "ios-arm64-simulator/libExample.a";
+    create_file(fixture.root / fixture.bundle / "Info.plist", R"plist(<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict><key>AvailableLibraries</key><array>
+<dict><key>LibraryIdentifier</key><string>ios-arm64</string><key>LibraryPath</key><string>libExample.a</string><key>HeadersPath</key><string>Headers</string><key>SupportedArchitectures</key><array><string>arm64</string></array><key>SupportedPlatform</key><string>ios</string></dict>
+<dict><key>LibraryIdentifier</key><string>ios-arm64-simulator</string><key>LibraryPath</key><string>libExample.a</string><key>HeadersPath</key><string>Headers</string><key>SupportedArchitectures</key><array><string>arm64</string></array><key>SupportedPlatform</key><string>ios</string><key>SupportedPlatformVariant</key><string>simulator</string></dict>
+</array></dict></plist>)plist");
+    write_slice(fixture.archive, 2u);
+    write_slice(simulator, 7u);
+    const auto device = discover(AppleBinaryPlatform::ios_device);
+    check(device.size() == 1 && device.front().first == "Example::Binary" &&
+          device.front().second.path == fixture.bundle, "flat forwarding discovers validated device slice");
+    const auto rejects = [&](AppleBinaryPlatform platform, std::string_view diagnostic) {
+        try { (void)discover(platform); }
+        catch (const std::exception &error) { return std::string_view(error.what()).find(diagnostic) != std::string_view::npos; }
+        return false;
+    };
+    check(rejects(AppleBinaryPlatform::ios_simulator, "requires a local named static XCFramework import"),
+          "wrong selected slice rejected");
+    // Keep the synthetic simulator archive intact while changing File API metadata.
+    fs::remove(fixture.root / "binary.json");
+    create_file(fixture.root / "binary.json", Json{{"imported", true}, {"type", "STATIC_LIBRARY"},
+        {"name", "Example::Binary"}, {"artifacts", Json::array({Json{{"path", simulator.generic_string()}}})}}.dump());
+    check(discover(AppleBinaryPlatform::ios_simulator).size() == 1, "valid simulator import is discovered");
+    write_slice(simulator, 2u);
+    check(rejects(AppleBinaryPlatform::ios_simulator, "Mach-O platform"), "wrong Mach-O platform rejected");
+    write_slice(simulator, 7u);
+    write_wrapper(Json::array({binary, source, binary}));
+    check(rejects(AppleBinaryPlatform::ios_simulator, "requires a local named static XCFramework import"), "duplicate import rejected");
+    fixture.entries.emplace("inner", Json{{"jsonFile", "inner.json"}});
+    create_file(fixture.root / "inner.json", Json{{"type", "INTERFACE_LIBRARY"}, {"backtraceGraph", fixture.backtrace},
+        {"interfaceLinkLibraries", Json::array({source})}}.dump());
+    write_wrapper(Json::array({binary, Json{{"id", "inner"}, {"backtrace", 0}}}));
+    check(rejects(AppleBinaryPlatform::ios_simulator, "requires a direct named wrapper link"), "nested iOS wrapper rejected");
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -134,6 +204,7 @@ int main(int argc, char **argv) {
         else if (name == "not_an_existing_bundle") not_an_existing_bundle();
         else if (name == "forwarded") forwarded();
         else if (name == "macos_forwarded_bare") macos_forwarded_bare();
+        else if (name == "ios_flat_forwarded") ios_flat_forwarded();
         else throw std::runtime_error("unknown test");
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';

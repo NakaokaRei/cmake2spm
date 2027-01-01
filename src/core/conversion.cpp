@@ -480,12 +480,18 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
                         owners.push_back(child->first);
                 }
             }
-            for (const auto &[name, binary] : infer_existing_apple_bundles(root, owner, reply, abstract_entries,
-                                                                          ios.has_value() && o.forward_private_interfaces,
-                                                                          id == selected_id && !o.multiple_products &&
-                                                                          !o.export_dependency_headers && !resource_plan &&
-                                                                          o.prebuilt_headers.empty(),
-                                                                          ios ? std::string{} : macos_minimum)) {
+            auto discovered = infer_existing_apple_bundles(root, owner, reply, abstract_entries,
+                ios.has_value() && o.forward_private_interfaces,
+                id == selected_id && !o.multiple_products && !o.export_dependency_headers &&
+                !resource_plan && o.prebuilt_headers.empty(), ios ? std::string{} : macos_minimum);
+            if (ios && o.forward_private_interfaces && !o.multiple_products && id == selected_id &&
+                cmake_root == root && o.generated_headers.empty() && o.prebuilt_headers.empty() &&
+                !resource_plan && !o.export_dependency_headers) {
+                auto flattened = infer_existing_ios_flat_forwarded_bundles(root, owner, reply, abstract_entries,
+                                                                            apple_platform, ios->minimum);
+                discovered.insert(discovered.end(), flattened.begin(), flattened.end());
+            }
+            for (const auto &[name, binary] : discovered) {
                 reject_exclusion(root / binary.path, "inferred existing XCFramework");
                 resource_compatibility.reject_bundle(binary.path);
                 bind_import(import_by_bundle, binary.path, name);

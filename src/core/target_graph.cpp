@@ -433,8 +433,13 @@ const Target &TargetGraphAnalyzer::analyze(const std::string &id, bool object_ed
                                 reject();
                             const auto links = imported.value("interfaceLinkLibraries", Json::array());
                             const auto compile = imported.value("interfaceCompileDependencies", Json::array());
+                            const bool ios_flat_mixed = mapped_ios && reused_ios_bundle && o.auto_xcframework &&
+                                id == selected_id && !o.multiple_products && links.size() > 1 &&
+                                cmake_root == root && !package_map && !has_fetch && !o.export_dependency_headers &&
+                                o.generated_headers.empty() && o.generated_sources.empty() && o.prebuilt_headers.empty() &&
+                                o.resources.empty() && o.resource_dirs.empty() && o.configured_resources.empty();
                             const auto add_local_leaf = [&](const std::string &leaf) {
-                                if (mapped_ios || !entries.count(leaf)) reject();
+                                if ((mapped_ios && !ios_flat_mixed) || !entries.count(leaf)) reject();
                                 const auto actual = read_reply(reply_file(reply, entries.at(leaf)));
                                 const auto &paths = actual.at("paths");
                                 const auto owner = fs::weakly_canonical(cmake_root / paths.at("source").get<std::string>());
@@ -535,12 +540,12 @@ const Target &TargetGraphAnalyzer::analyze(const std::string &id, bool object_ed
                                 continue;
                             }
                             // A flat wrapper may forward distinct local static source
-                            // leaves and named local macOS static binary mappings.
+                            // leaves and named local static binary mappings.
                             // Each imported archive is independently verified against
-                            // its slice; raw, remote and iOS mixtures
-                            // retain their existing restrictions.
+                            // its slice; iOS reuse is limited to a flat selected source/binary
+                            // graph. Raw and remote mixtures remain unsupported.
                             if (links.size() > 1) {
-                                if (mapped_ios || populated(imported, "interfaceIncludes") ||
+                                if ((mapped_ios && !ios_flat_mixed) || populated(imported, "interfaceIncludes") ||
                                     compile.size() != links.size())
                                     reject();
                                 for (const auto &edge : links) {

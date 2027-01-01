@@ -305,17 +305,20 @@ std::vector<std::pair<std::string, BinaryMapping>> infer_existing_apple_bundles(
     return result;
 }
 
-std::vector<std::pair<std::string, BinaryMapping>> infer_existing_macos_forwarded_bundles(
+namespace {
+std::vector<std::pair<std::string, BinaryMapping>> infer_existing_forwarded_bundles(
     const fs::path &root, const Json &owner, const fs::path &reply,
-    const std::map<std::string, Json> &abstract_entries, const std::string &minimum) {
+    const std::map<std::string, Json> &abstract_entries, const std::string &minimum,
+    AppleBinaryPlatform platform, bool flat_multiple_only) {
     std::vector<std::pair<std::string, BinaryMapping>> result;
     std::set<std::string> observed, visited_wrappers;
+    const std::string platform_name = platform == AppleBinaryPlatform::macos ? "macOS" : "iOS";
     // Only discover candidates. The ordinary target graph proves ownership,
     // PRIVATE scope, compile edges, usage requirements and the flattened tree.
     std::function<void(const std::string &, const Json &)> visit_wrapper =
         [&](const std::string &id, const Json &wrapper) {
         if (!visited_wrappers.insert(id).second)
-            fail("Repeated or cyclic macOS INTERFACE forwarding wrapper: " + id);
+            fail("Repeated or cyclic " + platform_name + " INTERFACE forwarding wrapper: " + id);
         for (const auto &link : wrapper.value("interfaceLinkLibraries", Json::array())) {
             const auto child = link.value("id", "");
             const auto found = abstract_entries.find(child);
@@ -323,14 +326,14 @@ std::vector<std::pair<std::string, BinaryMapping>> infer_existing_macos_forwarde
             const auto imported = read_reply(reply_file(reply, found->second));
             if (!imported.value("imported", false)) {
                 if (imported.value("type", "") != "INTERFACE_LIBRARY") continue;
-                if (link.contains("fragment") || !is_direct_link(wrapper, link))
-                    fail("Automatic macOS INTERFACE forwarding requires a direct named wrapper link: " + child);
+                if (flat_multiple_only || link.contains("fragment") || !is_direct_link(wrapper, link))
+                    fail("Automatic " + platform_name + " INTERFACE forwarding requires a direct named wrapper link: " + child);
                 visit_wrapper(child, imported);
                 continue;
             }
             const auto name = imported.at("name").get<std::string>();
             const auto reject = [&] {
-                fail("Automatic macOS INTERFACE forwarding requires a local named static XCFramework import: " + name);
+                fail("Automatic " + platform_name + " INTERFACE forwarding requires a local named static XCFramework import: " + name);
             };
             const auto artifacts = imported.value("artifacts", Json::array());
             if (imported.value("type", "") != "STATIC_LIBRARY" || artifacts.size() != 1 ||
@@ -353,14 +356,14 @@ std::vector<std::pair<std::string, BinaryMapping>> infer_existing_macos_forwarde
             for (const auto &part : relative)
                 if (part == "." || part == ".." || !std::regex_match(part.string(), std::regex("[A-Za-z0-9_. -]+")))
                     reject();
-            const auto selected = read_macos_binary_slice(bundle, "arm64");
+            const auto selected = read_apple_binary_slice(bundle, platform, "arm64");
             if (selected.archive != archive || selected.headers.empty() ||
                 selected.headers != fs::weakly_canonical(selected.headers) ||
                 !fs::is_directory(selected.headers) ||
                 !fs::is_regular_file(selected.headers / "module.modulemap") ||
                 selected.headers / "module.modulemap" != fs::weakly_canonical(selected.headers / "module.modulemap"))
                 reject();
-            verify_thin_apple_archive(archive, AppleBinaryPlatform::macos, minimum);
+            verify_thin_apple_archive(archive, platform, minimum);
             BinaryMapping mapping{module, relative, {}, {}, {}, {}};
             result.emplace_back(name, std::move(mapping));
         }
@@ -371,10 +374,28 @@ std::vector<std::pair<std::string, BinaryMapping>> infer_existing_macos_forwarde
         if (wrapper_entry == abstract_entries.end() || edge.contains("fragment") ||
             !is_direct_link(owner, edge)) continue;
         const auto wrapper = read_reply(reply_file(reply, wrapper_entry->second));
-        if (wrapper.value("type", "") == "INTERFACE_LIBRARY" && !wrapper.value("imported", false))
+        if (wrapper.value("type", "") == "INTERFACE_LIBRARY" && !wrapper.value("imported", false) &&
+            (!flat_multiple_only || wrapper.value("interfaceLinkLibraries", Json::array()).size() > 1))
             visit_wrapper(id, wrapper);
     }
     return result;
+}
+
+} // namespace
+
+std::vector<std::pair<std::string, BinaryMapping>> infer_existing_macos_forwarded_bundles(
+    const fs::path &root, const Json &owner, const fs::path &reply,
+    const std::map<std::string, Json> &abstract_entries, const std::string &minimum) {
+    return infer_existing_forwarded_bundles(root, owner, reply, abstract_entries, minimum,
+                                            AppleBinaryPlatform::macos, false);
+}
+
+std::vector<std::pair<std::string, BinaryMapping>> infer_existing_ios_flat_forwarded_bundles(
+    const fs::path &root, const Json &owner, const fs::path &reply,
+    const std::map<std::string, Json> &abstract_entries, AppleBinaryPlatform platform,
+    const std::string &minimum) {
+    if (platform == AppleBinaryPlatform::macos) fail("Expected an iOS forwarding destination.");
+    return infer_existing_forwarded_bundles(root, owner, reply, abstract_entries, minimum, platform, true);
 }
 
 } // namespace cmake2spm

@@ -49,7 +49,7 @@ set_target_properties(cmake2spm_xcframework_discovery_tests PROPERTIES
 target_include_directories(cmake2spm_xcframework_discovery_tests PRIVATE ../src/core/include)
 target_link_libraries(cmake2spm_xcframework_discovery_tests PRIVATE cmake2spm_core nlohmann_json::nlohmann_json)
 
-foreach(case IN ITEMS direct not_an_existing_bundle forwarded macos_forwarded_bare)
+foreach(case IN ITEMS direct not_an_existing_bundle forwarded macos_forwarded_bare ios_flat_forwarded)
     add_test(NAME xcframework_discovery.${case} COMMAND cmake2spm_xcframework_discovery_tests ${case})
 endforeach()
 
