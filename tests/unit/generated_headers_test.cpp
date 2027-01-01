@@ -1270,6 +1270,31 @@ void default_public_configured_graph() {
     root["interfaceCompileDependencies"][0]["backtrace"] = 3;
     check(!f.plan(), "Unproven PUBLIC edge must not infer headers");
     check(!apple_plan(), "Apple graph should not infer through an unproven PUBLIC edge");
+    root.erase("interfaceCompileDependencies");
+    auto private_plan = apple_plan();
+    check(private_plan && private_plan->by_target.at("Left-id") == std::set<fs::path>{file},
+          "Automatic Apple graph lost the direct PRIVATE source owner's header");
+    const Json wrapper_edge = {{"id", "Wrapper-id"}, {"backtrace", 0}};
+    for (const auto *key : {"linkLibraries", "compileDependencies", "interfaceLinkLibraries", "dependencies"})
+        root[key] = Json::array({wrapper_edge});
+    const Json wrapper = {{"id", "Wrapper-id"}, {"name", "Wrapper"}, {"type", "INTERFACE_LIBRARY"},
+                          {"backtraceGraph", root.at("backtraceGraph")},
+                          {"interfaceLinkLibraries", Json::array({edge})},
+                          {"interfaceCompileDependencies", Json::array({edge})}};
+    create_file(f.reply / "Wrapper.json", wrapper.dump());
+    f.configuration["abstractTargets"] = Json::array({{{"id", "Wrapper-id"}, {"name", "Wrapper"},
+                                                       {"jsonFile", "Wrapper.json"}}});
+    check(!apple_plan(), "Forwarded header inferred without opt-in");
+    f.options.forward_private_interfaces = true;
+    private_plan = apple_plan();
+    check(private_plan && private_plan->generated == Strings{"left/private/configured.h"} &&
+          private_plan->by_target.at("Left-id") == std::set<fs::path>{file},
+          "Proven PRIVATE wrapper lost the distinct source owner's configured header");
+    auto invalid_wrapper = wrapper;
+    invalid_wrapper["interfaceCompileDependencies"] = Json::array();
+    fs::remove(f.reply / "Wrapper.json");
+    create_file(f.reply / "Wrapper.json", invalid_wrapper.dump());
+    check(!apple_plan(), "Unproven wrapper accepted by configured header inference");
 }
 
 void exact_private_configured_include_proof() {

@@ -340,6 +340,91 @@ def verify_resources(work, *, prebuilt=False, configured=False, automatic=False)
             print("PASS: independent Swift C++ macOS mixed binary consumer reads both runtime resources in Debug and Release", flush=True)
 
 
+
+def verify_forwarded_configured_headers(work):
+    source, stage = work / "input", work / "staged"
+    shutil.copytree(EXAMPLE / "SDK", source)
+    (source / "Package.swift").unlink()
+    shutil.rmtree(source / "SwiftPMHeaders")
+    run("python3", EXAMPLE / "prepare.py", source, "--mixed-private")
+    converter = os.environ.get("CMAKE2SPM_BIN", str(ROOT / "build/cmake2spm"))
+    command = [converter, source, "Top", "--headers", "top/include",
+               "--export-dependency-headers", "--auto-xcframework", "--forward-private-interfaces",
+               "--macos-minimum", "13.0", "-DCMAKE_OSX_ARCHITECTURES=arm64",
+               "-DSAMPLE_MIXED_PRIVATE=ON", "-DSAMPLE_RESOURCES=ON",
+               "-DSAMPLE_AUTO_CONFIGURED_HEADER=ON", "-DSAMPLE_FORWARDED_CONFIGURED_HEADER=ON",
+               "--resource-dir", "assets", "--configured-resource", "configured/settings.txt"]
+    preview = run(*command, "--print-manifest", stdout=subprocess.PIPE).stdout
+    run(*command, "--stage-dir", stage)
+    assert preview == (stage / "Package.swift").read_text()
+    snapshot = EXAMPLE / "variants/mixed-auto-configured-header-owners"
+    for path in sorted(snapshot.rglob("*")):
+        if path.is_file():
+            assert path.read_bytes() == (stage / path.relative_to(snapshot)).read_bytes(), path
+    assert not (source / "generated").exists() and not (source / "offset-generated").exists()
+    assert run(*command, "--generated-header", "generated/version.h",
+               "--generated-header", "offset-generated/offset_config.h",
+               "--print-manifest", stdout=subprocess.PIPE).stdout == preview
+    model = json.loads(run("swift", "package", "--package-path", stage, "dump-package",
+                           stdout=subprocess.PIPE).stdout)
+    targets = {target["name"]: target for target in model["targets"]}
+    def search_paths(target):
+        return {setting["kind"]["headerSearchPath"]["_0"] for setting in target["settings"]
+                if "headerSearchPath" in setting["kind"]}
+    for name, directory in (("Core", "generated"), ("Offset", "offset-generated")):
+        assert directory in search_paths(targets[name])
+        for other, target in targets.items():
+            if other != name:
+                assert directory not in search_paths(target), other
+    for path in (source / "Vendor").rglob("*"):
+        if path.is_file():
+            assert path.read_bytes() == (stage / path.relative_to(source)).read_bytes(), path
+    print("PASS: automatic macOS binary graph infers distinct private configured headers on PUBLIC and forwarded PRIVATE source owners", flush=True)
+
+    cmake = source / "CMakeLists.txt"
+    original = cmake.read_text()
+    # The direct PRIVATE source edge is equally valid: keep the binary
+    # forwarded separately, so the graph still proves both archive links.
+    cmake.write_text(original.replace("target_link_libraries(Inner INTERFACE Side::Binary Offset)",
+                                     "target_link_libraries(Inner INTERFACE Side::Binary)")
+                     .replace("target_link_libraries(Top PRIVATE Implementation)",
+                              "target_link_libraries(Top PRIVATE Implementation Offset)"))
+    direct = run(*command, "--print-manifest", stdout=subprocess.PIPE).stdout
+    assert 'headerSearchPath("offset-generated")' in direct
+    cmake.write_text(original)
+    for modified in (
+        original.replace('target_sources(Offset PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/offset-generated/offset_config.h")', ""),
+        original + '\ntarget_sources(Core PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/offset-generated/offset_config.h")\n',
+        original + '\ntarget_include_directories(Core PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/offset-generated")\n',
+        original.replace('target_include_directories(Offset PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/offset-generated")',
+                         'target_include_directories(Offset PUBLIC "${CMAKE_CURRENT_BINARY_DIR}/offset-generated")'),
+        original + '\nadd_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/offset-generated/offset_config.h" COMMAND "${CMAKE_COMMAND}" -E echo build-generated)\n',
+        original + '\nfile(WRITE "${CMAKE_CURRENT_BINARY_DIR}/offset-generated/extra.h" "unlisted")\n',
+    ):
+        cmake.write_text(modified)
+        output = work / "rejected"
+        result = subprocess.run([*command, "--stage-dir", output], capture_output=True, text=True)
+        assert result.returncode and not output.exists(), result.stderr
+    cmake.write_text(original)
+    print("PASS: automatic macOS configured source owners reject unlisted, shared, foreign, public, build-generated and extra forwarded headers", flush=True)
+
+    if platform.system() == "Darwin":
+        (stage / "CMakeLists.txt").unlink()
+        client = work / "Consumer"
+        shutil.copytree(EXAMPLE / "ResourceConsumer", client)
+        main = client / "Sources/Smoke/main.swift"
+        main.write_text(main.read_text().replace("value == 64", "value == 74"))
+        denied = work / "denied"
+        denied.mkdir()
+        blocked = denied / "cmake"
+        blocked.write_text("#!/bin/sh\nexit 121\n")
+        blocked.chmod(0o755)
+        env = {**os.environ, "PATH": str(denied) + os.pathsep + os.environ["PATH"]}
+        for mode in ("debug", "release"):
+            assert run("swift", "run", "--package-path", client, "-c", mode, "Smoke",
+                       stdout=subprocess.PIPE, env=env, timeout=180).stdout.strip() == "ok"
+        print("PASS: independent Swift C++ macOS consumer uses both inferred private configured headers and resources in Debug and Release", flush=True)
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="cmake2spm-auto-public-binary-") as scratch:
         verify(Path(scratch).resolve() / "public")
@@ -348,3 +433,4 @@ if __name__ == "__main__":
         verify_resources(Path(scratch).resolve() / "prebuilt-resources", prebuilt=True)
         verify_resources(Path(scratch).resolve() / "configured-header-resources", configured=True)
         verify_resources(Path(scratch).resolve() / "auto-configured-header-resources", automatic=True)
+        verify_forwarded_configured_headers(Path(scratch).resolve() / "forwarded-configured-headers")

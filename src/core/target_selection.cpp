@@ -1,4 +1,5 @@
 #include "configured_headers.hpp"
+#include "forwarded_source_graph.hpp"
 #include "public_headers.hpp"
 #include "target_selection.hpp"
 #include "files.hpp"
@@ -226,11 +227,53 @@ std::optional<ConfiguredHeaderPlan> infer_apple_graph_configured_headers(const O
                 return false;
             active.insert(id);
             for (const auto &link : target.value("linkLibraries", Json::array())) {
-                if (!is_proven_public_source_link(target, link)) continue;
+                if (!link.contains("id") || link.contains("fragment") || !is_direct_link(target, link))
+                    continue;
                 const auto child = link.at("id").get<std::string>();
-                // Imported leaves and PRIVATE forwarding are validated by the
-                // binary graph converter, not treated as header producers.
-                if (selected.entries.count(child) && !visit(child)) return false;
+                // A compile input can belong to a PRIVATE source dependency
+                // too. Follow only its evaluated direct edge. Binary leaves
+                // are never header producers.
+                if (is_proven_public_source_link(target, link)) {
+                    if (selected.entries.count(child) && !visit(child)) return false;
+                    continue;
+                }
+                const auto own_edge = [&](const char *key) {
+                    const auto edges = target.value(key, Json::array());
+                    return std::count_if(edges.begin(), edges.end(), [&](const Json &edge) {
+                        return edge.value("id", "") == child && !edge.contains("fragment") &&
+                               !edge.contains("fromDependency") && edge.contains("backtrace") &&
+                               edge.at("backtrace") == link.at("backtrace");
+                    }) == 1;
+                };
+                const auto public_edges = target.value("interfaceCompileDependencies", Json::array());
+                if (!own_edge("compileDependencies") || !own_edge("interfaceLinkLibraries") ||
+                    std::any_of(public_edges.begin(), public_edges.end(), [&](const Json &edge) {
+                        return edge.value("id", "") == child;
+                    })) continue;
+                if (selected.entries.count(child)) {
+                    if (!visit(child)) return false;
+                    continue;
+                }
+                if (!options.forward_private_interfaces || !selected.abstract_entries.count(child)) continue;
+                const auto wrapper = read_reply(reply_file(reply, selected.abstract_entries.at(child)));
+                if (wrapper.value("type", "") != "INTERFACE_LIBRARY" || wrapper.value("imported", false))
+                    continue;
+                // Use the same structural proof as actual wrapper flattening;
+                // the graph converter still verifies each imported leaf's
+                // archive, platform, headers and evaluated link provenance.
+                const auto leaves = prove_forwarded_interface_tree(child, [&](const std::string &node)
+                    -> std::optional<Json> {
+                    if (selected.entries.count(node))
+                        return read_reply(reply_file(reply, selected.entries.at(node)));
+                    if (selected.abstract_entries.count(node))
+                        return read_reply(reply_file(reply, selected.abstract_entries.at(node)));
+                    return {};
+                }, [](const std::string &, const Json &node) {
+                    return node.value("imported", false) && node.value("type", "") == "STATIC_LIBRARY";
+                });
+                if (!leaves) return false;
+                for (const auto &leaf : *leaves)
+                    if (selected.entries.count(leaf) && !visit(leaf)) return false;
             }
             bool has_build_input = false;
             for (const auto &input : target.at("sources"))

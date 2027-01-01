@@ -218,3 +218,41 @@ and [inferred header](variants/mixed-auto-configured-header-resources/generated/
 The generated output matches the explicit configure-header variant; the
 CMake utility is absent in this variant. Unlisted, utility-owned, shared,
 foreign-owner and public build headers remain unsupported.
+
+## Infer headers for multiple source owners
+
+In the mixed graph, the nested PRIVATE INTERFACE wrapper reaches the local
+static source target `Offset` as well as the existing `Side.xcframework`.
+Give Offset a different configured header and keep Core's original private
+configured header. Each target lists only its own header with
+`target_sources(... PRIVATE ...)` and has its own direct private include
+directory. Both files are inferred without generated-header options; no
+header directory is published or borrowed by another target.
+
+```sh
+work="$(mktemp -d)"
+cp -R examples/83-public-binary-source-graph/SDK "$work/input"
+rm "$work/input/Package.swift"
+rm -r "$work/input/SwiftPMHeaders"
+python3 examples/83-public-binary-source-graph/prepare.py "$work/input" --mixed-private
+./build/cmake2spm "$work/input" Top --headers top/include \
+  --export-dependency-headers --auto-xcframework --forward-private-interfaces \
+  --macos-minimum 13.0 -DCMAKE_OSX_ARCHITECTURES=arm64 \
+  -DSAMPLE_MIXED_PRIVATE=ON -DSAMPLE_RESOURCES=ON -DSAMPLE_AUTO_CONFIGURED_HEADER=ON \
+  -DSAMPLE_FORWARDED_CONFIGURED_HEADER=ON \
+  --resource-dir assets --configured-resource configured/settings.txt \
+  --stage-dir "$work/staged"
+cp -R examples/83-public-binary-source-graph/ResourceConsumer "$work/Consumer"
+sed 's/value == 64/value == 74/' "$work/Consumer/Sources/Smoke/main.swift" > "$work/main.swift"
+mv "$work/main.swift" "$work/Consumer/Sources/Smoke/main.swift"
+swift run --package-path "$work/Consumer" -c debug Smoke
+swift run --package-path "$work/Consumer" -c release Smoke
+```
+
+Inspect [Package.swift](variants/mixed-auto-configured-header-owners/Package.swift),
+[Core's version header](variants/mixed-auto-configured-header-owners/generated/version.h)
+and [Offset's configured value](variants/mixed-auto-configured-header-owners/offset-generated/offset_config.h).
+The Swift C++ consumer checks that both configured values affect the compiled
+library. Runtime resources are unchanged. The regression also checks a direct
+PRIVATE source link and rejects unlisted, shared, foreign, public, build-generated
+and extra files in a forwarded private build include.
