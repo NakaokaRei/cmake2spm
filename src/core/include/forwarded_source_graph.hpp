@@ -22,4 +22,10 @@ std::optional<std::vector<std::string>> prove_forwarded_interface_tree(
     const std::string &root, const std::function<std::optional<Json>(const std::string &)> &read_target,
     const std::function<bool(const std::string &, const Json &)> &allow_imported_leaf = {});
 
+// Verify that a static leaf's only build dependencies are the explicitly
+// authorized order-only utilities. The caller independently proves the
+// configured inputs and analyzes each utility's direct consumer.
+bool prove_forwarded_utility_leaf(const Json &node,
+    const std::function<bool(const std::string &)> &allow_utility);
+
 } // namespace cmake2spm

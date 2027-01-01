@@ -39,6 +39,16 @@ the inferred file; public or unproven generated headers are rejected.
 
 The [generated Package.swift](Package.swift), module maps, private header and resource files beside this README are the exact native converter output for both iOS destinations.
 
+## Explicitly mapped configure utility
+
+Turn on `-DPUGI_OFFSET_UTILITY=ON` and additionally pass
+`--prebuilt-header offset-definitions=generated/offset_value.h` with the same
+command above. The CMake utility has an order-only dependency from Offset;
+the header already exists after configure. The utility is not run and the
+resulting `Package.swift`, private header and resource files are identical
+to the ordinary configured-header variant. A missing or incorrect mapping,
+shared output, or additional compiled dependency is rejected.
+
 The native test `python3 tests/verify-ios-pugixml.py --bin ./build/cmake2spm`
 builds and links independent C++ and Swift resource-only executables for
 device and Simulator in Debug and Release without invoking CMake. It

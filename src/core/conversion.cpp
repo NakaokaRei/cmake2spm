@@ -260,7 +260,7 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
         cmake_root == root && o.prebuilt_headers.empty() &&
         o.generated_sources.empty() && o.build_headers.empty() && o.build_header_utilities.empty();
     const bool ios_declared_utility_graph = ios && allow_existing_ios_bundle &&
-        infer_configured_utility_headers && !o.forward_private_interfaces &&
+        infer_configured_utility_headers &&
         !prebuilt_headers.inferred_configured_headers.empty() &&
         prebuilt_headers.inferred_configured_headers.size() == o.prebuilt_headers.size();
     const auto requested_ios_headers = ios ? o.generated_headers : Strings{};
@@ -491,8 +491,9 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
                 ordinary_imports.insert(name);
             }
             if (ios && o.forward_private_interfaces && !o.multiple_products && id == selected_id &&
-                cmake_root == root && o.prebuilt_headers.empty() &&
-                (o.generated_headers.empty() || (ios_configured_header_graph && !configured_header_proofs.empty()))) {
+                cmake_root == root && (o.prebuilt_headers.empty() || ios_declared_utility_graph) &&
+                (o.generated_headers.empty() || ((ios_configured_header_graph || ios_declared_utility_graph) &&
+                                                 !configured_header_proofs.empty()))) {
                 auto flattened = infer_existing_ios_forwarded_bundles(root, owner, reply, abstract_entries,
                                                                             apple_platform, ios->minimum);
                 for (const auto &[name, binary] : flattened) {
@@ -653,14 +654,20 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
                 fail(opt + " found ambiguous inferred archive inputs.");
         }
     }
-    const auto has_interface_proof = [&](const std::string &name) {
+    const auto interface_proof = [&](const std::string &name, const std::string &directory) {
         const auto config = configuration.at("name").get<std::string>();
         if (!std::regex_match(name, std::regex("[A-Za-z0-9_.+-]+")) ||
             (!config.empty() && !std::regex_match(config, std::regex("[A-Za-z0-9_.+-]+"))))
             return false;
-        const auto proof = build_root / "cmake2spm-interface" / config / (name + ".txt");
+        const auto proof = build_root / directory / config / (name + ".txt");
         return within(build_root, proof) && proof == fs::weakly_canonical(proof) &&
                fs::is_regular_file(proof) && fs::file_size(proof) == 0;
+    };
+    const auto has_interface_proof = [&](const std::string &name) {
+        return interface_proof(name, "cmake2spm-interface");
+    };
+    const auto has_utility_interface_proof = [&](const std::string &name) {
+        return interface_proof(name, "cmake2spm-interface-utility");
     };
     std::set<std::string> interfaces_checked, interfaces_active;
     std::vector<Json> public_interface_nodes;
@@ -737,7 +744,7 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
     const TargetGraphContext graph_context{
         selection, binary_context, compilation_context, auxiliary, header_root, package_map,
         configuration, generator, raw_binary_paths, supplied_headers, built_header_utilities, configured_header_proofs,
-        installed_header_groups, has_interface_proof, prove_header_only_interface
+        installed_header_groups, has_interface_proof, has_utility_interface_proof, prove_header_only_interface
     };
     TargetGraphState graph_state{
         converted, fetched_ids, fetch_generated_include, product_header_roots, used_header_utilities,

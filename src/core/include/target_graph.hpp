@@ -20,7 +20,7 @@ struct TargetGraphContext {
     const MaterializedHeaderUtilities &built_header_utilities;
     const std::map<std::string, std::set<fs::path>> &configured_header_proofs;
     const std::map<std::string, std::map<fs::path, fs::path>> &installed_header_groups;
-    std::function<bool(const std::string &)> has_interface_proof;
+    std::function<bool(const std::string &)> has_interface_proof, has_utility_interface_proof;
     std::function<void(const std::string &)> prove_header_only_interface;
 };
 

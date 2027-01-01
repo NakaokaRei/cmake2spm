@@ -283,6 +283,23 @@ library. Runtime resources are unchanged. The regression also checks a direct
 PRIVATE source link and rejects unproven unlisted, shared, foreign, public,
 build-generated and extra files in a forwarded private build include.
 
+### Explicit utility dependencies on both source owners
+
+The same generated package can be produced from the graph when Core and Offset
+have explicit order-only utility dependencies. In the command above replace
+`-DSAMPLE_AUTO_CONFIGURED_HEADER=ON` with `-DSAMPLE_CONFIGURED_HEADER=ON` and add:
+
+```sh
+-DSAMPLE_FORWARDED_CONFIGURED_UTILITY=ON \
+--prebuilt-header core-definitions=generated/version.h \
+--prebuilt-header offset-definitions=offset-generated/offset_config.h
+```
+
+The root configure trace and direct dependency prove each private output. Neither
+custom target is executed. The generated manifest, headers and resources match
+[the existing two-owner snapshots](variants/mixed-auto-configured-header-owners/Package.swift)
+exactly, including independent Debug and Release consumer tests.
+
 ## Infer unlisted root configured headers
 
 CMake projects often use `configure_file` followed by

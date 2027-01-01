@@ -378,7 +378,9 @@ outside all XCFrameworks. In a selected macOS or iOS static graph with
 `--prebuilt-header UTILITY=HEADER` can instead be staged directly when the
 root configure trace proves that exact private build output and its sole
 owner. No duplicate `--generated-header` is needed, and the utility is
-not executed. See [example 83](../examples/83-public-binary-source-graph/README.md#infer-a-configured-header-for-an-explicitly-mapped-utility).
+not executed. The same proof is available for a local static leaf reached through
+a PRIVATE INTERFACE wrapper in an existing macOS or iOS XCFramework graph.
+See [example 83](../examples/83-public-binary-source-graph/README.md#explicit-utility-dependencies-on-both-source-owners).
 An ordinary private configure-generated header
 explicitly listed in the owning CMake target's sources, with no utility
 edge, can instead be inferred along a proven PUBLIC or PRIVATE static
@@ -393,8 +395,10 @@ configure-generated headers and resources. Configure for one arm64 Apple
 destination at a time; explicit generated-header arguments must exactly
 match the inferred inputs. An explicitly named utility header may instead
 use the configure-trace proof above when every declared utility header is
-inferred; utility mappings through PRIVATE INTERFACE forwarding and dynamic
-frameworks remain outside this iOS mode.
+inferred. The selected graph may also contain proven PRIVATE INTERFACE
+forwarding with a local source leaf whose only build dependencies are declared
+order-only utilities with proven private configure outputs. Dynamic frameworks
+remain outside this iOS mode.
 See [example 84](../examples/84-ios-configured-header-graph/README.md).
 Automatic repackaging of bare archives is not supported in these modes.
 
@@ -411,7 +415,9 @@ can coexist with the selected library's PRIVATE wrapper tree, each static
 XCFramework import independently validated. See [example 86](../examples/86-ios-public-private-source-graph/README.md).
 A proven configure-generated private header in a forwarded local source leaf
 can be staged automatically with `--export-dependency-headers`, including
-when runtime resources are present. See [the configured-header variant](../examples/86-ios-public-private-source-graph/variants/configured-header/README.md).
+when runtime resources are present. A named utility for that leaf can instead
+be handled with `--prebuilt-header UTILITY=HEADER` when the root configure trace
+proves the output and its unique owner; no custom target runs. See [the configured-header variant](../examples/86-ios-public-private-source-graph/variants/configured-header/README.md).
 Explicit local resources and configure-produced runtime data can be staged
 in the separate Resources product with the same static graph; binary and
 compiled-source overlaps are rejected. See [the resource variant](../examples/86-ios-public-private-source-graph/variants/resources/README.md).

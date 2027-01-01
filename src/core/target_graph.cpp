@@ -443,7 +443,8 @@ const Target &TargetGraphAnalyzer::analyze(const std::string &id, bool object_ed
                                 id == selected_id && !o.multiple_products && (links.size() > 1 || nested_wrapper) &&
                                 cmake_root == root && !package_map && !has_fetch &&
                                 (o.generated_headers.empty() || !context.configured_header_proofs.empty()) &&
-                                o.generated_sources.empty() && o.prebuilt_headers.empty();
+                                o.generated_sources.empty() &&
+                                (o.prebuilt_headers.empty() || !context.configured_header_proofs.empty());
                             const auto add_local_leaf = [&](const std::string &leaf) {
                                 if ((mapped_ios && !ios_tree_forwarding) || !entries.count(leaf)) reject();
                                 const auto actual = read_reply(reply_file(reply, entries.at(leaf)));
@@ -456,7 +457,26 @@ const Target &TargetGraphAnalyzer::analyze(const std::string &id, bool object_ed
                                 const auto fields = {"dependencies", "orderDependencies", "objectDependencies",
                                                      "linkLibraries", "interfaceLinkLibraries", "compileDependencies",
                                                      "interfaceCompileDependencies", "archive"};
-                                if (std::any_of(fields.begin(), fields.end(), [&](const char *field) {
+                                // A forwarded leaf may have only explicitly mapped, proven
+                                // configure-generated utility inputs. analyze() still checks
+                                // each order-only edge and each staged header's direct consumer.
+                                const bool macos_utility_graph = !ios && o.auto_xcframework && o.export_dependency_headers &&
+                                    !o.multiple_products && !has_fetch && !package_map && !binaries.empty() &&
+                                    !uses_dynamic_macos_bundle && cmake_root == root;
+                                const auto leaf_proof = context.configured_header_proofs.find(leaf);
+                                const bool proven_utility_only = (ios_tree_forwarding || macos_utility_graph) &&
+                                    !o.prebuilt_headers.empty() && leaf_proof != context.configured_header_proofs.end() &&
+                                    context.has_utility_interface_proof(actual.at("name").get<std::string>()) &&
+                                    prove_forwarded_utility_leaf(actual, [&](const std::string &id) {
+                                        if (!entries.count(id)) return false;
+                                        const auto node = read_reply(reply_file(reply, entries.at(id)));
+                                        const auto mapping = supplied_headers.find(node.value("name", ""));
+                                        if (node.value("type", "") != "UTILITY" || mapping == supplied_headers.end()) return false;
+                                        return std::all_of(mapping->second.begin(), mapping->second.end(), [&](const fs::path &file) {
+                                            return leaf_proof->second.count(build_root / file.lexically_relative(root));
+                                        });
+                                    });
+                                if (!proven_utility_only && std::any_of(fields.begin(), fields.end(), [&](const char *field) {
                                         return populated(actual, field);
                                     })) {
                                     // Preserve the conservative single-leaf restrictions in
@@ -519,7 +539,11 @@ const Target &TargetGraphAnalyzer::analyze(const std::string &id, bool object_ed
                                         if (!nodes.count(child)) return {};
                                         const auto node = read_reply(reply_file(reply, nodes.at(child)));
                                         if (node.value("imported", false)) return node;
-                                        if (!has_interface_proof(node.at("name").get<std::string>())) return {};
+                                        const auto name = node.at("name").get<std::string>();
+                                        const bool candidate_utility_leaf = node.value("type", "") == "STATIC_LIBRARY" &&
+                                            !o.prebuilt_headers.empty() && context.configured_header_proofs.count(child) &&
+                                            context.has_utility_interface_proof(name);
+                                        if (!has_interface_proof(name) && !candidate_utility_leaf) return {};
                                         const auto &paths = node.at("paths");
                                         const auto src = fs::weakly_canonical(cmake_root / paths.at("source").get<std::string>());
                                         const auto out = fs::weakly_canonical(build_root / paths.at("build").get<std::string>());

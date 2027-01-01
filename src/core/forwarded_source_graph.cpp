@@ -106,4 +106,27 @@ std::optional<std::vector<std::string>> prove_forwarded_interface_tree(
     return leaves;
 }
 
+bool prove_forwarded_utility_leaf(const Json &node,
+    const std::function<bool(const std::string &)> &allow_utility) {
+    if (node.value("type", "") != "STATIC_LIBRARY" || node.value("imported", false)) return false;
+    for (const auto *field : {"objectDependencies", "linkLibraries", "interfaceLinkLibraries", "compileDependencies",
+                              "interfaceCompileDependencies", "archive", "fileDependencies"})
+        if (populated(node, field)) return false;
+    const auto order = node.value("orderDependencies", Json::array());
+    const auto dependencies = node.value("dependencies", Json::array());
+    if (order.empty() || dependencies.size() != order.size()) return false;
+    std::set<std::string> seen;
+    for (const auto &edge : order) {
+        const auto id = edge.value("id", "");
+        if (id.empty() || edge.contains("fragment") || edge.contains("fromDependency") ||
+            !edge.contains("backtrace") || !seen.insert(id).second || !allow_utility(id) ||
+            std::count(dependencies.begin(), dependencies.end(), edge) != 1) return false;
+        const auto &trace = node.at("backtraceGraph");
+        const auto &site = trace.at("nodes").at(edge.at("backtrace").get<std::size_t>());
+        if (!site.contains("command") || trace.at("commands").at(site.at("command").get<std::size_t>()) !=
+            "add_dependencies") return false;
+    }
+    return true;
+}
+
 } // namespace cmake2spm
