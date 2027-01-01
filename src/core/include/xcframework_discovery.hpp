@@ -9,10 +9,12 @@
 
 namespace cmake2spm {
 
-std::vector<std::pair<std::string, BinaryMapping>> infer_existing_ios_bundles(
+// For macOS static reuse, a nonempty deployment minimum also requires the
+// exact selected arm64 slice, module map and compatible Mach-O members.
+std::vector<std::pair<std::string, BinaryMapping>> infer_existing_apple_bundles(
     const fs::path &root, const Json &owner, const fs::path &reply,
     const std::map<std::string, Json> &abstract_entries, bool forward_private_interfaces,
-    bool allow_dynamic = false);
+    bool allow_dynamic = false, const std::string &macos_minimum = {});
 
 // Discover named imports through flat or nested PRIVATE forwarding wrappers. The
 // ordinary target graph subsequently proves the complete link/usage shape.

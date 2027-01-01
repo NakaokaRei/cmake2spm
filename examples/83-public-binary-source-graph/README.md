@@ -1,0 +1,44 @@
+# PUBLIC C++ source graph with an existing macOS XCFramework
+
+`Top → Middle → Core → Number::Binary` comprises three static C++20 libraries
+and one prebuilt static XCFramework. Each CMake source dependency is linked
+`PUBLIC`, and its public headers include those of its dependency. The converter
+preserves the original target graph, exports the public headers and their module
+maps, and uses the existing binary without a JSON map or repackaging it.
+
+On Apple Silicon with Xcode, CMake 4.5+ and SwiftPM:
+
+```sh
+work="$(mktemp -d)"
+cp -R examples/83-public-binary-source-graph/SDK "$work/input"
+rm "$work/input/Package.swift"
+rm -r "$work/input/SwiftPMHeaders"
+python3 examples/83-public-binary-source-graph/prepare.py "$work/input"
+./build/cmake2spm "$work/input" Top --headers top/include \
+  --export-dependency-headers --auto-xcframework \
+  --macos-minimum 13.0 -DCMAKE_OSX_ARCHITECTURES=arm64 --stage-dir "$work/staged"
+cp -R examples/83-public-binary-source-graph/Consumer "$work/Consumer"
+swift run --package-path "$work/Consumer" -c debug Smoke
+swift run --package-path "$work/Consumer" -c release Smoke
+```
+
+The independent Swift consumer uses C++ interoperability and prints `ok` when
+the result is 42. See [Package.swift](SDK/Package.swift) and the committed
+[generated headers](SDK/SwiftPMHeaders/). The XCFramework itself is prepared
+locally, not committed. The selected arm64 macOS archive, headers, module map,
+and deployment minimum are checked before conversion.
+
+```sh
+python3 tests/verify-public-binary-graph.py
+```
+
+CI checks the generated files, the dependency graph, and rejection of invalid
+binary inputs on macOS and Linux (Linux only inspects genuine Mach-O archives
+and loads the manifest). On macOS it also builds and runs the independent Swift
+consumer with CMake unavailable. The separate pinned xxHash v0.8.3 regression
+uses this same C++ graph with the actual upstream binary and a C++-module-compatible
+copy of the upstream header. xxHash 0.8.3 includes C standard headers inside
+`extern "C"`, which Clang rejects when those headers are C++ modules; the test
+prepares the input XCFramework by moving only those public API includes outside
+the language-linkage block in C++ mode. cmake2spm preserves the prepared bundle
+byte for byte and does not rewrite third-party headers.

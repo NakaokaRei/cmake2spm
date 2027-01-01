@@ -229,9 +229,10 @@ void cmake2spm::combine_single_slice_ios_xcframeworks(const fs::path &output, co
 namespace cmake2spm {
 // A File API archive inside an XCFramework is stronger evidence than a name
 // search: validate each precise folder and slice before named mapping.
-std::vector<std::pair<std::string, BinaryMapping>> infer_existing_ios_bundles(
+std::vector<std::pair<std::string, BinaryMapping>> infer_existing_apple_bundles(
     const fs::path &root, const Json &owner, const fs::path &reply,
-    const std::map<std::string, Json> &abstract_entries, bool forward_private_interfaces, bool allow_dynamic) {
+    const std::map<std::string, Json> &abstract_entries, bool forward_private_interfaces, bool allow_dynamic,
+    const std::string &macos_minimum) {
     std::vector<std::pair<std::string, BinaryMapping>> result;
     std::set<std::string> observed_imports;
     std::size_t imports = 0;
@@ -253,7 +254,7 @@ std::vector<std::pair<std::string, BinaryMapping>> infer_existing_ios_bundles(
             imported = read_reply(reply_file(reply, leaf->second));
         }
         const auto type = imported.value("type", "");
-        const bool dynamic = allow_dynamic && !forward_private_interfaces && type == "SHARED_LIBRARY";
+        const bool dynamic = macos_minimum.empty() && allow_dynamic && !forward_private_interfaces && type == "SHARED_LIBRARY";
         if (!imported.value("imported", false) || (type != "STATIC_LIBRARY" && !dynamic)) continue;
         ++imports;
         const auto artifacts = imported.value("artifacts", Json::array());
@@ -285,12 +286,22 @@ std::vector<std::pair<std::string, BinaryMapping>> infer_existing_ios_bundles(
                 fail("An existing XCFramework requires a canonical package-relative path.");
         if (!observed_imports.insert(name).second)
             fail("An existing XCFramework has a repeated direct CMake link: " + name);
+        if (!macos_minimum.empty()) {
+            const auto selected = read_macos_binary_slice(bundle, "arm64");
+            const auto module_map = selected.headers / "module.modulemap";
+            if (selected.archive != archive || selected.headers.empty() ||
+                selected.headers != fs::weakly_canonical(selected.headers) ||
+                !fs::is_regular_file(module_map) || module_map != fs::weakly_canonical(module_map))
+                fail("Automatic macOS XCFramework reuse requires the selected archive and a regular module map: " + name);
+            verify_thin_apple_archive(archive, AppleBinaryPlatform::macos, macos_minimum);
+        }
         BinaryMapping mapping{module, relative, {}, {}, {}, {}};
         mapping.ios_dynamic_framework = dynamic;
         result.emplace_back(name, std::move(mapping));
     }
     if (!result.empty() && imports != result.size())
-        fail("--auto-xcframework cannot mix existing iOS XCFrameworks with unresolved imported static libraries.");
+        fail(std::string("--auto-xcframework cannot mix existing ") + (macos_minimum.empty() ? "iOS" : "macOS") +
+             " XCFrameworks with unresolved imported static libraries.");
     return result;
 }
 

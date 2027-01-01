@@ -390,15 +390,20 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
             fail("The staged versioned macOS framework must be used by a directly linked imported SHARED target.");
         reject_exclusion(root / staged_macos_bundle, "inferred dynamic macOS XCFramework");
     }
-    bool reused_ios_bundle = false;
-    if (allow_existing_ios_bundle && ios && o.auto_xcframework) {
+    bool reused_ios_bundle = false, reused_macos_public_bundle = false;
+    const bool discover_macos_public_bundles = !ios && !uses_dynamic_macos_bundle &&
+        o.export_dependency_headers && !o.forward_private_interfaces && !o.multiple_products &&
+        cmake_root == root && binary_arch == "arm64" && !macos_minimum.empty() &&
+        !resource_plan && o.prebuilt_headers.empty();
+    if (allow_existing_ios_bundle && (ios || discover_macos_public_bundles) && o.auto_xcframework) {
         std::map<fs::path, std::string> import_by_bundle, import_by_module;
         Strings owners{selected_id};
         if (o.multiple_products) owners.assign(selected_products.begin(), selected_products.end());
         auto bind_import = [&](auto &identities, const fs::path &key, const std::string &name) {
             const auto [found, inserted] = identities.emplace(portable_key(key), name);
             if (!inserted && found->second != name)
-                fail("Conflicting automatic iOS XCFramework imports for " + key.generic_string());
+                fail(std::string("Conflicting automatic ") + (ios ? "iOS" : "macOS") +
+                     " XCFramework imports for " + key.generic_string());
         };
         std::set<std::string> visited;
         while (!owners.empty()) {
@@ -422,11 +427,12 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
                         owners.push_back(child->first);
                 }
             }
-            for (const auto &[name, binary] : infer_existing_ios_bundles(root, owner, reply, abstract_entries,
+            for (const auto &[name, binary] : infer_existing_apple_bundles(root, owner, reply, abstract_entries,
                                                                           o.forward_private_interfaces,
                                                                           id == selected_id && !o.multiple_products &&
                                                                           !o.export_dependency_headers && !resource_plan &&
-                                                                          o.prebuilt_headers.empty())) {
+                                                                          o.prebuilt_headers.empty(),
+                                                                          ios ? std::string{} : macos_minimum)) {
                 reject_exclusion(root / binary.path, "inferred existing XCFramework");
                 resource_compatibility.reject_bundle(binary.path);
                 bind_import(import_by_bundle, binary.path, name);
@@ -434,8 +440,9 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
                 // The named mapping checks each selected archive, module map and include path.
                 const auto [found, inserted] = binaries.emplace(name, binary);
                 if (!inserted && found->second.path != binary.path)
-                    fail("CMake import refers to more than one iOS XCFramework: " + name);
-                reused_ios_bundle = true;
+                    fail(std::string("CMake import refers to more than one ") + (ios ? "iOS" : "macOS") + " XCFramework: " + name);
+                if (ios) reused_ios_bundle = true;
+                else reused_macos_public_bundle = true;
             }
         }
     }
@@ -458,8 +465,9 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
             reused_macos_forwarded_bundles = true;
         }
     }
-    if (o.auto_xcframework && o.export_dependency_headers && !reused_ios_bundle)
-        fail("--auto-xcframework with --export-dependency-headers requires an existing local iOS XCFramework.");
+    if (o.auto_xcframework && o.export_dependency_headers && !reused_ios_bundle && !reused_macos_public_bundle)
+        fail(std::string("--auto-xcframework with --export-dependency-headers requires an existing local ") +
+             (ios ? "iOS" : "macOS") + " XCFramework.");
     if (o.auto_xcframework && o.forward_private_interfaces && !reused_ios_bundle && !reused_macos_forwarded_bundles)
         fail("--auto-xcframework with --forward-private-interfaces requires an existing local iOS or macOS XCFramework.");
     if (o.auto_xcframework && resource_plan && !reused_ios_bundle)
@@ -483,7 +491,7 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
                 fail("iOS binaryTarget mappings require a named CMake import and an existing local XCFramework.");
     }
     InferredArchives inferred_archives;
-    if ((o.auto_xcframework && !reused_ios_bundle && !uses_dynamic_macos_bundle && !reused_macos_forwarded_bundles) || auto_artifact) {
+    if ((o.auto_xcframework && !reused_ios_bundle && !uses_dynamic_macos_bundle && !reused_macos_forwarded_bundles && !reused_macos_public_bundle) || auto_artifact) {
         const std::string opt = auto_artifact ? "--auto-artifactbundle" : "--auto-xcframework";
         if (cmake_root != root) fail(opt + " requires a top-level CMake project.");
         if (auto_artifact) require_native_linux_destination(build_root, o.artifact_triple);
