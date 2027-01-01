@@ -381,8 +381,14 @@ PRIVATE INTERFACE wrapper tree, without either generated-header option.
 A root-level `configure_file` output can also be inferred without
 `target_sources` when the configure trace proves its single owner and no
 competing producer. See [the unlisted-header variant](../examples/83-public-binary-source-graph/README.md#infer-unlisted-root-configured-headers).
-Automatic repackaging
-of bare archives is not supported in this mode.
+An existing local static iOS XCFramework in a single selected ordinary
+source graph with `--export-dependency-headers` can also reuse proven private
+configure-generated headers and resources. Configure for one arm64 Apple
+destination at a time; explicit generated-header arguments must exactly
+match the inferred inputs. This does not extend to utility-owned headers,
+PRIVATE INTERFACE forwarding or dynamic frameworks on iOS.
+See [example 84](../examples/84-ios-configured-header-graph/README.md).
+Automatic repackaging of bare archives is not supported in these modes.
 
 For example, when `Wrapper` already links a local iOS XCFramework:
 

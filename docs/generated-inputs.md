@@ -295,6 +295,16 @@ PUBLIC generated header propagation, utility edges, unlisted outputs
 from subdirectory projects and ambiguous build inputs are not inferred
 by this graph mode.
 
+For an existing local static arm64 iOS XCFramework, a single selected
+ordinary static source graph can also infer private configure-generated
+headers with `--auto-xcframework --export-dependency-headers`, including
+runtime resources. The owning target must meet the same private-header
+proof. Explicit `--generated-header` entries must match the inferred
+headers exactly; they cannot bypass the proof. Configure separately for
+`iphoneos` or `iphonesimulator`. Utility-owned headers, PRIVATE INTERFACE
+forwarding, dynamic frameworks and inferred archive packaging are not
+included in this iOS mode. See [example 84](../examples/84-ios-configured-header-graph/README.md).
+
 ### Use a previously generated header from the source tree
 
 If a library declares `add_dependencies(MyLibrary generate-definitions)` only

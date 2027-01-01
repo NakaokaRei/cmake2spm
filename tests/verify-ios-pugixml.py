@@ -2,8 +2,10 @@
 """Build an independent C++ SwiftPM client of a converted iOS XCFramework graph."""
 
 import argparse
+import base64
 import hashlib
 import io
+import json
 import os
 from pathlib import Path
 import plistlib
@@ -16,6 +18,7 @@ import urllib.request
 URL = "https://codeload.github.com/zeux/pugixml/tar.gz/refs/tags/v1.15"
 SHA256 = "b39647064d9e28297a34278bfb897092bf33b7c487906ddfc094c9e8868bddcb"
 BUNDLE = Path("Vendor/PugiBinary.xcframework")
+CONFIGURED_EXAMPLE = Path(__file__).resolve().parents[1] / "examples/84-ios-configured-header-graph"
 
 
 def run(*args, env=None):
@@ -252,10 +255,115 @@ let package = Package(name: "PugiSDKSmoke", platforms: [.iOS("16.0")],
           flush=True)
 
 
+def copy_configured_example(project):
+    shutil.copytree(CONFIGURED_EXAMPLE / "SDK", project,
+                    ignore=shutil.ignore_patterns("Package.swift", "SwiftPMHeaders", "SwiftPMResources",
+                                                  "generated", "Vendor", "LICENSE.pugixml"))
+
+
+def verify_configured_graph(work, project, binary, sdk, archive, headers):
+    dest = work / f"configured-{sdk}"
+    dest.mkdir()
+    generated = dest / "generated"
+    env = {**os.environ, "CMAKE_GENERATOR": "Ninja"}
+    command = [binary, project, "Wrapper", "--headers", "include", "--auto-xcframework",
+               "--export-dependency-headers", "--resource-dir", "assets",
+               "--configured-resource", "configured/settings.txt",
+               "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_CXX_FLAGS_RELEASE=",
+               "-DCMAKE_SYSTEM_NAME=iOS", f"-DCMAKE_OSX_SYSROOT={sdk}", "-DCMAKE_OSX_ARCHITECTURES=arm64",
+               "-DCMAKE_OSX_DEPLOYMENT_TARGET=16.0", f"-DPUGI_ARCHIVE={archive}", f"-DPUGI_HEADERS={headers}"]
+    manifest = subprocess.check_output([*command, "--print-manifest"], text=True, env=env).strip()
+    run(*command, "--stage-dir", generated, env=env)
+    assert manifest == (generated / "Package.swift").read_text().strip()
+    assert subprocess.check_output([*command, "--generated-header", "generated/model_version.h",
+                                    "--print-manifest"], text=True, env=env).strip() == manifest
+    for item in ('.iOS("16.0")', 'dependencies: ["Lower"]', 'dependencies: ["PugiBinary"]',
+                 '.binaryTarget(name: "PugiBinary", path: "Vendor/PugiBinary.xcframework")',
+                 '.library(name: "WrapperResources", targets: ["WrapperResources"])',
+                 '.headerSearchPath("generated")'):
+        assert item in manifest, manifest
+    assert str(work) not in manifest
+    assert (generated / "generated/model_version.h").read_text() == "#define MODEL_VERSION 42\n"
+    assert not (project / "generated").exists()
+    for file in sorted((project / BUNDLE).rglob("*")):
+        if file.is_file():
+            assert file.read_bytes() == (generated / file.relative_to(project)).read_bytes()
+    model = json.loads(subprocess.check_output(["swift", "package", "--package-path", generated, "dump-package"],
+                                               text=True, env=env))
+    targets = {target["name"]: target for target in model["targets"]}
+    for name, target in targets.items():
+        paths = {setting["kind"]["headerSearchPath"]["_0"] for setting in target["settings"]
+                 if "headerSearchPath" in setting["kind"]}
+        assert ("generated" in paths) == (name == "Lower"), name
+
+    # The first native CI run supplies the actual generated snapshot, not a
+    # hand-authored approximation. Subsequent runs compare all generated files.
+    snapshot = CONFIGURED_EXAMPLE / "SDK"
+    files = [generated / "Package.swift", generated / "generated/model_version.h"]
+    for path in ("SwiftPMHeaders", "SwiftPMResources"):
+        files.extend(file for file in sorted((generated / path).rglob("*")) if file.is_file())
+    if (snapshot / "Package.swift").is_file():
+        for file in files:
+            relative = file.relative_to(generated)
+            assert file.read_bytes() == (snapshot / relative).read_bytes(), relative
+    else:
+        payload = {str(file.relative_to(generated)): base64.b64encode(file.read_bytes()).decode("ascii") for file in files}
+        print("IOS_CONFIGURED_SNAPSHOT: " + json.dumps(payload, sort_keys=True), flush=True)
+
+    cmake = project / "CMakeLists.txt"
+    original = cmake.read_text()
+    rejected = dest / "rejected"
+    def reject(*extra):
+        result = subprocess.run([*command, *extra, "--stage-dir", rejected], text=True,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
+        assert result.returncode and not rejected.exists(), result.stdout
+    reject("--generated-header", "generated/unknown.h")
+    for changed in (
+        original.replace('PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated"', '"${CMAKE_CURRENT_BINARY_DIR}/generated"'),
+        original + '\ntarget_include_directories(Wrapper PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")\n',
+        original + '\nfile(WRITE "${CMAKE_CURRENT_BINARY_DIR}/generated/extra.h" "unproven")\n',
+        original + '\nadd_custom_target(definitions COMMAND false)\nadd_dependencies(Lower definitions)\n',
+    ):
+        cmake.write_text(changed)
+        reject()
+    cmake.write_text(original)
+    print(f"PASS: automatic iOS configured header graph stages private inputs and resources and rejects unproven headers for {sdk}",
+          flush=True)
+
+    (generated / "CMakeLists.txt").unlink()
+    consumer = dest / "consumer"
+    shutil.copytree(CONFIGURED_EXAMPLE / "Consumer", consumer)
+    for _ in build_sdk_executable(dest, consumer, sdk):
+        pass
+    resource_consumer = dest / "resources-consumer"
+    shutil.copytree(CONFIGURED_EXAMPLE / "ResourceConsumer", resource_consumer)
+    resource_env = dest / "resource-env"
+    resource_env.mkdir()
+    for output in build_sdk_executable(resource_env, resource_consumer, sdk):
+        bundle, = output.glob("*_WrapperResources.bundle")
+        resource, = bundle.rglob("Data/assets/models/model.xml")
+        data, = bundle.rglob("Data/configured/settings.txt")
+        assert resource.read_bytes() == (project / "assets/models/model.xml").read_bytes()
+        assert data.read_text() == "42\n"
+    print(f"PASS: independent C++ and Swift resource consumers link inferred-header pugixml graph for {sdk} in Debug and Release",
+          flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--bin", type=Path, required=True)
+    parser.add_argument("--bin", type=Path)
+    parser.add_argument("--prepare-configured-graph", type=Path, metavar="NEW_DIRECTORY")
     args = parser.parse_args()
+    if args.prepare_configured_graph:
+        project = args.prepare_configured_graph.resolve()
+        copy_configured_example(project)
+        with tempfile.TemporaryDirectory(prefix="cmake2spm-prepare-pugi-") as folder:
+            slices = prepare_binary(Path(folder).resolve(), project)
+        for sdk, (archive, headers) in slices.items():
+            print(f"{sdk}: -DPUGI_ARCHIVE={archive} -DPUGI_HEADERS={headers}")
+        return
+    if not args.bin:
+        parser.error("--bin is required unless preparing the example")
     with tempfile.TemporaryDirectory(prefix="cmake2spm-pugixml-") as folder:
         work = Path(folder).resolve()
         project = work / "project"
@@ -271,6 +379,12 @@ def main():
         write_sdk_project(sdk_project)
         for sdk, (archive, headers) in slices.items():
             verify_sdk_composition(work, sdk_project, args.bin.resolve(strict=True), sdk, archive, headers)
+        configured_project = work / "configured-project"
+        copy_configured_example(configured_project)
+        shutil.copytree(project / BUNDLE.parent, configured_project / BUNDLE.parent)
+        shutil.copyfile(project / "LICENSE.pugixml", configured_project / "LICENSE.pugixml")
+        for sdk, (archive, headers) in slices.items():
+            verify_configured_graph(work, configured_project, args.bin.resolve(strict=True), sdk, archive, headers)
 
 
 if __name__ == "__main__":
