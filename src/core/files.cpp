@@ -287,7 +287,7 @@ fs::path relative_header(const std::string &value) {
 } // namespace
 
 PrebuiltHeaderPlan plan_prebuilt_headers(const fs::path &root, const Strings &prebuilt,
-                                        const Strings &generated) {
+                                        const Strings &generated, bool infer_missing) {
     PrebuiltHeaderPlan plan;
     std::set<fs::path> generated_destinations;
     if (!prebuilt.empty()) {
@@ -308,9 +308,12 @@ PrebuiltHeaderPlan plan_prebuilt_headers(const fs::path &root, const Strings &pr
         const auto file = root / relative;
         if (relative.is_absolute() || file != fs::weakly_canonical(file) || !within(root, file) ||
             !header_extension(file) || (exists_any(file) && !fs::is_regular_file(file)) ||
-            (!fs::is_regular_file(file) && !generated_destinations.count(file)))
+            (!fs::is_regular_file(file) && !generated_destinations.count(file) && !infer_missing))
             fail("Prebuilt header must already exist as a regular file in the staged source tree or be explicitly selected by --generated-header.");
-        if (!fs::is_regular_file(file)) plan.pending_configured_headers.insert(file);
+        if (!fs::is_regular_file(file)) {
+            plan.pending_configured_headers.insert(file);
+            if (!generated_destinations.count(file)) plan.inferred_configured_headers.insert(file);
+        }
         if (!plan.supplied[utility].insert(file).second)
             fail("Duplicate prebuilt header for " + utility);
     }

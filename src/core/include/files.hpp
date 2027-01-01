@@ -36,10 +36,10 @@ struct GeneratedHeaderStage {
 };
 struct PrebuiltHeaderPlan {
     std::map<std::string, std::set<fs::path>> supplied;
-    std::set<fs::path> pending_configured_headers;
+    std::set<fs::path> pending_configured_headers, inferred_configured_headers;
 };
 PrebuiltHeaderPlan plan_prebuilt_headers(const fs::path &root, const Strings &prebuilt,
-                                        const Strings &generated);
+                                        const Strings &generated, bool infer_missing = false);
 void verify_configured_prebuilt_headers(const fs::path &root, const PrebuiltHeaderPlan &plan,
                                         const GeneratedHeaderStage &staged);
 GeneratedHeaderStage stage_generated_headers(const fs::path &root, const fs::path &build_root,

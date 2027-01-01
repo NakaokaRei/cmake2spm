@@ -348,4 +348,81 @@ std::optional<ConfiguredHeaderPlan> infer_apple_graph_configured_headers(const O
     }
 }
 
+ConfiguredHeaderPlan infer_declared_configured_utility_headers(const Options &options,
+    const Json &configuration, const fs::path &reply, const fs::path &root,
+    const fs::path &cmake_root, const fs::path &build_root, const PrebuiltHeaderPlan &prebuilt) {
+    ConfiguredHeaderPlan result;
+    const auto selected = select_targets(options, configuration, reply, cmake_root, build_root);
+    std::map<fs::path, std::string> owners;
+    std::set<std::string> names;
+    for (const auto &[name, files] : prebuilt.supplied)
+        if (std::any_of(files.begin(), files.end(), [&](const fs::path &file) {
+                return prebuilt.inferred_configured_headers.count(file);
+            })) names.insert(name);
+    for (const auto &destination : prebuilt.inferred_configured_headers) {
+        const auto relative = destination.lexically_relative(root);
+        const auto output = build_root / relative;
+        const auto reject = [&]() {
+            fail("Prebuilt header must already exist or have a proven private configure_file output for its declared utility: " +
+                 relative.generic_string());
+        };
+        if (!within(root, destination) || relative.empty() || output != fs::weakly_canonical(output) ||
+            !fs::is_regular_file(output) || exists_any(destination)) reject();
+        std::string utility_name;
+        for (const auto &[name, files] : prebuilt.supplied)
+            if (files.count(destination)) {
+                if (!utility_name.empty()) reject();
+                utility_name = name;
+            }
+        if (utility_name.empty()) reject();
+        std::string owner;
+        for (const auto &[id, entry] : selected.entries) {
+            const auto target = read_reply(reply_file(reply, entry));
+            if (target.value("type", "") != "STATIC_LIBRARY" || target.value("imported", false)) continue;
+            for (const auto &edge : target.value("orderDependencies", Json::array())) {
+                if (!edge.contains("backtrace")) continue;
+                const auto utility_entry = selected.entries.find(edge.at("id").get<std::string>());
+                if (utility_entry == selected.entries.end()) continue;
+                const auto utility = read_reply(reply_file(reply, utility_entry->second));
+                if (utility.value("type", "") != "UTILITY" || utility.value("name", "") != utility_name)
+                    continue;
+                const auto &trace = target.at("backtraceGraph");
+                const auto &node = trace.at("nodes").at(edge.at("backtrace").get<std::size_t>());
+                if (!node.contains("command") ||
+                    trace.at("commands").at(node.at("command").get<std::size_t>()) != "add_dependencies") continue;
+                if (!owner.empty() || !configured_utility_trace_outputs(target, cmake_root, build_root, names).count(output))
+                    reject();
+                owner = id;
+            }
+        }
+        if (owner.empty() || !owners.emplace(output, owner).second) reject();
+        result.generated.push_back(relative.generic_string());
+        result.by_target[owner].insert(output);
+    }
+    // A different concrete or abstract target may not list or share the
+    // inferred private build input, even if it is outside the selected graph.
+    const auto verify_owner = [&](const std::string &id, const Json &target) {
+        for (const auto &source : target.value("sources", Json::array())) {
+            const auto path = fs::weakly_canonical(cmake_root / source.at("path").get<std::string>());
+            if (const auto seen = owners.find(path); seen != owners.end() && seen->second != id)
+                fail("Inferred prebuilt configured header belongs to another target.");
+        }
+        for (const auto &group : target.value("compileGroups", Json::array()))
+            for (const auto &include : group.value("includes", Json::array())) {
+                const auto dir = fs::weakly_canonical(include.at("path").get<std::string>());
+                for (const auto &[file, owner] : owners)
+                    if (owner != id && within(dir, file))
+                        fail("Inferred prebuilt configured header is shared by another target.");
+            }
+        for (const auto &include : target.value("interfaceIncludes", Json::array())) {
+            const auto dir = fs::weakly_canonical(include.at("path").get<std::string>());
+            for (const auto &[file, owner] : owners)
+                if (within(dir, file)) fail("Inferred prebuilt configured header is public.");
+        }
+    };
+    for (const auto &[id, entry] : selected.entries) verify_owner(id, read_reply(reply_file(reply, entry)));
+    for (const auto &[id, entry] : selected.abstract_entries) verify_owner(id, read_reply(reply_file(reply, entry)));
+    return result;
+}
+
 } // namespace cmake2spm

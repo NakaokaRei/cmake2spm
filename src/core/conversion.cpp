@@ -102,7 +102,11 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
         modulemap += "  export *\n}\n";
     }
 
-    auto prebuilt_headers = plan_prebuilt_headers(root, o.prebuilt_headers, o.generated_headers);
+    const bool infer_configured_utility_headers = o.auto_xcframework && o.export_dependency_headers &&
+        !o.multiple_products && cmake_root == root && o.generated_headers.empty() &&
+        o.generated_sources.empty() && o.build_headers.empty() && o.build_header_utilities.empty();
+    auto prebuilt_headers = plan_prebuilt_headers(root, o.prebuilt_headers, o.generated_headers,
+                                                  infer_configured_utility_headers);
     const auto &supplied_headers = prebuilt_headers.supplied;
     std::set<std::string> used_header_utilities;
     auto mappings = read_package_map(o.package_map);
@@ -283,9 +287,19 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
          !o.multiple_products && cmake_root == root && binary_arch == "arm64" && !macos_minimum.empty() &&
          o.generated_headers.empty() && o.generated_sources.empty() && o.prebuilt_headers.empty() &&
          o.build_headers.empty() && o.build_header_utilities.empty());
-    const auto configured_inputs = plan_configured_inputs(o, root, cmake_root, build_root, auxiliary,
+    auto configured_inputs = plan_configured_inputs(o, root, cmake_root, build_root, auxiliary,
         eligible_default_configured_headers(), trace_default_headers && !o.probe_native_zlib,
         eligible_apple_graph_headers);
+    if (!prebuilt_headers.inferred_configured_headers.empty()) {
+        if (ios || binary_arch != "arm64" || macos_minimum.empty())
+            fail("Inferred prebuilt configured headers require a static arm64 macOS XCFramework source graph.");
+        const auto reply = build_root / ".cmake/api/v1/reply";
+        const auto configuration = read_configuration(reply, o.configuration, nullptr, "--auto-xcframework");
+        auto plan = infer_declared_configured_utility_headers(o, configuration, reply, root,
+                                                             cmake_root, build_root, prebuilt_headers);
+        o.generated_headers = std::move(plan.generated);
+        configured_inputs.by_target = std::move(plan.by_target);
+    }
     const auto &configured_header_proofs = configured_inputs.by_target;
     if (ios_configured_header_graph && !requested_ios_headers.empty()) {
         auto requested = requested_ios_headers;
