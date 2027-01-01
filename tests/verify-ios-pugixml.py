@@ -260,8 +260,8 @@ def copy_configured_example(project):
                                                   "generated", "Vendor", "LICENSE.pugixml"))
 
 
-def verify_configured_graph(work, project, binary, sdk, archive, headers):
-    dest = work / f"configured-{sdk}"
+def verify_configured_graph(work, project, binary, sdk, archive, headers, utility=False):
+    dest = work / (f"utility-configured-{sdk}" if utility else f"configured-{sdk}")
     dest.mkdir()
     generated = dest / "generated"
     env = {**os.environ, "CMAKE_GENERATOR": "Ninja"}
@@ -271,11 +271,16 @@ def verify_configured_graph(work, project, binary, sdk, archive, headers):
                "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_CXX_FLAGS_RELEASE=",
                "-DCMAKE_SYSTEM_NAME=iOS", f"-DCMAKE_OSX_SYSROOT={sdk}", "-DCMAKE_OSX_ARCHITECTURES=arm64",
                "-DCMAKE_OSX_DEPLOYMENT_TARGET=16.0", f"-DPUGI_ARCHIVE={archive}", f"-DPUGI_HEADERS={headers}"]
+    ordinary_command = command[:]
+    if utility:
+        command.extend(("-DPUGI_CONFIGURED_UTILITY=ON", "--prebuilt-header",
+                        "model-definitions=generated/model_version.h"))
     manifest = subprocess.check_output([*command, "--print-manifest"], text=True, env=env).strip()
     run(*command, "--stage-dir", generated, env=env)
     assert manifest == (generated / "Package.swift").read_text().strip()
-    assert subprocess.check_output([*command, "--generated-header", "generated/model_version.h",
-                                    "--print-manifest"], text=True, env=env).strip() == manifest
+    if not utility:
+        assert subprocess.check_output([*command, "--generated-header", "generated/model_version.h",
+                                        "--print-manifest"], text=True, env=env).strip() == manifest
     for item in ('.iOS("16.0")', 'dependencies: ["Lower"]', 'dependencies: ["PugiBinary"]',
                  '.binaryTarget(name: "PugiBinary", path: "Vendor/PugiBinary.xcframework")',
                  '.library(name: "WrapperResources", targets: ["WrapperResources"])',
@@ -318,6 +323,15 @@ def verify_configured_graph(work, project, binary, sdk, archive, headers):
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
         assert result.returncode and not rejected.exists(), result.stdout
     reject("--generated-header", "generated/unknown.h")
+    if utility:
+        for options in (
+            [*ordinary_command, "-DPUGI_CONFIGURED_UTILITY=ON"],
+            [*ordinary_command, "-DPUGI_CONFIGURED_UTILITY=ON", "--prebuilt-header", "other=generated/model_version.h"],
+            [*command, "--generated-header", "generated/model_version.h"],
+        ):
+            result = subprocess.run([*options, "--stage-dir", rejected], text=True,
+                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
+            assert result.returncode and not rejected.exists(), result.stdout
     for changed in (
         original.replace('PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated"', '"${CMAKE_CURRENT_BINARY_DIR}/generated"'),
         original + '\ntarget_include_directories(Wrapper PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")\n',
@@ -327,8 +341,11 @@ def verify_configured_graph(work, project, binary, sdk, archive, headers):
         cmake.write_text(changed)
         reject()
     cmake.write_text(original)
-    print(f"PASS: automatic iOS configured header graph stages private inputs and resources and rejects unproven headers for {sdk}",
-          flush=True)
+    if utility:
+        print(f"PASS: mapped iOS private configure utility stages identical snapshots and rejects unproven mappings for {sdk}", flush=True)
+    else:
+        print(f"PASS: automatic iOS configured header graph stages private inputs and resources and rejects unproven headers for {sdk}",
+              flush=True)
 
     (generated / "CMakeLists.txt").unlink()
     consumer = dest / "consumer"
@@ -345,8 +362,11 @@ def verify_configured_graph(work, project, binary, sdk, archive, headers):
         data, = bundle.rglob("Data/configured/settings.txt")
         assert resource.read_bytes() == (project / "assets/models/model.xml").read_bytes()
         assert data.read_text() == "42\n"
-    print(f"PASS: independent C++ and Swift resource consumers link inferred-header pugixml graph for {sdk} in Debug and Release",
-          flush=True)
+    if utility:
+        print(f"PASS: independent C++ and Swift resource consumers link utility-header pugixml graph for {sdk} in Debug and Release", flush=True)
+    else:
+        print(f"PASS: independent C++ and Swift resource consumers link inferred-header pugixml graph for {sdk} in Debug and Release",
+              flush=True)
 
 
 def main():
@@ -385,6 +405,7 @@ def main():
         shutil.copyfile(project / "LICENSE.pugixml", configured_project / "LICENSE.pugixml")
         for sdk, (archive, headers) in slices.items():
             verify_configured_graph(work, configured_project, args.bin.resolve(strict=True), sdk, archive, headers)
+            verify_configured_graph(work, configured_project, args.bin.resolve(strict=True), sdk, archive, headers, utility=True)
 
 
 if __name__ == "__main__":

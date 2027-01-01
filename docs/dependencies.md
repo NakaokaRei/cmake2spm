@@ -373,7 +373,7 @@ must be distinct from headers and binary artifacts. In a proven static macOS
 PUBLIC/PRIVATE graph, explicitly selected configure-generated headers can
 also satisfy a named utility dependency via `--generated-header` together
 with `--prebuilt-header`; the matching build-relative header must be staged
-outside all XCFrameworks. In a selected macOS static graph with
+outside all XCFrameworks. In a selected macOS or iOS static graph with
 `--export-dependency-headers`, a missing source header named by
 `--prebuilt-header UTILITY=HEADER` can instead be staged directly when the
 root configure trace proves that exact private build output and its sole
@@ -391,8 +391,10 @@ An existing local static iOS XCFramework in a single selected ordinary
 source graph with `--export-dependency-headers` can also reuse proven private
 configure-generated headers and resources. Configure for one arm64 Apple
 destination at a time; explicit generated-header arguments must exactly
-match the inferred inputs. This does not extend to utility-owned headers,
-PRIVATE INTERFACE forwarding or dynamic frameworks on iOS.
+match the inferred inputs. An explicitly named utility header may instead
+use the configure-trace proof above when every declared utility header is
+inferred; PRIVATE INTERFACE forwarding and dynamic frameworks remain outside
+this iOS mode.
 See [example 84](../examples/84-ios-configured-header-graph/README.md).
 Automatic repackaging of bare archives is not supported in these modes.
 

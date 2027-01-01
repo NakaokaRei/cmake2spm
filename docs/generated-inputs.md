@@ -274,7 +274,7 @@ build include must be a direct ordinary private target_include_directories,
 with a byte-identical staged mirror below that target's directory. Public
 header export and dependency links retain their existing strict proof. See
 the [C and C++20 examples](../examples/38-public-configured-graph/README.md).
-For a selected existing static arm64 macOS XCFramework graph using
+For a selected existing static arm64 macOS or iOS XCFramework graph using
 `--auto-xcframework --export-dependency-headers`, an ordinary local static
 library reached through PUBLIC or PRIVATE source links can likewise infer a private
 configure-generated header, including a source leaf of a proven PRIVATE
@@ -301,13 +301,13 @@ headers with `--auto-xcframework --export-dependency-headers`, including
 runtime resources. The owning target must meet the same private-header
 proof. Explicit `--generated-header` entries must match the inferred
 headers exactly; they cannot bypass the proof. Configure separately for
-`iphoneos` or `iphonesimulator`. Utility-owned headers, PRIVATE INTERFACE
-forwarding, dynamic frameworks and inferred archive packaging are not
-included in this iOS mode. See [example 84](../examples/84-ios-configured-header-graph/README.md).
+`iphoneos` or `iphonesimulator`. Explicitly named configure utility headers use the separate proof below.
+PRIVATE INTERFACE forwarding, dynamic frameworks and inferred archive
+packaging are not included in this iOS mode. See [example 84](../examples/84-ios-configured-header-graph/README.md).
 
 ### Infer a header named by a utility mapping
 
-For a selected existing static arm64 macOS XCFramework graph using
+For a selected existing static arm64 macOS or iOS XCFramework graph using
 `--auto-xcframework --export-dependency-headers`, an explicitly mapped
 `--prebuilt-header UTILITY=BUILD_RELATIVE_HEADER` may name a file absent
 from the source tree. If the expanded root trace proves its unique
@@ -319,7 +319,12 @@ opaque writes, overlapping/public/borrowed includes and ambiguous
 ownership remain unsupported. Existing source-tree prebuilt headers
 retain their previous behavior. This is not implicit utility execution
 or automatic inference of an undeclared utility.
-See [example 83](../examples/83-public-binary-source-graph/README.md#infer-a-configured-header-for-an-explicitly-mapped-utility).
+See [example 83](../examples/83-public-binary-source-graph/README.md#infer-a-configured-header-for-an-explicitly-mapped-utility)
+and [example 84](../examples/84-ios-configured-header-graph/README.md#declare-a-utility-dependency-for-a-configured-header).
+On iOS this is restricted to a single selected ordinary static source graph,
+with each named utility header inferred from its configure output; mixing
+source-tree prebuilt headers, explicit generated-header paths, forwarding,
+or dynamic frameworks is not supported by this mode.
 
 ### Use a previously generated header from the source tree
 
@@ -332,9 +337,10 @@ normal project workflow and then opt in:
   --prebuilt-header generate-definitions=include/my_sdk/definitions.h
 ```
 
-The header must already exist in the project **or** be an explicit
-`--generated-header` destination produced during the same CMake configure,
-and it must remain under an evaluated include directory of the consumer.
+Except in the inferred utility-header mode above, the header must already
+exist in the project **or** be an explicit `--generated-header` destination
+produced during the same CMake configure. In all cases it must remain under
+an evaluated include directory of the consumer.
 The converter checks that the generated header was actually staged; merely
 creating a file in the source tree during configure is not sufficient.
 It does not run the utility and omits only the proven,
