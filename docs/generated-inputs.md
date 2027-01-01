@@ -307,7 +307,10 @@ ordinary evaluated build include. A different staged alias is not treated
 as evidence for the original build include. Automatic reuse of existing static
 arm64 macOS XCFrameworks through proven PUBLIC C++ and PRIVATE INTERFACE
 dependencies also permits a previously generated header in a direct source
-consumer, including a dependency of the selected library. See
+consumer, including a dependency of the selected library. The same graph
+can stage the header from the configure directory with `--generated-header`
+and the matching `--prebuilt-header` path. Generated destinations cannot
+overlap an XCFramework. See
 [example 83](../examples/83-public-binary-source-graph/README.md#add-a-prebuilt-utility-header).
 
 

@@ -273,7 +273,8 @@ Options parse(int argc, char **argv) {
          ((o.export_dependency_headers || o.forward_private_interfaces) &&
           (auto_artifact || o.ios_device_and_simulator)) ||
          o.system_zlib || o.system_sqlite3 || !o.extra_libraries.empty() ||
-         !o.generated_sources.empty() || !o.generated_headers.empty() ||
+         !o.generated_sources.empty() ||
+         (!o.generated_headers.empty() && (auto_artifact || o.ios_device_and_simulator)) ||
          ((!o.prebuilt_headers.empty() || has_local_resources || !o.configured_resources.empty()) &&
           (auto_artifact || o.ios_device_and_simulator))))
         fail(std::string(auto_artifact ? "--auto-artifactbundle" : "--auto-xcframework") +
@@ -322,7 +323,8 @@ Options parse(int argc, char **argv) {
     if (o.export_dependency_headers &&
         (o.executable || o.public_interface_headers || o.system_zlib || o.system_sqlite3 ||
          o.auto_fetchcontent || !o.fetchcontent_sources.empty() ||
-         !o.extra_libraries.empty() || !o.generated_headers.empty() || !o.generated_sources.empty() ||
+         !o.extra_libraries.empty() || !o.generated_sources.empty() ||
+         (!o.generated_headers.empty() && !o.auto_xcframework) ||
          (!o.prebuilt_headers.empty() && !o.auto_xcframework) ||
          ((has_local_resources || !o.configured_resources.empty()) && !o.auto_xcframework) ||
          (o.headers.empty() && !o.auto_headers) || (o.stage_dir.empty() && !o.print_manifest)))
@@ -330,7 +332,7 @@ Options parse(int argc, char **argv) {
     if (o.forward_private_interfaces &&
         (o.executable || o.public_interface_headers || o.system_zlib || o.system_sqlite3 ||
          o.auto_fetchcontent || !o.fetchcontent_sources.empty() ||
-         !o.generated_headers.empty() || !o.generated_sources.empty() ||
+         !o.generated_sources.empty() || (!o.generated_headers.empty() && !o.auto_xcframework) ||
          (!o.prebuilt_headers.empty() && !o.auto_xcframework) ||
          ((has_local_resources || !o.configured_resources.empty()) && !o.auto_xcframework) ||
          !o.extra_libraries.empty()))

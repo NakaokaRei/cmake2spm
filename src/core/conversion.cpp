@@ -247,6 +247,8 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
     const bool auto_artifact = !o.artifact_triple.empty();
     const auto ios = (o.auto_xcframework || !binaries.empty())
         ? read_inferred_ios_destination(build_root) : std::nullopt;
+    if (o.auto_xcframework && ios && !o.generated_headers.empty())
+        fail("Automatic XCFramework conversion with configure-generated headers currently requires macOS.");
     if (ios && !o.prebuilt_headers.empty() && (o.export_dependency_headers || o.forward_private_interfaces))
         fail("Automatic XCFramework graph conversion with prebuilt utility headers currently requires macOS.");
     VerifiedMacosToolchain toolchain;
@@ -279,6 +281,14 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
     }
     const auto staged_headers = stage_generated_headers(root, build_root, o.generated_headers);
     const auto &approved_headers = staged_headers.build_inputs;
+    // Existing binary bundles must be copied unchanged. A configure output
+    // may not replace their headers, even through an explicitly staged alias.
+    if (o.auto_xcframework)
+        for (const auto &destination : staged_headers.destinations)
+            for (const auto &part : portable_key(destination.lexically_relative(root)))
+                if (part.extension() == ".xcframework")
+                    fail("Generated header overlaps an existing XCFramework: " +
+                         destination.lexically_relative(root).generic_string());
     verify_configured_prebuilt_headers(root, prebuilt_headers, staged_headers);
     const auto staged_sources = stage_generated_sources(root, build_root, o.generated_sources);
     std::set<fs::path> used_generated_sources;
@@ -486,6 +496,9 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
         !reused_macos_public_bundle && !reused_macos_forwarded_bundles)
         fail(std::string("--auto-xcframework with --prebuilt-header requires an existing local ") +
              (ios ? "iOS" : "macOS") + " XCFramework.");
+    if (o.auto_xcframework && !o.generated_headers.empty() &&
+        !reused_macos_public_bundle && !reused_macos_forwarded_bundles)
+        fail("--auto-xcframework with --generated-header requires an existing local static macOS XCFramework graph.");
     const bool uses_dynamic_ios_bundle = std::any_of(binaries.begin(), binaries.end(),
         [](const auto &entry) { return entry.second.ios_dynamic_framework; });
     if (uses_dynamic_ios_bundle && binaries.size() != 1)

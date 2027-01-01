@@ -369,7 +369,11 @@ be in the source tree and in the utility's direct consumer's include
 paths. cmake2spm verifies the order-only dependency and does not run the
 utility. The same selected library may use `--resource` or `--resource-dir`
 to add runtime data to the separate `<Module>Resources` product. The files
-must be distinct from headers and binary artifacts. Automatic repackaging
+must be distinct from headers and binary artifacts. In a proven static macOS
+PUBLIC/PRIVATE graph, explicitly selected configure-generated headers can
+also satisfy a named utility dependency via `--generated-header` together
+with `--prebuilt-header`; the matching build-relative header must be staged
+outside all XCFrameworks. Automatic repackaging
 of bare archives is not supported in this mode.
 
 For example, when `Wrapper` already links a local iOS XCFramework:
