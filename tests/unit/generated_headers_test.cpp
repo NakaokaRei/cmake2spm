@@ -1244,14 +1244,32 @@ void default_public_configured_graph() {
     plan = f.plan();
     check(plan && plan->public_graph && plan->generated == Strings{"left/private/configured.h"},
           "Single named PUBLIC root lost owner-private configured header");
+    const auto apple_plan = [&] {
+        f.plan(); // refresh the fixture File API replies
+        return infer_apple_graph_configured_headers(f.options, f.configuration, f.reply, f.source, f.source, f.build);
+    };
+    const auto apple = apple_plan();
+    check(apple && apple->generated == Strings{"left/private/configured.h"} &&
+          apple->by_target.size() == 1 && apple->by_target.at("Left-id") == std::set<fs::path>{file},
+          "Automatic Apple graph must infer only its unique reachable private header");
+    check(!exists_any(f.source / "left/private/configured.h"), "Apple graph preflight wrote headers");
+    f.targets.at("Right")["sources"].push_back({{"path", file.string()}});
+    check(!apple_plan(), "Apple graph inferred a header listed by a second target");
+    f.targets.at("Right")["sources"].erase(2);
+    leaf["orderDependencies"] = Json::array({{{"id", "Utility-id"}}});
+    check(!apple_plan(), "Apple graph inferred a utility-associated header");
+    leaf.erase("orderDependencies");
     leaf["interfaceIncludes"].push_back({{"path", file.parent_path().string()}});
     check(!f.plan(), "Public build include must not be inferred as private");
+    check(!apple_plan(), "Apple graph inferred a public build include");
     leaf["interfaceIncludes"].erase(1);
     root["compileGroups"][0]["includes"].push_back({{"path", file.parent_path().string()}});
     check(!f.plan(), "Another target's build include must not be inferred");
+    check(!apple_plan(), "Apple graph inferred another target's build include");
     root["compileGroups"][0]["includes"].erase(1);
     root["interfaceCompileDependencies"][0]["backtrace"] = 3;
     check(!f.plan(), "Unproven PUBLIC edge must not infer headers");
+    check(!apple_plan(), "Apple graph should not infer through an unproven PUBLIC edge");
 }
 
 void exact_private_configured_include_proof() {

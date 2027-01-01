@@ -183,3 +183,38 @@ The private search path is relative to the staged package, so the CMake build
 directory is not required. Both resources still contain 64. Missing headers,
 undeclared utilities, aliases outside the original include and replacing
 headers inside either binary bundle are rejected.
+
+## Infer the configured header automatically
+
+If the library lists the configure-generated header with
+`target_sources(Core PRIVATE ".../generated/version.h")` and uses a direct
+private build include, with no build utility dependency, the converter
+can infer the file along the PUBLIC C++ dependency chain. It validates the
+header's unique owner and exact include contents. There is no need to pass
+`--generated-header` or `--prebuilt-header`. The existing binary, source
+and resource validations still apply.
+
+```sh
+work="$(mktemp -d)"
+cp -R examples/83-public-binary-source-graph/SDK "$work/input"
+rm "$work/input/Package.swift"
+rm -r "$work/input/SwiftPMHeaders"
+python3 examples/83-public-binary-source-graph/prepare.py "$work/input" --mixed-private
+./build/cmake2spm "$work/input" Top --headers top/include \
+  --export-dependency-headers --auto-xcframework --forward-private-interfaces \
+  --macos-minimum 13.0 -DCMAKE_OSX_ARCHITECTURES=arm64 \
+  -DSAMPLE_MIXED_PRIVATE=ON -DSAMPLE_RESOURCES=ON -DSAMPLE_AUTO_CONFIGURED_HEADER=ON \
+  --resource-dir assets --configured-resource configured/settings.txt \
+  --stage-dir "$work/staged"
+cp -R examples/83-public-binary-source-graph/ResourceConsumer "$work/Consumer"
+sed 's/value == 64/value == 71/' "$work/Consumer/Sources/Smoke/main.swift" > "$work/main.swift"
+mv "$work/main.swift" "$work/Consumer/Sources/Smoke/main.swift"
+swift run --package-path "$work/Consumer" -c debug Smoke
+swift run --package-path "$work/Consumer" -c release Smoke
+```
+
+See [the generated manifest](variants/mixed-auto-configured-header-resources/Package.swift)
+and [inferred header](variants/mixed-auto-configured-header-resources/generated/version.h).
+The generated output matches the explicit configure-header variant; the
+CMake utility is absent in this variant. Unlisted, utility-owned, shared,
+foreign-owner and public build headers remain unsupported.

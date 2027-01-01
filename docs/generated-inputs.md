@@ -274,6 +274,16 @@ build include must be a direct ordinary private target_include_directories,
 with a byte-identical staged mirror below that target's directory. Public
 header export and dependency links retain their existing strict proof. See
 the [C and C++20 examples](../examples/38-public-configured-graph/README.md).
+For a selected existing static arm64 macOS XCFramework graph using
+`--auto-xcframework --export-dependency-headers`, an ordinary local static
+library reached through PUBLIC source links can likewise infer a private
+configure-generated header. It must be listed by exactly one target in
+the File API sources, already exist in the build directory, and account for
+every file in an ordinary private build include. The converter validates
+ownership again for each target (including private forwarding targets).
+No `--generated-header` or `--prebuilt-header` argument is needed for this
+case; it does not infer or execute utilities or expose generated PUBLIC
+headers. See [example 83](../examples/83-public-binary-source-graph/README.md#infer-the-configured-header-automatically).
 PUBLIC generated header propagation, utility edges and ambiguous build
 inputs are not inferred. Unlisted inputs
 require the standalone root trace proof above.

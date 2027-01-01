@@ -136,6 +136,8 @@ target_link_libraries(Wrapper PRIVATE XXHash::Binary)
                                        mixed=True, resources=True, prebuilt=True)
         verify_public_xcframework_graph(work / "public-private-configured-header-resources", source, binary, artifact,
                                        mixed=True, resources=True, configured=True)
+        verify_public_xcframework_graph(work / "public-private-auto-configured-header-resources", source, binary, artifact,
+                                       mixed=True, resources=True, automatic=True)
 
     shutil.rmtree(generated / "archive-headers")
     (generated / "libxxhash.a").unlink()
@@ -314,7 +316,7 @@ def prepare_xxhash_cxx_module_header(header, original):
     header.write_text(text)
 
 
-def verify_public_xcframework_graph(work, source, binary, artifact, *, mixed=False, resources=False, prebuilt=False, configured=False):
+def verify_public_xcframework_graph(work, source, binary, artifact, *, mixed=False, resources=False, prebuilt=False, configured=False, automatic=False):
     # Reuse the public example with the real pinned xxHash binary and API.
     example = Path(__file__).resolve().parents[1] / "examples/83-public-binary-source-graph"
     project = work / "project"
@@ -356,6 +358,9 @@ def verify_public_xcframework_graph(work, source, binary, artifact, *, mixed=Fal
         assert resources and not prebuilt
         command += ["-DSAMPLE_CONFIGURED_HEADER=ON", "--generated-header", "generated/version.h",
                     "--prebuilt-header", "core-definitions=generated/version.h"]
+    if automatic:
+        assert resources and not prebuilt and not configured
+        command += ["-DSAMPLE_AUTO_CONFIGURED_HEADER=ON"]
     env = {**os.environ, "CMAKE_GENERATOR": "Ninja"}
     run(*command, "--stage-dir", staged, env=env)
     assert run(*command, "--print-manifest", env=env) == (staged / "Package.swift").read_text()
@@ -380,7 +385,7 @@ def verify_public_xcframework_graph(work, source, binary, artifact, *, mixed=Fal
     shutil.copytree(example / ("ResourceConsumer" if resources else "Consumer"), client)
     main = client / "Sources/Smoke/main.swift"
     if resources:
-        main.write_text(main.read_text().replace("value == 64", "value == 0x02CC5D24" if configured else "value == 0x02CC5D22" if prebuilt else "value == 0x02CC5D1D"))
+        main.write_text(main.read_text().replace("value == 64", "value == 0x02CC5D24" if configured or automatic else "value == 0x02CC5D22" if prebuilt else "value == 0x02CC5D1D"))
     else:
         main.write_text(main.read_text().replace("== 42", "== 0x02CC5D1D" if mixed else "== 0x02CC5D07"))
     blocker = work / "no-cmake" / "cmake"
@@ -390,7 +395,9 @@ def verify_public_xcframework_graph(work, source, binary, artifact, *, mixed=Fal
     env = {**env, "PATH": str(blocker.parent) + os.pathsep + env["PATH"]}
     for config in ("debug", "release"):
         assert run("swift", "run", "--package-path", client, "-c", config, "Smoke", env=env).strip() == "ok"
-    if configured:
+    if automatic:
+        print("PASS: automatic macOS xxHash v0.8.3 mixed binary graph infers configured header without generated-header options and uses resources in Debug and Release", flush=True)
+    elif configured:
         print("PASS: automatic macOS xxHash v0.8.3 mixed binary graph with configured utility header and resources in Debug and Release", flush=True)
     elif prebuilt:
         print("PASS: automatic macOS xxHash v0.8.3 mixed binary graph with prebuilt utility header and resources in Debug and Release", flush=True)

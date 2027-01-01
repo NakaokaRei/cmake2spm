@@ -201,4 +201,79 @@ std::optional<ConfiguredHeaderPlan> infer_default_configured_headers(const Optio
     }
 }
 
+std::optional<ConfiguredHeaderPlan> infer_apple_graph_configured_headers(const Options &options,
+    const Json &configuration, const fs::path &reply, const fs::path &root,
+    const fs::path &cmake_root, const fs::path &build_root) {
+    try {
+        const auto selected = select_targets(options, configuration, reply, cmake_root, build_root);
+        ConfiguredHeaderPlan result;
+        std::map<fs::path, std::string> owners;
+        std::set<std::string> active, complete;
+        std::function<bool(const std::string &)> visit = [&](const std::string &id) {
+            if (active.count(id)) return false;
+            if (complete.count(id)) return true;
+            const auto entry = selected.entries.find(id);
+            if (entry == selected.entries.end()) return false;
+            const auto target = read_reply(reply_file(reply, entry->second));
+            if (target.at("type") != "STATIC_LIBRARY" || target.value("imported", false) ||
+                populated(target, "archive") || populated(target, "objectDependencies") ||
+                populated(target, "orderDependencies"))
+                return false;
+            const auto &paths = target.at("paths");
+            const auto source = fs::weakly_canonical(cmake_root / paths.at("source").get<std::string>());
+            const auto build = fs::weakly_canonical(build_root / paths.at("build").get<std::string>());
+            if (!within(cmake_root, source) || !within(build_root, build) || within(build_root / "_deps", build))
+                return false;
+            active.insert(id);
+            for (const auto &link : target.value("linkLibraries", Json::array())) {
+                if (!is_proven_public_source_link(target, link)) continue;
+                const auto child = link.at("id").get<std::string>();
+                // Imported leaves and PRIVATE forwarding are validated by the
+                // binary graph converter, not treated as header producers.
+                if (selected.entries.count(child) && !visit(child)) return false;
+            }
+            bool has_build_input = false;
+            for (const auto &input : target.at("sources"))
+                if (input.value("isGenerated", false) || within(build_root,
+                        fs::weakly_canonical(cmake_root / input.at("path").get<std::string>())))
+                    has_build_input = true;
+            for (const auto &group : target.at("compileGroups"))
+                for (const auto &include : group.value("includes", Json::array()))
+                    if (within(build_root, fs::weakly_canonical(include.at("path").get<std::string>())))
+                        has_build_input = true;
+            if (has_build_input) {
+                for (const auto &path : infer_configured_headers(target, root, cmake_root, build_root, true, false)) {
+                    const auto file = build_root / path;
+                    if (!owners.emplace(file, id).second) return false;
+                    for (const auto &include : target.value("interfaceIncludes", Json::array())) {
+                        const auto directory = fs::weakly_canonical(include.at("path").get<std::string>());
+                        if (within(build_root, directory) || within(directory, root / path)) return false;
+                    }
+                    result.by_target[id].insert(file);
+                }
+            }
+            active.erase(id);
+            complete.insert(id);
+            return true;
+        };
+        if (!visit(selected.selected_id) || owners.empty()) return std::nullopt;
+        // A file listed by more than one concrete target is not a private
+        // input of a unique owner, even if the other target is unselected.
+        for (const auto &[id, entry] : selected.entries) {
+            const auto target = read_reply(reply_file(reply, entry));
+            for (const auto &source : target.value("sources", Json::array())) {
+                const auto file = fs::weakly_canonical(cmake_root / source.at("path").get<std::string>());
+                const auto owner = owners.find(file);
+                if (owner != owners.end() && owner->second != id) return std::nullopt;
+            }
+        }
+        for (const auto &[path, id] : owners)
+            result.generated.push_back(path.lexically_relative(build_root).generic_string());
+        return result;
+    } catch (const std::exception &) {
+        // No automatic staging is authorized by ambiguous evidence.
+        return std::nullopt;
+    }
+}
+
 } // namespace cmake2spm
