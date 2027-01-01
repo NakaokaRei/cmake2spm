@@ -377,7 +377,11 @@ outside all XCFrameworks. An ordinary private configure-generated header
 explicitly listed in the owning CMake target's sources, with no utility
 edge, can instead be inferred along a proven PUBLIC or PRIVATE static
 source chain, including a local source leaf forwarded by a proven
-PRIVATE INTERFACE wrapper tree, without either generated-header option. Automatic repackaging
+PRIVATE INTERFACE wrapper tree, without either generated-header option.
+A root-level `configure_file` output can also be inferred without
+`target_sources` when the configure trace proves its single owner and no
+competing producer. See [the unlisted-header variant](../examples/83-public-binary-source-graph/README.md#infer-unlisted-root-configured-headers).
+Automatic repackaging
 of bare archives is not supported in this mode.
 
 For example, when `Wrapper` already links a local iOS XCFramework:

@@ -140,6 +140,8 @@ target_link_libraries(Wrapper PRIVATE XXHash::Binary)
                                        mixed=True, resources=True, automatic=True)
         verify_public_xcframework_graph(work / "public-private-auto-configured-header-owners", source, binary, artifact,
                                        mixed=True, resources=True, automatic=True, forwarded_configured=True)
+        verify_public_xcframework_graph(work / "public-private-traced-configured-header-owners", source, binary, artifact,
+                                       mixed=True, resources=True, automatic=True, forwarded_configured=True, unlisted=True)
 
     shutil.rmtree(generated / "archive-headers")
     (generated / "libxxhash.a").unlink()
@@ -319,7 +321,7 @@ def prepare_xxhash_cxx_module_header(header, original):
 
 
 def verify_public_xcframework_graph(work, source, binary, artifact, *, mixed=False, resources=False, prebuilt=False,
-                                    configured=False, automatic=False, forwarded_configured=False):
+                                    configured=False, automatic=False, forwarded_configured=False, unlisted=False):
     # Reuse the public example with the real pinned xxHash binary and API.
     example = Path(__file__).resolve().parents[1] / "examples/83-public-binary-source-graph"
     project = work / "project"
@@ -367,6 +369,9 @@ def verify_public_xcframework_graph(work, source, binary, artifact, *, mixed=Fal
     if forwarded_configured:
         assert automatic and mixed
         command += ["-DSAMPLE_FORWARDED_CONFIGURED_HEADER=ON"]
+    if unlisted:
+        assert forwarded_configured
+        command += ["-DSAMPLE_UNLISTED_CONFIGURED_HEADERS=ON"]
     env = {**os.environ, "CMAKE_GENERATOR": "Ninja"}
     run(*command, "--stage-dir", staged, env=env)
     assert run(*command, "--print-manifest", env=env) == (staged / "Package.swift").read_text()
@@ -403,7 +408,9 @@ def verify_public_xcframework_graph(work, source, binary, artifact, *, mixed=Fal
     env = {**env, "PATH": str(blocker.parent) + os.pathsep + env["PATH"]}
     for config in ("debug", "release"):
         assert run("swift", "run", "--package-path", client, "-c", config, "Smoke", env=env).strip() == "ok"
-    if forwarded_configured:
+    if unlisted:
+        print("PASS: automatic macOS xxHash v0.8.3 mixed binary graph infers both traced unlisted headers and uses resources in Debug and Release", flush=True)
+    elif forwarded_configured:
         print("PASS: automatic macOS xxHash v0.8.3 mixed binary graph infers both private configured headers and uses resources in Debug and Release", flush=True)
     elif automatic:
         print("PASS: automatic macOS xxHash v0.8.3 mixed binary graph infers configured header without generated-header options and uses resources in Debug and Release", flush=True)

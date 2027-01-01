@@ -278,16 +278,22 @@ For a selected existing static arm64 macOS XCFramework graph using
 `--auto-xcframework --export-dependency-headers`, an ordinary local static
 library reached through PUBLIC or PRIVATE source links can likewise infer a private
 configure-generated header, including a source leaf of a proven PRIVATE
-INTERFACE forwarding tree. It must be listed by exactly one target in
-the File API sources, already exist in the build directory, and account for
-every file in an ordinary private build include. The converter validates
+INTERFACE forwarding tree. Ordinarily it is listed by exactly one target
+in the File API sources. It must already exist in the build directory and
+account for the files in an ordinary private build include. The converter validates
 ownership again for each target (including private forwarding targets).
 No `--generated-header` or `--prebuilt-header` argument is needed for this
 case; it does not infer or execute utilities or expose generated PUBLIC
-headers. See [example 83](../examples/83-public-binary-source-graph/README.md#infer-the-configured-header-automatically).
-PUBLIC generated header propagation, utility edges and ambiguous build
-inputs are not inferred. Unlisted inputs
-require the standalone root trace proof above.
+headers. A root-level `configure_file` output need not be listed in
+`target_sources` if the full evaluated configure trace proves a unique
+canonical output and exactly one private include owner. The trace proof
+is restricted to ordinary root projects: it refuses included project code,
+opaque writes, custom build-rule declarations and competing configure calls.
+Listed inputs still use the existing File API proof. See
+[example 83](../examples/83-public-binary-source-graph/README.md#infer-unlisted-root-configured-headers).
+PUBLIC generated header propagation, utility edges, unlisted outputs
+from subdirectory projects and ambiguous build inputs are not inferred
+by this graph mode.
 
 ### Use a previously generated header from the source tree
 
