@@ -108,3 +108,42 @@ are verified by the Swift consumer. The runner also verifies byte-for-byte
 snapshots, rejects resources inside either XCFramework, compiled sources
 or missing configured data, and blocks CMake during SwiftPM builds.
 Bare-archive packaging is not supported with these resource options.
+
+## Add a prebuilt utility header
+
+The lower-level `Core` library can also declare an order-only dependency
+on a utility that refreshes a version header. Prepare the header before
+conversion and identify it explicitly. The converter must verify that
+`Core` directly depends on the utility and includes the prepared file;
+it does not execute the utility. Here `core/definitions/version.h`
+is a checked-in fixture, and the utility deliberately fails if executed.
+
+```sh
+work="$(mktemp -d)"
+cp -R examples/83-public-binary-source-graph/SDK "$work/input"
+rm "$work/input/Package.swift"
+rm -r "$work/input/SwiftPMHeaders"
+python3 examples/83-public-binary-source-graph/prepare.py "$work/input" --mixed-private
+./build/cmake2spm "$work/input" Top --headers top/include \
+  --export-dependency-headers --auto-xcframework --forward-private-interfaces \
+  --macos-minimum 13.0 -DCMAKE_OSX_ARCHITECTURES=arm64 \
+  -DSAMPLE_MIXED_PRIVATE=ON -DSAMPLE_RESOURCES=ON -DSAMPLE_PREBUILT_HEADER=ON \
+  --resource-dir assets --configured-resource configured/settings.txt \
+  --prebuilt-header core-definitions=core/definitions/version.h \
+  --stage-dir "$work/staged"
+cp -R examples/83-public-binary-source-graph/ResourceConsumer "$work/Consumer"
+sed 's/value == 64/value == 69/' "$work/Consumer/Sources/Smoke/main.swift" > "$work/main.swift"
+mv "$work/main.swift" "$work/Consumer/Sources/Smoke/main.swift"
+swift run --package-path "$work/Consumer" -c debug Smoke
+swift run --package-path "$work/Consumer" -c release Smoke
+```
+
+The [generated Package.swift](variants/mixed-prebuilt-resources/Package.swift)
+adds the private header search path and compile definition to `Core` only,
+while preserving the binary targets, exported C++ modules and resource
+product. Run the same independent consumer after changing its
+`precondition(value == 64)` to `precondition(value == 69)` to verify the
+prepared header affects the compiled library. Both data files still contain
+64. The regression checks the exact generated files, rejects undeclared
+utilities, unrelated headers and selecting the prebuilt header as a resource,
+and verifies the pinned xxHash graph in native macOS Debug and Release.

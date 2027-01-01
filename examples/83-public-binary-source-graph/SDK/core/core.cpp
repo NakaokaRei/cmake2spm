@@ -1,2 +1,11 @@
 #include <core/Value.hpp>
-NumberValue core_value() { return number_value(); }
+#ifdef SAMPLE_PREBUILT_HEADER
+#include <version.h>
+#endif
+NumberValue core_value() {
+#ifdef SAMPLE_PREBUILT_HEADER
+    return number_value() + CORE_VERSION;
+#else
+    return number_value();
+#endif
+}

@@ -304,7 +304,11 @@ for a header staged during configure and associated with its direct utility.
 The [build-only include example](../examples/33-configured-header-build-include/README.md)
 also supports an exact mirrored build-relative path from the consumer's
 ordinary evaluated build include. A different staged alias is not treated
-as evidence for the original build include.
+as evidence for the original build include. Automatic reuse of existing static
+arm64 macOS XCFrameworks through proven PUBLIC C++ and PRIVATE INTERFACE
+dependencies also permits a previously generated header in a direct source
+consumer, including a dependency of the selected library. See
+[example 83](../examples/83-public-binary-source-graph/README.md#add-a-prebuilt-utility-header).
 
 
 ### Explicitly build a header-generating CMake utility
