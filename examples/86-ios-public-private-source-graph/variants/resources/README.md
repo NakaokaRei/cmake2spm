@@ -6,6 +6,11 @@ SwiftPM packages both files in a separate `WrapperResources` product.
 The source targets continue using the evaluated CMake compile settings;
 the binary XCFrameworks are copied unchanged.
 
+See the native generated [Package.swift](Package.swift), [header tree](SwiftPMHeaders),
+and [resources and Swift accessor](SwiftPMResources). The preparation command
+assembles the base SDK input and this variant; the generated files document the
+exact output for both iOS destinations.
+
 On Apple Silicon with Xcode, CMake 4.5+, Ninja and Swift 6.2+:
 
 ```sh

@@ -2,7 +2,6 @@
 """Build an independent C++ SwiftPM client of a converted iOS XCFramework graph."""
 
 import argparse
-import base64
 import hashlib
 import io
 import json
@@ -586,8 +585,13 @@ def verify_mixed_resources(work, project, binary, sdk, pugi, side):
     files = [generated / "Package.swift"]
     files += sorted(file for folder in ("SwiftPMHeaders", "SwiftPMResources")
                     for file in (generated / folder).rglob("*") if file.is_file())
-    payload = {str(file.relative_to(generated)): base64.b64encode(file.read_bytes()).decode("ascii") for file in files}
-    print("IOS_MIXED_RESOURCE_SNAPSHOT: " + json.dumps(payload, sort_keys=True), flush=True)
+    expected = {Path("Package.swift"), *(file.relative_to(MIXED_RESOURCES)
+                for folder in ("SwiftPMHeaders", "SwiftPMResources")
+                for file in (MIXED_RESOURCES / folder).rglob("*") if file.is_file())}
+    payload = {file.relative_to(generated): file.read_bytes() for file in files}
+    assert set(payload) == expected, (set(payload), expected)
+    for relative, content in payload.items():
+        assert content == (MIXED_RESOURCES / relative).read_bytes(), relative
     rejected = dest / "rejected"
 
     def reject(extra, diagnostic):
