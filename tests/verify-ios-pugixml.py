@@ -2,7 +2,6 @@
 """Build an independent C++ SwiftPM client of a converted iOS XCFramework graph."""
 
 import argparse
-import base64
 import hashlib
 import io
 import json
@@ -294,6 +293,7 @@ def verify_configured_graph(work, project, binary, sdk, archive, headers, utilit
     for file in sorted((project / BUNDLE).rglob("*")):
         if file.is_file():
             assert file.read_bytes() == (generated / file.relative_to(project)).read_bytes()
+    assert (generated / "LICENSE.pugixml").read_bytes() == (project / "LICENSE.pugixml").read_bytes()
     model = json.loads(subprocess.check_output(["swift", "package", "--package-path", generated, "dump-package"],
                                                text=True, env=env))
     targets = {target["name"]: target for target in model["targets"]}
@@ -397,17 +397,14 @@ def verify_flat_forwarding(work, project, binary, sdk, archive, headers, other_a
     for file in sorted((project / BUNDLE).rglob("*")):
         if file.is_file():
             assert file.read_bytes() == (generated / file.relative_to(project)).read_bytes()
+    assert (generated / "LICENSE.pugixml").read_bytes() == (project / "LICENSE.pugixml").read_bytes()
     snapshot = FLAT_EXAMPLE / "SDK"
     files = [generated / "Package.swift", *sorted(file for file in (generated / "SwiftPMHeaders").rglob("*") if file.is_file())]
-    if (snapshot / "Package.swift").is_file():
-        expected = {Path("Package.swift"), *(file.relative_to(snapshot) for file in (snapshot / "SwiftPMHeaders").rglob("*") if file.is_file())}
-        assert {file.relative_to(generated) for file in files} == expected
-        for file in files:
-            relative = file.relative_to(generated)
-            assert file.read_bytes() == (snapshot / relative).read_bytes(), relative
-    else:
-        payload = {str(file.relative_to(generated)): base64.b64encode(file.read_bytes()).decode("ascii") for file in files}
-        print("IOS_FLAT_FORWARDING_SNAPSHOT: " + json.dumps(payload, sort_keys=True), flush=True)
+    expected = {Path("Package.swift"), *(file.relative_to(snapshot) for file in (snapshot / "SwiftPMHeaders").rglob("*") if file.is_file())}
+    assert {file.relative_to(generated) for file in files} == expected
+    for file in files:
+        relative = file.relative_to(generated)
+        assert file.read_bytes() == (snapshot / relative).read_bytes(), relative
 
     cmake = project / "CMakeLists.txt"
     original = cmake.read_text()

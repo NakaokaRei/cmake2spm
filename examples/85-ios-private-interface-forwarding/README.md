@@ -34,5 +34,8 @@ resources and generated inputs remain outside this forwarding mode.
 Run the native test with `python3 tests/verify-ios-pugixml.py --bin ./build/cmake2spm`.
 The independent C++ client is built and linked for device and Simulator in
 Debug and Release with CMake disabled. The test does not execute on iOS.
-The generated Package.swift and header snapshot will be captured from the
-native converter output, not manually written.
+The [generated Package.swift](SDK/Package.swift) and
+[header snapshot](SDK/SwiftPMHeaders/Offset/module.modulemap) are captured
+from identical native device and Simulator conversions. The native test
+requires their exact file sets and bytes, and preserves the upstream pugixml
+license in the staged package.
