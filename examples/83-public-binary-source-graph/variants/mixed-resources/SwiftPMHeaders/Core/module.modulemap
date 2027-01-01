@@ -1,0 +1,3 @@
+module Core {
+  textual header "core/Value.hpp"
+}

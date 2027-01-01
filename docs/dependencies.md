@@ -340,7 +340,10 @@ bare dynamic libraries, transitive or `PUBLIC` dynamic imports, multiple slices
 or framework versions, and application embedding are out of scope.
 
 For one explicitly selected static library with an existing local iOS
-XCFramework, use `--resource` or `--resource-dir` to add project resources.
+XCFramework, or an arm64 macOS static XCFramework in the proven PUBLIC
+source graph or PRIVATE INTERFACE forwarding modes, use `--resource` or
+`--resource-dir` to add project resources. The macOS PUBLIC graph and
+PRIVATE forwarding may be combined; see [example 83](../examples/83-public-binary-source-graph/README.md#add-runtime-resources).
 They are published in a separate SwiftPM product, `<Module>Resources`.
 Files inside a mapped XCFramework must not be copied as resources.
 Use `--configured-resource FILE` to include an existing regular output

@@ -75,3 +75,36 @@ regression runner verifies the variant against an explicit binary map and reject
 conflicting imports and wrappers with unsupported usage. The separate
 `verify-inferred-xxhash.py` regression checks the real pinned xxHash composition
 on macOS.
+
+## Add runtime resources
+
+The mixed PUBLIC/PRIVATE graph can also bundle both checked-in data and
+data produced by CMake configure. The converter generates a separate
+`TopResources` Swift product. The existing C++ and binary targets stay
+unchanged; data is copied with its relative path, not compiled into them.
+
+```sh
+work="$(mktemp -d)"
+cp -R examples/83-public-binary-source-graph/SDK "$work/input"
+rm "$work/input/Package.swift"
+rm -r "$work/input/SwiftPMHeaders"
+python3 examples/83-public-binary-source-graph/prepare.py "$work/input" --mixed-private
+./build/cmake2spm "$work/input" Top --headers top/include \
+  --export-dependency-headers --auto-xcframework --forward-private-interfaces \
+  --macos-minimum 13.0 -DCMAKE_OSX_ARCHITECTURES=arm64 \
+  -DSAMPLE_MIXED_PRIVATE=ON -DSAMPLE_RESOURCES=ON \
+  --resource-dir assets --configured-resource configured/settings.txt \
+  --stage-dir "$work/staged"
+cp -R examples/83-public-binary-source-graph/ResourceConsumer "$work/Consumer"
+swift run --package-path "$work/Consumer" -c debug Smoke
+swift run --package-path "$work/Consumer" -c release Smoke
+```
+
+See the [generated Package.swift](variants/mixed-resources/Package.swift),
+[resource accessor](variants/mixed-resources/SwiftPMResources/Resources.swift)
+and [data snapshot](variants/mixed-resources/SwiftPMResources/Data/).
+Both builds must return `ok`: the C++ result and contents of both files
+are verified by the Swift consumer. The runner also verifies byte-for-byte
+snapshots, rejects resources inside either XCFramework, compiled sources
+or missing configured data, and blocks CMake during SwiftPM builds.
+Bare-archive packaging is not supported with these resource options.

@@ -323,14 +323,16 @@ Options parse(int argc, char **argv) {
         (o.executable || o.public_interface_headers || o.system_zlib || o.system_sqlite3 ||
          o.auto_fetchcontent || !o.fetchcontent_sources.empty() ||
          !o.extra_libraries.empty() || !o.generated_headers.empty() || !o.generated_sources.empty() ||
-         !o.prebuilt_headers.empty() || has_local_resources || !o.configured_resources.empty() ||
+         !o.prebuilt_headers.empty() ||
+         ((has_local_resources || !o.configured_resources.empty()) && !o.auto_xcframework) ||
          (o.headers.empty() && !o.auto_headers) || (o.stage_dir.empty() && !o.print_manifest)))
         fail("--export-dependency-headers requires a staged local static library with --headers or --auto-headers.");
     if (o.forward_private_interfaces &&
         (o.executable || o.public_interface_headers || o.system_zlib || o.system_sqlite3 ||
          o.auto_fetchcontent || !o.fetchcontent_sources.empty() ||
          !o.generated_headers.empty() || !o.generated_sources.empty() || !o.prebuilt_headers.empty() ||
-         has_local_resources || !o.configured_resources.empty() || !o.extra_libraries.empty()))
+         ((has_local_resources || !o.configured_resources.empty()) && !o.auto_xcframework) ||
+         !o.extra_libraries.empty()))
         fail("--forward-private-interfaces requires local static libraries and supports only local source links or binaryTarget mappings.");
     const bool fetch_header_executable =
         o.executable && o.private_interfaces && (o.auto_fetchcontent || !o.fetchcontent_sources.empty());

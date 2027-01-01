@@ -463,6 +463,19 @@ def verify_mixed_forwarding(work):
     inner_archive.write_bytes(wrong.read_bytes())
     reject_auto("nested-auto-wrong-platform", "Mach-O platform", nested_auto)
     inner_archive.write_bytes(inner_saved)
+    # PRIVATE-only automatic wrapper reuse can bundle separate resources too.
+    (source / "preset.txt").write_text("42\n")
+    resource_stage = work / "private-resources"
+    run(*nested_auto, "--resource", "preset.txt", "--stage-dir", str(resource_stage), env=env)
+    assert (resource_stage / "SwiftPMResources/Data/preset.txt").read_text() == "42\n"
+    manifest = (resource_stage / "Package.swift").read_text()
+    assert 'name: "SampleSDKResources"' in manifest
+    marker = source / "Vendor/Second.xcframework/metadata.txt"
+    marker.write_text("not a resource\n")
+    reject_auto("private-resource-overlap", "Runtime resource overlaps an XCFramework mapping",
+                [*nested_auto, "--resource", str(marker.relative_to(source))])
+    marker.unlink()
+    (source / "preset.txt").unlink()
     print("PASS: automatic nested macOS INTERFACE XCFramework reuse matches explicit mapping; unsafe trees rejected", flush=True)
     print("PASS: automatic mixed macOS INTERFACE XCFramework reuse matches explicit mapping; wrong archive and wrapper rejected", flush=True)
 
