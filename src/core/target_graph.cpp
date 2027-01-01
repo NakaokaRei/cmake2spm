@@ -442,7 +442,8 @@ const Target &TargetGraphAnalyzer::analyze(const std::string &id, bool object_ed
                             const bool ios_tree_forwarding = mapped_ios && reused_ios_bundle && o.auto_xcframework &&
                                 id == selected_id && !o.multiple_products && (links.size() > 1 || nested_wrapper) &&
                                 cmake_root == root && !package_map && !has_fetch &&
-                                o.generated_headers.empty() && o.generated_sources.empty() && o.prebuilt_headers.empty();
+                                (o.generated_headers.empty() || !context.configured_header_proofs.empty()) &&
+                                o.generated_sources.empty() && o.prebuilt_headers.empty();
                             const auto add_local_leaf = [&](const std::string &leaf) {
                                 if ((mapped_ios && !ios_tree_forwarding) || !entries.count(leaf)) reject();
                                 const auto actual = read_reply(reply_file(reply, entries.at(leaf)));

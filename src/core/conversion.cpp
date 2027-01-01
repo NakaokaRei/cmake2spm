@@ -252,12 +252,12 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
     const auto ios = (o.auto_xcframework || !binaries.empty())
         ? read_inferred_ios_destination(build_root) : std::nullopt;
     // Reuse only an existing local static iOS bundle in an explicitly selected
-    // ordinary source graph. Synthesizing or combining slices and forwarding
-    // interfaces remain separate conversion modes. Utility-owned headers need
+    // source graph, including proven PRIVATE INTERFACE forwarding.
+    // Synthesizing or combining slices remains a separate mode. Utility-owned headers need
     // their own explicit mapping and exact configure-trace proof.
     const bool ios_configured_header_graph = ios && allow_existing_ios_bundle &&
         o.auto_xcframework && o.export_dependency_headers && !o.multiple_products &&
-        !o.forward_private_interfaces && cmake_root == root && o.prebuilt_headers.empty() &&
+        cmake_root == root && o.prebuilt_headers.empty() &&
         o.generated_sources.empty() && o.build_headers.empty() && o.build_header_utilities.empty();
     const bool ios_declared_utility_graph = ios && allow_existing_ios_bundle &&
         infer_configured_utility_headers && !o.forward_private_interfaces &&
@@ -491,7 +491,8 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
                 ordinary_imports.insert(name);
             }
             if (ios && o.forward_private_interfaces && !o.multiple_products && id == selected_id &&
-                cmake_root == root && o.generated_headers.empty() && o.prebuilt_headers.empty()) {
+                cmake_root == root && o.prebuilt_headers.empty() &&
+                (o.generated_headers.empty() || (ios_configured_header_graph && !configured_header_proofs.empty()))) {
                 auto flattened = infer_existing_ios_forwarded_bundles(root, owner, reply, abstract_entries,
                                                                             apple_platform, ios->minimum);
                 for (const auto &[name, binary] : flattened) {
