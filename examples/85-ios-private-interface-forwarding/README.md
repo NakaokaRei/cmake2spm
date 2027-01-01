@@ -28,8 +28,9 @@ For the Simulator, set `sdk=iphonesimulator` and
 No package-map JSON is needed. This mode is limited to a single selected
 static library, a flat or nested PRIVATE wrapper tree with distinct local static leaves
 and named existing static XCFramework imports. Repeated or cyclic wrappers, raw/remote
-archives, dynamic frameworks, transitive source leaves, public wrappers,
-resources and generated inputs remain outside this forwarding mode.
+archives, dynamic frameworks, transitive source leaves, public wrappers and generated headers or sources
+remain outside this forwarding mode. For runtime data, see the
+[resource variant of example 86](../86-ios-public-private-source-graph/variants/resources/README.md).
 
 To use the nested wrapper tree variant, repeat the conversion into a fresh
 staging directory with `-DPUGI_NESTED_FORWARDING=ON`. The generated manifest

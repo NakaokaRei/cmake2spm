@@ -28,3 +28,10 @@ target_link_libraries(PrivateDependencies INTERFACE PrivateLeaf)
 add_library(Wrapper STATIC wrapper.cpp)
 target_include_directories(Wrapper PUBLIC include)
 target_link_libraries(Wrapper PUBLIC Lower PRIVATE PrivateDependencies)
+
+
+option(PUGI_RESOURCES "Configure runtime data for the resource variant" OFF)
+if(PUGI_RESOURCES)
+    set(MODEL_VERSION 42 CACHE STRING "Model data version")
+    configure_file(settings.txt.in "${CMAKE_CURRENT_BINARY_DIR}/configured/settings.txt" @ONLY)
+endif()
