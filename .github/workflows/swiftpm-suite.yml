@@ -118,6 +118,9 @@ jobs:
       - name: Verify compile input diagnostics
         if: ${{ inputs.suite == 'core' }}
         run: python tests/verify-compile-diagnostics.py
+      - name: Verify File API metadata reader rejects altered replies
+        if: ${{ inputs.suite == 'core' }}
+        run: python tests/verify-file-api-reader.py
       - name: Verify runtime resources with local generated and prebuilt headers
         if: ${{ inputs.suite == 'core' }}
         run: python tests/verify-resource-headers.py

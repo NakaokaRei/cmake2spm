@@ -251,3 +251,12 @@ target_link_libraries(cmake2spm_forwarded_source_graph_tests PRIVATE cmake2spm_c
 foreach(case IN ITEMS deep rejects math interface_tree utility_leaf)
     add_test(NAME forwarded_source_graph.${case} COMMAND cmake2spm_forwarded_source_graph_tests ${case})
 endforeach()
+
+add_executable(cmake2spm_file_api_reader_tests unit/file_api_reader_test.cpp)
+set_target_properties(cmake2spm_file_api_reader_tests PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+target_include_directories(cmake2spm_file_api_reader_tests PRIVATE ../src/core/include)
+target_link_libraries(cmake2spm_file_api_reader_tests PRIVATE cmake2spm_core nlohmann_json::nlohmann_json)
+foreach(case IN ITEMS valid symlinks filenames special_files malformed)
+    add_test(NAME file_api_reader.${case} COMMAND cmake2spm_file_api_reader_tests ${case})
+    set_tests_properties(file_api_reader.${case} PROPERTIES TIMEOUT 10)
+endforeach()

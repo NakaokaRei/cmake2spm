@@ -309,6 +309,17 @@ product. Rename the compiled file in the CMake project before conversion;
 cmake2spm does not rename inputs because source names may affect behavior.
 Executable targets with a main source file remain supported.
 
+### Validate CMake File API metadata
+
+The converter reads the File API reply index and referenced JSON files only
+from real directories and regular files without following symbolic links.
+Metadata filenames cannot contain control characters or escape the reply
+directory. A single JSON file is limited to 64 MiB; oversized or non-regular
+metadata is rejected rather than read without a bound.
+
+CMake configure still executes project code and is not a sandbox. Only run
+conversion on a trusted CMake project.
+
 ### Diagnose unexpected localized resources
 
 SwiftPM can find localized resources in a `.lproj` folder even when the

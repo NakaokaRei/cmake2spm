@@ -3,13 +3,19 @@
 #include "binary_zip.hpp"
 
 #include <algorithm>
+#include <array>
+#include <memory>
 #include <cerrno>
 #include <cctype>
+#include <cstdint>
 #include <fstream>
 #include <regex>
 #include <system_error>
 
+#include <dirent.h>
+#include <fcntl.h>
 #include <spawn.h>
+#include <sys/stat.h>
 #include <sys/utsname.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -205,22 +211,103 @@ void build_cmake_utility(const fs::path &build, const std::string &target,
 }
 
 namespace {
-fs::path find_reply_index(const fs::path &reply) {
-    fs::path index_path;
-    for (const auto &entry : fs::directory_iterator(reply)) {
-        if (entry.path().filename().string().rfind("index-", 0) == 0 &&
-            entry.path().extension() == ".json") {
-            if (!index_path.empty()) fail("Multiple CMake File API indexes in temporary build.");
-            index_path = entry.path();
-        }
-    }
-    if (index_path.empty()) fail("Missing CMake File API index.");
-    return index_path;
+class ReplyDescriptor {
+public:
+    explicit ReplyDescriptor(int fd) : fd_(fd) {}
+    ~ReplyDescriptor() { if (fd_ >= 0) close(fd_); }
+    ReplyDescriptor(const ReplyDescriptor &) = delete;
+    ReplyDescriptor &operator=(const ReplyDescriptor &) = delete;
+    int get() const { return fd_; }
+    int release() { const int fd = fd_; fd_ = -1; return fd; }
+    void reset(int fd) { if (fd_ >= 0) close(fd_); fd_ = fd; }
+private:
+    int fd_;
+};
+
+bool valid_reply_path_text(const std::string &text) {
+    return !text.empty() && std::none_of(text.begin(), text.end(), [](unsigned char c) {
+        return c < 0x20 || c == 0x7f;
+    });
 }
+
+// Open each component relative to a held directory descriptor. A pathname
+// check alone does not prevent a directory from being replaced by a symlink
+// before open(). TempDirectory canonicalizes its trusted parent first.
+int open_reply_directory(const fs::path &path) {
+    if (!path.is_absolute() || !valid_reply_path_text(path.string()) || path != path.lexically_normal())
+        fail("Invalid metadata directory path.");
+    ReplyDescriptor current(open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC));
+    if (current.get() < 0) os_error("Cannot open metadata directory root");
+    for (const auto &component : path.relative_path()) {
+        if (component.empty() || component == "." || component == "..")
+            fail("Invalid metadata directory component.");
+        const int next = openat(current.get(), component.c_str(),
+                                O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        if (next < 0) fail("Expected real metadata directory without symlinks: " + path.string());
+        current.reset(next);
+    }
+    return current.release();
+}
+
+constexpr std::size_t max_reply_bytes = 64 * 1024 * 1024;
+
+Json read_reply_at(int directory, const fs::path &filename) {
+    if (filename.filename() != filename || !valid_reply_path_text(filename.string()))
+        fail("Invalid metadata filename.");
+    struct stat before {};
+    if (fstatat(directory, filename.c_str(), &before, AT_SYMLINK_NOFOLLOW) != 0 ||
+        !S_ISREG(before.st_mode))
+        fail("Expected regular metadata file without symlinks: " + filename.string());
+    // Check again on the opened descriptor. O_NONBLOCK avoids blocking on
+    // a FIFO if the directory entry changes after the initial type check.
+    ReplyDescriptor file(openat(directory, filename.c_str(),
+                               O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC));
+    if (file.get() < 0) fail("Cannot read regular metadata file without symlinks: " + filename.string());
+    struct stat status {};
+    if (fstat(file.get(), &status) != 0 || !S_ISREG(status.st_mode) ||
+        status.st_dev != before.st_dev || status.st_ino != before.st_ino)
+        fail("Expected unchanged regular metadata file: " + filename.string());
+    if (status.st_size < 0 || static_cast<std::uintmax_t>(status.st_size) > max_reply_bytes)
+        fail("Metadata JSON exceeds 64 MiB size limit.");
+    std::string content;
+    content.reserve(static_cast<std::size_t>(status.st_size));
+    std::array<char, 64 * 1024> buffer{};
+    for (;;) {
+        const auto count = read(file.get(), buffer.data(), buffer.size());
+        if (count < 0 && errno == EINTR) continue;
+        if (count < 0) os_error("Cannot read metadata file");
+        if (!count) break;
+        if (static_cast<std::size_t>(count) > max_reply_bytes - content.size())
+            fail("Metadata JSON exceeds 64 MiB size limit.");
+        content.append(buffer.data(), static_cast<std::size_t>(count));
+    }
+    return Json::parse(content);
+}
+
+struct DirectoryCloser { void operator()(DIR *directory) const { closedir(directory); } };
 } // namespace
 
 Json read_file_api_index(const fs::path &reply) {
-    return read_reply(find_reply_index(reply));
+    ReplyDescriptor descriptor(open_reply_directory(reply));
+    DIR *raw = fdopendir(descriptor.get());
+    if (!raw) os_error("Cannot enumerate CMake File API directory");
+    descriptor.release(); // fdopendir owns the descriptor on success.
+    const std::unique_ptr<DIR, DirectoryCloser> directory(raw);
+    fs::path index;
+    for (;;) {
+        errno = 0;
+        const auto *entry = readdir(directory.get());
+        if (!entry) {
+            if (errno != 0) os_error("Cannot enumerate CMake File API directory");
+            break;
+        }
+        const fs::path filename(entry->d_name);
+        if (filename.string().rfind("index-", 0) != 0 || filename.extension() != ".json") continue;
+        if (!index.empty()) fail("Multiple CMake File API indexes in temporary build.");
+        index = filename;
+    }
+    if (index.empty()) fail("Missing CMake File API index.");
+    return read_reply_at(dirfd(directory.get()), index);
 }
 
 Json read_configuration(const fs::path &reply, const std::string &requested, std::string *generator, const char *interface_option) {
@@ -440,16 +527,19 @@ fs::path verify_system_sqlite(const Json &target, const fs::path &build, const s
 }
 
 fs::path reply_file(const fs::path &reply, const Json &entry) {
-    const auto filename = fs::path(entry.at("jsonFile").get<std::string>());
+    const auto name = entry.at("jsonFile").get<std::string>();
+    if (!valid_reply_path_text(name)) fail("Invalid File API reply filename.");
+    const fs::path filename(name);
     if (filename.filename() != filename || filename.extension() != ".json")
         fail("Invalid File API reply filename.");
     return reply / filename;
 }
 
 Json read_reply(const fs::path &path) {
-    std::ifstream stream(path);
-    if (!stream) fail("Cannot read " + path.string());
-    return Json::parse(stream);
+    if (!path.is_absolute() || !valid_reply_path_text(path.string()))
+        fail("Invalid metadata file path.");
+    const ReplyDescriptor directory(open_reply_directory(path.parent_path()));
+    return read_reply_at(directory.get(), path.filename());
 }
 
 bool populated(const Json &obj, const std::string &key) {
