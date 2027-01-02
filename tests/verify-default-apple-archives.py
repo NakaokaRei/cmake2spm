@@ -1,6 +1,4 @@
 """Exercise only the bare staged invocation for native static Apple archives."""
-import base64
-import json
 import os
 from pathlib import Path
 import platform
@@ -58,9 +56,9 @@ def main():
         map_bytes = (library / metadata[0]["HeadersPath"] / "module.modulemap").read_bytes()
         assert map_bytes.decode() == PRIOR["MAP"]
         assert {p.relative_to(project): p.read_bytes() for p in project.rglob("*") if p.is_file()} == before
-        print("DEFAULT_APPLE_ARCHIVE_SNAPSHOT: " + json.dumps({
-            "Package.swift": base64.b64encode(manifest).decode(),
-            "module.modulemap": base64.b64encode(map_bytes).decode()}), flush=True)
+        snapshot = EXAMPLE / "variants/macos"
+        assert manifest == (snapshot / "Package.swift").read_bytes()
+        assert map_bytes == (snapshot / "module.modulemap").read_bytes()
         shutil.rmtree(stage / "Vendor")
         (stage / "CMakeLists.txt").unlink()
         blocked = work / "blocked"

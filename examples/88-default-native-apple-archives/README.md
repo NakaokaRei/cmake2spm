@@ -35,6 +35,10 @@ graphs stay on the ordinary conversion path.
 python3 tests/verify-default-apple-archives.py
 ```
 
+The native CI-generated [Package.swift](variants/macos/Package.swift) and
+[module.modulemap](variants/macos/module.modulemap) are committed beside this
+example. The test compares both files byte-for-byte.
+
 The integration test compares the bare invocation with the explicit
 XCFramework invocation, verifies the generated archive bytes and module map,
 runs independent C++ and Swift C++-interop clients in Debug and Release,
