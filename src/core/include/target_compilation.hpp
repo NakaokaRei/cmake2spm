@@ -57,6 +57,10 @@ struct TargetCompilationInputs {
     std::optional<std::pair<fs::path, std::size_t>> native_zlib_include;
 };
 
+// Do not emit a library target that SwiftPM would infer to be executable.
+void validate_swiftpm_source_filename(const fs::path &path, bool executable,
+                                      const std::string &target_name);
+
 // Render supported compile groups, source inputs and compiler settings.
 void analyze_target_compilation(const CompilationContext &context, CompilationState &state,
                                 const TargetCompilationInputs &inputs, Target &result);

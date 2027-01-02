@@ -37,7 +37,7 @@ set_target_properties(cmake2spm_compile_settings_tests PROPERTIES
 target_include_directories(cmake2spm_compile_settings_tests PRIVATE ../src/core/include)
 target_link_libraries(cmake2spm_compile_settings_tests PRIVATE cmake2spm_core nlohmann_json::nlohmann_json)
 
-foreach(case IN ITEMS dialects rejected_dialects flag_filtering preserved_flags definitions rejected_definitions
+foreach(case IN ITEMS dialects rejected_dialects flag_filtering preserved_flags definitions rejected_definitions library_source_filenames
                       implicit_gnu implicit_iso implicit_missing implicit_mismatch implicit_duplicate implicit_unsupported implicit_arg
                       native_threads_link native_linux_links native_raw_zlib_link native_math_found native_math_absent native_math_c_only native_math_custom native_math_static native_math_sysroot native_math_cross)
     add_test(NAME compile_settings.${case} COMMAND cmake2spm_compile_settings_tests ${case})

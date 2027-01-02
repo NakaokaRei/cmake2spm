@@ -298,6 +298,17 @@ This changes the macro only; it does not copy data or resolve the path relative
 to a resource bundle. Use a resource option separately when the files need to
 be packaged.
 
+### Diagnose library sources named main
+
+SwiftPM infers an executable target if a compiled source file is named
+`main.c`, `main.cc`, `main.cpp` or `main.cxx` (case-insensitive), even if
+the file does not define an entry point. A CMake static or shared library,
+including an internal library dependency, can legally use such a filename.
+cmake2spm rejects that conversion rather than emitting an invalid library
+product. Rename the compiled file in the CMake project before conversion;
+cmake2spm does not rename inputs because source names may affect behavior.
+Executable targets with a main source file remain supported.
+
 ### Diagnose unexpected localized resources
 
 SwiftPM can find localized resources in a `.lproj` folder even when the
