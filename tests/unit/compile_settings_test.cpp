@@ -2,6 +2,7 @@
 #include "compile_settings.hpp"
 #include "native_linux_libraries.hpp"
 #include "installed_threads_probe.hpp"
+#include "target_compilation.hpp"
 #include "cmake.hpp"
 #include "files.hpp"
 
@@ -560,6 +561,16 @@ void rejected_definitions() {
     rejects([&] { render_compile_definitions({"PATH=1"}, {{"PATH", R"("/absolute")"}}, "SDK", used); },
             "Unsupported value for compile definition PATH in target SDK.");
 }
+
+void library_source_filenames() {
+    for (const auto *path : {"main.c", "src/Main.c", "Main.cpp", "MAIN.cc", "nested/main.cxx"})
+        rejects([&] { validate_swiftpm_source_filename(path, false, "Library"); },
+                std::string("SwiftPM treats ") + path + " as an executable source in CMake library target Library");
+    for (const auto *path : {"main.other.c", "library_main.c", "main/library.c", "othermain.cpp"})
+        validate_swiftpm_source_filename(path, false, "Library");
+    validate_swiftpm_source_filename("src/main.c", true, "Tool");
+    validate_swiftpm_source_filename("Main.cpp", true, "Tool");
+}
 } // namespace
 
 int main(int argc, char **argv) {
@@ -577,6 +588,7 @@ int main(int argc, char **argv) {
         else if (name == "preserved_flags") preserved_flags();
         else if (name == "definitions") definitions();
         else if (name == "rejected_definitions") rejected_definitions();
+        else if (name == "library_source_filenames") library_source_filenames();
         else return 2;
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';

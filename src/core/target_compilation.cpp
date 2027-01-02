@@ -4,6 +4,7 @@
 #include "files.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <iostream>
 #include <regex>
 
@@ -126,6 +127,19 @@ bool proven_fetched_system_include(const CompilationContext &context,
     return matching_source.has_value();
 }
 } // namespace
+
+void validate_swiftpm_source_filename(const fs::path &path, bool executable,
+                                      const std::string &target_name) {
+    if (executable) return;
+    auto stem = path.stem().string();
+    std::transform(stem.begin(), stem.end(), stem.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    // SwiftPM infers executable targets from a compiled main file name,
+    // even when that file does not contain an entry point.
+    if (stem == "main")
+        fail("SwiftPM treats " + path.generic_string() + " as an executable source in CMake library target " +
+             target_name + ". Rename the compiled source in the CMake project; cmake2spm does not rewrite source names.");
+}
 
 void analyze_target_compilation(const CompilationContext &context, CompilationState &state,
                                 const TargetCompilationInputs &inputs, Target &result) {
@@ -355,6 +369,7 @@ void analyze_target_compilation(const CompilationContext &context, CompilationSt
             }
             reject_exclusion(path, "compiled source");
             const auto source = path.lexically_relative(root).generic_string();
+            validate_swiftpm_source_filename(source, result.executable, result.name);
             if (!converted_sources.insert(source).second)
                 fail("Overlapping source files across linked targets: " + source);
             sources.push_back(swift(source));
