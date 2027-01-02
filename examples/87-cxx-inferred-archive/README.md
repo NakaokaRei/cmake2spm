@@ -35,6 +35,13 @@ cmake2spm "$work/input" PugiArchive --headers include --auto-xcframework \
   -DCMAKE_CXX_FLAGS_RELEASE=
 ```
 
+The generated files captured from native CI are available for both platforms:
+
+- macOS: [Package.swift](variants/macos/Package.swift), [module.modulemap](variants/macos/module.modulemap)
+- iOS device and Simulator: [Package.swift](variants/ios/Package.swift), [module.modulemap](variants/ios/module.modulemap)
+
+The integration test compares each generated file byte-for-byte against these snapshots.
+
 The source project must configure to the correct archive for each SDK.
 The module name must match the imported target's unqualified name and
 archive filename. C++ module inference requires exclusively C++ compile

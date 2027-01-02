@@ -1,6 +1,4 @@
 """Check automatic C++ module-map generation for a private named Apple archive."""
-import base64
-import json
 import os
 from pathlib import Path
 import platform
@@ -83,6 +81,8 @@ def main():
             dest.mkdir()
             stage = dest / "staged"
             run(*args, "--stage-dir", stage, env=env)
+            snapshot = EXAMPLE / "variants" / variant
+            assert (stage / "Package.swift").read_bytes() == (snapshot / "Package.swift").read_bytes()
             manifest = (stage / "Package.swift").read_text()
             for sdk in sdks:
                 preview = mac_args if sdk == "macosx" else [
@@ -107,14 +107,12 @@ def main():
                 assert (path / item["LibraryPath"]).read_bytes() == (project / "Vendor/lib" / sdk / "libpugixml.a").read_bytes()
                 public = path / item["HeadersPath"]
                 assert (public / "module.modulemap").read_text() == MAP
+                assert (public / "module.modulemap").read_bytes() == (snapshot / "module.modulemap").read_bytes()
                 assert {p.name for p in public.iterdir()} == {"pugiconfig.hpp", "pugixml.hpp", "module.modulemap"}
                 for header in headers.iterdir():
                     assert (public / header.name).read_bytes() == header.read_bytes()
             assert not (headers / "module.modulemap").exists()
             assert (stage / "LICENSE.pugixml").read_bytes() == (project / "LICENSE.pugixml").read_bytes()
-            payload = {"Package.swift": base64.b64encode(manifest.encode()).decode(),
-                       "module.modulemap": base64.b64encode(MAP.encode()).decode()}
-            print(f"CXX_INFERRED_ARCHIVE_SNAPSHOT_{variant}: " + json.dumps(payload, sort_keys=True), flush=True)
             shutil.rmtree(stage / "Vendor")
             (stage / "CMakeLists.txt").unlink()
             consumer = dest / "Consumer"

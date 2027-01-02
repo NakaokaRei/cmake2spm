@@ -105,7 +105,7 @@ commands, generated manifest, and how to run the independent consumer.
 | [86-ios-public-private-source-graph](86-ios-public-private-source-graph/README.md) | PUBLIC C++ header closure together with nested PRIVATE INTERFACE static source and binary leaves | [Package.swift](86-ios-public-private-source-graph/SDK/Package.swift) | iOS device and Simulator link |
 | [86 resource variant](86-ios-public-private-source-graph/variants/resources/README.md) | Mixed static iOS graph with local and configured runtime data | [Package.swift](86-ios-public-private-source-graph/variants/resources/Package.swift) | iOS device and Simulator link |
 | [86 configured-header variant](86-ios-public-private-source-graph/variants/configured-header/README.md) | Private configure-generated header in a forwarded source leaf with runtime resources | [Package.swift](86-ios-public-private-source-graph/variants/configured-header/Package.swift) | iOS device and Simulator link |
-| [87-cxx-inferred-archive](87-cxx-inferred-archive/README.md) | Automatically package pinned pugixml C++ static archives and generate the module map from a private header file set | Native snapshots pending | macOS execution, iOS device and Simulator link |
+| [87-cxx-inferred-archive](87-cxx-inferred-archive/README.md) | Automatically package pinned pugixml C++ static archives and generate the module map from a private header file set | [macOS](87-cxx-inferred-archive/variants/macos/Package.swift), [iOS](87-cxx-inferred-archive/variants/ios/Package.swift) | macOS execution, iOS device and Simulator link |
 
 Generated manifests live with their examples, not in a shared output directory.
 The self-contained examples marked as directly buildable in their READMEs
