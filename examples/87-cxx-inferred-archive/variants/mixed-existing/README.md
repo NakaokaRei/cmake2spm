@@ -15,7 +15,7 @@ cp -R examples/87-cxx-inferred-archive/SDK "$work/input"
 python3 examples/87-cxx-inferred-archive/variants/mixed-existing/prepare.py "$work/input"
 export CMAKE_GENERATOR=Ninja
 cmake2spm "$work/input" PugiArchive --headers include --auto-xcframework \
-  --stage-dir "$work/staged" -DPUGI_FIND_LIBRARY=ON -DPUGI_MIXED_EXISTING=ON \
+  --stage-dir "$work/staged" --macos-minimum 11.0 -DPUGI_FIND_LIBRARY=ON -DPUGI_MIXED_EXISTING=ON \
   -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 \
   -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS_RELEASE=
 cp -R examples/87-cxx-inferred-archive/Consumer "$work/Consumer"
@@ -24,10 +24,15 @@ swift run --package-path "$work/Consumer" -c release SwiftSmoke
 ```
 
 For a single iOS device or Simulator destination, use a fresh staging path
-and replace the macOS deployment option with `-DCMAKE_SYSTEM_NAME=iOS`,
+and remove `--macos-minimum 11.0`. Replace the macOS deployment option with `-DCMAKE_SYSTEM_NAME=iOS`,
 `-DCMAKE_OSX_DEPLOYMENT_TARGET=16.0` and
 `-DCMAKE_OSX_SYSROOT=iphoneos` or `iphonesimulator`.
 
+Generated outputs captured from the native CI run:
+- macOS: [Package.swift](macos/Package.swift), [module.modulemap](macos/module.modulemap)
+- iOS device and Simulator: [Package.swift](ios/Package.swift), [module.modulemap](ios/module.modulemap)
+
+The test compares both generated files byte-for-byte against these snapshots.
 The native integration test builds and links independent C++ and Swift
 C++-interop consumers in Debug and Release, checks exact archive and
 existing bundle bytes, and does not execute iOS binaries. Matching header

@@ -1,0 +1,6 @@
+module pugixml {
+  requires cplusplus
+  header "pugiconfig.hpp"
+  header "pugixml.hpp"
+  export *
+}

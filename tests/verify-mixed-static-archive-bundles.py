@@ -1,6 +1,4 @@
 """Check inferred raw archives alongside unchanged existing static XCFrameworks."""
-import base64
-import json
 import os
 from pathlib import Path
 import platform
@@ -76,7 +74,6 @@ def main():
             (blocked / "cmake").write_text("#!/bin/sh\nexit 97\n")
             (blocked / "cmake").chmod(0o755)
             blocked_env = {**env, "PATH": str(blocked) + os.pathsep + env["PATH"]}
-            snapshots = {}
             for sdk in SLICES:
                 args = command if sdk == "macosx" else [*common, "-DCMAKE_SYSTEM_NAME=iOS",
                     "-DCMAKE_OSX_DEPLOYMENT_TARGET=16.0", f"-DCMAKE_OSX_SYSROOT={sdk}"]
@@ -98,13 +95,9 @@ def main():
                 assert module_map.decode() == PRIOR["MAP"]
                 for license_name in ("LICENSE.pugixml", "LICENSE.xxhash"):
                     assert (stage / license_name).read_bytes() == (project / license_name).read_bytes()
-                payload = {"Package.swift": base64.b64encode(manifest).decode(),
-                           "module.modulemap": base64.b64encode(module_map).decode()}
-                if sdk == "iphonesimulator":
-                    assert payload == snapshots["iphoneos"]
-                else:
-                    snapshots[sdk] = payload
-                    print(f"MIXED_STATIC_BUNDLE_SNAPSHOT_{sdk}: {json.dumps(payload)}", flush=True)
+                snapshot = EXAMPLE / "variants/mixed-existing" / ("macos" if sdk == "macosx" else "ios")
+                assert manifest == (snapshot / "Package.swift").read_bytes(), sdk
+                assert module_map == (snapshot / "module.modulemap").read_bytes(), sdk
                 shutil.rmtree(stage / "Vendor/lib")
                 shutil.rmtree(stage / "Vendor/include")
                 (stage / "CMakeLists.txt").unlink()
