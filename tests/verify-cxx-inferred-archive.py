@@ -1,0 +1,137 @@
+"""Check automatic C++ module-map generation for a private named Apple archive."""
+import os
+from pathlib import Path
+import platform
+import plistlib
+import shutil
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+EXAMPLE = ROOT / "examples/87-cxx-inferred-archive"
+BIN = ROOT / "build/cmake2spm"
+MODULE = "pugixml"
+MAP = 'module pugixml {\n  requires cplusplus\n  header "pugiconfig.hpp"\n  header "pugixml.hpp"\n  export *\n}\n'
+
+
+def run(*args, env=None, capture=False):
+    return subprocess.run(args, text=True, check=True, env=env,
+                          stdout=subprocess.PIPE if capture else None).stdout
+
+
+def prepare_fixture(project, work):
+    # Synthetic Mach-O on Linux verifies against CMake metadata and the
+    # actual platform load command before Xcode would create the XCFramework.
+    # Real bytes and consumer linkage are verified on Apple Silicon.
+    if platform.system() == "Darwin":
+        run("python3", EXAMPLE / "prepare.py", project)
+        return
+    headers = project / "Vendor/include"
+    headers.mkdir(parents=True)
+    (headers / "pugiconfig.hpp").write_text("#pragma once\n")
+    (headers / "pugixml.hpp").write_text("#pragma once\n#include \"pugiconfig.hpp\"\n")
+    out = project / "Vendor/lib/macosx"
+    out.mkdir(parents=True)
+    source = work / "fake.cpp"
+    source.write_text("int sample() { return 42; }\n")
+    obj = work / "fake.o"
+    run("clang++", "-target", "arm64-apple-macos11.0", "-c", source, "-o", obj)
+    run("ar", "rcS", out / "libpugixml.a", obj)
+
+
+def main():
+    with tempfile.TemporaryDirectory(prefix="cmake2spm-cxx-inferred-archive-") as folder:
+        work = Path(folder).resolve()
+        project = work / "input"
+        shutil.copytree(EXAMPLE / "SDK", project)
+        prepare_fixture(project, work)
+        headers = project / "Vendor/include"
+        assert not (headers / "module.modulemap").exists()
+        env = {**os.environ, "CMAKE_GENERATOR": os.environ.get("CMAKE_GENERATOR", "Ninja")}
+        common = [BIN, project, "PugiArchive", "--headers", "include", "--auto-xcframework",
+                  "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_CXX_FLAGS_RELEASE="]
+        mac_args = [*common, "-DCMAKE_OSX_ARCHITECTURES=arm64", "-DCMAKE_OSX_DEPLOYMENT_TARGET=11.0"]
+        if platform.system() == "Linux":
+            result = subprocess.run([*mac_args, "--print-manifest"], env=env,
+                                    text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            assert result.returncode and "XCFramework creation requires macOS with Xcode." in result.stdout, result.stdout
+            assert not (project / "SwiftPMBinaryArtifacts").exists()
+            # A C++ header set alone is not sufficient for mixed C/C++ compile
+            # groups; the converter must refuse instead of generating a map.
+            cmake = project / "CMakeLists.txt"
+            cmake.write_text(cmake.read_text().replace("LANGUAGES CXX", "LANGUAGES C CXX") +
+                             "\ntarget_sources(PugiArchive PRIVATE mixed.c)\n")
+            (project / "mixed.c").write_text("int mixed(void) { return 0; }\n")
+            result = subprocess.run([*mac_args, "--print-manifest"], env=env,
+                                    text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            assert result.returncode and "exclusively C++ consumer" in result.stdout, result.stdout
+            print("PASS: Apple C++ inferred archive module-map provenance before Xcode on Linux", flush=True)
+            return
+        shim = work / "blocked/cmake"
+        shim.parent.mkdir()
+        shim.write_text("#!/bin/sh\nexit 97\n")
+        shim.chmod(0o755)
+        blocked_env = {**env, "PATH": str(shim.parent) + os.pathsep + env["PATH"]}
+        for variant, args, sdks in (
+            ("macos", mac_args, ("macosx",)),
+            ("ios", [*common, "--ios-device-and-simulator", "-DCMAKE_OSX_DEPLOYMENT_TARGET=16.0"],
+             ("iphoneos", "iphonesimulator")),
+        ):
+            dest = work / variant
+            dest.mkdir()
+            stage = dest / "staged"
+            run(*args, "--stage-dir", stage, env=env)
+            snapshot = EXAMPLE / "variants" / variant
+            assert (stage / "Package.swift").read_bytes() == (snapshot / "Package.swift").read_bytes()
+            manifest = (stage / "Package.swift").read_text()
+            for sdk in sdks:
+                preview = mac_args if sdk == "macosx" else [
+                    *common, "-DCMAKE_SYSTEM_NAME=iOS", "-DCMAKE_OSX_ARCHITECTURES=arm64",
+                    "-DCMAKE_OSX_DEPLOYMENT_TARGET=16.0", f"-DCMAKE_OSX_SYSROOT={sdk}"]
+                assert run(*preview, "--print-manifest", env=env, capture=True) == manifest
+            assert '.binaryTarget(name: "pugixml", path: "SwiftPMBinaryArtifacts/pugixml.xcframework")' in manifest
+            assert 'dependencies: ["pugixml"]' in manifest and 'cxxLanguageStandard: .cxx17' in manifest
+            assert str(work) not in manifest and "Vendor/include" not in manifest
+            framework = stage / "SwiftPMBinaryArtifacts/pugixml.xcframework"
+            slices = plistlib.loads((framework / "Info.plist").read_bytes())["AvailableLibraries"]
+            assert len(slices) == len(sdks)
+            for item in slices:
+                if variant == "macos":
+                    assert item["SupportedPlatform"] == "macos"
+                    sdk = "macosx"
+                else:
+                    assert item["SupportedPlatform"] == "ios"
+                    sdk = "iphonesimulator" if item.get("SupportedPlatformVariant") == "simulator" else "iphoneos"
+                assert item["SupportedArchitectures"] == ["arm64"]
+                path = framework / item["LibraryIdentifier"]
+                assert (path / item["LibraryPath"]).read_bytes() == (project / "Vendor/lib" / sdk / "libpugixml.a").read_bytes()
+                public = path / item["HeadersPath"]
+                assert (public / "module.modulemap").read_text() == MAP
+                assert (public / "module.modulemap").read_bytes() == (snapshot / "module.modulemap").read_bytes()
+                assert {p.name for p in public.iterdir()} == {"pugiconfig.hpp", "pugixml.hpp", "module.modulemap"}
+                for header in headers.iterdir():
+                    assert (public / header.name).read_bytes() == header.read_bytes()
+            assert not (headers / "module.modulemap").exists()
+            assert (stage / "LICENSE.pugixml").read_bytes() == (project / "LICENSE.pugixml").read_bytes()
+            shutil.rmtree(stage / "Vendor")
+            (stage / "CMakeLists.txt").unlink()
+            consumer = dest / "Consumer"
+            shutil.copytree(EXAMPLE / "Consumer", consumer)
+            for sdk in sdks:
+                for mode in ("debug", "release"):
+                    for executable in ("CppSmoke", "SwiftSmoke"):
+                        if sdk == "macosx":
+                            run("swift", "run", "--package-path", consumer, "-c", mode, executable, env=blocked_env)
+                        else:
+                            sdk_path = run("xcrun", "--sdk", sdk, "--show-sdk-path", capture=True).strip()
+                            triple = "arm64-apple-ios16.0" + ("-simulator" if sdk == "iphonesimulator" else "")
+                            command = ["swift", "build", "--package-path", consumer, "--scratch-path", dest / sdk,
+                                       "-c", mode, "--sdk", sdk_path, "--triple", triple, "--product", executable]
+                            run(*command, env=blocked_env)
+                            output = Path(run(*command, "--show-bin-path", env=blocked_env, capture=True).strip()) / executable
+                            assert output.is_file() and output.read_bytes()[:4] == b"\xcf\xfa\xed\xfe"
+            print(f"PASS: pugixml C++ bare archive module map and independent {variant} Debug and Release consumers", flush=True)
+
+
+if __name__ == "__main__":
+    main()

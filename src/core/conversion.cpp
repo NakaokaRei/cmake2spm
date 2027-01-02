@@ -626,7 +626,7 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
                 }
                 imports.push_back(std::move(candidate));
             }
-            merge_inferred_archive_owner(inferred_archives, infer_private_archives(root, owner, imports, module), owner_id);
+            merge_inferred_archive_owner(inferred_archives, infer_private_archives(root, owner, imports, module, !auto_artifact), owner_id);
         }
         if (inferred_archives.empty())
             fail(opt + " found no directly linked imported static archive with declared public headers.");

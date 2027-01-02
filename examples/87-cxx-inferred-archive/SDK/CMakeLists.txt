@@ -1,0 +1,25 @@
+cmake_minimum_required(VERSION 4.5)
+project(PugiArchive LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_EXTENSIONS OFF)
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    string(TOLOWER "${CMAKE_OSX_SYSROOT}" PUGI_SYSROOT)
+    if(PUGI_SYSROOT MATCHES "simulator")
+        set(PUGI_SDK iphonesimulator)
+    else()
+        set(PUGI_SDK iphoneos)
+    endif()
+else()
+    set(PUGI_SDK macosx)
+endif()
+set(PUGI_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/Vendor")
+add_library(Vendor::pugixml STATIC IMPORTED)
+set_target_properties(Vendor::pugixml PROPERTIES
+    IMPORTED_LOCATION "${PUGI_ROOT}/lib/${PUGI_SDK}/libpugixml.a"
+    SYSTEM FALSE)
+target_sources(Vendor::pugixml INTERFACE FILE_SET HEADERS
+    BASE_DIRS "${PUGI_ROOT}/include"
+    FILES "${PUGI_ROOT}/include/pugixml.hpp" "${PUGI_ROOT}/include/pugiconfig.hpp")
+add_library(PugiArchive STATIC wrapper.cpp)
+target_include_directories(PugiArchive PUBLIC include)
+target_link_libraries(PugiArchive PRIVATE Vendor::pugixml)

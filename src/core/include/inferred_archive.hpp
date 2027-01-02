@@ -33,9 +33,11 @@ nlohmann::json resolve_unknown_archive(const nlohmann::json &target,
 
 InferredArchive infer_private_archive(const std::filesystem::path &source,
                                       const nlohmann::json &consumer,
-                                      const nlohmann::json &imported);
+                                      const nlohmann::json &imported,
+                                      bool allow_cxx_module_map = false);
 InferredArchives infer_private_archives(const std::filesystem::path &source,
                                         const nlohmann::json &consumer,
                                         const std::vector<nlohmann::json> &imports,
-                                        const std::string &consumer_module);
+                                        const std::string &consumer_module,
+                                        bool allow_cxx_module_map = false);
 }

@@ -170,6 +170,36 @@ int main(int argc, char **argv) {
             else if (which == "directory_multiple")
                 f.imports[0]["interfaceIncludes"].push_back(Json{{"path",(f.root/"vendor/Second/headers").string()}});
         }
+        if (which == "generate_cxx_map" || which == "cxx_map_mixed" ||
+            which == "cxx_map_no_apple" || which == "cxx_map_h_only") {
+            const auto headers = f.root / "vendor/First/headers";
+            fs::remove(headers / "module.modulemap");
+            f.consumer["compileGroups"][0]["language"] = "CXX";
+            if (which != "cxx_map_h_only") {
+                create_file(headers / "Types.hpp", "struct Value { int x; };\n");
+                f.imports[0]["interfaceSources"].push_back(Json{{"path","vendor/First/headers/Types.hpp"},
+                    {"fileSetIndex",0},{"fileSetIndexes",Json::array({0})}});
+            }
+            if (which == "cxx_map_mixed") {
+                auto c_group = f.consumer["compileGroups"][0];
+                c_group["language"] = "C";
+                f.consumer["compileGroups"].push_back(c_group);
+            }
+            if (which == "generate_cxx_map") {
+                const auto result = infer_private_archives(f.root, f.consumer, f.imports, "Wrapper", true);
+                check(result.at("First").generated_modulemap ==
+                      "module First {\n  requires cplusplus\n  header \"First.h\"\n  header \"Types.hpp\"\n  export *\n}\n",
+                      "Expected exact C++ module map");
+                check(result.at("Second").generated_modulemap.empty() && !fs::exists(headers / "module.modulemap"),
+                      "Existing module maps are preserved and source trees remain unchanged");
+                return 0;
+            }
+            try {
+                (void)infer_private_archives(f.root, f.consumer, f.imports, "Wrapper", which != "cxx_map_no_apple");
+            } catch (const std::runtime_error &) { return 0; }
+            throw std::runtime_error("Unproven automatic C++ module map accepted");
+        }
+
         if (which == "generate_map" || which == "ambiguous_map_name" || which == "cxx_map" ||
             which == "symlink_map" || which == "nested_map") {
             const auto map = f.root / "vendor/First/headers/module.modulemap";

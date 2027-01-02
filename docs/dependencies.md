@@ -210,8 +210,15 @@ the converter creates a separate binary target for each archive. The archive's h
 ordinary C consumer with a declared file set of C `.h` headers can infer
 a simple module map when the imported target's unqualified name is a valid
 C module identifier matching the archive filename (`libName.a` or `Name.a`).
-C++ or ambiguous imports still require an explicit module map. An existing
-module map is never overwritten. The converter copies only the declared
+For Apple XCFramework packaging, an exclusively C++ consumer with an
+explicit CMake HEADERS file set containing at least one `.hpp`, `.hh` or
+`.hxx` header can also infer a module map. Its module declares
+`requires cplusplus` and lists every file set header. It requires the same
+matching target/archive names and private compile/link proof. Mixed C/C++
+consumers, directory-only C++ headers, ambiguous `.h`-only C++ file sets,
+and the Linux artifact-bundle path still require a suitable explicit map.
+An existing module map is never overwritten. See
+[example 87](../examples/87-cxx-inferred-archive/README.md). The converter copies only the declared
 headers into the bundle, without rewriting the archive, and uses the
 module name for the local SwiftPM binary target.
 

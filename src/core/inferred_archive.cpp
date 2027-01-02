@@ -13,7 +13,8 @@ namespace fs = std::filesystem;
 using Json = nlohmann::json;
 
 namespace {
-cmake2spm::InferredArchive declared_headers(const fs::path &source, const Json &target) {
+cmake2spm::InferredArchive declared_headers(const fs::path &source, const Json &target,
+                                            bool cxx_consumer) {
     static const std::regex component("[A-Za-z0-9_][A-Za-z0-9_.-]*");
     const auto require = [](bool ok, const char *message) {
         if (!ok) throw std::runtime_error(message);
@@ -99,11 +100,14 @@ cmake2spm::InferredArchive declared_headers(const fs::path &source, const Json &
     const auto modulemap = root / "module.modulemap";
     if (fs::symlink_status(modulemap).type() == fs::file_type::not_found) {
         // CMake's explicit file set, rather than a directory scan, identifies
-        // the exact headers. Only infer an unambiguous C module name; do not
-        // synthesize C++ module semantics or rewrite an existing module map.
-        require(std::all_of(files.begin(), files.end(), [](const fs::path &file) {
-            return file.extension() == ".h";
-        }), "automatic module map requires declared C .h headers");
+        // the exact headers. For C++ require an explicit C++ suffix and
+        // exclusively C++ compilation. Never rewrite an existing module map.
+        const bool has_cxx_header = std::any_of(files.begin(), files.end(), [](const fs::path &file) {
+            return file.extension() != ".h";
+        });
+        const bool cxx_module = cxx_consumer && !directory_only && has_cxx_header;
+        require(!has_cxx_header || cxx_module,
+                "automatic module map requires declared C .h headers or an exclusively C++ consumer with a C++ header file set");
         for (const auto &entry : fs::recursive_directory_iterator(root)) {
             auto name = entry.path().filename().string();
             std::transform(name.begin(), name.end(), name.begin(),
@@ -114,8 +118,9 @@ cmake2spm::InferredArchive declared_headers(const fs::path &source, const Json &
         const auto separator = target_name.rfind("::");
         const auto name = separator == std::string::npos ? target_name : target_name.substr(separator + 2);
         require(std::regex_match(name, std::regex("[A-Za-z][A-Za-z0-9_]*")),
-                "automatic module map requires a valid imported C module name");
+                "automatic module map requires a valid imported module name");
         std::string contents = "module " + name + " {\n";
+        if (cxx_module) contents += "  requires cplusplus\n";
         for (const auto &file : files)
             contents += "  header \"" + file.generic_string() + "\"\n";
         contents += "  export *\n}\n";
@@ -163,7 +168,8 @@ bool has_edge(const Json &target, const char *field, const Json &id, int site) {
 
 cmake2spm::InferredArchive cmake2spm::infer_private_archive(const fs::path &source,
                                                           const Json &consumer,
-                                                          const Json &imported) {
+                                                          const Json &imported,
+                                                          bool allow_cxx_module_map) {
     require(consumer.value("type", "") == "STATIC_LIBRARY", "expected static consumer");
     require(source == fs::canonical(source) && fs::is_directory(source), "expected staged source root");
     const auto id = imported.at("id");
@@ -188,16 +194,22 @@ cmake2spm::InferredArchive cmake2spm::infer_private_archive(const fs::path &sour
                               "link", "compileGroups"})
         require(!imported.contains(field) || imported.at(field).empty(),
                 "the imported archive has additional usage requirements");
-    auto output = declared_headers(source, imported);
     const auto groups = consumer.at("compileGroups");
     require(groups.is_array() && !groups.empty(), "consumer has no evaluated compile groups");
+    const bool cxx_consumer = allow_cxx_module_map &&
+        std::all_of(groups.begin(), groups.end(), [](const Json &group) {
+            return group.value("language", "") == "CXX";
+        });
+    auto output = declared_headers(source, imported, cxx_consumer);
     for (const auto &group : groups) {
         const auto language = group.at("language").get<std::string>();
         require(language == "C" || language == "CXX", "unsupported consumer language");
         if (output.directory_headers)
             require(language == "C", "inferred include directory currently requires an ordinary C consumer");
         if (!output.generated_modulemap.empty())
-            require(language == "C", "automatic module map currently requires an ordinary C consumer");
+            require(language == "C" || (cxx_consumer &&
+                    output.generated_modulemap.find("  requires cplusplus\n") != std::string::npos),
+                    "automatic module map requires an ordinary C consumer or a proven C++ header file set");
         const auto includes = group.value("includes", Json::array());
         require(std::count_if(includes.begin(), includes.end(), [&](const auto &include) {
             return fs::path(include.value("path", "")) == output.headers_root &&
@@ -286,11 +298,11 @@ void cmake2spm::merge_inferred_archive_owner(InferredArchives &archives, Inferre
 
 cmake2spm::InferredArchives cmake2spm::infer_private_archives(
     const fs::path &source, const Json &consumer, const std::vector<Json> &imports,
-    const std::string &consumer_module) {
+    const std::string &consumer_module, bool allow_cxx_module_map) {
     InferredArchives archives;
     for (const auto &entry : imports)
         require(archives.emplace(entry.at("id").get<std::string>(),
-                                 infer_private_archive(source, consumer, entry)).second,
+                                 infer_private_archive(source, consumer, entry, allow_cxx_module_map)).second,
                 "duplicate inferred CMake archive target");
     validate_inferred_archive_set(archives, {consumer_module});
     return archives;
