@@ -19,6 +19,16 @@ struct InferredArchive {
 using InferredArchives = std::map<std::string, InferredArchive>;
 void validate_inferred_archive_set(const InferredArchives &archives,
                                    const std::set<std::string> &consumer_modules);
+// Prove no collisions between raw archive modules and existing bundle headers.
+InferredArchives infer_mixed_private_archives(
+    const std::filesystem::path &root, const std::filesystem::path &build_root,
+    const std::filesystem::path &reply, const nlohmann::json &owner,
+    const std::map<std::string, nlohmann::json> &abstract_entries,
+    const std::string &configuration_name, const std::string &consumer_module,
+    const std::string &selected_id);
+void validate_mixed_archive_headers(const InferredArchives &archives,
+    const std::map<std::string, std::filesystem::path> &existing_headers,
+    const std::string &consumer_module);
 void merge_inferred_archive_owner(InferredArchives &archives, InferredArchives owner_archives,
                                   const std::string &owner);
 

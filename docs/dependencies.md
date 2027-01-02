@@ -187,6 +187,17 @@ that normalize to the same SwiftPM name still fail.
 ## Infer a local XCFramework without a package map
 
 Pass `--auto-xcframework` with `--stage-dir` (or `--print-manifest`) to opt in.
+
+An explicitly selected ordinary static source library may combine a local
+existing static XCFramework with a separately proven raw archive through
+direct PRIVATE named imports. The existing bundle is preserved; cmake2spm
+packages the raw archive into its own binary target. Module names and header
+trees must not collide. This supports native arm64 macOS with an explicit
+minimum or a single arm64 iOS device/Simulator destination. No package map
+is required; combined device-and-Simulator generation, forwarded or PUBLIC
+links, resources and generated inputs are not supported in this mixed mode.
+See [the pinned pugixml and xxHash example](../examples/87-cxx-inferred-archive/variants/mixed-existing/README.md).
+
 This experimental mode requires CMake 4.5+, Apple Silicon with Xcode to stage
 the bundle, and a selected static source library with direct PRIVATE
 imported static archives. Each bare archive must expose a canonical project-local archive for the

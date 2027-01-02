@@ -60,6 +60,27 @@ int main(int argc, char **argv) {
         check(f.infer().size() == 3, "Expected each imported archive to be inferred");
         const std::string_view which = argv[1];
         if (which == "three") return 0;
+        if (which == "mixed_headers" || which == "mixed_module" || which == "mixed_shadow" ||
+            which == "mixed_symlink" || which == "mixed_overlap") {
+            const auto path = f.root / "existing/Headers";
+            fs::create_directories(path);
+            create_file(path / "Another.h", "int another(void);");
+            create_file(path / "module.modulemap", "module Existing { header \"Another.h\" export * }");
+            auto archives = f.infer();
+            std::map<std::string, fs::path> existing{{"Existing", path}};
+            if (which == "mixed_module") existing = {{"first", path}};
+            if (which == "mixed_shadow") create_file(path / "fIrSt.H", "int other;");
+            if (which == "mixed_symlink") fs::create_symlink(path / "Another.h", path / "Alias.h");
+            if (which == "mixed_overlap") existing = {{"Existing", archives.at("First").headers_root}};
+            if (which == "mixed_headers") {
+                validate_mixed_archive_headers(archives, existing, "Wrapper");
+                return 0;
+            }
+            try { validate_mixed_archive_headers(archives, existing, "Wrapper"); }
+            catch (const std::runtime_error &) { return 0; }
+            throw std::runtime_error("Unproven mixed static XCFramework headers accepted");
+        }
+
         if (which == "multiple_owners" || which == "conflicting_owner" ||
             which == "duplicate_owner" || which == "cross_product_collision") {
             InferredArchives combined;
