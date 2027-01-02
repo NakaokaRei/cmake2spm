@@ -156,7 +156,9 @@ jobs:
         run: python3 tests/verify-public-binary-graph.py
       - name: Verify inferred static archive packaging
         if: ${{ inputs.suite == 'sdk' }}
-        run: python3 tests/verify-inferred-archive.py
+        run: |
+          python3 tests/verify-inferred-archive.py
+          python3 tests/verify-cxx-inferred-archive.py
       - name: Verify public source headers and private INTERFACE forwarding
         if: ${{ inputs.suite == 'sdk' }}
         run: python tests/verify-sdk-source-composition.py
