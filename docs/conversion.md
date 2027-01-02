@@ -72,6 +72,32 @@ target exposes its headers only to consumers that select that product.
 This opt-in mode still rejects executables, shared libraries, PRIVATE targets with PUBLIC outgoing links and mixed C/C++ graphs rather than silently omitting them.
 Use C throughout the graph, or one explicit ISO C++17 or C++20 standard throughout.
 
+### Static library linking semantics
+
+A CMake static library is normally linked as an archive: the linker can extract
+only the archive members needed to resolve references. When SwiftPM builds a
+library from source, its build system can combine translation units or pass
+object files directly to the consumer's link. A SwiftPM library product declared
+with `type: .static` does not, by itself, guarantee the same archive-member
+extraction semantics.
+
+This distinction is observable when a library contains an otherwise unreferenced
+translation unit with a static initializer, or a strong definition that overrides
+a weak definition in another translation unit. The native CMake consumer and the
+SwiftPM source consumer can link successfully but return different results.
+The [Linux differential examples](../examples/91-static-archive-extraction-caveat/README.md) demonstrate
+this with independent C/C++ and Swift consumers on x86_64 GNU/Linux.
+
+If the program relies on selective archive-member extraction, use the original
+CMake-built library as a binary dependency rather than assuming the generated
+source targets preserve its behavior. On supported Linux configurations, the
+artifact bundle command preserves the original archive bytes; the examples
+verify this mitigation on native Linux. For other destinations, verify the
+native archive and consumer independently. This is distinct from CMake
+`WHOLE_ARCHIVE`, which deliberately selects all archive members. The converter
+does not infer these semantics from source code or promise general link-time
+equivalence.
+
 ### Cyclic static-library dependencies
 
 CMake can link a cycle among static libraries by letting the linker search

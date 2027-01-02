@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.20)
+project(WeakHook LANGUAGES C)
+add_library(hooks STATIC api.c override.c)
+target_include_directories(hooks PUBLIC include)
+add_executable(probe main.c)
+target_link_libraries(probe PRIVATE hooks)
