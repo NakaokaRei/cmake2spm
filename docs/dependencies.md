@@ -744,7 +744,9 @@ dependency. Other direct native linker entries may be `m` and, on Linux,
 ./build/cmake2spm MyProject --stage-dir MyPackage
 ```
 
-The actual evaluated CMake configuration must prove the native library,
+An unused imported target created by FindZLIB does not trigger an automatic
+probe or introduce a linker setting; raw library path links remain subject to
+the normal link conversion rules. The actual evaluated CMake configuration must prove the native library,
 header directory and unchanged imported usage requirements. All provided
 imported configurations must identify the same native library. Alternate
 toolchains, custom archives, PUBLIC links and forwarding are rejected

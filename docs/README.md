@@ -11,6 +11,7 @@
 | Copy generated configuration headers or C sources, reuse a previously generated header, or bundle runtime data | [Generated files and runtime resources](generated-inputs.md) |
 | Find a flag, its allowed inputs, and a detailed example | [CLI reference](cli-reference.md) |
 | See tested OSS projects, run verification, or find implementation files | [Compatibility tests and repository layout](testing.md) |
+| Track larger upstream C++ projects and known conversion blockers | [Large-project compatibility probes](large-project-compatibility.md) |
 
 ## Choose a route for your input
 
