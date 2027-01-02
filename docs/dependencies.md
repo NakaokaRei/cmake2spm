@@ -754,6 +754,19 @@ rather than silently mapped. See [native zlib](../examples/25-native-zlib/README
 and the [unmodified libspng example](../examples/26-libspng/README.md),
 which links both zlib and the system math library.
 
+### Native Linux literal library path
+
+A static target can also use a literal absolute native `libz.so` link in
+ordinary staged conversion. The converter checks its direct evaluated link
+and static link interface, native C or C++ compiler search directories, the
+canonical shared object, architecture and implicit native header directory.
+It emits `.linkedLibrary("z", .when(platforms: [.linux]))`, not a machine-specific path.
+An alternate library location or copied file, incompatible ELF, custom
+SDK/search path, unproven link relationship, or non-Linux destination is
+rejected. A literal path is not treated as a named imported target and does
+not bypass the existing named FindZLIB proof. See
+[example 90](../examples/90-native-linux-raw-zlib/README.md).
+
 For explicit single-target conversion, retain the existing opt-in
 `--system-zlib` behavior:
 

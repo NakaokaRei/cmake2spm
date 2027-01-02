@@ -76,7 +76,7 @@ std::optional<Json> native_compile_driver(const fs::path &build, const std::stri
     return compiler;
 }
 
-bool native_library_file(const Json &compiler, const std::string &name) {
+std::optional<fs::path> native_library_location(const Json &compiler, const std::string &name) {
     const std::string arch =
 #if defined(__x86_64__)
         "x86_64";
@@ -85,30 +85,89 @@ bool native_library_file(const Json &compiler, const std::string &name) {
 #endif
     const auto lib = fs::canonical("/usr/lib"), multiarch = lib / (arch + "-linux-gnu");
     const auto &directories = compiler.at("implicit").at("linkDirectories");
-    if (!directories.is_array()) return false;
+    if (!directories.is_array()) return {};
     for (const auto &value : directories) {
         const fs::path directory(value.get<std::string>());
-        if (!directory.is_absolute() || !fs::is_directory(directory)) return false;
+        if (!directory.is_absolute() || !fs::is_directory(directory)) return {};
         // Match the evaluated driver search order, including the GNU
         // compatibility archives used by recent glibc releases.
         for (const auto *suffix : {".so",".a"}) {
             const auto filename = "lib" + name + suffix;
             const auto candidate = directory / filename;
             if (!exists_any(candidate)) continue;
-            if (!fs::is_regular_file(candidate) || (fs::canonical(directory) != lib && fs::canonical(directory) != multiarch)) return false;
+            if (!fs::is_regular_file(candidate) || (fs::canonical(directory) != lib && fs::canonical(directory) != multiarch)) return {};
             const auto selected = fs::canonical(candidate);
-            if (selected.parent_path() != lib && selected.parent_path() != multiarch) return false;
+            if (selected.parent_path() != lib && selected.parent_path() != multiarch) return {};
             if (selected.filename() != filename &&
-                (std::string_view(suffix) != ".so" || selected.filename().string().rfind(filename + ".",0) != 0)) return false;
+                (std::string_view(suffix) != ".so" || selected.filename().string().rfind(filename + ".",0) != 0)) return {};
             if (std::string_view(suffix) == ".a") {
                 std::ifstream stream(selected,std::ios::binary);
                 char magic[8]{};
-                if (!stream.read(magic,8) || std::string(magic,8) != "!<arch>\n") return false;
+                if (!stream.read(magic,8) || std::string(magic,8) != "!<arch>\n") return {};
             }
-            return true;
+            return selected;
         }
     }
-    return false;
+    return {};
+}
+
+bool native_library_file(const Json &compiler, const std::string &name) {
+    return native_library_location(compiler, name).has_value();
+}
+
+std::optional<Json> direct_static_linux_link_driver(const Json &target, const Json &link,
+                                                    const fs::path &build) {
+    if (target.value("type", "") != "STATIC_LIBRARY" || target.value("imported", false) ||
+        link.contains("id") || link.contains("targetId") || !is_direct_link(target, link))
+        return {};
+    const auto &groups = target.at("compileGroups");
+    if (groups.size() != 1 || populated(target, "link")) return {};
+    for (const auto *key : {"linkDirectories", "interfaceLinkDirectories",
+                            "linkOptions", "interfaceLinkOptions"})
+        if (populated(target, key)) return {};
+    for (const auto *key : {"linkLibraries", "interfaceLinkLibraries"}) {
+        const auto &links = target.at(key);
+        if (std::count(links.begin(), links.end(), link) != 1) return {};
+        for (const auto &item : links) {
+            const auto value = item.value("fragment", "");
+            if (value.rfind("-L", 0) == 0 || value.rfind("-Wl,", 0) == 0 ||
+                value.rfind("-B", 0) == 0) return {};
+        }
+    }
+    return native_compile_driver(build, groups.at(0).at("language").get<std::string>());
+}
+
+bool native_zlib_elf(const fs::path &library) {
+    std::ifstream input(library, std::ios::binary);
+    unsigned char header[20]{};
+    if (!input.read(reinterpret_cast<char *>(header), sizeof header)) return false;
+#if defined(__x86_64__)
+    constexpr unsigned char machine = 62;
+#else
+    constexpr unsigned char machine = 183;
+#endif
+    return header[0] == 0x7f && header[1] == 'E' && header[2] == 'L' && header[3] == 'F' &&
+           header[4] == 2 && header[5] == 1 && header[6] == 1 && header[16] == 3 &&
+           header[17] == 0 && header[18] == machine && header[19] == 0;
+}
+
+bool ordinary_compile_search(const Json &group) {
+    if (populated(group, "sysroot")) return false;
+    // A configured bare linker name must continue to refer to the same
+    // native toolchain. Do not silently drop a user-selected driver/search
+    // path or executable linking mode, even if a later flag policy omits it.
+    static const Strings prefixes{"-B", "-L", "-Wl,", "-Xlinker", "-fuse-ld", "-target",
+        "--target", "--sysroot", "-isysroot", "-nostdlib", "-nodefaultlibs", "-nostartfiles",
+        "--gcc-toolchain", "-gcc-toolchain", "-resource-dir", "-specs", "--specs", "-mabi="};
+    for (const auto &fragment : group.value("compileCommandFragments", Json::array())) {
+        for (const auto &flag : split_flags(fragment.at("fragment").get<std::string>())) {
+            if (flag == "-m32" || flag == "-mx32" || flag == "-Xclang" || flag.rfind("@", 0) == 0 ||
+                std::any_of(prefixes.begin(), prefixes.end(), [&](const auto &prefix) {
+                    return flag.rfind(prefix, 0) == 0;
+                })) return false;
+        }
+    }
+    return true;
 }
 #endif
 
@@ -122,23 +181,42 @@ bool verified_linux_system_link(const Json &target, const Json &link, const fs::
     try {
         const auto fragment = link.value("fragment","");
         const auto name = fragment == "-lpthread" ? "pthread" : fragment == "-lrt" ? "rt" : fragment == "-lm" ? "m" : fragment;
-        if ((name != "pthread" && name != "rt" && name != "m") || target.value("type","") != "STATIC_LIBRARY" ||
-            target.value("imported",false) || link.contains("id") || link.contains("targetId") || !is_direct_link(target,link))
+        if (name != "pthread" && name != "rt" && name != "m") return false;
+        const auto compiler = direct_static_linux_link_driver(target, link, build);
+        return compiler && native_library_file(*compiler, name);
+    } catch (const std::exception &) {
+        return false;
+    }
+#endif
+}
+
+bool verified_linux_raw_zlib_link(const Json &target, const Json &link, const fs::path &build) {
+#if !defined(__linux__) || (!defined(__x86_64__) && !defined(__aarch64__))
+    (void)target; (void)link; (void)build;
+    return false;
+#else
+    try {
+        const fs::path path(link.value("fragment", ""));
+        if (!path.is_absolute() || path != path.lexically_normal() ||
+            path.filename() != "libz.so" || !fs::is_regular_file(path))
             return false;
-        const auto &groups = target.at("compileGroups");
-        if (groups.size() != 1 || populated(target,"link")) return false;
-        for (const auto *key : {"linkDirectories","interfaceLinkDirectories","linkOptions","interfaceLinkOptions"})
-            if (populated(target,key)) return false;
-        for (const auto *key : {"linkLibraries","interfaceLinkLibraries"}) {
-            const auto &links = target.at(key);
-            if (std::count(links.begin(),links.end(),link) != 1) return false;
-            for (const auto &item : links) {
-                const auto value = item.value("fragment","");
-                if (value.rfind("-L",0) == 0 || value.rfind("-Wl,",0) == 0 || value.rfind("-B",0) == 0) return false;
-            }
-        }
-        const auto compiler = native_compile_driver(build,groups.at(0).at("language").get<std::string>());
-        return compiler && native_library_file(*compiler,name);
+        const auto compiler = direct_static_linux_link_driver(target, link, build);
+        if (!compiler || !ordinary_compile_search(target.at("compileGroups").at(0))) return false;
+        const auto selected = native_library_location(*compiler, "z");
+        if (!selected || fs::canonical(path) != *selected ||
+            fs::canonical(path.parent_path()) != selected->parent_path() ||
+            !native_zlib_elf(*selected)) return false;
+        // The ordinary CMake driver must expose the system zlib headers
+        // through its own native include search (not a custom SDK path).
+        const auto standard_headers = fs::canonical("/usr/include");
+        if (!fs::is_regular_file(standard_headers / "zlib.h")) return false;
+        const auto &includes = compiler->at("implicit").at("includeDirectories");
+        if (!includes.is_array()) return false;
+        return std::any_of(includes.begin(), includes.end(), [&](const auto &value) {
+            const fs::path include(value.template get<std::string>());
+            return include.is_absolute() && fs::is_directory(include) &&
+                   fs::canonical(include) == standard_headers;
+        });
     } catch (const std::exception &) {
         return false;
     }

@@ -910,6 +910,14 @@ const Target &TargetGraphAnalyzer::analyze(const std::string &id, bool object_ed
                 if (!headers.empty()) raw_bundle_headers.insert(headers);
                 continue;
             }
+            if (fs::path(lib).is_absolute() && fs::path(lib).filename() == "libz.so") {
+                if (!verified_linux_raw_zlib_link(target, link, build_root))
+                    fail("Unsupported or unverified native Linux zlib link relationship: " + link.dump());
+                const std::string setting = ".linkedLibrary(\"z\", .when(platforms: [.linux]))";
+                if (std::find(libraries.begin(), libraries.end(), setting) == libraries.end())
+                    libraries.push_back(setting);
+                continue;
+            }
             // CMake preserves the -l spelling when given directly in target_link_libraries.
             if (lib == "pthread" || lib == "-lpthread" || lib == "rt" || lib == "-lrt") {
                 if (!verified_linux_system_link(target, link, build_root))
