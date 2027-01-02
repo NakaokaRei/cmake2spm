@@ -206,3 +206,12 @@ exports only the CLI product. It explicitly excludes the repository's
 examples, tests and docs from SwiftPM target scanning; the self-host
 verification retains those directories in the build copy, including
 localization fixtures, and checks the generated exclusions.
+
+
+### Atomic staged publication
+
+`python tests/verify-atomic-staging.py` runs a controlled configure barrier,
+ordinary failure, SIGTERM/SIGKILL cancellation, existing destination
+(including symlink), competing directory/file/symlink, and generated
+temporary-path or escaping-symlink rejection tests.
+Both core CI suites run this regression.
