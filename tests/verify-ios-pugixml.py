@@ -556,8 +556,10 @@ def add_mixed_configured_inputs(project):
     shutil.copyfile(MIXED_CONFIGURED / "offset_value.h.in", project / "offset/offset_value.h.in")
 
 
-def verify_mixed_resources(work, project, binary, sdk, pugi, side, configured=False):
-    dest = work / (f"mixed-configured-{sdk}" if configured else f"mixed-resources-{sdk}")
+def verify_mixed_resources(work, project, binary, sdk, pugi, side, configured=False, utility=False):
+    assert not utility or configured
+    mode = "utility" if utility else "configured" if configured else "resources"
+    dest = work / f"mixed-{mode}-{sdk}"
     dest.mkdir()
     generated = dest / "generated"
     env = {**os.environ, "CMAKE_GENERATOR": "Ninja"}
@@ -570,6 +572,9 @@ def verify_mixed_resources(work, project, binary, sdk, pugi, side, configured=Fa
                f"-DSIDE_ARCHIVE={side[0]}", f"-DSIDE_HEADERS={side[1]}"]
     if configured:
         command.append("-DPUGI_CONFIGURED_OFFSET=ON")
+    ordinary_command = command[:]
+    if utility:
+        command.extend(("-DPUGI_OFFSET_UTILITY=ON", "--prebuilt-header", "offset-definitions=generated/offset_value.h"))
     preview = subprocess.check_output([*command, "--print-manifest"], text=True, env=env)
     run(*command, "--stage-dir", generated, env=env)
     assert preview == (generated / "Package.swift").read_text()
@@ -599,8 +604,9 @@ def verify_mixed_resources(work, project, binary, sdk, pugi, side, configured=Fa
         assert owners == {"Offset"}, owners
         assert not any(b"offset_value.h" in file.read_bytes()
                        for file in (generated / "SwiftPMHeaders").rglob("*") if file.is_file())
-        explicit = subprocess.check_output([*command, "--generated-header", "generated/offset_value.h", "--print-manifest"], text=True, env=env)
-        assert explicit == preview
+        if not utility:
+            explicit = subprocess.check_output([*command, "--generated-header", "generated/offset_value.h", "--print-manifest"], text=True, env=env)
+            assert explicit == preview
     files = [generated / "Package.swift"]
     files += sorted(file for folder in ("SwiftPMHeaders", "SwiftPMResources")
                     for file in (generated / folder).rglob("*") if file.is_file())
@@ -639,16 +645,32 @@ def verify_mixed_resources(work, project, binary, sdk, pugi, side, configured=Fa
     reject(["--resource", "wrapper.cpp", "--resource-extension", ".cpp"], "Runtime resource overlaps a compiled source")
     reject(["--configured-resource", "not-produced.txt"], "Configured resource was not produced")
     if configured:
-        reject(["--generated-header", "generated/unproven.h"], "Explicit iOS generated headers must match")
+        if utility:
+            for options in (
+                [*ordinary_command, "-DPUGI_OFFSET_UTILITY=ON"],
+                [*ordinary_command, "-DPUGI_OFFSET_UTILITY=ON", "--prebuilt-header", "other=generated/offset_value.h"],
+                [*command, "--generated-header", "generated/offset_value.h"],
+            ):
+                result = subprocess.run([*options, "--stage-dir", rejected], text=True,
+                                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
+                assert result.returncode and not rejected.exists(), result.stdout
+        else:
+            reject(["--generated-header", "generated/unproven.h"], "Explicit iOS generated headers must match")
         cmake = project / "CMakeLists.txt"
         original = cmake.read_text()
         try:
-            for change in (
+            changes = [
                 original.replace('target_include_directories(Offset PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")',
                                  'target_include_directories(Offset PUBLIC "${CMAKE_CURRENT_BINARY_DIR}/generated")'),
                 original + '\ntarget_include_directories(Wrapper PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")'
                 '\ntarget_sources(Wrapper PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated/offset_value.h")\n',
-            ):
+            ]
+            if utility:
+                changes += [original + '\nadd_custom_target(other COMMAND false)\nadd_dependencies(Offset other)\n',
+                            original + '\nadd_dependencies(Wrapper offset-definitions)\n',
+                            original + '\ntarget_link_libraries(Offset PRIVATE Lower)\n',
+                            original + '\ntarget_compile_options(Offset INTERFACE -Wextra)\n']
+            for change in changes:
                 cmake.write_text(change)
                 result = subprocess.run([*command, "--stage-dir", rejected], text=True,
                                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
@@ -670,7 +692,9 @@ def verify_mixed_resources(work, project, binary, sdk, pugi, side, configured=Fa
         resource, = bundle.rglob("Data/assets/models/model.xml")
         assert data.read_text() == "42\n"
         assert resource.read_bytes() == (project / "assets/models/model.xml").read_bytes()
-    if configured:
+    if utility:
+        print(f"PASS: iOS mixed PRIVATE forwarding stages a mapped configure utility leaf without running it for {sdk} in Debug and Release", flush=True)
+    elif configured:
         print(f"PASS: iOS mixed PRIVATE forwarding stages proven configure-generated leaf header and resources for {sdk} in Debug and Release", flush=True)
     else:
         print(f"PASS: iOS mixed PUBLIC PRIVATE graph stages local and configured resources and links independent C++ and Swift consumers for {sdk} in Debug and Release", flush=True)
@@ -764,6 +788,10 @@ def main():
                                                        sdk, pugi, sides[sdk], configured=True)
                                 for sdk, pugi in slices.items()]
         assert configured_snapshots[0] == configured_snapshots[1]
+        utility_snapshots = [verify_mixed_resources(work, mixed_project, args.bin.resolve(strict=True),
+                                                    sdk, pugi, sides[sdk], configured=True, utility=True)
+                             for sdk, pugi in slices.items()]
+        assert utility_snapshots[0] == utility_snapshots[1] == configured_snapshots[0]
 
 
 if __name__ == "__main__":

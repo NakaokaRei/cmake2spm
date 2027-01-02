@@ -374,7 +374,8 @@ def verify_resources(work, *, prebuilt=False, configured=False, automatic=False)
 
 
 
-def verify_forwarded_configured_headers(work, *, unlisted=False):
+def verify_forwarded_configured_headers(work, *, unlisted=False, utility=False):
+    assert not (unlisted and utility)
     source, stage = work / "input", work / "staged"
     shutil.copytree(EXAMPLE / "SDK", source)
     (source / "Package.swift").unlink()
@@ -389,6 +390,11 @@ def verify_forwarded_configured_headers(work, *, unlisted=False):
                "--resource-dir", "assets", "--configured-resource", "configured/settings.txt"]
     if unlisted:
         command += ["-DSAMPLE_UNLISTED_CONFIGURED_HEADERS=ON"]
+    if utility:
+        command[command.index("-DSAMPLE_AUTO_CONFIGURED_HEADER=ON")] = "-DSAMPLE_CONFIGURED_HEADER=ON"
+        command += ["-DSAMPLE_FORWARDED_CONFIGURED_UTILITY=ON", "--prebuilt-header",
+                    "core-definitions=generated/version.h", "--prebuilt-header",
+                    "offset-definitions=offset-generated/offset_config.h"]
     preview = run(*command, "--print-manifest", stdout=subprocess.PIPE).stdout
     run(*command, "--stage-dir", stage)
     assert preview == (stage / "Package.swift").read_text()
@@ -398,9 +404,10 @@ def verify_forwarded_configured_headers(work, *, unlisted=False):
         if path.is_file():
             assert path.read_bytes() == (stage / path.relative_to(snapshot)).read_bytes(), path
     assert not (source / "generated").exists() and not (source / "offset-generated").exists()
-    assert run(*command, "--generated-header", "generated/version.h",
-               "--generated-header", "offset-generated/offset_config.h",
-               "--print-manifest", stdout=subprocess.PIPE).stdout == preview
+    if not utility:
+        assert run(*command, "--generated-header", "generated/version.h",
+                   "--generated-header", "offset-generated/offset_config.h",
+                   "--print-manifest", stdout=subprocess.PIPE).stdout == preview
     model = json.loads(run("swift", "package", "--package-path", stage, "dump-package",
                            stdout=subprocess.PIPE).stdout)
     targets = {target["name"]: target for target in model["targets"]}
@@ -415,7 +422,9 @@ def verify_forwarded_configured_headers(work, *, unlisted=False):
     for path in (source / "Vendor").rglob("*"):
         if path.is_file():
             assert path.read_bytes() == (stage / path.relative_to(source)).read_bytes(), path
-    if unlisted:
+    if utility:
+        print("PASS: mapped macOS utility headers on PUBLIC and forwarded PRIVATE source owners match configured snapshots", flush=True)
+    elif unlisted:
         print("PASS: automatic macOS binary graph infers unlisted root configure_file outputs for both private source owners", flush=True)
     else:
         print("PASS: automatic macOS binary graph infers distinct private configured headers on PUBLIC and forwarded PRIVATE source owners", flush=True)
@@ -442,6 +451,18 @@ def verify_forwarded_configured_headers(work, *, unlisted=False):
         original + '\nadd_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/offset-generated/offset_config.h" COMMAND "${CMAKE_COMMAND}" -E echo build-generated)\n',
         original + '\nfile(WRITE "${CMAKE_CURRENT_BINARY_DIR}/offset-generated/extra.h" "unlisted")\n',
     ]
+    if utility:
+        mutations += [original + '\nadd_custom_target(other COMMAND false)\nadd_dependencies(Offset other)\n',
+                      original + '\nadd_dependencies(Top offset-definitions)\n',
+                      original + '\ntarget_link_libraries(Offset PRIVATE Core)\n',
+                      original + '\ntarget_compile_options(Offset INTERFACE -Wextra)\n']
+        # The unselected target_sources branch is not a mutation in this mode.
+        mutations = mutations[1:]
+        for index in (command.index("--prebuilt-header"), len(command) - 2):
+            output = work / "rejected"
+            result = subprocess.run([*command[:index], *command[index + 2:], "--stage-dir", output],
+                                    capture_output=True, text=True)
+            assert result.returncode and not output.exists(), result.stderr
     if unlisted:
         mutations += [
             original + '\nadd_library(Unselected STATIC offset/offset.cpp)\ntarget_include_directories(Unselected PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/offset-generated")\n',
@@ -454,7 +475,9 @@ def verify_forwarded_configured_headers(work, *, unlisted=False):
         result = subprocess.run([*command, "--stage-dir", output], capture_output=True, text=True)
         assert result.returncode and not output.exists(), result.stderr
     cmake.write_text(original)
-    if unlisted:
+    if utility:
+        print("PASS: mapped macOS forwarded utility headers reject undeclared utilities, shared owners and extra links", flush=True)
+    elif unlisted:
         print("PASS: automatic macOS traced headers reject unproven writes, duplicate producers, foreign owners and build rules", flush=True)
     else:
         print("PASS: automatic macOS configured source owners reject unproven unlisted, shared, foreign, public, build-generated and extra forwarded headers", flush=True)
@@ -474,7 +497,9 @@ def verify_forwarded_configured_headers(work, *, unlisted=False):
         for mode in ("debug", "release"):
             assert run("swift", "run", "--package-path", client, "-c", mode, "Smoke",
                        stdout=subprocess.PIPE, env=env, timeout=180).stdout.strip() == "ok"
-        if unlisted:
+        if utility:
+            print("PASS: independent Swift C++ macOS consumer uses both mapped utility headers and resources in Debug and Release", flush=True)
+        elif unlisted:
             print("PASS: independent Swift C++ macOS consumer uses both traced unlisted configured headers and resources in Debug and Release", flush=True)
         else:
             print("PASS: independent Swift C++ macOS consumer uses both inferred private configured headers and resources in Debug and Release", flush=True)
@@ -489,3 +514,4 @@ if __name__ == "__main__":
         verify_resources(Path(scratch).resolve() / "auto-configured-header-resources", automatic=True)
         verify_forwarded_configured_headers(Path(scratch).resolve() / "forwarded-configured-headers")
         verify_forwarded_configured_headers(Path(scratch).resolve() / "traced-configured-headers", unlisted=True)
+        verify_forwarded_configured_headers(Path(scratch).resolve() / "utility-configured-headers", utility=True)

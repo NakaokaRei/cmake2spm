@@ -276,7 +276,7 @@ function(_cmake2spm_probe_header_only directory)
         INTERFACE_LINK_OPTIONS INTERFACE_LINK_DIRECTORIES INTERFACE_LINK_DEPENDS
         INTERFACE_LINK_LIBRARIES_DIRECT INTERFACE_LINK_LIBRARIES_DIRECT_EXCLUDE
         INTERFACE_SOURCES INTERFACE_PRECOMPILE_HEADERS INTERFACE_POSITION_INDEPENDENT_CODE
-        INTERFACE_HEADER_SETS MANUALLY_ADDED_DEPENDENCIES
+        INTERFACE_HEADER_SETS
         COMPATIBLE_INTERFACE_BOOL COMPATIBLE_INTERFACE_STRING
         COMPATIBLE_INTERFACE_NUMBER_MIN COMPATIBLE_INTERFACE_NUMBER_MAX
         TRANSITIVE_COMPILE_PROPERTIES TRANSITIVE_LINK_PROPERTIES)
@@ -288,7 +288,12 @@ function(_cmake2spm_probe_header_only directory)
         string(APPEND _evidence "$<TARGET_PROPERTY:${_target},${_property}>")
       endforeach()
     endif()
-    file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/cmake2spm-interface/$<CONFIG>/${_target}.txt" CONTENT "${_evidence}")
+    if(_type STREQUAL "STATIC_LIBRARY")
+      # Distinct proof for explicit utility leaves: all other usage requirements
+      # must remain empty. The File API independently verifies the order edge.
+      file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/cmake2spm-interface-utility/$<CONFIG>/${_target}.txt" CONTENT "${_evidence}")
+    endif()
+    file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/cmake2spm-interface/$<CONFIG>/${_target}.txt" CONTENT "${_evidence}$<TARGET_PROPERTY:${_target},MANUALLY_ADDED_DEPENDENCIES>")
   endforeach()
   get_property(_children DIRECTORY "${directory}" PROPERTY SUBDIRECTORIES)
   foreach(_child IN LISTS _children)

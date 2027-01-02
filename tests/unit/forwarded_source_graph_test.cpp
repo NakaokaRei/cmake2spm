@@ -114,6 +114,35 @@ void interface_tree() {
     nodes.erase("B");
     check(!prove(), "Accepted unknown target");
 }
+void utility_leaf() {
+    auto original = node();
+    original["backtraceGraph"]["commands"][0] = "add_dependencies";
+    const Json edge = {{"id", "Definitions"}, {"backtrace", 0}};
+    original["dependencies"] = Json::array({edge});
+    original["orderDependencies"] = Json::array({edge});
+    auto value = original;
+    const auto prove = [&] { return prove_forwarded_utility_leaf(value, [](const std::string &id) { return id == "Definitions"; }); };
+    check(prove(), "Rejected explicitly authorized utility leaf");
+    value["dependencies"].push_back(edge);
+    check(!prove(), "Accepted duplicate dependency");
+    value = original;
+    value["orderDependencies"][0]["id"] = "Other";
+    value["dependencies"][0]["id"] = "Other";
+    check(!prove(), "Accepted undeclared utility");
+    value = original;
+    value["backtraceGraph"]["commands"][0] = "target_link_libraries";
+    check(!prove(), "Accepted non-order dependency provenance");
+    value = original;
+    value["linkLibraries"] = Json::array({edge});
+    check(!prove(), "Accepted additional compiled link");
+    value = original;
+    value["dependencies"][0]["backtrace"] = 1;
+    check(!prove(), "Accepted mismatched provenance");
+    value = original;
+    value["orderDependencies"][0]["fromDependency"] = true;
+    value["dependencies"] = value["orderDependencies"];
+    check(!prove(), "Accepted inherited utility dependency");
+}
 void math() {
     Fixture fixture;
     const Json link = {{"fragment", "m"}, {"backtrace", 1}};
@@ -140,6 +169,7 @@ int main(int argc, char **argv) {
         else if (name == "rejects") rejects();
         else if (name == "math") math();
         else if (name == "interface_tree") interface_tree();
+        else if (name == "utility_leaf") utility_leaf();
         else return 2;
         return 0;
     } catch (const std::exception &error) {
