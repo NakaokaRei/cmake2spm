@@ -1,0 +1,2 @@
+import Hooks
+print(value())

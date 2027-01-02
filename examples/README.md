@@ -111,6 +111,15 @@ commands, generated manifest, and how to run the independent consumer.
 | [89-unused-native-zlib-import](89-unused-native-zlib-import/README.md) | Unused FindZLIB import does not require replay or link flags | [Package.swift](89-unused-native-zlib-import/SDK/Package.swift) | Linux / macOS |
 | [90-native-linux-raw-zlib](90-native-linux-raw-zlib/README.md) | Prove an absolute native libz.so link without a map | [Package.swift](90-native-linux-raw-zlib/SDK/Package.swift) | Linux |
 
+## Differential examples
+
+| Example | What it demonstrates | Generated output | CI runtime |
+| --- | --- | --- | --- |
+| [91-static-archive-extraction-caveat](91-static-archive-extraction-caveat/README.md) | Known source/static archive extraction difference and native binary mitigation; not source equivalence | [C++](91-static-archive-extraction-caveat/Registry/Package.swift), [C](91-static-archive-extraction-caveat/Hooks/Package.swift) | x86_64 Linux |
+
+The differential example uses a separate verification script; it is not included
+in the successful-conversion example index.
+
 Generated manifests live with their examples, not in a shared output directory.
 The self-contained examples marked as directly buildable in their READMEs
 include a `Package.swift` beside `CMakeLists.txt`. Other examples contain
