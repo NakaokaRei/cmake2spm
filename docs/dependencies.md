@@ -190,11 +190,12 @@ Pass `--auto-xcframework` with `--stage-dir` (or `--print-manifest`) to opt in.
 This experimental mode requires CMake 4.5+, Apple Silicon with Xcode to stage
 the bundle, and a selected static source library with direct PRIVATE
 imported static archives. Each bare archive must expose a canonical project-local archive for the
-selected configuration. It can declare one public HEADERS file set or, for
-an ordinary C consumer, one canonical project-local interface include
-directory containing only C `.h` headers, ordinary directories, and an
-optional root module map. The converter uses the complete header tree in
-that second case rather than guessing which files are public. The
+selected configuration. It can declare one public HEADERS file set or
+one canonical project-local interface include directory containing only
+headers, ordinary directories, and an optional root module map. For C
+consumers only `.h` files are accepted; the Apple C++ case below also accepts
+C++ header extensions. The converter uses the complete header tree rather
+than guessing which files are public. The
 [find_library example](../examples/28-find-library-native-archive/README.md)
 shows this named imported-target pattern without a file set. A root-level
 `UNKNOWN IMPORTED` target with a local static archive location is
@@ -207,18 +208,22 @@ inputs, and other usage requirements are not inferred.
 Keep their module names, archive paths and public header roots distinct;
 the converter creates a separate binary target for each archive. The archive's header root may contain an explicit
 `module.modulemap` that names exactly those headers. If it is absent, an
-ordinary C consumer with a declared file set of C `.h` headers can infer
+ordinary C consumer with an explicit file set or complete include directory of C `.h` headers can infer
 a simple module map when the imported target's unqualified name is a valid
 C module identifier matching the archive filename (`libName.a` or `Name.a`).
 For Apple XCFramework packaging, an exclusively C++ consumer with an
-explicit CMake HEADERS file set containing at least one `.hpp`, `.hh` or
-`.hxx` header can also infer a module map. Its module declares
-`requires cplusplus` and lists every file set header. It requires the same
-matching target/archive names and private compile/link proof. Mixed C/C++
-consumers, directory-only C++ headers, ambiguous `.h`-only C++ file sets,
-and the Linux artifact-bundle path still require a suitable explicit map.
+explicit CMake HEADERS file set or one canonical include directory containing
+at least one `.hpp`, `.hh` or `.hxx` header can also infer a module map.
+Its module declares `requires cplusplus` and lists every header. It requires
+the same matching target/archive names and private compile/link proof.
+Directory inference includes the entire header tree and rejects non-header
+files, symlinks and ambiguous paths. Named `UNKNOWN IMPORTED` targets
+using a proven `find_library()` result can use this path without a file set.
+Mixed C/C++ consumers, ambiguous `.h`-only C++ inputs and the Linux
+artifact-bundle path do not infer C++ module maps.
 An existing module map is never overwritten. See
-[example 87](../examples/87-cxx-inferred-archive/README.md). The converter copies only the declared
+[example 87](../examples/87-cxx-inferred-archive/README.md) and its
+[find_library variant](../examples/87-cxx-inferred-archive/variants/find-library/README.md). The converter copies only the declared
 headers into the bundle, without rewriting the archive, and uses the
 module name for the local SwiftPM binary target.
 

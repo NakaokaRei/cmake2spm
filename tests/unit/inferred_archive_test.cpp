@@ -170,6 +170,41 @@ int main(int argc, char **argv) {
             else if (which == "directory_multiple")
                 f.imports[0]["interfaceIncludes"].push_back(Json{{"path",(f.root/"vendor/Second/headers").string()}});
         }
+        if (which == "cxx_directory_map" || which == "cxx_directory_extra" ||
+            which == "cxx_directory_symlink" || which == "cxx_directory_mixed" ||
+            which == "cxx_directory_no_apple" || which == "cxx_directory_h_only") {
+            f.imports[0].erase("fileSets");
+            f.imports[0].erase("interfaceSources");
+            const auto headers = f.root / "vendor/First/headers";
+            fs::remove(headers / "module.modulemap");
+            f.consumer["compileGroups"][0]["language"] = "CXX";
+            if (which != "cxx_directory_h_only") {
+                fs::create_directory(headers / "nested");
+                create_file(headers / "nested/Types.hpp", "struct Value { int x; };\n");
+            }
+            if (which == "cxx_directory_map") {
+                auto result = infer_private_archives(f.root, f.consumer, f.imports, "Wrapper", true);
+                auto &first = result.at("First");
+                check(first.directory_headers && first.exported_headers ==
+                      std::set<fs::path>{"First.h", "nested/Types.hpp"} &&
+                      first.generated_modulemap == "module First {\n  requires cplusplus\n  header \"First.h\"\n  header \"nested/Types.hpp\"\n  export *\n}\n",
+                      "Expected complete inferred C++ header tree");
+                check(!fs::exists(headers / "module.modulemap"), "Source directory must remain unchanged");
+                return 0;
+            }
+            if (which == "cxx_directory_extra") create_file(headers / "nested/implementation.cpp", "int i;\n");
+            if (which == "cxx_directory_symlink") fs::create_symlink(headers / "First.h", headers / "Alias.h");
+            if (which == "cxx_directory_mixed") {
+                auto c_group = f.consumer["compileGroups"][0];
+                c_group["language"] = "C";
+                f.consumer["compileGroups"].push_back(c_group);
+            }
+            try {
+                (void)infer_private_archives(f.root, f.consumer, f.imports, "Wrapper", which != "cxx_directory_no_apple");
+            } catch (const std::runtime_error &) { return 0; }
+            throw std::runtime_error("Unproven C++ include tree accepted");
+        }
+
         if (which == "generate_cxx_map" || which == "cxx_map_mixed" ||
             which == "cxx_map_no_apple" || which == "cxx_map_h_only") {
             const auto headers = f.root / "vendor/First/headers";
