@@ -19,6 +19,30 @@ def run(*args, env=None, capture=False):
                           stdout=subprocess.PIPE if capture else None).stdout
 
 
+
+def normalized_xcframework_plist(data):
+    # Xcode can emit AvailableLibraries in either order. The identifier
+    # selects the slice, so compare every field by identifier, not position.
+    metadata = plistlib.loads(data)
+    libraries = metadata["AvailableLibraries"]
+    identifiers = [item["LibraryIdentifier"] for item in libraries]
+    assert len(identifiers) == len(set(identifiers)), identifiers
+    metadata["AvailableLibraries"] = sorted(libraries, key=lambda item: item["LibraryIdentifier"])
+    return metadata
+
+
+def verify_plist_comparison():
+    device = {"LibraryIdentifier": "ios-arm64", "SupportedPlatform": "ios"}
+    simulator = {"LibraryIdentifier": "ios-arm64-simulator", "SupportedPlatform": "ios",
+                 "SupportedPlatformVariant": "simulator"}
+    first = plistlib.dumps({"AvailableLibraries": [device, simulator], "XCFrameworkFormatVersion": "1.0"})
+    second = plistlib.dumps({"AvailableLibraries": [simulator, device], "XCFrameworkFormatVersion": "1.0"})
+    assert normalized_xcframework_plist(first) == normalized_xcframework_plist(second)
+    changed = {**simulator, "SupportedPlatformVariant": "unexpected"}
+    third = plistlib.dumps({"AvailableLibraries": [changed, device], "XCFrameworkFormatVersion": "1.0"})
+    assert normalized_xcframework_plist(first) != normalized_xcframework_plist(third)
+
+
 def prepare_fixture(project, work):
     # Synthetic Mach-O on Linux verifies against CMake metadata and the
     # actual platform load command before Xcode would create the XCFramework.
@@ -40,6 +64,7 @@ def prepare_fixture(project, work):
 
 
 def main():
+    verify_plist_comparison()
     with tempfile.TemporaryDirectory(prefix="cmake2spm-cxx-inferred-archive-") as folder:
         work = Path(folder).resolve()
         project = work / "input"
@@ -137,7 +162,9 @@ def main():
             for path in sorted(original_files):
                 actual, expected = alternate / path, stage / path
                 if path.name == "Info.plist":
-                    assert plistlib.loads(actual.read_bytes()) == plistlib.loads(expected.read_bytes()), path
+                    actual_metadata = normalized_xcframework_plist(actual.read_bytes())
+                    expected_metadata = normalized_xcframework_plist(expected.read_bytes())
+                    assert actual_metadata == expected_metadata, (path, actual_metadata, expected_metadata)
                 else:
                     assert actual.read_bytes() == expected.read_bytes(), path
             shutil.rmtree(stage)
