@@ -177,7 +177,8 @@ foreach(case IN ITEMS three archive_collision module_collision header_shadow pub
                       cxx_directory_map cxx_directory_extra cxx_directory_symlink cxx_directory_mixed cxx_directory_no_apple cxx_directory_h_only
                       unknown_proof unknown_configured_proof unknown_missing unknown_extra_line unknown_nonroot unknown_wrong_extension unknown_config_path unknown_mismatch unknown_unsupported unknown_duplicate_target unknown_incomplete_config unknown_implicit_mapping unknown_cache_mapping
                       multiple_owners conflicting_owner duplicate_owner cross_product_collision
-                      mixed_headers mixed_module mixed_shadow mixed_symlink mixed_overlap)
+                      mixed_headers mixed_module mixed_shadow mixed_symlink mixed_overlap
+                      bare_apple_options bare_apple_defines bare_apple_targets bare_apple_mapping bare_apple_preview)
     add_test(NAME inferred_archive.${case} COMMAND cmake2spm_inferred_archive_tests ${case})
 endforeach()
 

@@ -186,6 +186,14 @@ that normalize to the same SwiftPM name still fail.
 
 ## Infer a local XCFramework without a package map
 
+A bare staged conversion (`cmake2spm PROJECT --stage-dir OUTPUT`) also
+infers the XCFramework mode for independent local static source products
+on native arm64 macOS when CMake already declares the deployment target
+and every archive dependency is a proven direct PRIVATE named STATIC
+import with a canonical local archive and compatible Mach-O members.
+Other inputs still require explicit conversion options. See
+[the minimum invocation example](../examples/88-default-native-apple-archives/README.md).
+
 Pass `--auto-xcframework` with `--stage-dir` (or `--print-manifest`) to opt in.
 
 An explicitly selected ordinary static source library may combine a local

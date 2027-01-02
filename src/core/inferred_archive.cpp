@@ -1,6 +1,10 @@
 #include "inferred_archive.hpp"
 #include "cmake.hpp"
 #include "files.hpp"
+#include "conversion.hpp"
+#include "configured_headers.hpp"
+#include "package_map.hpp"
+#include "target_selection.hpp"
 #include <algorithm>
 #include <cctype>
 #include <filesystem>
@@ -422,4 +426,99 @@ cmake2spm::InferredArchives cmake2spm::infer_mixed_private_archives(
             infer_private_archives(root, owner, raw, consumer_module, true), selected_id);
     }
     return mixed_raw_archives;
+}
+
+bool cmake2spm::bare_staged_apple_archive_options(const Options &o) {
+    // A bare staged invocation is deliberately the only entry point for this
+    // first automatic mode. Do not reinterpret a different explicit mode.
+    if (!o.multiple_products || !o.auto_headers || !o.product_targets.empty() ||
+        o.stage_dir.empty() || o.print_manifest || o.cmake_source != "." ||
+        !o.configuration.empty() || !o.defines.empty() || o.executable || o.list_targets ||
+        !o.module_name.empty() || !o.target.empty() ||
+        o.auto_xcframework || o.ios_device_and_simulator || !o.artifact_triple.empty() || !o.artifact_version.empty() ||
+        !o.package_map.empty() || !o.macos_minimum.empty() ||
+        o.auto_fetchcontent || !o.fetchcontent_sources.empty() || o.private_interfaces ||
+        o.public_interface_headers || o.forward_private_interfaces || o.export_dependency_headers ||
+        o.narrow_target_path || o.system_zlib || o.system_sqlite3 || o.preserve_native_link_libraries ||
+        o.auto_configured_headers || o.auto_module_header || !o.module_header.empty() ||
+        !o.headers.empty() || !o.header.empty() || !o.exported_headers.empty() ||
+        !o.public_header_preludes.empty() || !o.generated_headers.empty() ||
+        !o.generated_sources.empty() || !o.prebuilt_headers.empty() || !o.build_headers.empty() ||
+        !o.build_header_utilities.empty() || !o.fetch_generated_headers.empty() ||
+        !o.resources.empty() || !o.resource_dirs.empty() || !o.configured_resources.empty() || !o.resource_extensions.empty() ||
+        !o.stage_excludes.empty() || !o.target_excludes.empty() || !o.extra_libraries.empty() ||
+        !o.omit.empty() || o.omit_standard_flags || !o.preserve_compiler_flags.empty() ||
+        !o.compile_definition_edits.empty() || o.treat_fetched_system_includes_as_normal) return false;
+    return true;
+}
+
+bool cmake2spm::can_infer_native_apple_archives(const Options &o, const fs::path &root,
+                                                const fs::path &build) {
+#if !defined(__APPLE__) || !defined(__aarch64__)
+    return false;
+#endif
+    if (!bare_staged_apple_archive_options(o) || fs::is_directory(build / "_deps") ||
+        exists_any(root / "SwiftPMBinaryArtifacts")) return false;
+    try {
+        const auto reply = build / ".cmake/api/v1/reply";
+        const auto configuration = read_configuration(reply, o.configuration, nullptr,
+                                                        "Automatic native Apple archives");
+        const auto selection = select_targets(o, configuration, reply, root, build);
+        InferredArchives archives;
+        std::set<std::string> modules;
+        std::set<fs::path> source_headers;
+        for (const auto &id : selection.selected_products) {
+            const auto owner = read_reply(reply_file(reply, selection.entries.at(id)));
+            if (owner.value("type", "") != "STATIC_LIBRARY" ||
+                populated(owner, "archive") || populated(owner, "objectDependencies") ||
+                populated(owner, "dependencies") || populated(owner, "orderDependencies") ||
+                populated(owner, "interfaceCompileDependencies"))
+                return false;
+            auto module = owner.at("name").get<std::string>();
+            std::replace(module.begin(), module.end(), '-', '_');
+            if (!modules.insert(module).second) return false;
+            const auto headers = read_public_include(owner, root, build);
+            for (const auto &other : source_headers)
+                if (within(headers, other) || within(other, headers)) return false;
+            source_headers.insert(headers);
+            for (const auto &source : owner.at("sources"))
+                if (source.value("isGenerated", false) ||
+                    within(build, fs::weakly_canonical(root / source.at("path").get<std::string>())))
+                    return false;
+            std::vector<Json> imports;
+            for (const auto &edge : owner.value("linkLibraries", Json::array())) {
+                const auto found = selection.abstract_entries.find(edge.value("id", ""));
+                if (found == selection.abstract_entries.end() || !is_direct_link(owner, edge) ||
+                    edge.contains("fragment")) return false;
+                auto imported = read_reply(reply_file(reply, found->second));
+                // UNKNOWN needs trace/replay proof; existing bundles have a
+                // different selection/verification contract. Neither is guessed.
+                if (!imported.value("imported", false) || imported.value("type", "") != "STATIC_LIBRARY" ||
+                    imported.value("artifacts", Json::array()).size() != 1)
+                    return false;
+                const fs::path artifact = imported.at("artifacts").front().at("path").get<std::string>();
+                if (std::any_of(artifact.begin(), artifact.end(),
+                    [](const auto &part) { return part.extension() == ".xcframework"; }))
+                    return false;
+                imports.push_back(std::move(imported));
+            }
+            merge_inferred_archive_owner(archives, infer_private_archives(root, owner, imports, module, true), id);
+        }
+        if (archives.empty()) return false;
+        validate_inferred_archive_set(archives, modules);
+        VerifiedMacosToolchain toolchain;
+        if (macos_binary_architecture(build, &toolchain, true) != "arm64" ||
+            toolchain.sdk_root.empty() || toolchain.minimum.empty()) return false;
+        for (const auto &[id, archive] : archives) {
+            for (const auto &headers : source_headers)
+                if (within(archive.headers_root, headers) || within(headers, archive.headers_root))
+                    return false;
+            verify_thin_apple_archive(archive.archive, AppleBinaryPlatform::macos, toolchain.minimum);
+        }
+        return true;
+    } catch (const std::exception &) {
+        // No mutation or acquisition: normal conversion will diagnose any
+        // unsupported import instead of silently generating binary targets.
+        return false;
+    }
 }

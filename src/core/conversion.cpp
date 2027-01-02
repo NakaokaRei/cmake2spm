@@ -217,8 +217,14 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
         }
     }
 
+    // A verified native, ordinary static archive graph can take the same
+    // conversion path as an explicit --auto-xcframework invocation.
+    if (staged_output && !original_source.empty() && !has_fetch &&
+        can_infer_native_apple_archives(o, root, build_root))
+        o.auto_xcframework = true;
+
     std::unique_ptr<TempDirectory> zlib_build;
-    if (eligible_native_zlib_probe && !has_fetch && !fs::is_directory(build_root / "_deps") &&
+    if (eligible_native_zlib_probe && !o.auto_xcframework && !has_fetch && !fs::is_directory(build_root / "_deps") &&
         configured_native_zlib_candidate(build_root, o.configuration)) {
         zlib_build = std::make_unique<TempDirectory>();
         const auto probe_root = fs::canonical(zlib_build->path);

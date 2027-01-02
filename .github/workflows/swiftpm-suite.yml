@@ -160,6 +160,7 @@ jobs:
           python3 tests/verify-inferred-archive.py
           python3 tests/verify-cxx-inferred-archive.py
           python3 tests/verify-mixed-static-archive-bundles.py
+          python3 tests/verify-default-apple-archives.py
       - name: Verify public source headers and private INTERFACE forwarding
         if: ${{ inputs.suite == 'sdk' }}
         run: python tests/verify-sdk-source-composition.py
