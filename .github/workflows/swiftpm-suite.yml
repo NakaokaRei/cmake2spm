@@ -97,6 +97,9 @@ jobs:
       - name: Verify unused native zlib import
         if: ${{ inputs.suite == 'core' }}
         run: python tests/verify-unused-native-zlib.py
+      - name: Verify a native Linux raw zlib link
+        if: ${{ inputs.suite == 'core' && runner.os == 'Linux' }}
+        run: python tests/verify-native-linux-raw-zlib.py
       - name: Verify explicit CMake system library links
         if: ${{ inputs.suite == 'core' }}
         run: python tests/verify-system-links.py

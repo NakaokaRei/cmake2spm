@@ -367,6 +367,70 @@ void native_linux_links() {
 #endif
 }
 
+void native_raw_zlib_link() {
+#if defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__))
+    TempDirectory temp;
+    const auto root = fs::canonical(temp.path), source = root / "source", build = root / "build";
+    fs::create_directory(source);
+    create_file(source / "CMakeLists.txt", R"cmake(
+cmake_minimum_required(VERSION 4.5)
+project(RawZlib LANGUAGES C)
+find_package(ZLIB REQUIRED MODULE)
+add_library(RawZlib STATIC raw.c)
+get_target_property(zlib_file ZLIB::ZLIB IMPORTED_LOCATION_RELEASE)
+target_link_libraries(RawZlib PRIVATE "${zlib_file}")
+)cmake");
+    create_file(source / "raw.c", "#include <zlib.h>\nunsigned long raw(void) { return adler32(0, 0, 0); }\n");
+    configure(source, build, {"CMAKE_BUILD_TYPE=SwiftPM"}, true);
+    const auto reply = build / ".cmake/api/v1/reply";
+    const auto config = read_configuration(reply, "SwiftPM");
+    const auto entry = std::find_if(config.at("targets").begin(), config.at("targets").end(),
+        [](const Json &candidate) { return candidate.at("name") == "RawZlib"; });
+    check(entry != config.at("targets").end(), "Real raw zlib target missing");
+    const auto target = read_reply(reply_file(reply, *entry));
+    const auto edge = target.at("linkLibraries").at(0);
+    check(verified_linux_raw_zlib_link(target, edge, build), "Real native libz.so path rejected");
+    auto bad = target;
+    bad["interfaceLinkLibraries"].erase(0);
+    check(!verified_linux_raw_zlib_link(bad, edge, build), "Missing link interface accepted");
+    bad = target;
+    bad["linkLibraries"].push_back(edge);
+    check(!verified_linux_raw_zlib_link(bad, edge, build), "Duplicate link accepted");
+    bad = target;
+    auto forwarded = edge; forwarded["fromDependency"] = "wrapper";
+    bad["linkLibraries"][0] = bad["interfaceLinkLibraries"][0] = forwarded;
+    check(!verified_linux_raw_zlib_link(bad, forwarded, build), "Forwarded raw library accepted");
+    bad = target;
+    bad["compileGroups"][0]["compileCommandFragments"].push_back(Json{{"fragment", "--sysroot=/alternate"}});
+    check(!verified_linux_raw_zlib_link(bad, edge, build), "Custom compiler search path accepted");
+    bad = target;
+    bad["linkOptions"] = Json::array({Json{{"fragment", "-L/alternate"}}});
+    check(!verified_linux_raw_zlib_link(bad, edge, build), "Custom linker search path accepted");
+    const auto alias = root / "libz.so";
+    fs::create_symlink(edge.at("fragment").get<std::string>(), alias);
+    bad = target;
+    auto outside = edge; outside["fragment"] = alias.string();
+    bad["linkLibraries"][0] = bad["interfaceLinkLibraries"][0] = outside;
+    check(!verified_linux_raw_zlib_link(bad, outside, build), "Outside alias to native library accepted");
+    fs::remove(alias);
+    fs::copy_file(fs::canonical(edge.at("fragment").get<std::string>()), alias);
+    check(!verified_linux_raw_zlib_link(bad, outside, build), "Copied native library outside native search accepted");
+    const auto model = read_file_api_index(reply);
+    const auto toolchain_file = reply_file(reply, model.at("reply").at("toolchains-v1"));
+    auto toolchains = read_reply(toolchain_file);
+    for (auto &toolchain : toolchains.at("toolchains")) {
+        if (toolchain.at("language") != "C") continue;
+        auto &dirs = toolchain["compiler"]["implicit"]["linkDirectories"];
+        dirs.insert(dirs.begin(), root.string());
+    }
+    fs::remove(toolchain_file);
+    create_file(toolchain_file, toolchains.dump());
+    check(!verified_linux_raw_zlib_link(target, edge, build), "Custom first linker search result accepted");
+#else
+    check(!verified_linux_raw_zlib_link({}, {}, {}), "Non-Linux raw zlib mapping accepted");
+#endif
+}
+
 void native_math(std::string_view which) {
 #if defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__))
     TempDirectory temp;
@@ -507,6 +571,7 @@ int main(int argc, char **argv) {
         else if (name.rfind("implicit_", 0) == 0) implicit_cxx(name);
         else if (name == "native_threads_link") native_threads_link();
         else if (name == "native_linux_links") native_linux_links();
+        else if (name == "native_raw_zlib_link") native_raw_zlib_link();
         else if (name.rfind("native_math_", 0) == 0) native_math(name);
         else if (name == "flag_filtering") flag_filtering();
         else if (name == "preserved_flags") preserved_flags();

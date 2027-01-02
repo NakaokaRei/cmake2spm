@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 4.5)
+project(RawZlibSDK LANGUAGES C)
+find_package(ZLIB REQUIRED MODULE)
+add_library(RawZlibSDK STATIC compression.c)
+target_include_directories(RawZlibSDK PUBLIC include)
+target_include_directories(RawZlibSDK PRIVATE ${ZLIB_INCLUDE_DIRS})
+get_target_property(zlib_file ZLIB::ZLIB IMPORTED_LOCATION_RELEASE)
+target_link_libraries(RawZlibSDK PRIVATE "${zlib_file}")

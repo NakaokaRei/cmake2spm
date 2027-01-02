@@ -109,6 +109,7 @@ commands, generated manifest, and how to run the independent consumer.
 | [87 mixed existing XCFramework](87-cxx-inferred-archive/variants/mixed-existing/README.md) | Raw pugixml archive and existing xxHash XCFramework in a single source target | [macOS](87-cxx-inferred-archive/variants/mixed-existing/macos/Package.swift), [iOS](87-cxx-inferred-archive/variants/mixed-existing/ios/Package.swift) | macOS execution, iOS device and Simulator link |
 | [88-default-native-apple-archives](88-default-native-apple-archives/README.md) | Bare staged invocation infers a native macOS static archive and exports two independent C++ products | [Package.swift](88-default-native-apple-archives/variants/macos/Package.swift) | macOS execution |
 | [89-unused-native-zlib-import](89-unused-native-zlib-import/README.md) | Unused FindZLIB import does not require replay or link flags | [Package.swift](89-unused-native-zlib-import/SDK/Package.swift) | Linux / macOS |
+| [90-native-linux-raw-zlib](90-native-linux-raw-zlib/README.md) | Prove an absolute native libz.so link without a map | [Package.swift](90-native-linux-raw-zlib/SDK/Package.swift) | Linux |
 
 Generated manifests live with their examples, not in a shared output directory.
 The self-contained examples marked as directly buildable in their READMEs
