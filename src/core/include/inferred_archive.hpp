@@ -8,6 +8,12 @@
 #include <nlohmann/json.hpp>
 
 namespace cmake2spm {
+struct Options;
+bool bare_staged_apple_archive_options(const Options &options);
+// Read-only proof for automatic native Apple archive mode. Never acquire or
+// build dependencies, and leave unsupported projects on the default path.
+bool can_infer_native_apple_archives(const Options &options,
+    const std::filesystem::path &root, const std::filesystem::path &build);
 struct InferredArchive {
     std::filesystem::path archive, headers_root;
     std::set<std::filesystem::path> exported_headers;

@@ -1,4 +1,5 @@
 #include "inferred_archive.hpp"
+#include "conversion.hpp"
 #include "files.hpp"
 
 #include <iostream>
@@ -60,6 +61,20 @@ int main(int argc, char **argv) {
         check(f.infer().size() == 3, "Expected each imported archive to be inferred");
         const std::string_view which = argv[1];
         if (which == "three") return 0;
+        if (which == "bare_apple_options" || which == "bare_apple_defines" || which == "bare_apple_targets" ||
+            which == "bare_apple_mapping" || which == "bare_apple_preview") {
+            Options o;
+            o.multiple_products = o.auto_headers = true;
+            o.stage_dir = f.root / "stage";
+            if (which == "bare_apple_defines") o.defines.push_back("CMAKE_BUILD_TYPE=Release");
+            if (which == "bare_apple_targets") o.product_targets.push_back("One");
+            if (which == "bare_apple_mapping") o.package_map = f.root / "map.json";
+            if (which == "bare_apple_preview") { o.print_manifest = true; o.stage_dir.clear(); }
+            check(bare_staged_apple_archive_options(o) == (which == "bare_apple_options"),
+                  "Default Apple archive mode must not reinterpret an explicit conversion choice");
+            return 0;
+        }
+
         if (which == "mixed_headers" || which == "mixed_module" || which == "mixed_shadow" ||
             which == "mixed_symlink" || which == "mixed_overlap") {
             const auto path = f.root / "existing/Headers";
