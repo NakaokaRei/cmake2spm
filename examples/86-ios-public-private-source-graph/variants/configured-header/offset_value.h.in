@@ -1,0 +1,2 @@
+#pragma once
+#define OFFSET_VALUE @OFFSET_VALUE@

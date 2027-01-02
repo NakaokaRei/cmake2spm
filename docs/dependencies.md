@@ -393,8 +393,8 @@ configure-generated headers and resources. Configure for one arm64 Apple
 destination at a time; explicit generated-header arguments must exactly
 match the inferred inputs. An explicitly named utility header may instead
 use the configure-trace proof above when every declared utility header is
-inferred; PRIVATE INTERFACE forwarding and dynamic frameworks remain outside
-this iOS mode.
+inferred; utility mappings through PRIVATE INTERFACE forwarding and dynamic
+frameworks remain outside this iOS mode.
 See [example 84](../examples/84-ios-configured-header-graph/README.md).
 Automatic repackaging of bare archives is not supported in these modes.
 
@@ -405,10 +405,13 @@ Each imported archive must match the configured arm64 iOS device or Simulator
 slice and its evaluated header directory. The source leaves remain separate
 SwiftPM targets; the wrappers are not emitted. Repeated or cyclic wrappers,
 transitive source leaves, PUBLIC forwarding, raw/remote mappings, and generated
-headers or sources are outside this mode. See [example 85](../examples/85-ios-private-interface-forwarding/README.md).
+sources are outside this mode. See [example 85](../examples/85-ios-private-interface-forwarding/README.md).
 With `--export-dependency-headers`, a separate proven PUBLIC source chain
 can coexist with the selected library's PRIVATE wrapper tree, each static
 XCFramework import independently validated. See [example 86](../examples/86-ios-public-private-source-graph/README.md).
+A proven configure-generated private header in a forwarded local source leaf
+can be staged automatically with `--export-dependency-headers`, including
+when runtime resources are present. See [the configured-header variant](../examples/86-ios-public-private-source-graph/variants/configured-header/README.md).
 Explicit local resources and configure-produced runtime data can be staged
 in the separate Resources product with the same static graph; binary and
 compiled-source overlaps are rejected. See [the resource variant](../examples/86-ios-public-private-source-graph/variants/resources/README.md).

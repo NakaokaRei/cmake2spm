@@ -35,9 +35,11 @@ For the Simulator, use `sdk=iphonesimulator` and
 each platform. No package-map JSON is needed. Public INTERFACE forwarding,
 repeated or cyclic wrappers, duplicate imports across the direct and
 forwarded paths, transitive source leaves, raw/remote/dynamic
-binary mappings and generated headers or sources are not supported by this
-composition. See the [resource variant](variants/resources/README.md) for
-shipping local and configured runtime data separately.
+binary mappings and generated sources are not supported by this
+composition. See the [configured-header variant](variants/configured-header/README.md)
+for a proven private configure output in a forwarded source leaf, or the
+[resource variant](variants/resources/README.md) for shipping local and
+configured runtime data separately.
 
 Native verification: `python3 tests/verify-ios-pugixml.py --bin ./build/cmake2spm`.
 The independent C++ consumer builds and links in Debug and Release on both

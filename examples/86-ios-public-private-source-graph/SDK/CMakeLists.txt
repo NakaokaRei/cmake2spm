@@ -20,6 +20,13 @@ target_include_directories(Side::Binary INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/$
 
 add_library(Offset STATIC offset/offset.cpp)
 target_include_directories(Offset PUBLIC offset/include)
+option(PUGI_CONFIGURED_OFFSET "Configure a private header for the forwarded source leaf" OFF)
+if(PUGI_CONFIGURED_OFFSET)
+    set(OFFSET_VALUE 2 CACHE STRING "Configured offset")
+    configure_file(offset/offset_value.h.in "${CMAKE_CURRENT_BINARY_DIR}/generated/offset_value.h" @ONLY)
+    target_sources(Offset PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated/offset_value.h")
+    target_include_directories(Offset PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
+endif()
 add_library(PrivateLeaf INTERFACE)
 target_link_libraries(PrivateLeaf INTERFACE Side::Binary Offset)
 add_library(PrivateDependencies INTERFACE)
