@@ -13,6 +13,11 @@ namespace fs = std::filesystem;
 using Json = nlohmann::json;
 
 namespace {
+bool cxx_header(const fs::path &path) {
+    const auto ext = path.extension();
+    return ext == ".hh" || ext == ".hpp" || ext == ".hxx";
+}
+
 cmake2spm::InferredArchive declared_headers(const fs::path &source, const Json &target,
                                             bool cxx_consumer) {
     static const std::regex component("[A-Za-z0-9_][A-Za-z0-9_.-]*");
@@ -64,8 +69,9 @@ cmake2spm::InferredArchive declared_headers(const fs::path &source, const Json &
     std::set<fs::path> files;
     if (directory_only) {
         // Without a FILE_SET, the evaluated public include directory is the
-        // declaration. Accept it only as an unambiguous, complete C header
-        // tree. Do not guess around implementation files, symlinks or
+        // declaration. Accept only an unambiguous, complete header tree,
+        // with C++ suffixes permitted for exclusively C++ Apple consumers.
+        // Do not guess around implementation files, symlinks or
         // arbitrary ancillary contents.
         std::set<std::string> tree_entries;
         for (const auto &entry : fs::recursive_directory_iterator(root)) {
@@ -78,8 +84,8 @@ cmake2spm::InferredArchive declared_headers(const fs::path &source, const Json &
                     "inferred include directory contains an unsafe or ambiguous entry");
             if (type == fs::file_type::directory) continue;
             if (relative == "module.modulemap") continue;
-            require(relative.extension() == ".h",
-                    "inferred include directory must contain only C .h headers and an optional root module map");
+            require(relative.extension() == ".h" || (cxx_consumer && cxx_header(relative)),
+                    "inferred include directory must contain only C .h headers (or proven C++ headers) and an optional root module map");
             files.insert(relative);
         }
     } else {
@@ -91,21 +97,19 @@ cmake2spm::InferredArchive declared_headers(const fs::path &source, const Json &
                     member.value("fileSetIndexes", Json::array()) == Json::array({0}) &&
                     relative_path(rel) && strict_child(path, root) &&
                     path == fs::weakly_canonical(path) && fs::is_regular_file(path) &&
-                    (ext == ".h" || ext == ".hh" || ext == ".hpp" || ext == ".hxx"),
+                    (ext == ".h" || cxx_header(rel)),
                     "unproven header or path outside the file set");
             require(files.insert(path.lexically_relative(root)).second, "duplicate header");
         }
     }
-    require(!files.empty(), directory_only ? "inferred include directory has no C headers" : "file set has no headers");
+    require(!files.empty(), directory_only ? "inferred include directory has no headers" : "file set has no headers");
     const auto modulemap = root / "module.modulemap";
     if (fs::symlink_status(modulemap).type() == fs::file_type::not_found) {
-        // CMake's explicit file set, rather than a directory scan, identifies
-        // the exact headers. For C++ require an explicit C++ suffix and
+        // The explicit file set or complete include tree identifies the
+        // exact headers. For C++ require an explicit C++ suffix and
         // exclusively C++ compilation. Never rewrite an existing module map.
-        const bool has_cxx_header = std::any_of(files.begin(), files.end(), [](const fs::path &file) {
-            return file.extension() != ".h";
-        });
-        const bool cxx_module = cxx_consumer && !directory_only && has_cxx_header;
+        const bool has_cxx_header = std::any_of(files.begin(), files.end(), cxx_header);
+        const bool cxx_module = cxx_consumer && has_cxx_header;
         require(!has_cxx_header || cxx_module,
                 "automatic module map requires declared C .h headers or an exclusively C++ consumer with a C++ header file set");
         for (const auto &entry : fs::recursive_directory_iterator(root)) {
@@ -201,15 +205,17 @@ cmake2spm::InferredArchive cmake2spm::infer_private_archive(const fs::path &sour
             return group.value("language", "") == "CXX";
         });
     auto output = declared_headers(source, imported, cxx_consumer);
+    const bool cxx_headers = cxx_consumer &&
+        std::any_of(output.exported_headers.begin(), output.exported_headers.end(), cxx_header);
     for (const auto &group : groups) {
         const auto language = group.at("language").get<std::string>();
         require(language == "C" || language == "CXX", "unsupported consumer language");
         if (output.directory_headers)
-            require(language == "C", "inferred include directory currently requires an ordinary C consumer");
+            require(language == "C" || cxx_headers,
+                    "inferred include directory requires an ordinary C consumer or a proven C++ header tree");
         if (!output.generated_modulemap.empty())
-            require(language == "C" || (cxx_consumer &&
-                    output.generated_modulemap.find("  requires cplusplus\n") != std::string::npos),
-                    "automatic module map requires an ordinary C consumer or a proven C++ header file set");
+            require(language == "C" || cxx_headers,
+                    "automatic module map requires an ordinary C consumer or a proven C++ header tree");
         const auto includes = group.value("includes", Json::array());
         require(std::count_if(includes.begin(), includes.end(), [&](const auto &include) {
             return fs::path(include.value("path", "")) == output.headers_root &&

@@ -56,6 +56,19 @@ def main():
                                     text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
             assert result.returncode and "XCFramework creation requires macOS with Xcode." in result.stdout, result.stdout
             assert not (project / "SwiftPMBinaryArtifacts").exists()
+            directory_args = [*mac_args, "-DPUGI_FIND_LIBRARY=ON", "--print-manifest"]
+            result = subprocess.run(directory_args, env=env, text=True,
+                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            assert result.returncode and "XCFramework creation requires macOS with Xcode." in result.stdout, result.stdout
+            extra = headers / "implementation.cpp"
+            extra.write_text("int hidden;\n")
+            try:
+                result = subprocess.run(directory_args, env=env, text=True,
+                                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                assert result.returncode and "inferred include directory must contain only" in result.stdout, result.stdout
+            finally:
+                extra.unlink()
+            print("PASS: C++ find_library UNKNOWN archive with complete header tree reaches Xcode guard on Linux", flush=True)
             # A C++ header set alone is not sufficient for mixed C/C++ compile
             # groups; the converter must refuse instead of generating a map.
             cmake = project / "CMakeLists.txt"
@@ -113,6 +126,23 @@ def main():
                     assert (public / header.name).read_bytes() == header.read_bytes()
             assert not (headers / "module.modulemap").exists()
             assert (stage / "LICENSE.pugixml").read_bytes() == (project / "LICENSE.pugixml").read_bytes()
+            # Exercise a real CMake Find-module shape without a FILE_SET or
+            # a user-supplied module map. Equivalent staging must be proven
+            # before reusing the following independent client verification.
+            alternate = dest / "find-library"
+            run(*args, "-DPUGI_FIND_LIBRARY=ON", "--stage-dir", alternate, env=env)
+            original_files = {p.relative_to(stage) for p in stage.rglob("*") if p.is_file()}
+            alternate_files = {p.relative_to(alternate) for p in alternate.rglob("*") if p.is_file()}
+            assert original_files == alternate_files, (original_files - alternate_files, alternate_files - original_files)
+            for path in sorted(original_files):
+                actual, expected = alternate / path, stage / path
+                if path.name == "Info.plist":
+                    assert plistlib.loads(actual.read_bytes()) == plistlib.loads(expected.read_bytes()), path
+                else:
+                    assert actual.read_bytes() == expected.read_bytes(), path
+            shutil.rmtree(stage)
+            alternate.rename(stage)
+            print(f"PASS: pugixml C++ find_library UNKNOWN archive produces identical {variant} package", flush=True)
             shutil.rmtree(stage / "Vendor")
             (stage / "CMakeLists.txt").unlink()
             consumer = dest / "Consumer"

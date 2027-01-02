@@ -13,13 +13,22 @@ else()
     set(PUGI_SDK macosx)
 endif()
 set(PUGI_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/Vendor")
-add_library(Vendor::pugixml STATIC IMPORTED)
-set_target_properties(Vendor::pugixml PROPERTIES
-    IMPORTED_LOCATION "${PUGI_ROOT}/lib/${PUGI_SDK}/libpugixml.a"
-    SYSTEM FALSE)
-target_sources(Vendor::pugixml INTERFACE FILE_SET HEADERS
-    BASE_DIRS "${PUGI_ROOT}/include"
-    FILES "${PUGI_ROOT}/include/pugixml.hpp" "${PUGI_ROOT}/include/pugiconfig.hpp")
+option(PUGI_FIND_LIBRARY "Use a find_library result and ordinary include directory" OFF)
+if(PUGI_FIND_LIBRARY)
+    find_library(PUGI_ARCHIVE NAMES pugixml
+        PATHS "${PUGI_ROOT}/lib/${PUGI_SDK}" NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH REQUIRED)
+    add_library(Vendor::pugixml UNKNOWN IMPORTED)
+    set_target_properties(Vendor::pugixml PROPERTIES IMPORTED_LOCATION "${PUGI_ARCHIVE}" SYSTEM FALSE)
+    target_include_directories(Vendor::pugixml INTERFACE "${PUGI_ROOT}/include")
+else()
+    add_library(Vendor::pugixml STATIC IMPORTED)
+    set_target_properties(Vendor::pugixml PROPERTIES
+        IMPORTED_LOCATION "${PUGI_ROOT}/lib/${PUGI_SDK}/libpugixml.a"
+        SYSTEM FALSE)
+    target_sources(Vendor::pugixml INTERFACE FILE_SET HEADERS
+        BASE_DIRS "${PUGI_ROOT}/include"
+        FILES "${PUGI_ROOT}/include/pugixml.hpp" "${PUGI_ROOT}/include/pugiconfig.hpp")
+endif()
 add_library(PugiArchive STATIC wrapper.cpp)
 target_include_directories(PugiArchive PUBLIC include)
 target_link_libraries(PugiArchive PRIVATE Vendor::pugixml)

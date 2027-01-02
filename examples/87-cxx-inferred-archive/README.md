@@ -45,9 +45,10 @@ The integration test compares each generated file byte-for-byte against these sn
 The source project must configure to the correct archive for each SDK.
 The module name must match the imported target's unqualified name and
 archive filename. C++ module inference requires exclusively C++ compile
-groups and at least one C++ header extension in the explicit file set.
-Directory-only or `.h`-only C++ inputs and mixed C/C++ compilation are
-not inferred. No source tree is modified. The original pugixml
+groups and at least one C++ header extension in the explicit file set
+or canonical include directory. The [find_library variant](variants/find-library/README.md)
+uses no file set, only an ordinary include directory. Ambiguous `.h`-only
+C++ inputs and mixed C/C++ compilation are not inferred. No source tree is modified. The original pugixml
 license is retained.
 
 ```sh
