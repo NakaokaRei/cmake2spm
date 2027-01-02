@@ -23,7 +23,9 @@ namespace cmake2spm {
 TempDirectory::TempDirectory() : TempDirectory(fs::temp_directory_path()) {}
 
 TempDirectory::TempDirectory(const fs::path &parent) {
-    auto pattern = (parent / "cmake2spm-XXXXXX").string();
+    // Normalize the trusted parent first, including macOS /var aliases.
+    // Readers can then refuse symlinks in the generated build path itself.
+    auto pattern = (fs::canonical(parent) / "cmake2spm-XXXXXX").string();
     if (!mkdtemp(pattern.data())) os_error("mkdtemp");
     path = pattern;
 }
