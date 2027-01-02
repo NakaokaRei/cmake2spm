@@ -90,6 +90,24 @@ and rerun the original CMake tests before converting.
 
 See [CMake's static-library cycle rules](https://cmake.org/cmake/help/latest/command/target_link_libraries.html#cyclic-dependencies-of-static-libraries).
 
+## Staged package publication
+
+`--stage-dir NEW_DIR` prepares the package in a private temporary directory
+on the destination filesystem. The requested directory is published only
+after all conversion checks succeed, using an atomic no-replace rename on
+macOS or Linux. If another process creates the requested path during
+conversion, cmake2spm fails without replacing it. An interrupted conversion
+may leave an unpublished temporary directory, but not an incomplete
+package at the requested path.
+
+Staged CMake configuration runs in that disposable checkout, not in the
+final directory. If a configure script writes a file containing the
+temporary staging path, cmake2spm rejects the result rather than publish a
+dangling reference. Generated absolute, escaping, or dangling symlinks and
+special files also prevent publication. Use portable, relative paths for
+generated package inputs. As with discovery and previews, this is not a sandbox for
+untrusted CMake scripts.
+
 ## Preview the manifest
 
 ```sh
