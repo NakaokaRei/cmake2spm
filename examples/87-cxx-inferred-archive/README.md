@@ -49,7 +49,7 @@ groups and at least one C++ header extension in the explicit file set
 or canonical include directory. The [find_library variant](variants/find-library/README.md)
 uses no file set, only an ordinary include directory. Ambiguous `.h`-only
 C++ inputs and mixed C/C++ compilation are not inferred. No source tree is modified. The original pugixml
-license is retained.
+license is retained. The [mixed existing XCFramework variant](variants/mixed-existing/README.md) combines the raw pugixml archive with a pinned xxHash XCFramework for a single configured Apple destination.
 
 ```sh
 python3 tests/verify-cxx-inferred-archive.py

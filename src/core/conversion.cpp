@@ -444,11 +444,30 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
             fail("The staged versioned macOS framework must be used by a directly linked imported SHARED target.");
         reject_exclusion(root / staged_macos_bundle, "inferred dynamic macOS XCFramework");
     }
+
+    // Only combine existing bundles with fully proven raw archives for an
+    // ordinary, explicitly selected single static source library. Other
+    // destination/layout/usage shapes keep their original rejection path.
+    InferredArchives mixed_raw_archives;
+    const bool eligible_mixed = allow_existing_ios_bundle && o.auto_xcframework &&
+        (staged_output || o.print_manifest) && !uses_dynamic_macos_bundle &&
+        !o.multiple_products && !o.executable && cmake_root == root &&
+        binary_arch == "arm64" && (ios || !macos_minimum.empty()) &&
+        !package_map && binaries.empty() && !has_fetch && !resource_plan &&
+        !o.private_interfaces && !o.public_interface_headers && !o.forward_private_interfaces &&
+        !o.export_dependency_headers && !o.narrow_target_path && o.prebuilt_headers.empty() &&
+        o.generated_headers.empty() && o.generated_sources.empty() &&
+        o.build_headers.empty() && o.build_header_utilities.empty();
+    if (eligible_mixed)
+        mixed_raw_archives = infer_mixed_private_archives(root, build_root, reply,
+            read_reply(reply_file(reply, entries.at(selected_id))), abstract_entries,
+            configuration.at("name").get<std::string>(), o.module_name, selected_id);
+    const bool mixed_direct_apple = !mixed_raw_archives.empty();
     bool reused_ios_bundle = false, reused_macos_public_bundle = false;
     const bool discover_macos_public_bundles = !ios && !uses_dynamic_macos_bundle &&
         o.export_dependency_headers && !o.multiple_products &&
         cmake_root == root && binary_arch == "arm64" && !macos_minimum.empty();
-    if (allow_existing_ios_bundle && (ios || discover_macos_public_bundles) && o.auto_xcframework) {
+    if (allow_existing_ios_bundle && (ios || discover_macos_public_bundles || mixed_direct_apple) && o.auto_xcframework) {
         std::map<fs::path, std::string> import_by_bundle, import_by_module;
         std::set<std::string> ordinary_imports, forwarded_imports;
         Strings owners{selected_id};
@@ -484,7 +503,8 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
             auto discovered = infer_existing_apple_bundles(root, owner, reply, abstract_entries,
                 ios.has_value() && o.forward_private_interfaces,
                 id == selected_id && !o.multiple_products && !o.export_dependency_headers &&
-                !resource_plan && o.prebuilt_headers.empty(), ios ? std::string{} : macos_minimum);
+                !resource_plan && o.prebuilt_headers.empty(), ios ? std::string{} : macos_minimum,
+                mixed_direct_apple && id == selected_id);
             for (const auto &[name, binary] : discovered) {
                 if (forwarded_imports.count(name))
                     fail("Conflicting automatic iOS XCFramework imports across direct and forwarded links: " + name);
@@ -577,7 +597,18 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
             if (key.rfind("file:", 0) == 0 || !binary.url.empty() || !binary.archive_headers.empty())
                 fail("iOS binaryTarget mappings require a named CMake import and an existing local XCFramework.");
     }
-    InferredArchives inferred_archives;
+    InferredArchives inferred_archives = std::move(mixed_raw_archives);
+    if (mixed_direct_apple) {
+        std::map<std::string, fs::path> existing_headers;
+        if (binaries.empty() || uses_dynamic_ios_bundle)
+            fail("Mixed static binary conversion requires a proven existing static XCFramework.");
+        for (const auto &[name, binary] : binaries) {
+            const auto slice = read_apple_binary_slice(root / binary.path, apple_platform, "arm64");
+            if (!existing_headers.emplace(binary.name, slice.headers).second)
+                fail("Duplicate mixed static binary module: " + binary.name);
+        }
+        validate_mixed_archive_headers(inferred_archives, existing_headers, o.module_name);
+    }
     if ((o.auto_xcframework && !reused_ios_bundle && !uses_dynamic_macos_bundle && !reused_macos_forwarded_bundles && !reused_macos_public_bundle) || auto_artifact) {
         const std::string opt = auto_artifact ? "--auto-artifactbundle" : "--auto-xcframework";
         if (cmake_root != root) fail(opt + " requires a top-level CMake project.");
@@ -637,6 +668,9 @@ void detail::convert(const Options &input, bool allow_existing_ios_bundle,
                     if (within(headers, archive.headers_root) || within(archive.headers_root, headers))
                         fail("An inferred archive header root overlaps a source product's public headers.");
         }
+    }
+    if (!inferred_archives.empty()) {
+        const std::string opt = auto_artifact ? "--auto-artifactbundle" : "--auto-xcframework";
         if (exists_any(root / "SwiftPMBinaryArtifacts"))
             fail(opt + " will not overwrite SwiftPMBinaryArtifacts.");
         for (const auto &[id, archive] : inferred_archives) {

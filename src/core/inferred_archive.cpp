@@ -1,4 +1,6 @@
 #include "inferred_archive.hpp"
+#include "cmake.hpp"
+#include "files.hpp"
 #include <algorithm>
 #include <cctype>
 #include <filesystem>
@@ -283,6 +285,48 @@ void cmake2spm::validate_inferred_archive_set(const InferredArchives &archives,
     }
 }
 
+
+void cmake2spm::validate_mixed_archive_headers(const InferredArchives &archives,
+    const std::map<std::string, fs::path> &existing_headers, const std::string &consumer_module) {
+    const auto fold = [](const fs::path &value) {
+        auto result = value.generic_string();
+        std::transform(result.begin(), result.end(), result.begin(),
+            [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        return fs::path(result);
+    };
+    const auto inside = [](const fs::path &parent, const fs::path &child) {
+        const auto relative = child.lexically_relative(parent);
+        return !relative.empty() && !relative.is_absolute() && *relative.begin() != "..";
+    };
+    std::set<fs::path> modules{fold(consumer_module)};
+    using HeaderTree = std::pair<std::set<fs::path>, std::set<fs::path>>; // all entries, regular files
+    std::map<fs::path, HeaderTree> trees;
+    const auto add = [&](const std::string &module, const fs::path &root) {
+        require(modules.insert(fold(module)).second, "colliding mixed static binary module");
+        require(fs::is_directory(root) && root == fs::canonical(root), "expected canonical mixed static binary headers");
+        std::set<fs::path> entries, files;
+        for (const auto &member : fs::recursive_directory_iterator(root)) {
+            const auto relative = fold(member.path().lexically_relative(root));
+            const auto status = member.symlink_status();
+            require(fs::is_directory(status) || fs::is_regular_file(status),
+                    "mixed static binary headers must be regular files and directories");
+            require(entries.insert(relative).second, "case-colliding mixed static binary headers");
+            if (fs::is_regular_file(status) && relative != "module.modulemap") files.insert(relative);
+        }
+        for (const auto &[previous, tree] : trees) {
+            require(!inside(previous, fold(root)) && !inside(fold(root), previous),
+                    "overlapping mixed static binary header roots");
+            for (const auto &file : files)
+                require(!tree.first.count(file), "colliding mixed static binary public header names");
+            for (const auto &file : tree.second)
+                require(!entries.count(file), "colliding mixed static binary public header names");
+        }
+        trees.emplace(fold(root), HeaderTree{std::move(entries), std::move(files)});
+    };
+    for (const auto &[id, archive] : archives) add(archive.module, archive.headers_root);
+    for (const auto &[module, headers] : existing_headers) add(module, headers);
+}
+
 void cmake2spm::merge_inferred_archive_owner(InferredArchives &archives, InferredArchives owner_archives,
                                              const std::string &owner) {
     for (auto &[id, archive] : owner_archives) {
@@ -312,4 +356,70 @@ cmake2spm::InferredArchives cmake2spm::infer_private_archives(
                 "duplicate inferred CMake archive target");
     validate_inferred_archive_set(archives, {consumer_module});
     return archives;
+}
+
+cmake2spm::InferredArchives cmake2spm::infer_mixed_private_archives(
+    const fs::path &root, const fs::path &build_root, const fs::path &reply,
+    const Json &owner, const std::map<std::string, Json> &abstract_entries,
+    const std::string &configuration_name, const std::string &consumer_module,
+    const std::string &selected_id) {
+    InferredArchives mixed_raw_archives;
+    const auto links = owner.value("linkLibraries", Json::array());
+    bool eligible = owner.value("type", "") == "STATIC_LIBRARY" &&
+        !populated(owner, "archive") && !populated(owner, "objectDependencies") &&
+        !populated(owner, "dependencies") && !populated(owner, "orderDependencies") &&
+        owner.value("interfaceCompileDependencies", Json::array()).empty();
+    // An actual existing STATIC bundle link is required before resolving
+    // unrelated UNKNOWN imports. This keeps raw-only conversions on
+    // their original, independently validated path.
+    const bool has_bundle = std::any_of(links.begin(), links.end(), [&](const Json &edge) {
+        const auto found = abstract_entries.find(edge.value("id", ""));
+        if (found == abstract_entries.end()) return false;
+        const auto node = read_reply(reply_file(reply, found->second));
+        const auto artifacts = node.value("artifacts", Json::array());
+        if (!node.value("imported", false) || node.value("type", "") != "STATIC_LIBRARY" ||
+            artifacts.size() != 1) return false;
+        const fs::path archive = artifacts.front().value("path", "");
+        return std::any_of(archive.begin(), archive.end(),
+            [](const auto &part) { return part.extension() == ".xcframework"; });
+    });
+    eligible = eligible && has_bundle;
+    std::vector<Json> raw;
+    bool existing = false;
+    for (const auto &edge : links) {
+        const auto candidate = abstract_entries.find(edge.value("id", ""));
+        if (!eligible || candidate == abstract_entries.end() || edge.contains("fragment") ||
+            !is_direct_link(owner, edge)) { eligible = false; break; }
+        auto imported = read_reply(reply_file(reply, candidate->second));
+        if (!imported.value("imported", false)) { eligible = false; break; }
+        if (imported.value("type", "") == "UNKNOWN_LIBRARY")
+            imported = resolve_unknown_archive(imported, build_root, configuration_name);
+        if (imported.value("type", "") != "STATIC_LIBRARY" ||
+            imported.value("artifacts", Json::array()).size() != 1) { eligible = false; break; }
+        const fs::path archive = imported.at("artifacts").front().at("path").get<std::string>();
+        const auto bundled = std::any_of(archive.begin(), archive.end(),
+            [](const auto &part) { return part.extension() == ".xcframework"; });
+        if (bundled) {
+            const auto direct_at = [&](const char *key) {
+                const auto edges = owner.value(key, Json::array());
+                return std::count_if(edges.begin(), edges.end(), [&](const Json &link) {
+                    return link.value("id", "") == imported.value("id", "") &&
+                        !link.contains("fragment") && is_direct_link(owner, link) &&
+                        link.value("backtrace", -1) == edge.value("backtrace", -2);
+                }) == 1;
+            };
+            if (!direct_at("compileDependencies") || !direct_at("interfaceLinkLibraries")) {
+                eligible = false; break;
+            }
+            existing = true;
+        } else {
+            if (!populated(imported, "interfaceIncludes")) { eligible = false; break; }
+            raw.push_back(std::move(imported));
+        }
+    }
+    if (eligible && existing && !raw.empty()) {
+        merge_inferred_archive_owner(mixed_raw_archives,
+            infer_private_archives(root, owner, raw, consumer_module, true), selected_id);
+    }
+    return mixed_raw_archives;
 }

@@ -232,7 +232,7 @@ namespace cmake2spm {
 std::vector<std::pair<std::string, BinaryMapping>> infer_existing_apple_bundles(
     const fs::path &root, const Json &owner, const fs::path &reply,
     const std::map<std::string, Json> &abstract_entries, bool forward_private_interfaces, bool allow_dynamic,
-    const std::string &macos_minimum) {
+    const std::string &macos_minimum, bool allow_proven_raw_archives) {
     std::vector<std::pair<std::string, BinaryMapping>> result;
     std::set<std::string> observed_imports;
     std::size_t imports = 0;
@@ -299,7 +299,7 @@ std::vector<std::pair<std::string, BinaryMapping>> infer_existing_apple_bundles(
         mapping.ios_dynamic_framework = dynamic;
         result.emplace_back(name, std::move(mapping));
     }
-    if (!result.empty() && imports != result.size())
+    if (!allow_proven_raw_archives && !result.empty() && imports != result.size())
         fail(std::string("--auto-xcframework cannot mix existing ") + (macos_minimum.empty() ? "iOS" : "macOS") +
              " XCFrameworks with unresolved imported static libraries.");
     return result;
