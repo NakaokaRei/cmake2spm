@@ -1,0 +1,5 @@
+cmake_minimum_required(VERSION 4.5)
+project(PlainLibrary LANGUAGES C)
+find_package(ZLIB REQUIRED MODULE)
+add_library(PlainLibrary STATIC plain.c)
+target_include_directories(PlainLibrary PUBLIC include)

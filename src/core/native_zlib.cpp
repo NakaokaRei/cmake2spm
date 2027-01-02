@@ -19,7 +19,6 @@ Json zlib_configured_graph(const fs::path &build, const std::string &requested, 
             const auto id = entry.at("id").get<std::string>();
             if (target.at("id") != id || targets.contains(id))
                 fail("Ambiguous native zlib replay target.");
-            if (has_zlib && plain_imported_zlib(target)) *has_zlib = true;
             // CMake inserts build-directory rpaths when an executable links
             // an in-tree shared library. Different temporary build roots are
             // expected; compare only the generated rpath relative to each
@@ -53,10 +52,29 @@ Json zlib_configured_graph(const fs::path &build, const std::string &requested, 
             entry.erase("jsonFile");
         }
     }
+    if (has_zlib) *has_zlib = has_linked_native_zlib(targets);
     for (auto &directory : configuration["directories"]) directory.erase("jsonFile");
     return Json{{"generator", generator}, {"configuration", configuration}, {"targets", targets}};
 }
 } // namespace
+
+bool has_linked_native_zlib(const Json &targets) {
+    // A Find module can create an unused imported target even when the
+    // project links a raw library path or does not use zlib at all.
+    // Only run the native import probe when a named link actually refers
+    // to that target. Raw fragments still take their usual conversion path.
+    for (const auto &[id, imported] : targets.items()) {
+        if (!plain_imported_zlib(imported)) continue;
+        for (const auto &consumer : targets) {
+            for (const auto *key : {"linkLibraries", "interfaceLinkLibraries"}) {
+                for (const auto &edge : consumer.value(key, Json::array())) {
+                    if (edge.value("id", "") == id) return true;
+                }
+            }
+        }
+    }
+    return false;
+}
 
 bool configured_native_zlib_candidate(const fs::path &build, const std::string &requested) {
     try {

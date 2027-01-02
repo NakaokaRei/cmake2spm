@@ -94,6 +94,9 @@ jobs:
       - name: Verify multiple CMake products in one package
         if: ${{ inputs.suite == 'core' }}
         run: python tests/verify-multiple-products.py
+      - name: Verify unused native zlib import
+        if: ${{ inputs.suite == 'core' }}
+        run: python tests/verify-unused-native-zlib.py
       - name: Verify explicit CMake system library links
         if: ${{ inputs.suite == 'core' }}
         run: python tests/verify-system-links.py

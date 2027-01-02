@@ -56,6 +56,31 @@ void private_edge(std::string_view which) {
     check(!direct_private_native_zlib_edge(consumer, edge), "Unproven private link was accepted");
 }
 
+void linked_candidate(std::string_view which) {
+    const Json imported{{"name", "ZLIB::ZLIB"}, {"type", "UNKNOWN_LIBRARY"}, {"imported", true},
+                        {"backtrace", 0}, {"backtraceGraph", {
+                            {"files", Json::array({"/toolchain/Modules/FindZLIB.cmake"})},
+                            {"nodes", Json::array({Json{{"file", 0}}})}}}};
+    Json targets{{"ZLIB::ZLIB::@import", imported}, {"consumer", {
+        {"name", "consumer"}, {"type", "STATIC_LIBRARY"},
+        {"linkLibraries", Json::array({Json{{"fragment", "/usr/lib/libz.so"}}})}}}};
+    const Json edge{{"id", "ZLIB::ZLIB::@import"}};
+    if (which == "unused_import") {
+        check(!has_linked_native_zlib(targets), "Raw library path triggered an unused import probe");
+        targets["consumer"].erase("linkLibraries");
+        check(!has_linked_native_zlib(targets), "Unlinked import triggered a probe");
+        return;
+    }
+    if (which == "linked_import") targets["consumer"]["linkLibraries"].push_back(edge);
+    else if (which == "interface_import") targets["consumer"]["interfaceLinkLibraries"] = Json::array({edge});
+    else if (which == "different_import") {
+        targets["consumer"]["linkLibraries"].push_back(Json{{"id", "ZLIB::ZLIB::@other"}});
+        check(!has_linked_native_zlib(targets), "Different import identity triggered probe");
+        return;
+    } else throw std::runtime_error("Unknown linked candidate case");
+    check(has_linked_native_zlib(targets), "Actual named native zlib link did not trigger probe");
+}
+
 void inert_probe_metadata() {
     TempDirectory work;
     const auto build = fs::canonical(work.path);
@@ -90,6 +115,8 @@ int main(int argc, char **argv) {
         if (argc != 2) throw std::runtime_error("Expected case");
         if (std::string_view(argv[1]) == "preserve_hook") probe_preserves_hook();
         else if (std::string_view(argv[1]) == "inert_probe_metadata") inert_probe_metadata();
+        else if (std::string_view(argv[1]) == "unused_import" || std::string_view(argv[1]) == "linked_import" ||
+                 std::string_view(argv[1]) == "interface_import" || std::string_view(argv[1]) == "different_import") linked_candidate(argv[1]);
         else private_edge(argv[1]);
         return 0;
     } catch (const std::exception &error) {

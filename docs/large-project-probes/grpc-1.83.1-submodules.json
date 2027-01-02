@@ -1,0 +1,93 @@
+[
+  {
+    "path": "third_party/abseil-cpp",
+    "repo": "abseil/abseil-cpp",
+    "commit": "76bb24329e8bf5f39704eb10d21b9a80befa7c81",
+    "archive": "abseil-cpp-76bb24329e8bf5f39704eb10d21b9a80befa7c81.tar.gz",
+    "sha256": "ed8f7d9f39139c449e79fd19765e23c96fdb774172d32d191323d3e3ea06e5ff"
+  },
+  {
+    "path": "third_party/boringssl-with-bazel",
+    "repo": "google/boringssl",
+    "commit": "2b44a3701a4788e1ef866ddc7f143060a3d196c9",
+    "archive": "boringssl-with-bazel-2b44a3701a4788e1ef866ddc7f143060a3d196c9.tar.gz",
+    "sha256": "bacdc92ab6ee2e1b1047638ca0c830247bdf6f62be55081be0e319cfa3478719"
+  },
+  {
+    "path": "third_party/cares/cares",
+    "repo": "c-ares/c-ares",
+    "commit": "d3a507e920e7af18a5efb7f9f1d8044ed4750013",
+    "archive": "cares-cares-d3a507e920e7af18a5efb7f9f1d8044ed4750013.tar.gz",
+    "sha256": "cd1968cd09d384a5c553c82bf53ba458e47e9bfcdc253a3627f1b36ea6f814e2"
+  },
+  {
+    "path": "third_party/envoy-api",
+    "repo": "envoyproxy/data-plane-api",
+    "commit": "6ef568cf4a67362849911d1d2a546fd9f35db2ff",
+    "archive": "envoy-api-6ef568cf4a67362849911d1d2a546fd9f35db2ff.tar.gz",
+    "sha256": "ed5e6c319f8ebcdf24a9491f866a599bb9a3c193b859a94ad13bd31f85b46855"
+  },
+  {
+    "path": "third_party/googleapis",
+    "repo": "googleapis/googleapis",
+    "commit": "2193a2bfcecb92b92aad7a4d81baa428cafd7dfd",
+    "archive": "googleapis-2193a2bfcecb92b92aad7a4d81baa428cafd7dfd.tar.gz",
+    "sha256": "3de3a199400eea7a766091aeb96c4b84c86266ad1f933f9933bbb7c359e727fe"
+  },
+  {
+    "path": "third_party/opencensus-proto",
+    "repo": "census-instrumentation/opencensus-proto",
+    "commit": "4aa53e15cbf1a47bc9087e6cfdca214c1eea4e89",
+    "archive": "opencensus-proto-4aa53e15cbf1a47bc9087e6cfdca214c1eea4e89.tar.gz",
+    "sha256": "27b7982d3ab3a0a66e09d997bbb373e1c83a48abad6da09bbc866428f443a727"
+  },
+  {
+    "path": "third_party/opentelemetry",
+    "repo": "open-telemetry/opentelemetry-proto",
+    "commit": "60fa8754d890b5c55949a8c68dcfd7ab5c2395df",
+    "archive": "opentelemetry-60fa8754d890b5c55949a8c68dcfd7ab5c2395df.tar.gz",
+    "sha256": "97a9f8c705fc7423881d209ac1dab926121b420ee88e3f066874dbf8123e33f7"
+  },
+  {
+    "path": "third_party/protobuf",
+    "repo": "protocolbuffers/protobuf",
+    "commit": "35cd01f9fe9afbeea38cc7b979a3b6bfcde82c03",
+    "archive": "protobuf-35cd01f9fe9afbeea38cc7b979a3b6bfcde82c03.tar.gz",
+    "sha256": "f8264c6e56b1fe59d06aa1b99ee81f76246ed2b46cf2c86b8a50f8482fa05665"
+  },
+  {
+    "path": "third_party/protoc-gen-validate",
+    "repo": "envoyproxy/protoc-gen-validate",
+    "commit": "7b06248484ceeaa947e93ca2747eccf336a88ecc",
+    "archive": "protoc-gen-validate-7b06248484ceeaa947e93ca2747eccf336a88ecc.tar.gz",
+    "sha256": "4549d83e759ca553d49688e2ab5c07654f01035387feb6cac8892536a016901b"
+  },
+  {
+    "path": "third_party/re2",
+    "repo": "google/re2",
+    "commit": "0c5616df9c0aaa44c9440d87422012423d91c7d1",
+    "archive": "re2-0c5616df9c0aaa44c9440d87422012423d91c7d1.tar.gz",
+    "sha256": "05a1960729d1053f170ba1ac52bd442cd47cdfbb95348f935fa1921439a9b80c"
+  },
+  {
+    "path": "third_party/xds",
+    "repo": "cncf/xds",
+    "commit": "ee656c7534f5d7dc23d44dd611689568f72017a6",
+    "archive": "xds-ee656c7534f5d7dc23d44dd611689568f72017a6.tar.gz",
+    "sha256": "49535f3c3370004309da50194c09bbfc528d4702424dd46e7d56a278a3dfc15d"
+  },
+  {
+    "path": "third_party/zlib",
+    "repo": "madler/zlib",
+    "commit": "f1f503da85d52e56aae11557b4d79a42bcaa2b86",
+    "archive": "zlib-f1f503da85d52e56aae11557b4d79a42bcaa2b86.tar.gz",
+    "sha256": "da8937719bb6e9600a671f320934c0db3b8020c9c30fecda60b5a5ebdc9a1ea0"
+  },
+  {
+    "path": "third_party/cel-spec",
+    "repo": "google/cel-spec",
+    "commit": "9f069b3ee58b02d6f6736c5ebd6587075c1a1b22",
+    "archive": "cel-spec-9f069b3ee58b02d6f6736c5ebd6587075c1a1b22.tar.gz",
+    "sha256": "d6cb6b4ed272500d16546c672a65a7452b241462a200dda3f62a7de413883344"
+  }
+]

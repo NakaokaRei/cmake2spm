@@ -5,6 +5,7 @@ namespace cmake2spm {
 
 // Install an optional root-scope, native-toolchain-only probe. Its evaluated
 // output must be corroborated by the codemodel before any linker setting is emitted.
+bool has_linked_native_zlib(const Json &targets);
 bool configured_native_zlib_candidate(const fs::path &build, const std::string &requested);
 void require_matching_native_zlib_graphs(const fs::path &normal, const fs::path &probed,
                                          const std::string &requested);

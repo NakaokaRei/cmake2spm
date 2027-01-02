@@ -163,7 +163,8 @@ set_target_properties(cmake2spm_native_zlib_tests PROPERTIES
 target_include_directories(cmake2spm_native_zlib_tests PRIVATE ../src/core/include)
 target_link_libraries(cmake2spm_native_zlib_tests PRIVATE cmake2spm_core nlohmann_json::nlohmann_json)
 foreach(case IN ITEMS direct public forwarded wrong_site duplicate compile_only object_dependency preserve_hook inert_probe_metadata
-                      native_math extra_fragment duplicate_math reordered forwarded_math)
+                      native_math extra_fragment duplicate_math reordered forwarded_math
+                      unused_import linked_import interface_import different_import)
     add_test(NAME native_zlib.${case} COMMAND cmake2spm_native_zlib_tests ${case})
 endforeach()
 
